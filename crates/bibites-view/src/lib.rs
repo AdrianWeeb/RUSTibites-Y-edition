@@ -1,101 +1,47 @@
-//! Library root for `bibites-view`, exposing the viewer modules and CLI/window host.
+//! Library root for `bibites-view`, organized by cohesive domains.
 
 #![forbid(unsafe_code)]
 
-pub mod achievements;
-pub mod animator_session;
-pub mod animators;
 pub mod app;
-pub mod assets;
-pub mod autopanner;
-pub mod bibite_editor;
-pub mod biology_popups;
-pub mod biology_popups_data;
-pub mod biology_view;
-pub mod blood_particles;
-pub mod blood_sheet;
-pub mod brain_editor;
-pub mod brain_editor_ui;
-pub mod brain_layout;
-pub mod brain_panel_layout_data;
-pub mod challenge_end;
-pub mod challenge_menu;
-pub mod challenge_run;
-pub mod challenge_tracker;
-pub mod dropdown;
-pub mod dyn_panel;
-pub mod error_popup;
-pub mod expanded_brain;
-pub mod expanded_brain_ui;
-pub mod gene_analysis;
-pub mod gene_info_data;
+pub mod data;
+pub mod editors;
 pub mod host;
-pub use host::{format_clock, load_native_sprite_manifest, route_ui_frame};
-pub mod hud;
-pub mod importer;
-pub mod information_panel;
-pub mod inspector_brain;
-pub mod internals;
-pub mod internals_shaders;
-pub mod item_help_data;
-pub mod kerning;
-pub mod lineage_graph;
-pub mod lineage_mesh;
-pub mod lineage_mesh_view;
-pub mod lineage_settings;
-pub mod lineage_tree;
-pub mod lineage_view;
-pub mod machine_calibration;
-pub mod menu;
-pub mod menu_video;
-pub mod node_info_data;
-pub mod panel_layout;
-pub mod phero_particles;
-pub mod placer_panel;
-pub mod preview;
+pub mod lineage;
+pub mod panels;
 pub mod render;
-pub mod save_dialog;
-pub mod save_panel;
-pub mod scenario_editor;
-pub mod scenario_saver;
-pub mod scrollbar;
-pub mod selection;
-pub mod selection_ui;
-pub mod setting_ui_data;
-pub mod settings_pages;
-pub mod sim_thread;
-pub mod skin;
-pub mod species_info_layout_data;
-pub mod species_panel;
-pub mod sprite_export;
-pub mod sprites;
-pub mod stats_layout_data;
-pub mod stats_states;
-pub mod stats_values;
-pub mod stomach_sim;
-pub mod tail_mesh;
-pub mod target_weights;
-pub mod template_editor;
-pub mod template_editor_ui;
-pub mod text_field;
-pub mod text_sdf;
-pub mod tick_overlap;
-pub mod time_format;
-pub mod time_keeper;
-pub mod tooltip;
-pub mod tooltip_data;
-pub mod tower_panel;
 pub mod ui;
-pub mod ui_layout;
-pub mod ui_runtime;
-pub mod unity_layout;
-pub mod user_settings;
-pub mod value_edit;
-pub mod warning_popup;
-pub mod warnings;
-pub mod zone_cards;
-pub mod zone_editor;
-pub mod zone_preview;
+
+pub use app::{
+    autopanner, importer, machine_calibration, selection, sim_thread, tick_overlap, time_format,
+    time_keeper, user_settings, warnings,
+};
+pub use data::{
+    biology_popups_data, brain_panel_layout_data, gene_info_data, item_help_data, node_info_data,
+    setting_ui_data, species_info_layout_data, stats_layout_data, tooltip_data,
+};
+pub use editors::{
+    animator_session, animators, bibite_editor, brain_editor, brain_editor_ui, brain_layout,
+    expanded_brain, expanded_brain_ui, scenario_editor, scenario_saver, template_editor,
+    template_editor_ui, zone_editor,
+};
+pub use host::{format_clock, load_native_sprite_manifest, route_ui_frame};
+pub use lineage::{
+    lineage_graph, lineage_mesh, lineage_mesh_view, lineage_settings, lineage_tree, lineage_view,
+};
+pub use panels::{
+    achievements, biology_popups, biology_view, challenge_end, challenge_menu, challenge_run,
+    challenge_tracker, dyn_panel, gene_analysis, hud, information_panel, inspector_brain,
+    placer_panel, save_dialog, save_panel, settings_pages, species_panel, stats_states,
+    stats_values, stomach_sim, target_weights, tower_panel, zone_cards, zone_preview,
+};
+pub use render::{
+    assets, blood_particles, blood_sheet, internals, internals_shaders, phero_particles, preview,
+    skin, sprite_export, sprites, tail_mesh,
+};
+pub use ui::{
+    dropdown, error_popup, kerning, menu, menu_video, panel_layout, scrollbar, selection_ui,
+    text_field, text_sdf, tooltip, ui_layout, ui_runtime, unity_layout, value_edit, warning_popup,
+};
 
 /// Runs the `rustibites-view` CLI/window entrypoint.
 pub fn run_main() {

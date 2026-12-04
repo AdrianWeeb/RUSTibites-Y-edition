@@ -6,6 +6,17 @@
 //! viewer yields bit-identical results to running it headless with the same seed
 //! and tick count (there is a regression test for exactly this).
 
+pub mod autopanner;
+pub mod importer;
+pub mod machine_calibration;
+pub mod selection;
+pub mod sim_thread;
+pub mod tick_overlap;
+pub mod time_format;
+pub mod time_keeper;
+pub mod user_settings;
+pub mod warnings;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 

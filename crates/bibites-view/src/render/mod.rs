@@ -27,6 +27,18 @@
 //! (the tint's hue, the art's saturation times the tint's, the art's value): the
 //! software rasteriser on the CPU, the window with [`GpuHueMaterial`].
 
+pub mod assets;
+pub mod blood_particles;
+pub mod blood_sheet;
+pub mod internals;
+pub mod internals_shaders;
+pub mod phero_particles;
+pub mod preview;
+pub mod skin;
+pub mod sprite_export;
+pub mod sprites;
+pub mod tail_mesh;
+
 use std::collections::{HashMap, VecDeque};
 
 use bibites_core::body::BibiteRecord;

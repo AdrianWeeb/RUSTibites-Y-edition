@@ -16,6 +16,23 @@
 //! The game art is user-supplied and not part of the MIT repo; when
 //! `tools/ui/ui_atlas.json` is absent the caller keeps the old built-in HUD.
 
+pub mod dropdown;
+pub mod error_popup;
+pub mod kerning;
+pub mod menu;
+pub mod menu_video;
+pub mod panel_layout;
+pub mod scrollbar;
+pub mod selection_ui;
+pub mod text_field;
+pub mod text_sdf;
+pub mod tooltip;
+pub mod ui_layout;
+pub mod ui_runtime;
+pub mod unity_layout;
+pub mod value_edit;
+pub mod warning_popup;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
