@@ -1,6 +1,6 @@
 # SPEC-001 — SlowMotionSteps
 
-- **Estado:** en curso
+- **Estado:** cerrada
 - **Rama:** `fix/spec-001-slow-motion-steps`
 - **Ítem:** CORE-P0-3 de `docs/PARITY_REMAINING.md`
 
@@ -41,14 +41,14 @@ Reproducir el comportamiento del juego por debajo de `1x` de velocidad: hoy el m
 |---|---|---|
 | 1 | Auditoría de `tick_stages` frente a `Here/` (`step_physics`, `step_decay`, `step_sensing`, `step_rad_zones`, rango mínimo de `speed`) | `06127d7` |
 | 2 | `speed` en la configuración, validación `[0.1, 100]` y acumulador `slow_step_acc` con `dt_step = base * speed` (D2; ruta `speed >= 1` intacta) | — |
-| 3 | Propagar `dt_step` a `step_physics` y ajustar los sistemas con contador de ticks identificados en etapa 1 + tests 1-5 | — |
+| 3 | Propagar `dt_step` a `step_physics` y ajustar los sistemas con contador de ticks identificados en etapa 1 + tests 1-5 | `2cec9ce` |
 
 ## 5. Criterio de cierre
-- [ ] Tests sintéticos de la sección 3 en verde
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas (determinismo serial y multihilo)
-- [ ] `docs/PARITY_REMAINING.md` (CORE-P0-3) y `docs/CHANGELOG.md` actualizados
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests sintéticos de la sección 3 en verde
+- [x] `scripts\check.ps1` exit 0
+- [x] Invariantes de `AGENTS.md` auditadas (determinismo serial y multihilo)
+- [x] `docs/PARITY_REMAINING.md` (CORE-P0-3) y `docs/CHANGELOG.md` actualizados
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 ## 6. Registro
 ### Etapa 1 — auditoría (sin cambios de código)
 Rango de `speed` en el juego: `minValue = 0.1`, `maxValue = 100` (`TimeController.cs` l. 162-184); `CheckMinFPS` acota por abajo en `min(0.1, target)`. `canGoOutOfBounds = true` permite valores fuera de rango en el slider → D1 acota a `[0.1, 100]`.
