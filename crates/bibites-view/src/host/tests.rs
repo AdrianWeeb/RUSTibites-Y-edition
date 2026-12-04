@@ -966,6 +966,7 @@ fn screenshot_hash_is_unchanged_by_gpu_hue_flag() {
         let assets = load_assets(&args);
         let themed = load_themed_ui(&args);
         run_screenshot(loaded, None, &args, &path, assets, themed).expect("screenshot");
+        sprites::set_procedural_size(preview::ProceduralSize::Both);
         let bytes = std::fs::read(&path).expect("read screenshot");
         hashes.push(bytes);
     }
