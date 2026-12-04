@@ -241,7 +241,11 @@ impl View {
     /// Returns whether the view changed; the mesh view is made for its viewport by the caller (it needs the species).
     pub fn set_canvas(&mut self, canvas: [f32; 2]) -> bool {
         let view = view_in(canvas);
-        if view.iter().zip(self.view).all(|(a, b)| (a - b).abs() < 0.01) {
+        if view
+            .iter()
+            .zip(self.view)
+            .all(|(a, b)| (a - b).abs() < 0.01)
+        {
             return false;
         }
         self.view = view;
@@ -762,7 +766,11 @@ mod tests {
         // `SetMinMaxZoom` keeps the zoom within the new limits (a rebuild does not reset the view) and the ScrollRect the short content on
         // the bottom, centred: six logs are shorter than the view, so there are no bars.
         assert_eq!(view.zoom, 1.0);
-        assert!(view.pos[0].abs() < 1e-3 && view.pos[1] == 0.0, "{:?}", view.pos);
+        assert!(
+            view.pos[0].abs() < 1e-3 && view.pos[1] == 0.0,
+            "{:?}",
+            view.pos
+        );
         let g = view.geometry();
         assert!(!g.vertical && !g.horizontal);
         assert_eq!(g.viewport, VIEW);
@@ -923,7 +931,10 @@ mod tests {
         assert_eq!(view_in([2560.0, 1080.0]), [15.0, 50.0, 2535.0, 1020.0]);
         assert_eq!(view_in([1920.0, 1200.0]), [15.0, 50.0, 1895.0, 1140.0]);
         let mut view = View::default();
-        assert!(!view.set_canvas([1920.0, 1080.0]), "the capture's canvas is the default");
+        assert!(
+            !view.set_canvas([1920.0, 1080.0]),
+            "the capture's canvas is the default"
+        );
         assert!(view.set_canvas([2560.0, 1200.0]));
         assert_eq!(view.geometry().view, [15.0, 50.0, 2535.0, 1140.0]);
         assert!(!view.set_canvas([2560.0, 1200.0]), "nothing changed");

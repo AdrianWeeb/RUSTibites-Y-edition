@@ -1541,7 +1541,9 @@ fn draw_escape_menu(
         Vec2::new(width, height),
         UiAction::Consume,
     );
-    let slice = |frame: &mut UiFrame, rect: [f32; 4], dest_scale: f32| match ui.texture_of_alias("base_icon") {
+    let slice = |frame: &mut UiFrame, rect: [f32; 4], dest_scale: f32| match ui
+        .texture_of_alias("base_icon")
+    {
         Some(texture) => frame.draws.push(UiDraw::NineSlice {
             texture,
             border: [5.0; 4],
@@ -1551,7 +1553,11 @@ fn draw_escape_menu(
             tint: [255, 255, 255, 255],
         }),
         None => {
-            frame.rect(at(rect[0], rect[1]), dim(rect[2], rect[3]), [20, 20, 20, 255]);
+            frame.rect(
+                at(rect[0], rect[1]),
+                dim(rect[2], rect[3]),
+                [20, 20, 20, 255],
+            );
             frame.rect(
                 at(rect[0] + 2.0, rect[1] + 2.0),
                 dim(rect[2] - 4.0, rect[3] - 4.0),
@@ -1585,7 +1591,12 @@ fn draw_escape_menu(
     // `CloseButton`: the plain X (sprite 1727490), 40 square.
     let close = [section[0] + 336.667, section[1] + 10.0, 40.0, 40.0];
     icon(frame, "1727490", close);
-    frame.hit(8021, at(close[0], close[1]), dim(close[2], close[3]), UiAction::ClosePanel);
+    frame.hit(
+        8021,
+        at(close[0], close[1]),
+        dim(close[2], close[3]),
+        UiAction::ClosePanel,
+    );
     let entries: [(&str, &str, UiAction); 7] = [
         (
             "Save Game",
@@ -1621,7 +1632,12 @@ fn draw_escape_menu(
     ];
     for (index, (label, sprite, action)) in entries.into_iter().skip(hidden).enumerate() {
         // `SettingsHolder` (68 under the section's top, 20 in from its left, 15 between its buttons): 346.7 x 50 each.
-        let button = [section[0] + 20.0, section[1] + 68.0 + index as f32 * 65.0, 346.667, 50.0];
+        let button = [
+            section[0] + 20.0,
+            section[1] + 68.0 + index as f32 * 65.0,
+            346.667,
+            50.0,
+        ];
         slice(frame, button, 1.0 / 0.8);
         // `Text`: Boston Black SDF 23.05, upper case, dark (0.15), centred in the button less 10 each side.
         tmp_label(
@@ -1659,7 +1675,17 @@ fn tmp_label(
     rect: [f32; 4],
     centred: bool,
 ) {
-    tmp_label_aligned(frame, metrics, s, font, text, px, color, rect, if centred { 0.5 } else { 0.0 });
+    tmp_label_aligned(
+        frame,
+        metrics,
+        s,
+        font,
+        text,
+        px,
+        color,
+        rect,
+        if centred { 0.5 } else { 0.0 },
+    );
 }
 
 /// [`tmp_label`] with the line `align` of the way along the box's free width (0 left, 0.5 centred, 1 right).
@@ -1766,27 +1792,34 @@ fn draw_graphs(
     let white: Rgba = [255, 255, 255, 255];
     let black: Rgba = [0, 0, 0, 255];
     let label_ink: Rgba = [38, 38, 38, 255];
-    let label = |frame: &mut UiFrame, font: &str, text: &str, px: f32, color: Rgba, rect: [f32; 4], centred: bool| {
+    let label = |frame: &mut UiFrame,
+                 font: &str,
+                 text: &str,
+                 px: f32,
+                 color: Rgba,
+                 rect: [f32; 4],
+                 centred: bool| {
         tmp_label(frame, metrics, s, font, text, px, color, rect, centred);
     };
     // A sliced `Image` (`border` px of the sprite, drawn `scale` times as big), a flat light rectangle when the sprite is missing.
-    let sliced = |frame: &mut UiFrame, sprite: &str, border: f32, scale: f32, rect: [f32; 4], tint: Rgba| {
-        match ui.texture_of_alias(sprite) {
-            Some(texture) => frame.draws.push(UiDraw::NineSlice {
-                texture,
-                border: [border; 4],
-                dest_scale: scale * s,
-                pos: at(rect[0], rect[1]),
-                size: sz(rect[2], rect[3]),
-                tint,
-            }),
-            None => frame.rect(
-                at(rect[0], rect[1]),
-                sz(rect[2], rect[3]),
-                crate::ui::multiply([227, 227, 227, 255], tint),
-            ),
-        }
-    };
+    let sliced =
+        |frame: &mut UiFrame, sprite: &str, border: f32, scale: f32, rect: [f32; 4], tint: Rgba| {
+            match ui.texture_of_alias(sprite) {
+                Some(texture) => frame.draws.push(UiDraw::NineSlice {
+                    texture,
+                    border: [border; 4],
+                    dest_scale: scale * s,
+                    pos: at(rect[0], rect[1]),
+                    size: sz(rect[2], rect[3]),
+                    tint,
+                }),
+                None => frame.rect(
+                    at(rect[0], rect[1]),
+                    sz(rect[2], rect[3]),
+                    crate::ui::multiply([227, 227, 227, 255], tint),
+                ),
+            }
+        };
     let icon = |frame: &mut UiFrame, sprite: &str, rect: [f32; 4]| {
         if let Some(texture) = ui.texture_of_alias(sprite) {
             frame.draws.push(UiDraw::Image {
@@ -1806,7 +1839,15 @@ fn draw_graphs(
     frame.rect(Vec2::ZERO, Vec2::new(width, height), [44, 44, 44, 255]);
     frame.rect(at(0.0, 60.0), sz(1920.0, 1020.0), [47, 47, 47, 255]);
     // The title (a zero high box centred on the bar's middle, 30 down).
-    label(frame, TITLE, "Stats and Analysis Panel", 24.0, white, [808.1, 30.0, 303.8, 0.0], true);
+    label(
+        frame,
+        TITLE,
+        "Stats and Analysis Panel",
+        24.0,
+        white,
+        [808.1, 30.0, 303.8, 0.0],
+        true,
+    );
     // "Go To Gene Analysis" (`OpenGenes`) or, on that page, "Go To Data Graphs" (`OpenData`): each hides itself and shows the other. The button is its
     // label (Roboto-Bold 25) and 15 either side, 39.4 high, 10 from the left edge; its `Image` has the multiplier 0.75.
     let (button_label, to_genes) = if app.graphs_genes {
@@ -1861,11 +1902,32 @@ fn draw_graphs(
 
     // Data / Curves dropdowns (`RealDropdown`, `TogglesDropdown`): a click hangs their list. The name is Roboto-Bold 30 with 10 of margin, the box 400 x 40
     // 215 right of it (a `UISprite`, its caption Roboto-Bold 25 and the arrow in its right 40).
-    let dropdown = |frame: &mut UiFrame, name: &str, name_x: f32, caption: &str, id: u32, target: DropdownTarget| {
-        label(frame, ROBOTO, name, 30.0, white, [name_x + 10.0, 87.4, 190.0, 35.2], false);
+    let dropdown = |frame: &mut UiFrame,
+                    name: &str,
+                    name_x: f32,
+                    caption: &str,
+                    id: u32,
+                    target: DropdownTarget| {
+        label(
+            frame,
+            ROBOTO,
+            name,
+            30.0,
+            white,
+            [name_x + 10.0, 87.4, 190.0, 35.2],
+            false,
+        );
         let boxed = [name_x + 215.0, 85.0, 400.0, 40.0];
         sliced(frame, "UISprite", 10.0, 0.5, boxed, white);
-        label(frame, ROBOTO, caption, 25.0, label_ink, [boxed[0] + 10.0, 92.0, 365.0, 27.0], false);
+        label(
+            frame,
+            ROBOTO,
+            caption,
+            25.0,
+            label_ink,
+            [boxed[0] + 10.0, 92.0, 365.0, 27.0],
+            false,
+        );
         icon(frame, "DropdownArrow", [boxed[0] + 360.0, 85.0, 40.0, 40.0]);
         frame.hit(
             id,
@@ -1874,7 +1936,14 @@ fn draw_graphs(
             UiAction::DropdownOpen(target),
         );
     };
-    dropdown(frame, "Data:", 100.0, group.title, 8000, DropdownTarget::GraphsData);
+    dropdown(
+        frame,
+        "Data:",
+        100.0,
+        group.title,
+        8000,
+        DropdownTarget::GraphsData,
+    );
     dropdown(
         frame,
         "Curves:",
@@ -1958,11 +2027,19 @@ fn draw_graphs(
     let line_w = 1.98;
     for r in 0..N_Y {
         let c = 980.0 - 77.9 * r as f32;
-        frame.rect(at(101.0, c - line_w / 2.0), sz(1745.0, line_w), [10, 10, 10, 255]);
+        frame.rect(
+            at(101.0, c - line_w / 2.0),
+            sz(1745.0, line_w),
+            [10, 10, 10, 255],
+        );
     }
     for k in 0..N_X {
         let c = 101.0 + 69.72 * k as f32;
-        frame.rect(at(c - line_w / 2.0, 214.0), sz(line_w, 780.0), [0, 0, 0, 255]);
+        frame.rect(
+            at(c - line_w / 2.0, 214.0),
+            sz(line_w, 780.0),
+            [0, 0, 0, 255],
+        );
         let fraction = k as f32 / (N_X - 1) as f32;
         label(
             frame,
@@ -2017,7 +2094,11 @@ fn draw_graphs(
                 let (left, right) = (p.x - 1.0, p.x + 1.0);
                 if left < plot.x || right > plot.x + plot_size.x {
                     let (left, right) = (left.max(plot.x), right.min(plot.x + plot_size.x));
-                    frame.rect(Vec2::new(left, p.y - 1.0), Vec2::new(right - left, 2.0), color);
+                    frame.rect(
+                        Vec2::new(left, p.y - 1.0),
+                        Vec2::new(right - left, 2.0),
+                        color,
+                    );
                 } else {
                     frame.rect(p - Vec2::splat(1.0), Vec2::splat(2.0), color);
                 }
@@ -2114,6 +2195,7 @@ fn closest_index(values: &[f32], value: f32) -> usize {
     let mut result = 0;
     for (index, candidate) in values.iter().enumerate() {
         let distance = (candidate - value).abs();
+        #[allow(clippy::neg_cmp_op_on_partial_ord)]
         if !(best < distance) {
             best = distance;
             result = index;

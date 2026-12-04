@@ -123,7 +123,9 @@ impl Sim {
     /// [`MAX_DIGEST_JUMP`] digest nothing.
     fn digest_seconds(&mut self, sim_time: f64) -> f32 {
         match self.last_sim_time.replace(sim_time) {
-            Some(last) if sim_time >= last && sim_time - last <= MAX_DIGEST_JUMP => (sim_time - last) as f32,
+            Some(last) if sim_time >= last && sim_time - last <= MAX_DIGEST_JUMP => {
+                (sim_time - last) as f32
+            }
             _ => 0.0,
         }
     }
@@ -141,10 +143,18 @@ impl Sim {
         for item in &info.items {
             // Digestion: the pellets of the material shrink by the amount digested, shared out.
             let mut digested = dt * item.digestion_rate;
-            let count = self.bodies.iter().filter(|b| b.material == item.material).count();
+            let count = self
+                .bodies
+                .iter()
+                .filter(|b| b.material == item.material)
+                .count();
             if count > 0 && digested > 0.0 {
                 let share = digested / count as f32;
-                for body in self.bodies.iter_mut().filter(|b| b.material == item.material) {
+                for body in self
+                    .bodies
+                    .iter_mut()
+                    .filter(|b| b.material == item.material)
+                {
                     let before = body.amount;
                     body.amount -= share;
                     if body.amount > 0.0 {
@@ -181,7 +191,11 @@ impl Sim {
             } else if held - item.amount > 1e-3 && held > 0.0 {
                 // Vomited (or a rounding): the pellets give back what is missing.
                 let factor = (item.amount / held).max(0.0);
-                for body in self.bodies.iter_mut().filter(|b| b.material == item.material) {
+                for body in self
+                    .bodies
+                    .iter_mut()
+                    .filter(|b| b.material == item.material)
+                {
                     body.amount *= factor;
                     body.scale *= factor.sqrt();
                 }
@@ -224,7 +238,9 @@ impl Sim {
                 (0.0, local[1].signum(), local[1].abs())
             } else {
                 let from_end = [local[0] - local[0].signum() * half_d, local[1]];
-                let m = (from_end[0] * from_end[0] + from_end[1] * from_end[1]).sqrt().max(1e-6);
+                let m = (from_end[0] * from_end[0] + from_end[1] * from_end[1])
+                    .sqrt()
+                    .max(1e-6);
                 (from_end[0] / m, from_end[1] / m, m)
             };
             if dist > limit {
@@ -275,7 +291,9 @@ impl Sim {
                     let (tx, ty) = (-ny, nx);
                     let (ra, rb) = (10.0 * a.scale, 10.0 * b.scale);
                     let (va, vb) = (self.bodies[i], self.bodies[j]);
-                    let slip = (vb.vel[0] - va.vel[0]) * tx + (vb.vel[1] - va.vel[1]) * ty - vb.spin * rb - va.spin * ra;
+                    let slip = (vb.vel[0] - va.vel[0]) * tx + (vb.vel[1] - va.vel[1]) * ty
+                        - vb.spin * rb
+                        - va.spin * ra;
                     let limit = FRICTION * impulse;
                     let jt = (-slip / 6.0).clamp(-limit, limit);
                     self.bodies[i].vel[0] -= jt * tx;
@@ -291,7 +309,12 @@ impl Sim {
 }
 
 /// The pellets to draw now. `owner` stands for the selected bibite (a new one starts a new stomach), `running` is false while the game is paused.
-pub fn pellets_now(owner: u64, info: &StomachInfo, shape: &StomachShape, running: bool) -> Vec<Pellet> {
+pub fn pellets_now(
+    owner: u64,
+    info: &StomachInfo,
+    shape: &StomachShape,
+    running: bool,
+) -> Vec<Pellet> {
     SIM.with(|cell| {
         let mut cell = cell.borrow_mut();
         let fresh = match cell.as_ref() {
@@ -327,7 +350,10 @@ mod tests {
 
     fn info(plant: f32, meat: f32) -> StomachInfo {
         let mut items = Vec::new();
-        for (material, amount) in [(StomachMaterial::Plant, plant), (StomachMaterial::Meat, meat)] {
+        for (material, amount) in [
+            (StomachMaterial::Plant, plant),
+            (StomachMaterial::Meat, meat),
+        ] {
             if amount > 0.0 {
                 items.push(internals::StomachItem {
                     material,
@@ -365,12 +391,16 @@ mod tests {
     fn pellets_fall_bounce_and_stay_inside_the_stomach() {
         let stomach = info(20.0, 10.0);
         let mut sim = Sim::new(5, &stomach, &shape());
-        let before: f32 = sim.bodies.iter().map(|b| b.pos[1]).sum::<f32>() / sim.bodies.len() as f32;
+        let before: f32 =
+            sim.bodies.iter().map(|b| b.pos[1]).sum::<f32>() / sim.bodies.len() as f32;
         for _ in 0..400 {
             sim.step(0.0);
         }
         let after: f32 = sim.bodies.iter().map(|b| b.pos[1]).sum::<f32>() / sim.bodies.len() as f32;
-        assert!(after > before, "no acid: they fall to the bottom ({before} -> {after})");
+        assert!(
+            after > before,
+            "no acid: they fall to the bottom ({before} -> {after})"
+        );
         let (cx, r, _, _) = shape().pixels();
         let d = 5.0 * (shape().w - 2.0 * shape().r);
         for body in &sim.bodies {
@@ -381,7 +411,10 @@ mod tests {
                 let e = [local[0] - local[0].signum() * d / 2.0, local[1]];
                 (e[0] * e[0] + e[1] * e[1]).sqrt()
             };
-            assert!(inside <= r + 0.01, "{body:?} is out of the stomach ({inside} > {r})");
+            assert!(
+                inside <= r + 0.01,
+                "{body:?} is out of the stomach ({inside} > {r})"
+            );
         }
     }
 
@@ -392,8 +425,17 @@ mod tests {
         for _ in 0..300 {
             sim.step(0.0);
         }
-        assert!(sim.bodies.iter().any(|b| b.spin.abs() > 1e-3 || (b.angle - 0.0).abs() > 1e-2), "something turns");
-        assert!(sim.bodies.iter().all(|b| b.spin.is_finite() && b.angle.is_finite()));
+        assert!(
+            sim.bodies
+                .iter()
+                .any(|b| b.spin.abs() > 1e-3 || (b.angle - 0.0).abs() > 1e-2),
+            "something turns"
+        );
+        assert!(
+            sim.bodies
+                .iter()
+                .all(|b| b.spin.is_finite() && b.angle.is_finite())
+        );
     }
 
     #[test]
@@ -404,14 +446,23 @@ mod tests {
             sim.step(1.0);
         }
         let mean = |material: StomachMaterial| {
-            let all: Vec<f32> = sim.bodies.iter().filter(|b| b.material == material).map(|b| b.pos[1]).collect();
+            let all: Vec<f32> = sim
+                .bodies
+                .iter()
+                .filter(|b| b.material == material)
+                .map(|b| b.pos[1])
+                .collect();
             all.iter().sum::<f32>() / all.len() as f32
         };
-        assert!(mean(StomachMaterial::Plant) < mean(StomachMaterial::Meat), "plant is above the meat");
+        assert!(
+            mean(StomachMaterial::Plant) < mean(StomachMaterial::Meat),
+            "plant is above the meat"
+        );
     }
 
     #[test]
-    fn the_picture_digests_by_the_simulated_time_so_a_world_slower_than_real_time_brings_no_pellet_in() {
+    fn the_picture_digests_by_the_simulated_time_so_a_world_slower_than_real_time_brings_no_pellet_in()
+     {
         // A world that runs at a fifth of real time: each drawn frame (1/60 s on the wall) its clock moves 1/300 s and the stomach digests that much.
         let shape = shape();
         let mut stomach = info(20.0, 0.0);
@@ -423,10 +474,17 @@ mod tests {
             stomach.items[0].amount -= 0.5 / 300.0;
             stomach.total = stomach.items[0].amount;
             sim.advance(&stomach, 1.0 / 60.0, true);
-            assert!(sim.bodies.len() <= pellets, "a pellet came in although nothing was eaten");
+            assert!(
+                sim.bodies.len() <= pellets,
+                "a pellet came in although nothing was eaten"
+            );
         }
         let held: f32 = sim.bodies.iter().map(|b| b.amount).sum();
-        assert!((held - stomach.items[0].amount).abs() < 0.01, "the picture holds what the stomach holds: {held} against {}", stomach.items[0].amount);
+        assert!(
+            (held - stomach.items[0].amount).abs() < 0.01,
+            "the picture holds what the stomach holds: {held} against {}",
+            stomach.items[0].amount
+        );
         // Digesting by the time on the wall (what the picture did) empties it five times as fast and brings pellets in to make up for it.
         let mut stomach = info(20.0, 0.0);
         let mut wall = Sim::new(4, &stomach, &shape);
@@ -448,15 +506,31 @@ mod tests {
         let mut sim = Sim::new(4, &stomach, &shape);
         let held = |sim: &Sim| sim.bodies.iter().map(|b| b.amount).sum::<f32>();
         stomach.sim_time = 100.0;
-        assert_eq!(sim.digest_seconds(stomach.sim_time), 0.0, "the first frame digests nothing");
+        assert_eq!(
+            sim.digest_seconds(stomach.sim_time),
+            0.0,
+            "the first frame digests nothing"
+        );
         let before = held(&sim);
         for _ in 0..60 {
             sim.advance(&stomach, 1.0 / 60.0, false);
         }
         assert_eq!(held(&sim), before, "a paused world digests nothing");
-        assert_eq!(sim.digest_seconds(10.0), 0.0, "a clock that went back (another world)");
-        assert_eq!(sim.digest_seconds(10.0 + 61.0), 0.0, "a jump of more than a minute");
-        assert_eq!(sim.digest_seconds(73.0), 2.0, "a fast world: two simulated seconds in one frame");
+        assert_eq!(
+            sim.digest_seconds(10.0),
+            0.0,
+            "a clock that went back (another world)"
+        );
+        assert_eq!(
+            sim.digest_seconds(10.0 + 61.0),
+            0.0,
+            "a jump of more than a minute"
+        );
+        assert_eq!(
+            sim.digest_seconds(73.0),
+            2.0,
+            "a fast world: two simulated seconds in one frame"
+        );
     }
 
     #[test]
@@ -465,20 +539,35 @@ mod tests {
         let mut stomach = info(20.0, 10.0);
         stomach.dead = true;
         let mut sim = Sim::new(4, &stomach, &shape());
-        let held = |sim: &Sim| sim.bodies.iter().map(|b| (b.amount, b.scale)).collect::<Vec<_>>();
+        let held = |sim: &Sim| {
+            sim.bodies
+                .iter()
+                .map(|b| (b.amount, b.scale))
+                .collect::<Vec<_>>()
+        };
         let start = held(&sim);
         for _ in 0..300 {
             sim.reconcile(&stomach, 0.1);
         }
-        assert_eq!(held(&sim), start, "the pellets keep their sizes and none comes in");
-        assert!(sim.bodies.iter().all(|b| b.vel[0] == 0.0), "nothing entered from the right");
+        assert_eq!(
+            held(&sim),
+            start,
+            "the pellets keep their sizes and none comes in"
+        );
+        assert!(
+            sim.bodies.iter().all(|b| b.vel[0] == 0.0),
+            "nothing entered from the right"
+        );
         // The same numbers in a living bibite do digest, and the gap brings pellets in (a living stomach would have lost the amount too).
         stomach.dead = false;
         for _ in 0..300 {
             sim.reconcile(&stomach, 0.1);
         }
         assert_ne!(held(&sim), start, "a living stomach's picture digests");
-        assert!(sim.bodies.iter().any(|b| b.vel[0] < 0.0), "and takes in what the digestion left missing");
+        assert!(
+            sim.bodies.iter().any(|b| b.vel[0] < 0.0),
+            "and takes in what the digestion left missing"
+        );
     }
 
     #[test]

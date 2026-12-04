@@ -508,7 +508,10 @@ impl PreviewCache {
         if missing.len() < 2 {
             return; // one is made by its own `get`, with no threads to start
         }
-        let workers = std::thread::available_parallelism().map_or(2, usize::from).min(8).min(missing.len());
+        let workers = std::thread::available_parallelism()
+            .map_or(2, usize::from)
+            .min(8)
+            .min(missing.len());
         let made: Vec<(u64, Option<Arc<UiTexture>>)> = std::thread::scope(|scope| {
             let handles: Vec<_> = (0..workers)
                 .map(|worker| {
@@ -523,7 +526,10 @@ impl PreviewCache {
                     })
                 })
                 .collect();
-            handles.into_iter().flat_map(|handle| handle.join().unwrap_or_default()).collect()
+            handles
+                .into_iter()
+                .flat_map(|handle| handle.join().unwrap_or_default())
+                .collect()
         });
         if let Ok(mut pictures) = self.pictures.lock() {
             if pictures.len() + made.len() > CACHE_MAX {
@@ -766,10 +772,7 @@ mod tests {
         let Primitive::Sprite { anchor: right, .. } = sprites[3] else {
             unreachable!()
         };
-        assert!(
-            (left.y - size.y / 2.0).abs() < 1e-3,
-            "{left:?} {size:?}"
-        );
+        assert!((left.y - size.y / 2.0).abs() < 1e-3, "{left:?} {size:?}");
         assert!((left.y + right.y).abs() < 1e-5);
         // The upper arm stands on its anchor (a Unity pivot of (1, 0) is the bottom right), the mirrored one hangs from it.
         let Primitive::Sprite { pivot: upper, .. } = sprites[2] else {

@@ -71,6 +71,7 @@ impl SdfFont {
     ///
     /// `pos` is the top-left text origin; `px` the requested pixel size; the
     /// callback receives `(x, y, rgba)` for each covered pixel.
+    #[allow(dead_code)]
     pub fn draw_line(
         &self,
         text: &str,
@@ -106,7 +107,12 @@ impl SdfFont {
         let mut previous: Option<char> = None;
         for character in text.chars() {
             if let Some(before) = previous {
-                pen += self.kerning.get(&(before, character)).copied().unwrap_or(0.0) * px;
+                pen += self
+                    .kerning
+                    .get(&(before, character))
+                    .copied()
+                    .unwrap_or(0.0)
+                    * px;
             }
             previous = Some(character);
             let Some(glyph) = self.glyphs.get(&character) else {
@@ -220,7 +226,13 @@ impl SdfFont {
     /// the shader's field-to-pixel factor (the ramp is `1 / scale` wide): the face covers `t > -outline / 2`, the outline colour fills `t < outline / 2`
     /// (a band `_OutlineWidth * _ScaleRatioA` of the field wide, centred on the glyph's edge), the face colour what is inside it; the two are
     /// mixed premultiplied and the whole is cut by the face's silhouette.
-    fn outlined_pixel(&self, distance: f32, px: f32, extra_dilate: f32, face: [u8; 4]) -> Option<[u8; 4]> {
+    fn outlined_pixel(
+        &self,
+        distance: f32,
+        px: f32,
+        extra_dilate: f32,
+        face: [u8; 4],
+    ) -> Option<[u8; 4]> {
         let factor = (px / self.point_size.max(1.0)).max(0.01);
         let scale = 1.0 / (2.0 * self.ramp_half_width(factor));
         let ratio = self.scale_ratio_a;
@@ -229,7 +241,8 @@ impl SdfFont {
         let outline = self.outline_width * ratio * scale;
         let softness = self.outline_softness * ratio * scale;
         let d = 0.5 - t * scale;
-        let face_alpha = 1.0 - ((d - outline * 0.5 + softness * 0.5) / (1.0 + softness)).clamp(0.0, 1.0);
+        let face_alpha =
+            1.0 - ((d - outline * 0.5 + softness * 0.5) / (1.0 + softness)).clamp(0.0, 1.0);
         if face_alpha <= 0.0 {
             return None;
         }
@@ -246,8 +259,9 @@ impl SdfFont {
         let (face, outline_color) = (premultiplied(face), premultiplied(self.outline_color));
         let mut mixed = [0.0_f32; 4];
         for channel in 0..4 {
-            mixed[channel] =
-                (face[channel] + (outline_color[channel] - face[channel]) * outline_alpha) * face_alpha;
+            mixed[channel] = (face[channel]
+                + (outline_color[channel] - face[channel]) * outline_alpha)
+                * face_alpha;
         }
         if mixed[3] <= 0.0 {
             return None;
@@ -343,7 +357,12 @@ pub fn split_style_full(name: &str) -> (&str, bool, bool, f32) {
         return (plain, true, italic, spaced);
     }
     let (plain, bold) = split_bold(rest);
-    (plain, bold, italic, spaced + if bold { BOLD_SPACING } else { 0.0 })
+    (
+        plain,
+        bold,
+        italic,
+        spaced + if bold { BOLD_SPACING } else { 0.0 },
+    )
 }
 
 /// Alpha of a distance sample: 0 below `threshold - half`, 1 above `threshold + half`, linear between
@@ -507,7 +526,11 @@ impl SdfFonts {
         text.chars()
             .map(|character| {
                 let kern = previous.map_or(0.0, |before| {
-                    font.kerning.get(&(before, character)).copied().unwrap_or(0.0) * px
+                    font.kerning
+                        .get(&(before, character))
+                        .copied()
+                        .unwrap_or(0.0)
+                        * px
                 });
                 previous = Some(character);
                 kern + font
@@ -528,7 +551,11 @@ impl SdfFonts {
         text.chars()
             .map(|character| {
                 let kern = previous.map_or(0.0, |before| {
-                    font.kerning.get(&(before, character)).copied().unwrap_or(0.0) * px
+                    font.kerning
+                        .get(&(before, character))
+                        .copied()
+                        .unwrap_or(0.0)
+                        * px
                 });
                 previous = Some(character);
                 kern + font
@@ -755,10 +782,15 @@ mod tests {
         let edge = font.outlined_pixel(0.5, px, 0.0, face).expect("the edge");
         assert!(edge[0] > 180 && edge[3] > 200, "{edge:?}");
         // Well inside, the face colour; well outside, nothing.
-        assert_eq!(font.outlined_pixel(0.9, px, 0.0, face), Some([40, 40, 40, 255]));
+        assert_eq!(
+            font.outlined_pixel(0.9, px, 0.0, face),
+            Some([40, 40, 40, 255])
+        );
         assert_eq!(font.outlined_pixel(0.1, px, 0.0, face), None);
         // The ring is half outside the edge: a sample a little outside (field 0.4) is still the outline's, partly covered.
-        let outside = font.outlined_pixel(0.42, px, 0.0, face).expect("ring outside the edge");
+        let outside = font
+            .outlined_pixel(0.42, px, 0.0, face)
+            .expect("ring outside the edge");
         assert!(outside[0] > 200 && outside[3] < 255, "{outside:?}");
     }
 
@@ -818,13 +850,19 @@ mod tests {
         let (name, bold, _, spacing) = split_style_full("Roboto-Regular SDF +sp-50");
         assert_eq!((name, bold), ("Roboto-Regular SDF", false));
         assert!((spacing + 0.05).abs() < 1e-6, "{spacing}");
-        assert_eq!(split_style_full("Roboto-Regular SDF +bold0"), ("Roboto-Regular SDF", true, false, 0.0));
+        assert_eq!(
+            split_style_full("Roboto-Regular SDF +bold0"),
+            ("Roboto-Regular SDF", true, false, 0.0)
+        );
         assert_eq!(
             split_style_full("LiberationSans SDF +bold +italic"),
             ("LiberationSans SDF", true, true, BOLD_SPACING)
         );
         // A name that merely contains the mark text is not spaced.
-        assert_eq!(split_style_full("Roboto +spx"), ("Roboto +spx", false, false, 0.0));
+        assert_eq!(
+            split_style_full("Roboto +spx"),
+            ("Roboto +spx", false, false, 0.0)
+        );
     }
 
     #[test]
@@ -845,7 +883,9 @@ mod tests {
 
     #[test]
     fn auto_sized_labels_get_the_sizes_the_game_chose() {
-        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..");
         let Some(fonts) = SdfFonts::discover(&root) else {
             eprintln!("SDF font assets not present; skipping");
             return;
@@ -853,9 +893,18 @@ mod tests {
         // The Balance tab's row labels (`SettingSlider/Name`: `Roboto-Bold SDF NoOutline`, 25 at most, a 343.5 wide box with a margin of 10 on the left):
         // the game's own `font_size` of the two longest, read from its live UI dump.
         let font = Some("Roboto-Bold SDF NoOutline");
-        for (text, game) in [("Muscles Sizing Turning Power", 24.6_f32), ("Biting Repulsion Force Factor", 25.0), ("Arm Muscles Force", 25.0)] {
-            let size = fit_size(10.0, 25.0, 333.5, |size| fonts.measure_named(font, FontRole::Bold, text, size));
-            assert!((size - game).abs() <= 0.1, "{text}: {size}, the game's is {game}");
+        for (text, game) in [
+            ("Muscles Sizing Turning Power", 24.6_f32),
+            ("Biting Repulsion Force Factor", 25.0),
+            ("Arm Muscles Force", 25.0),
+        ] {
+            let size = fit_size(10.0, 25.0, 333.5, |size| {
+                fonts.measure_named(font, FontRole::Bold, text, size)
+            });
+            assert!(
+                (size - game).abs() <= 0.1,
+                "{text}: {size}, the game's is {game}"
+            );
         }
         // The line TMP lays out at the game's size is what its `line0_length` says (332.85 and 330.16).
         let width = fonts.measure_named(font, FontRole::Bold, "Muscles Sizing Turning Power", 24.6);
@@ -864,9 +913,17 @@ mod tests {
 
     #[test]
     fn a_bold_font_name_adds_the_bold_spacing_to_every_character() {
-        assert_eq!(split_bold("LiberationSans SDF +bold"), ("LiberationSans SDF", true));
-        assert_eq!(split_bold("LiberationSans SDF"), ("LiberationSans SDF", false));
-        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+        assert_eq!(
+            split_bold("LiberationSans SDF +bold"),
+            ("LiberationSans SDF", true)
+        );
+        assert_eq!(
+            split_bold("LiberationSans SDF"),
+            ("LiberationSans SDF", false)
+        );
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..");
         let Some(fonts) = SdfFonts::discover(&root) else {
             eprintln!("SDF font assets not present; skipping");
             return;
@@ -876,7 +933,10 @@ mod tests {
         let heavy = fonts.measure_named(Some(bold), FontRole::Body, "Species:", 26.0);
         // 8 characters, 0.07 em each: the capture's "Species:" at 26 is 99.77 regular and 112.51 bold (the last character's spacing is not part
         // of the width TMP lays out with, which the Stats layout measures separately).
-        assert!((heavy - regular - 8.0 * BOLD_SPACING * 26.0).abs() < 0.01, "regular {regular}, bold {heavy}");
+        assert!(
+            (heavy - regular - 8.0 * BOLD_SPACING * 26.0).abs() < 0.01,
+            "regular {regular}, bold {heavy}"
+        );
         assert!((regular - 99.77).abs() < 0.5, "regular {regular}");
         // The named font is found through the suffix.
         assert!(fonts.font_named(bold).is_some());

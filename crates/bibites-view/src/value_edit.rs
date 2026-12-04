@@ -77,7 +77,13 @@ impl ValueEdit {
         let text = dotnet_float_string(shown);
         let mut caret = crate::text_field::Caret::at_end(&text);
         caret.select_all(&text);
-        Self { field, content, text, caret, idle: 0.0 }
+        Self {
+            field,
+            content,
+            text,
+            caret,
+            idle: 0.0,
+        }
     }
 
     /// Whether some text is selected.
@@ -108,7 +114,10 @@ impl ValueEdit {
     /// the selection still in it: the character to insert, if the field takes it.
     fn validate(&self, ch: char) -> Option<char> {
         // The insertion point is the start of the selection, else the caret; a minus fits there only at the very start (and not twice).
-        let point = self.caret.selection().map_or(self.caret.pos, |(from, _)| from);
+        let point = self
+            .caret
+            .selection()
+            .map_or(self.caret.pos, |(from, _)| from);
         let at_start = point == 0 && (self.selected() || !self.text.contains('-'));
         match ch {
             '0'..='9' => Some(ch),

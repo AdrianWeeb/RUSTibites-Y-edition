@@ -457,8 +457,8 @@ impl PheromoneStore {
     /// Calls `f` for every id removed since the last [`Self::dissipate`] call,
     /// then clears the queue.
     pub fn drain_removed(&mut self, mut f: impl FnMut(PheromoneId)) {
-        for i in 0..self.removed.len() {
-            f(self.removed[i]);
+        for &id in &self.removed {
+            f(id);
         }
         self.removed.clear();
     }

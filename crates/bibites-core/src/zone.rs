@@ -783,12 +783,8 @@ impl ZoneData {
             executor.threads(),
         );
         if workers > 1 {
-            let min_len = crate::sim::ParallelGates::chunk_len(
-                self.owned_pellets.len(),
-                from,
-                workers,
-                4,
-            );
+            let min_len =
+                crate::sim::ParallelGates::chunk_len(self.owned_pellets.len(), from, workers, 4);
             let energies: Vec<Option<f32>> = self
                 .owned_pellets
                 .par_iter()
@@ -947,7 +943,10 @@ impl ZoneStore {
     /// How many zones are explicit (`ScenarioSettings.zones`): they come first.
     #[must_use]
     pub fn explicit_count(&self) -> usize {
-        self.zones.iter().take_while(|zone| zone.group.is_none()).count()
+        self.zones
+            .iter()
+            .take_while(|zone| zone.group.is_none())
+            .count()
     }
 
     /// Where the zones of group `group` start, and how many there are (`ZoneGroupSettings.zones`; none: where they would start).
@@ -982,7 +981,10 @@ impl ZoneStore {
             .collect();
         let old_len = self.zones.len();
         let added = configs.len();
-        let (start, end) = (range.start.min(old_len), range.end.min(old_len).max(range.start.min(old_len)));
+        let (start, end) = (
+            range.start.min(old_len),
+            range.end.min(old_len).max(range.start.min(old_len)),
+        );
         let moved = |old: usize| -> Option<usize> {
             if old < start {
                 Some(old)
@@ -2206,10 +2208,14 @@ mod tests {
         let zone = &mut store.zones[0];
         assert!(zone.is_rect, "the zone is a rectangle");
         let (half_x, half_y) = (zone.half_extents.x, zone.half_extents.y);
-        assert!((half_x - sim_size).abs() < 1.0 && (half_y - sim_size).abs() < 1.0, "the default zone covers the whole world: {half_x} x {half_y}");
+        assert!(
+            (half_x - sim_size).abs() < 1.0 && (half_y - sim_size).abs() < 1.0,
+            "the default zone covers the whole world: {half_x} x {half_y}"
+        );
         let (n, cells) = (400_000usize, 20usize);
         let mut counts = vec![0u32; cells * cells];
-        let (mut sum_xy, mut sum_x, mut sum_y, mut sum_xx, mut sum_yy) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64);
+        let (mut sum_xy, mut sum_x, mut sum_y, mut sum_xx, mut sum_yy) =
+            (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64);
         for _ in 0..n {
             let pos = zone.spawn_location() - zone.pos;
             let _ = zone.roll_pellet_energy(&globals);
@@ -2223,13 +2229,23 @@ mod tests {
             counts[cell(v) * cells + cell(u)] += 1;
         }
         let expected = n as f64 / (cells * cells) as f64;
-        let chi: f64 = counts.iter().map(|&c| (f64::from(c) - expected).powi(2) / expected).sum();
+        let chi: f64 = counts
+            .iter()
+            .map(|&c| (f64::from(c) - expected).powi(2) / expected)
+            .sum();
         let dof = (cells * cells - 1) as f64;
-        assert!((chi - dof).abs() < 6.0 * (2.0 * dof).sqrt(), "chi-square {chi} for {dof} degrees of freedom: the spawns are not even");
+        assert!(
+            (chi - dof).abs() < 6.0 * (2.0 * dof).sqrt(),
+            "chi-square {chi} for {dof} degrees of freedom: the spawns are not even"
+        );
         let nf = n as f64;
         let (mean_x, mean_y) = (sum_x / nf, sum_y / nf);
-        let corr = (sum_xy / nf - mean_x * mean_y) / ((sum_xx / nf - mean_x * mean_x) * (sum_yy / nf - mean_y * mean_y)).sqrt();
-        assert!(mean_x.abs() < 0.01 && mean_y.abs() < 0.01, "the mean is off the centre: {mean_x}, {mean_y}");
+        let corr = (sum_xy / nf - mean_x * mean_y)
+            / ((sum_xx / nf - mean_x * mean_x) * (sum_yy / nf - mean_y * mean_y)).sqrt();
+        assert!(
+            mean_x.abs() < 0.01 && mean_y.abs() < 0.01,
+            "the mean is off the centre: {mean_x}, {mean_y}"
+        );
         assert!(corr.abs() < 0.01, "the axes are correlated: {corr}");
     }
 

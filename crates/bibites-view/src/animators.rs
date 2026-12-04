@@ -3,7 +3,8 @@
 
 use bibites_core::format::FloatValueFormat;
 use bibites_core::settings::{
-    IndependentSettings, InterpolationType, ScenarioSettings, SettingValue, SettingsChanger, SimSettings, SplinePoint, ZoneSettings,
+    IndependentSettings, InterpolationType, ScenarioSettings, SettingValue, SettingsChanger,
+    SimSettings, SplinePoint, ZoneSettings,
 };
 
 use crate::dyn_panel::SliderMode;
@@ -47,6 +48,7 @@ impl Preset {
     }
 
     /// The help text of the choice.
+    #[allow(dead_code)]
     #[must_use]
     pub fn help(self) -> &'static str {
         match self {
@@ -295,7 +297,11 @@ impl Creator {
                 vec![
                     point(0.0, self.offset),
                     eased(self.period / 4.0, self.offset + self.amplitude, EaseInOut),
-                    eased(3.0 * self.period / 4.0, self.offset - self.amplitude, EaseInOut),
+                    eased(
+                        3.0 * self.period / 4.0,
+                        self.offset - self.amplitude,
+                        EaseInOut,
+                    ),
                     point(self.period, self.offset),
                 ],
                 true,
@@ -376,8 +382,12 @@ const ZONE_FIELDS: [(u8, bool, &str); 13] = [
 /// Whether the core lets an animator write the scenario or independent setting `field`.
 fn core_animatable(scope: SettingScope, field: &str) -> bool {
     match scope {
-        SettingScope::Scenario => ScenarioSettings::SETTINGS.iter().any(|meta| meta.key == field && meta.animatable),
-        SettingScope::Independent => IndependentSettings::SETTINGS.iter().any(|meta| meta.key == field && meta.animatable),
+        SettingScope::Scenario => ScenarioSettings::SETTINGS
+            .iter()
+            .any(|meta| meta.key == field && meta.animatable),
+        SettingScope::Independent => IndependentSettings::SETTINGS
+            .iter()
+            .any(|meta| meta.key == field && meta.animatable),
     }
 }
 
@@ -386,7 +396,10 @@ fn core_animatable(scope: SettingScope, field: &str) -> bool {
 #[must_use]
 pub fn catalog(settings: &SimSettings, zones: &[ZoneSettings]) -> Vec<Animatable> {
     let mut out = Vec::new();
-    for row in SETTING_UI.iter().filter(|row| row.kind != SettingUiKind::Bool && core_animatable(row.scope, row.field)) {
+    for row in SETTING_UI
+        .iter()
+        .filter(|row| row.kind != SettingUiKind::Bool && core_animatable(row.scope, row.field))
+    {
         out.push(Animatable {
             key: row.field.to_owned(),
             name: row.name.to_owned(),
@@ -414,7 +427,12 @@ pub fn catalog(settings: &SimSettings, zones: &[ZoneSettings]) -> Vec<Animatable
             });
         }
     }
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()).then_with(|| a.name.cmp(&b.name)));
+    out.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| a.name.cmp(&b.name))
+    });
     out
 }
 
@@ -489,6 +507,7 @@ pub fn base_slider_info(entry: &Animatable) -> ze::SliderInfo {
 }
 
 /// The name a base item shows for `key`.
+#[allow(dead_code)]
 #[must_use]
 pub fn name_of(settings: &SimSettings, zones: &[ZoneSettings], key: &str) -> String {
     catalog(settings, zones)
@@ -549,10 +568,16 @@ pub fn graph_view(points: &[SplinePoint]) -> GraphView {
     max[1] *= 1.25;
     let y_step = ceil_to_readable((max[1] - min[1]) / (GRAPH_NY - 1) as f32);
     let x_step = ceil_to_readable(HOURS * (max[0] - min[0]) / (GRAPH_NX - 1) as f32) / HOURS;
-    let min = [(min[0] / x_step).round() * x_step, (min[1] / y_step).round() * y_step];
+    let min = [
+        (min[0] / x_step).round() * x_step,
+        (min[1] / y_step).round() * y_step,
+    ];
     GraphView {
         min,
-        max: [min[0] + x_step * (GRAPH_NX - 1) as f32, min[1] + y_step * (GRAPH_NY - 1) as f32],
+        max: [
+            min[0] + x_step * (GRAPH_NX - 1) as f32,
+            min[1] + y_step * (GRAPH_NY - 1) as f32,
+        ],
         x_step,
         y_step,
     }
@@ -560,6 +585,7 @@ pub fn graph_view(points: &[SplinePoint]) -> GraphView {
 
 impl GraphView {
     /// Where the value `(time, value)` is in a graph `size` wide and high, from its lower left corner.
+    #[allow(clippy::wrong_self_convention)]
     #[must_use]
     pub fn to_rect(&self, value: [f32; 2], size: [f32; 2]) -> [f32; 2] {
         [
@@ -569,6 +595,7 @@ impl GraphView {
     }
 
     /// The value at a place of the graph (the other way round).
+    #[allow(clippy::wrong_self_convention)]
     #[must_use]
     pub fn from_rect(&self, at: [f32; 2], size: [f32; 2]) -> [f32; 2] {
         [
@@ -581,7 +608,12 @@ impl GraphView {
 /// `EditableLineGraph.CheckBoundsForPoint`: whether the frame has to be made again - a point is outside it, or it is far too big for the curve.
 #[must_use]
 pub fn needs_reframe(view: &GraphView, points: &[SplinePoint]) -> bool {
-    if points.iter().any(|point| view.max[0] < point.x || view.max[1] < point.y || view.min[0] > point.x || view.min[1] > point.y) {
+    if points.iter().any(|point| {
+        view.max[0] < point.x
+            || view.max[1] < point.y
+            || view.min[0] > point.x
+            || view.min[1] > point.y
+    }) {
         return true;
     }
     let (first, last) = (points[0], points[points.len() - 1]);
@@ -590,7 +622,8 @@ pub fn needs_reframe(view: &GraphView, points: &[SplinePoint]) -> bool {
         low = low.min(point.y);
         high = high.max(point.y);
     }
-    view.max[1] - view.min[1] > 2.5 * (high - low) || view.max[0] - view.min[0] > 2.5 * (last.x - first.x)
+    view.max[1] - view.min[1] > 2.5 * (high - low)
+        || view.max[0] - view.min[0] > 2.5 * (last.x - first.x)
 }
 
 /// `MovePoint` (`EditableLineGraph`): point `index` goes to `to`. Two points may share a time (a jump: an end value, then the next point at the same
@@ -606,7 +639,11 @@ pub fn move_point(points: &mut Vec<SplinePoint>, index: usize, to: [f32; 2]) -> 
         points[..index].partition_point(|other| other.x <= moved.x)
     } else if index < count - 1 && points[index].x < moved.x {
         // Right: after the later points that are earlier than the new time.
-        index + points[index..].iter().take_while(|other| other.x < moved.x).count()
+        index
+            + points[index..]
+                .iter()
+                .take_while(|other| other.x < moved.x)
+                .count()
     } else {
         index
     };
@@ -651,19 +688,32 @@ mod tests {
         let linear = creator.build(None);
         assert_eq!(linear.name, "Linear Animator");
         assert!(!linear.repeat);
-        assert_eq!(linear.points, vec![SplinePoint::new(0.0, 1.0), SplinePoint::new(36_000.0, 1.5)]);
+        assert_eq!(
+            linear.points,
+            vec![SplinePoint::new(0.0, 1.0), SplinePoint::new(36_000.0, 1.5)]
+        );
         creator.preset = Preset::Sine;
         let sine = creator.build(None);
         assert_eq!(sine.name, "Cycle Animator");
         assert!(sine.repeat);
         assert_eq!(sine.points.len(), 4);
-        assert_eq!((sine.points[1].x, sine.points[1].y, sine.points[1].interpolation), (9000.0, 1.5, InterpolationType::EaseInOut));
+        assert_eq!(
+            (
+                sine.points[1].x,
+                sine.points[1].y,
+                sine.points[1].interpolation
+            ),
+            (9000.0, 1.5, InterpolationType::EaseInOut)
+        );
         assert_eq!((sine.points[2].x, sine.points[2].y), (27_000.0, 0.5));
         assert_eq!((sine.points[3].x, sine.points[3].y), (36_000.0, 1.0));
         creator.preset = Preset::Cosine;
         let cosine = creator.build(None);
         assert_eq!(cosine.points.len(), 3);
-        assert_eq!((cosine.points[0].y, cosine.points[0].interpolation), (1.5, InterpolationType::EaseOut));
+        assert_eq!(
+            (cosine.points[0].y, cosine.points[0].interpolation),
+            (1.5, InterpolationType::EaseOut)
+        );
         assert_eq!((cosine.points[1].x, cosine.points[1].y), (18_000.0, 0.5));
         assert_eq!(cosine.points[2].interpolation, InterpolationType::EaseIn);
         // In a simulation the start is "now" unless the slider was moved.
@@ -694,18 +744,32 @@ mod tests {
 
     #[test]
     fn points_move_get_added_and_removed_in_order() {
-        let mut points = vec![SplinePoint::new(0.0, 1.0), SplinePoint::new(1000.0, 2.0), SplinePoint::new(2000.0, 1.0)];
+        let mut points = vec![
+            SplinePoint::new(0.0, 1.0),
+            SplinePoint::new(1000.0, 2.0),
+            SplinePoint::new(2000.0, 1.0),
+        ];
         // A point dragged past its neighbour changes places with it.
         let now = move_point(&mut points, 1, [2500.0, 3.0]);
         assert_eq!(now, 2);
-        assert_eq!(points.iter().map(|p| p.x).collect::<Vec<_>>(), vec![0.0, 2000.0, 2500.0]);
+        assert_eq!(
+            points.iter().map(|p| p.x).collect::<Vec<_>>(),
+            vec![0.0, 2000.0, 2500.0]
+        );
         assert_eq!(points[2].y, 3.0);
         // A jump: a point dragged onto a neighbour's time stays on the side it came from, and a new point goes after the ones that have the time.
         let now = move_point(&mut points, 2, [2000.0, 1.0]);
         assert_eq!(now, 2, "{points:?}");
-        assert_eq!(points.iter().map(|p| (p.x, p.y)).collect::<Vec<_>>(), vec![(0.0, 1.0), (2000.0, 1.0), (2000.0, 1.0)]);
+        assert_eq!(
+            points.iter().map(|p| (p.x, p.y)).collect::<Vec<_>>(),
+            vec![(0.0, 1.0), (2000.0, 1.0), (2000.0, 1.0)]
+        );
         assert_eq!(add_point(&mut points, [1000.0, 0.5]), Some(1));
-        assert_eq!(add_point(&mut points, [1000.0, 0.9]), Some(2), "after the point that has the time");
+        assert_eq!(
+            add_point(&mut points, [1000.0, 0.9]),
+            Some(2),
+            "after the point that has the time"
+        );
         assert!(!remove_point(&mut points, 0));
         assert!(remove_point(&mut points, 1));
         assert!(remove_point(&mut points, 1));
@@ -723,13 +787,26 @@ mod tests {
         zone.zone_id = Some(0);
         let entries = catalog(&settings, &[zone.clone()]);
         assert!(entries.len() > 30, "{}", entries.len());
-        assert!(entries.windows(2).all(|pair| pair[0].name.to_lowercase() <= pair[1].name.to_lowercase()));
-        let fertility = entries.iter().find(|entry| entry.key == "Zone(0).fertility").expect("a zone's fertility");
+        assert!(
+            entries
+                .windows(2)
+                .all(|pair| pair[0].name.to_lowercase() <= pair[1].name.to_lowercase())
+        );
+        let fertility = entries
+            .iter()
+            .find(|entry| entry.key == "Zone(0).fertility")
+            .expect("a zone's fertility");
         assert_eq!(fertility.name, "Zone(World): Fertility");
         assert!(entries.iter().any(|entry| entry.key == "pelletEnergy"));
         // The value an animator starts from, and the name its base item shows.
-        assert_eq!(current_value(&settings, &[zone.clone()], "Zone(0).fertility"), Some(zone.fertility));
+        assert_eq!(
+            current_value(&settings, &[zone.clone()], "Zone(0).fertility"),
+            Some(zone.fertility)
+        );
         assert!(current_value(&settings, &[zone.clone()], "pelletEnergy").is_some());
-        assert_eq!(name_of(&settings, &[zone], "Zone(0).fertility"), "Zone(World): Fertility");
+        assert_eq!(
+            name_of(&settings, &[zone], "Zone(0).fertility"),
+            "Zone(World): Fertility"
+        );
     }
 }

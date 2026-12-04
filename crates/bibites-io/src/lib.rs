@@ -113,7 +113,9 @@ pub(crate) fn write_replacing<T>(path: &Path, write: impl FnOnce(&Path) -> Resul
 
 /// [`write_replacing`] for a file whose bytes are at hand (`std::fs::write`, without emptying the old file first).
 pub(crate) fn write_bytes_replacing(path: impl AsRef<Path>, bytes: impl AsRef<[u8]>) -> Result<()> {
-    write_replacing(path.as_ref(), |beside| std::fs::write(beside, bytes.as_ref()).map_err(Error::from))
+    write_replacing(path.as_ref(), |beside| {
+        std::fs::write(beside, bytes.as_ref()).map_err(Error::from)
+    })
 }
 
 /// File-level template metadata that is not part of the simulation meta.
@@ -506,9 +508,20 @@ impl LoadedGenome {
     /// when it carries none), a `.bb8` the name it stores, else its file name in species format.
     #[must_use]
     pub fn game_species_name(&self, file_name: &str) -> String {
-        let stem = file_name.rsplit(['/', '\\']).next().unwrap_or(file_name).trim_end_matches(".bb8template").trim_end_matches(".bb8");
+        let stem = file_name
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(file_name)
+            .trim_end_matches(".bb8template")
+            .trim_end_matches(".bb8");
         match self.source {
-            SourceShape::Template => to_species_format(self.template.name.as_deref().filter(|name| !name.is_empty()).unwrap_or(stem)),
+            SourceShape::Template => to_species_format(
+                self.template
+                    .name
+                    .as_deref()
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or(stem),
+            ),
             _ => self
                 .template
                 .species_name
@@ -1391,7 +1404,8 @@ mod write_replacing_tests {
         assert_eq!(std::fs::read(&path).expect("the old file"), b"the old save");
         assert!(!beside(&path).exists(), "what was half written is removed");
         // A failure before anything was written is the same.
-        let early: Result<()> = write_replacing(&path, |_| Err(Error::invalid_data("cannot serialize")));
+        let early: Result<()> =
+            write_replacing(&path, |_| Err(Error::invalid_data("cannot serialize")));
         assert!(early.is_err());
         assert_eq!(std::fs::read(&path).expect("the old file"), b"the old save");
         let _ = std::fs::remove_dir_all(&dir);
@@ -1403,15 +1417,27 @@ mod write_replacing_tests {
         let path = dir.join("save.zip");
         // No old file: the new one is made. A leftover half file from a killed run is written over.
         std::fs::write(beside(&path), b"half of a file").expect("leftover");
-        let made = write_replacing(&path, |at| std::fs::write(at, b"first").map_err(Error::from).map(|()| 7)).expect("written");
+        let made = write_replacing(&path, |at| {
+            std::fs::write(at, b"first")
+                .map_err(Error::from)
+                .map(|()| 7)
+        })
+        .expect("written");
         assert_eq!(made, 7, "what the writer answers is handed back");
         assert_eq!(std::fs::read(&path).expect("file"), b"first");
         assert!(!beside(&path).exists());
         // An old file: replaced whole.
         write_bytes_replacing(&path, b"second, and longer than the first").expect("replaced");
-        assert_eq!(std::fs::read(&path).expect("file"), b"second, and longer than the first");
+        assert_eq!(
+            std::fs::read(&path).expect("file"),
+            b"second, and longer than the first"
+        );
         write_bytes_replacing(&path, "3rd").expect("replaced");
-        assert_eq!(std::fs::read(&path).expect("file"), b"3rd", "a shorter file leaves no tail of the old one");
+        assert_eq!(
+            std::fs::read(&path).expect("file"),
+            b"3rd",
+            "a shorter file leaves no tail of the old one"
+        );
         assert!(!beside(&path).exists());
         let _ = std::fs::remove_dir_all(&dir);
     }

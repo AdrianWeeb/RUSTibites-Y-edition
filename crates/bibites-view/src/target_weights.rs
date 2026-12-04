@@ -83,7 +83,12 @@ impl Label {
             a: self.origin(),
             b: self.target,
             thickness: LINE,
-            color: [255, 255, 255, (self.alpha.clamp(0.0, 1.0) * 255.0).round() as u8],
+            color: [
+                255,
+                255,
+                255,
+                (self.alpha.clamp(0.0, 1.0) * 255.0).round() as u8,
+            ],
         }
     }
 }
@@ -423,12 +428,18 @@ mod tests {
         // Too far out to read: nothing is drawn under 4 px.
         let far = Camera::new(Vec2::ZERO, 1.0, Vec2::new(1920.0, 1080.0));
         let mut frame = UiFrame::new(1.0);
-        draw(&mut frame, &ui, None, &far, &[Label {
-            target: Vec2::ZERO,
-            offset: 10.0,
-            alpha: 1.0,
-            rows: Vec::new(),
-        }]);
+        draw(
+            &mut frame,
+            &ui,
+            None,
+            &far,
+            &[Label {
+                target: Vec2::ZERO,
+                offset: 10.0,
+                alpha: 1.0,
+                rows: Vec::new(),
+            }],
+        );
         assert!(frame.draws.is_empty());
     }
 }

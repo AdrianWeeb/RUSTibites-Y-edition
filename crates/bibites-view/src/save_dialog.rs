@@ -475,7 +475,11 @@ pub fn draw_dialog(
             0.5,
             at(x, options_y),
             dim(15.0, 15.0),
-            if locked { DISABLED } else { [255, 255, 255, 255] },
+            if locked {
+                DISABLED
+            } else {
+                [255, 255, 255, 255]
+            },
         );
         if on {
             if let Some(texture) = ui.texture_of_alias("checkmark_icon") {
@@ -568,7 +572,10 @@ mod tests {
             format_json: false,
             focus: Field::Name,
             previous_pause: false,
-            caret: crate::text_field::Caret { pos: usize::MAX, anchor: None },
+            caret: crate::text_field::Caret {
+                pos: usize::MAX,
+                anchor: None,
+            },
         }
     }
 
@@ -714,7 +721,14 @@ mod tests {
         species.as_template = true;
         species.allow_saved = false;
         let mut frame = UiFrame::default();
-        draw_dialog(&mut frame, &species, false, &UiAssets::empty(), 1920.0, 1080.0);
+        draw_dialog(
+            &mut frame,
+            &species,
+            false,
+            &UiAssets::empty(),
+            1920.0,
+            1080.0,
+        );
         let rows = layout(false, false);
         let left = (1920.0 - WIDTH) * 0.5;
         let top = (1080.0 - rows.height) * 0.5;
@@ -728,6 +742,9 @@ mod tests {
             Some(UiAction::SaveDialogToggle(1))
         );
         // The file goes to the templates folder.
-        assert_eq!(species.path(Path::new("B"), Path::new("T")), Path::new("T").join("Wolf.bb8template"));
+        assert_eq!(
+            species.path(Path::new("B"), Path::new("T")),
+            Path::new("T").join("Wolf.bb8template")
+        );
     }
 }

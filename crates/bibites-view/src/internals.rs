@@ -123,7 +123,10 @@ pub fn sections(p: &Params) -> Vec<u8> {
     let mut map = vec![0u8; WIDTH * HEIGHT];
     for y in 0..HEIGHT {
         for x in 0..WIDTH {
-            let uv = [(x as f32 + 0.5) / WIDTH as f32, (y as f32 + 0.5) / HEIGHT as f32];
+            let uv = [
+                (x as f32 + 0.5) / WIDTH as f32,
+                (y as f32 + 0.5) / HEIGHT as f32,
+            ];
             let colour = sections_pixel(uv, &cb);
             map[x + y * WIDTH] = (colour[0] * 7.0).round() as u8;
         }
@@ -155,7 +158,10 @@ pub fn preview(p: &Params) -> UiTexture {
     for y in 0..h {
         for x in 0..w {
             // The texture's v runs up the picture: the top row of the image is v = 1.
-            let uv = [(x as f32 + 0.5) / w as f32, 1.0 - (y as f32 + 0.5) / h as f32];
+            let uv = [
+                (x as f32 + 0.5) / w as f32,
+                1.0 - (y as f32 + 0.5) / h as f32,
+            ];
             let c = preview_pixel(uv, &cb);
             let at = (x + y * w) * 4;
             for k in 0..4 {
@@ -215,7 +221,9 @@ pub fn stomach_info_of(record: &bibites_core::body::BibiteRecord) -> StomachInfo
     StomachInfo {
         area: stomach.area,
         total: stomach.total_amount(),
-        acid: record.brain.output_value(bibites_core::brain::Output::Digestion),
+        acid: record
+            .brain
+            .output_value(bibites_core::brain::Output::Digestion),
         bonus: stomach.digestion_potential_bonus,
         malus: stomach.efficiency_malus,
         effectiveness: stomach.digestion_effectiveness,
@@ -480,7 +488,11 @@ pub fn pellets(info: &StomachInfo, shape: &StomachShape, seed: u64) -> Vec<Pelle
             } else {
                 let angle = hash01(key ^ 0xA2A2) * std::f32::consts::TAU;
                 let dist = hash01(key ^ 0x3333).sqrt() * rad;
-                let side = if hash01(key ^ 0x1111) < 0.5 { -1.0 } else { 1.0 };
+                let side = if hash01(key ^ 0x1111) < 0.5 {
+                    -1.0
+                } else {
+                    1.0
+                };
                 (
                     side * (straight / 2.0 + angle.cos().abs() * dist),
                     angle.sin() * dist,
@@ -505,7 +517,11 @@ pub fn pellet_sprite(material: bibites_core::organs::StomachMaterial, amount: f3
     let factor = (amount / 20.0).sqrt();
     let mut best = "medium";
     let mut distance = f32::INFINITY;
-    for (name, ratio) in [("medium", 1.0f32), ("tiny", 5.0 / 9.0), ("large", 14.0 / 9.0)] {
+    for (name, ratio) in [
+        ("medium", 1.0f32),
+        ("tiny", 5.0 / 9.0),
+        ("large", 14.0 / 9.0),
+    ] {
         let d = (factor - ratio).abs();
         if d < distance {
             distance = d;
@@ -538,7 +554,14 @@ pub struct EggInPicture {
 /// `BiologyPanel.UpdateWombAnimation`: a whole egg for every full unit of progress and a growing one for the part: `ceil(progress)` eggs of the scale
 /// `sqrt(eggSize / area) * womb_r / 5`, the last one smaller by the square root of its progress, each at a random place of the womb (a hash of the bibite
 /// and the egg here) and turned by a random angle (`Random.value * 360`, kept per 10 degrees).
-pub fn eggs_in_womb(progress: f32, current: f32, egg_size: f32, womb_area: f32, shape: &StomachShape, seed: u64) -> Vec<EggInPicture> {
+pub fn eggs_in_womb(
+    progress: f32,
+    current: f32,
+    egg_size: f32,
+    womb_area: f32,
+    shape: &StomachShape,
+    seed: u64,
+) -> Vec<EggInPicture> {
     let count = progress.ceil().max(0.0) as usize;
     if count == 0 || womb_area <= 0.0 {
         return Vec::new();
@@ -582,16 +605,27 @@ pub fn egg_sheet(amount: f32) -> (&'static str, f32) {
     best
 }
 
+type EggArtCache =
+    std::collections::HashMap<(&'static str, [u32; 3], u16), std::sync::Arc<UiTexture>>;
+
 thread_local! {
-    static EGG_ART: std::cell::RefCell<std::collections::HashMap<(&'static str, [u32; 3], u16), std::sync::Arc<UiTexture>>> =
+    static EGG_ART: std::cell::RefCell<EggArtCache> =
         std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
 /// The egg art of a size in the body's colour (the skin shader's maths over the game's blue egg sheet), kept per size and colour.
-pub fn egg_texture(sheet: &'static str, color: [f32; 3], rotation: f32) -> Option<std::sync::Arc<UiTexture>> {
+pub fn egg_texture(
+    sheet: &'static str,
+    color: [f32; 3],
+    rotation: f32,
+) -> Option<std::sync::Arc<UiTexture>> {
     // The turned picture is kept for every 10 degrees.
     let step = ((rotation.rem_euclid(360.0) / 10.0).round() as u16) % 36;
-    let key = (sheet, [color[0].to_bits(), color[1].to_bits(), color[2].to_bits()], step);
+    let key = (
+        sheet,
+        [color[0].to_bits(), color[1].to_bits(), color[2].to_bits()],
+        step,
+    );
     EGG_ART.with(|cell| {
         if let Some(texture) = cell.borrow().get(&key) {
             return Some(std::sync::Arc::clone(texture));
@@ -612,7 +646,11 @@ pub fn egg_texture(sheet: &'static str, color: [f32; 3], rotation: f32) -> Optio
                 2 => ([texel[0]; 3], texel[1]),
                 _ => ([texel[0]; 3], 255),
             };
-            let out = tint.apply([f32::from(rgb[0]) / 255.0, f32::from(rgb[1]) / 255.0, f32::from(rgb[2]) / 255.0]);
+            let out = tint.apply([
+                f32::from(rgb[0]) / 255.0,
+                f32::from(rgb[1]) / 255.0,
+                f32::from(rgb[2]) / 255.0,
+            ]);
             rgba.extend_from_slice(&[
                 (out[0].clamp(0.0, 1.0) * 255.0).round() as u8,
                 (out[1].clamp(0.0, 1.0) * 255.0).round() as u8,
@@ -626,7 +664,8 @@ pub fn egg_texture(sheet: &'static str, color: [f32; 3], rotation: f32) -> Optio
             rgba,
         };
         let texture = std::sync::Arc::new(turned(&upright, f32::from(step) * 10.0));
-        cell.borrow_mut().insert(key, std::sync::Arc::clone(&texture));
+        cell.borrow_mut()
+            .insert(key, std::sync::Arc::clone(&texture));
         Some(texture)
     })
 }
@@ -659,8 +698,13 @@ fn egg_sheet_pixels(sheet: &'static str) -> Option<std::rc::Rc<UiTexture>> {
             };
             rgba.extend_from_slice(&[rgb[0], rgb[1], rgb[2], alpha]);
         }
-        let texture = std::rc::Rc::new(UiTexture { width: info.width, height: info.height, rgba });
-        cell.borrow_mut().insert(sheet, std::rc::Rc::clone(&texture));
+        let texture = std::rc::Rc::new(UiTexture {
+            width: info.width,
+            height: info.height,
+            rgba,
+        });
+        cell.borrow_mut()
+            .insert(sheet, std::rc::Rc::clone(&texture));
         Some(texture)
     })
 }
@@ -668,19 +712,40 @@ fn egg_sheet_pixels(sheet: &'static str) -> Option<std::rc::Rc<UiTexture>> {
 /// The growing egg of the womb (`UIEgg.SetGrowing`): the game's `UIEggShader` run over the egg sheet with the glow switched on (a scan line that
 /// crosses the egg: green while it grows, orange while it is absorbed), at `time` seconds, then turned by `rotation` degrees as the image is.
 /// `production` is the brain's egg production (its sign picks the colour).
-pub fn growing_egg_texture(sheet: &'static str, color: [f32; 3], rotation: f32, production: f32, time: f32) -> Option<std::sync::Arc<UiTexture>> {
+pub fn growing_egg_texture(
+    sheet: &'static str,
+    color: [f32; 3],
+    rotation: f32,
+    production: f32,
+    time: f32,
+) -> Option<std::sync::Arc<UiTexture>> {
     let upright = shaded_egg(sheet, color, true, production, time)?;
     let step = ((rotation.rem_euclid(360.0) / 10.0).round() as u16) % 36;
-    Some(std::sync::Arc::new(turned(&upright, f32::from(step) * 10.0)))
+    Some(std::sync::Arc::new(turned(
+        &upright,
+        f32::from(step) * 10.0,
+    )))
 }
 
 /// The egg sheet run through `UIEggShader` (upright): `growing` is the material's `_growing`.
-fn shaded_egg(sheet: &'static str, color: [f32; 3], growing: bool, production: f32, time: f32) -> Option<UiTexture> {
+fn shaded_egg(
+    sheet: &'static str,
+    color: [f32; 3],
+    growing: bool,
+    production: f32,
+    time: f32,
+) -> Option<UiTexture> {
     let art = egg_sheet_pixels(sheet)?;
     let (w, h) = (art.width as usize, art.height as usize);
     let params = crate::skin::SkinParams::default();
     let cb0: Vec<[f32; 4]> = (0..131)
-        .map(|slot| if slot == 130 { [params.from_hue, params.vmin_at_s0, params.vmax_at_s0, time] } else { [0.0; 4] })
+        .map(|slot| {
+            if slot == 130 {
+                [params.from_hue, params.vmin_at_s0, params.vmax_at_s0, time]
+            } else {
+                [0.0; 4]
+            }
+        })
         .collect();
     let absorbing = if production < 0.0 { 1.0 } else { 0.0 };
     let cb1 = [
@@ -703,8 +768,12 @@ fn shaded_egg(sheet: &'static str, color: [f32; 3], growing: bool, production: f
     let mut rgba = vec![0u8; w * h * 4];
     for y in 0..h {
         for x in 0..w {
-            let uv = [(x as f32 + 0.5) / w as f32, 1.0 - (y as f32 + 0.5) / h as f32];
-            let Some(out) = crate::internals_shaders::egg_pixel(uv, [1.0; 4], &cb0, &cb1, &fetch) else {
+            let uv = [
+                (x as f32 + 0.5) / w as f32,
+                1.0 - (y as f32 + 0.5) / h as f32,
+            ];
+            let Some(out) = crate::internals_shaders::egg_pixel(uv, [1.0; 4], &cb0, &cb1, &fetch)
+            else {
                 continue;
             };
             let to = (y * w + x) * 4;
@@ -713,7 +782,11 @@ fn shaded_egg(sheet: &'static str, color: [f32; 3], growing: bool, production: f
             }
         }
     }
-    Some(UiTexture { width: art.width, height: art.height, rgba })
+    Some(UiTexture {
+        width: art.width,
+        height: art.height,
+        rgba,
+    })
 }
 
 /// A picture turned `degrees` about its middle (an `Image` with a rotated transform: the picture sampled point by point onto a square that holds the
@@ -724,14 +797,23 @@ pub(crate) fn turned(texture: &UiTexture, degrees: f32) -> UiTexture {
     let ss = TURN_SS as f32;
     let (w, h) = (texture.width as f32, texture.height as f32);
     let (sin, cos) = degrees.to_radians().sin_cos();
-    let side = (w * cos.abs() + h * sin.abs()).max(w * sin.abs() + h * cos.abs()).ceil().max(1.0);
+    let side = (w * cos.abs() + h * sin.abs())
+        .max(w * sin.abs() + h * cos.abs())
+        .ceil()
+        .max(1.0);
     let side_px = (side * ss) as u32;
     let mut rgba = vec![0u8; (side_px * side_px * 4) as usize];
     for y in 0..side_px {
         for x in 0..side_px {
             // The output pixel's middle, from the middle of the output, turned back into the picture.
-            let (dx, dy) = ((x as f32 + 0.5) / ss - side / 2.0, (y as f32 + 0.5) / ss - side / 2.0);
-            let (sx, sy) = (dx * cos + dy * sin + w / 2.0, -dx * sin + dy * cos + h / 2.0);
+            let (dx, dy) = (
+                (x as f32 + 0.5) / ss - side / 2.0,
+                (y as f32 + 0.5) / ss - side / 2.0,
+            );
+            let (sx, sy) = (
+                dx * cos + dy * sin + w / 2.0,
+                -dx * sin + dy * cos + h / 2.0,
+            );
             if sx < 0.0 || sy < 0.0 || sx >= w || sy >= h {
                 continue;
             }
@@ -740,7 +822,11 @@ pub(crate) fn turned(texture: &UiTexture, degrees: f32) -> UiTexture {
             rgba[to..to + 4].copy_from_slice(&texture.rgba[from..from + 4]);
         }
     }
-    UiTexture { width: side_px, height: side_px, rgba }
+    UiTexture {
+        width: side_px,
+        height: side_px,
+        rgba,
+    }
 }
 
 /// How many times finer than the picture's own pixels a turned picture is drawn (see [`turned`]).
@@ -752,14 +838,19 @@ thread_local! {
 }
 
 /// A texture of the UI atlas turned `radians` (kept for every 10 degrees), for the pellets that spin in the stomach's picture.
-pub fn turned_texture(ui: &crate::ui::UiAssets, slot: u16, radians: f32) -> Option<std::sync::Arc<UiTexture>> {
+pub fn turned_texture(
+    ui: &crate::ui::UiAssets,
+    slot: u16,
+    radians: f32,
+) -> Option<std::sync::Arc<UiTexture>> {
     let step = ((radians.to_degrees().rem_euclid(360.0) / 10.0).round() as u16) % 36;
     TURNED_ART.with(|cell| {
         if let Some(texture) = cell.borrow().get(&(slot, step)) {
             return Some(std::sync::Arc::clone(texture));
         }
         let texture = std::sync::Arc::new(turned(ui.texture_pixels(slot)?, f32::from(step) * 10.0));
-        cell.borrow_mut().insert((slot, step), std::sync::Arc::clone(&texture));
+        cell.borrow_mut()
+            .insert((slot, step), std::sync::Arc::clone(&texture));
         Some(texture)
     })
 }
@@ -782,7 +873,10 @@ mod tests {
     fn the_organ_map_is_what_the_games_gpu_makes() {
         let text = include_str!("internals_gpu_maps.txt");
         let mut cases = 0;
-        let mut lines = text.lines().filter(|line| !line.starts_with('#')).peekable();
+        let mut lines = text
+            .lines()
+            .filter(|line| !line.starts_with('#'))
+            .peekable();
         while let Some(head) = lines.next() {
             let values: std::collections::HashMap<&str, f32> = head
                 .strip_prefix("case ")
@@ -812,7 +906,12 @@ mod tests {
                     }
                 }
             }
-            assert!(differing.is_empty(), "{head}: {} cells differ from the GPU (x, y, ours, GPU), first: {:?}", differing.len(), &differing[..differing.len().min(6)]);
+            assert!(
+                differing.is_empty(),
+                "{head}: {} cells differ from the GPU (x, y, ours, GPU), first: {:?}",
+                differing.len(),
+                &differing[..differing.len().min(6)]
+            );
             cases += 1;
         }
         assert_eq!(cases, 11);
@@ -851,9 +950,22 @@ mod tests {
         };
         let cases = [
             ("live values", live),
-            ("live values, full of fat", Params { fat_fullness: 1.0, ..live }),
+            (
+                "live values, full of fat",
+                Params {
+                    fat_fullness: 1.0,
+                    ..live
+                },
+            ),
             ("a narrow fat range on grey", narrow),
-            ("inflated", Params { inflate: 0.5, fat_fullness: 0.5, ..live }),
+            (
+                "inflated",
+                Params {
+                    inflate: 0.5,
+                    fat_fullness: 0.5,
+                    ..live
+                },
+            ),
         ];
         let gpu = include_bytes!("internals_gpu_preview.bin");
         let (w, h) = (WIDTH, HEIGHT);
@@ -874,7 +986,10 @@ mod tests {
                     }
                 }
             }
-            assert_eq!(wrong, 0, "{name}: {wrong} channel values differ from the GPU by more than 1 (worst {worst})");
+            assert_eq!(
+                wrong, 0,
+                "{name}: {wrong} channel values differ from the GPU by more than 1 (worst {worst})"
+            );
         }
     }
 
@@ -912,14 +1027,26 @@ mod tests {
             fat_fullness: 1.0,
             color: [0.3, 0.8, 0.4, 1.0],
         };
-        for (n, (inflate, fullness)) in [(1.0, 1.0), (1.0, 0.0), (0.545, 1.0), (0.0, 1.0), (0.0, 0.0)].into_iter().enumerate() {
-            let params = Params { inflate, fat_fullness: fullness, ..base };
+        for (n, (inflate, fullness)) in
+            [(1.0, 1.0), (1.0, 0.0), (0.545, 1.0), (0.0, 1.0), (0.0, 0.0)]
+                .into_iter()
+                .enumerate()
+        {
+            let params = Params {
+                inflate,
+                fat_fullness: fullness,
+                ..base
+            };
             let picture = preview(&params);
             let file = std::fs::File::create(format!("C:/Temp/internals_probe_{n}.png")).unwrap();
             let mut encoder = png::Encoder::new(file, picture.width, picture.height);
             encoder.set_color(png::ColorType::Rgba);
             encoder.set_depth(png::BitDepth::Eight);
-            encoder.write_header().unwrap().write_image_data(&picture.rgba).unwrap();
+            encoder
+                .write_header()
+                .unwrap()
+                .write_image_data(&picture.rgba)
+                .unwrap();
         }
     }
 
@@ -935,7 +1062,10 @@ mod tests {
         let expected = egg_texture("medium", color, 0.0).expect("recolour");
         // (`egg_texture` is drawn on the finer grid of the turned pictures.)
         let plain_fine = turned(&plain, 0.0);
-        assert_eq!((plain_fine.width, plain_fine.height), (expected.width, expected.height));
+        assert_eq!(
+            (plain_fine.width, plain_fine.height),
+            (expected.width, expected.height)
+        );
         // (The shader discards the empty texels, so only the drawn ones are compared.)
         let worst = plain_fine
             .rgba
@@ -945,13 +1075,27 @@ mod tests {
             .flat_map(|(a, b)| (0..4).map(move |k| (i32::from(a[k]) - i32::from(b[k])).abs()))
             .max()
             .unwrap_or(0);
-        assert!(worst <= 2, "the translated program differs from the skin maths by {worst}/255");
+        assert!(
+            worst <= 2,
+            "the translated program differs from the skin maths by {worst}/255"
+        );
         // Switched on, a scan line crosses the egg: at some moment of its sweep it paints part of it, in another colour when absorbing.
-        let at = |production: f32, time: f32| shaded_egg("medium", color, true, production, time).expect("glow");
+        let at = |production: f32, time: f32| {
+            shaded_egg("medium", color, true, production, time).expect("glow")
+        };
         let times = [0.0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3];
-        assert!(times.iter().any(|t| at(1.0, *t).rgba != plain.rgba), "the glow changes the egg while the line crosses it");
-        assert!(times.iter().any(|t| at(1.0, *t).rgba != at(1.0, 0.0).rgba), "the scan line moves");
-        assert!(times.iter().any(|t| at(-1.0, *t).rgba != at(1.0, *t).rgba), "absorbing has its own colour");
+        assert!(
+            times.iter().any(|t| at(1.0, *t).rgba != plain.rgba),
+            "the glow changes the egg while the line crosses it"
+        );
+        assert!(
+            times.iter().any(|t| at(1.0, *t).rgba != at(1.0, 0.0).rgba),
+            "the scan line moves"
+        );
+        assert!(
+            times.iter().any(|t| at(-1.0, *t).rgba != at(1.0, *t).rgba),
+            "absorbing has its own colour"
+        );
     }
 
     #[test]
@@ -968,7 +1112,10 @@ mod tests {
         let y = (shape.offset[1] - 0.5) as usize;
         assert_eq!(map[x + y * WIDTH], 2, "{shape:?}");
         // The material's own numbers for the captured bibite: the stomach is 26 cells long and 27 tall (`_StomachDim` of the `acidLiquid` material).
-        assert!((shape.w - 26.0).abs() < 1.0 && (2.0 * shape.r - 27.0).abs() < 2.0, "{shape:?}");
+        assert!(
+            (shape.w - 26.0).abs() < 1.0 && (2.0 * shape.r - 27.0).abs() < 2.0,
+            "{shape:?}"
+        );
     }
 
     #[test]
@@ -998,7 +1145,10 @@ mod tests {
         let total: f32 = pellets.iter().map(|p| p.amount).sum();
         assert!((total - 30.0).abs() < 1e-3, "{total}");
         for pellet in &pellets {
-            assert!((0.0..305.0).contains(&pellet.pos[0]) && (0.0..195.0).contains(&pellet.pos[1]), "{pellet:?}");
+            assert!(
+                (0.0..305.0).contains(&pellet.pos[0]) && (0.0..195.0).contains(&pellet.pos[1]),
+                "{pellet:?}"
+            );
         }
         // The same bibite gives the same places.
         assert_eq!(pellets, super::pellets(&info, &shape, 7));
@@ -1012,7 +1162,10 @@ mod tests {
         let eggs = eggs_in_womb(2.4, 0.4, 20.0, 300.0, &shape, 1);
         assert_eq!(eggs.len(), 3, "ceil(progress) eggs");
         assert!((eggs[0].amount - 20.0).abs() < 1e-5 && (eggs[1].amount - 20.0).abs() < 1e-5);
-        assert!((eggs[2].amount - 8.0).abs() < 1e-4, "the last one has 0.4 of an egg");
+        assert!(
+            (eggs[2].amount - 8.0).abs() < 1e-4,
+            "the last one has 0.4 of an egg"
+        );
         assert!(eggs[2].scale < eggs[0].scale);
         // The same bibite gives the same places; the sprite follows sqrt(amount / 100).
         assert_eq!(eggs, eggs_in_womb(2.4, 0.4, 20.0, 300.0, &shape, 1));
@@ -1031,7 +1184,11 @@ mod tests {
         let mut encoder = png::Encoder::new(file, texture.width, texture.height);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
-        encoder.write_header().unwrap().write_image_data(&texture.rgba).unwrap();
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&texture.rgba)
+            .unwrap();
         let map = sections(&captured());
         let mut text = String::new();
         for y in (0..HEIGHT).rev() {

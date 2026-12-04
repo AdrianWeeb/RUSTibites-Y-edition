@@ -216,8 +216,18 @@ impl Drawer<'_> {
                 .filter(|node| {
                     let x = View::holder_x(node.x);
                     let scale = node.preview_scale;
-                    let top = if node.has_parent { node.top_height - 27.5 } else { node.top_height + 80.0 * scale };
-                    let rect = self.content_rect(view, x - 90.0 * scale, top - 160.0 * scale, x + 90.0 * scale, top);
+                    let top = if node.has_parent {
+                        node.top_height - 27.5
+                    } else {
+                        node.top_height + 80.0 * scale
+                    };
+                    let rect = self.content_rect(
+                        view,
+                        x - 90.0 * scale,
+                        top - 160.0 * scale,
+                        x + 90.0 * scale,
+                        top,
+                    );
                     intersect(rect, clip).is_some()
                 })
                 .map(|node| {

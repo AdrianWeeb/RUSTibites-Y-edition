@@ -237,7 +237,12 @@ pub fn geometry_for(
             ],
             parent_distance: [right - 5.0 - 80.0, row(26.44), 80.0, 20.41],
             compared_title: [x, row(49.85 - drop), 150.0, 20.41],
-            compared_dropdown: [x + 150.0, row(49.85 - drop), inner - 5.0 - 150.0 - 80.0, 20.41],
+            compared_dropdown: [
+                x + 150.0,
+                row(49.85 - drop),
+                inner - 5.0 - 150.0 - 80.0,
+                20.41,
+            ],
             compared_distance: [right - 5.0 - 80.0, row(49.85 - drop), 80.0, 20.41],
         },
         info_title: [x, info, 153.52, 23.44],
@@ -753,7 +758,9 @@ pub(crate) fn rasterise(
     let mut rgba = vec![0_u8; (size[0] * size[1] * 4) as usize];
     // The 12 x 7 tile's alpha at a texel: the texture is point sampled and clamped, and each tile of the strip is a quad of its own with the
     // sprite's whole 0 ..= 1 range, so a neighbour past the tile's edge is the edge texel.
-    let texel = |x: i32, y: i32| -> f32 { f32::from(tiles[(y.clamp(0, 6) * 12 + x.clamp(0, 11)) as usize]) / 255.0 };
+    let texel = |x: i32, y: i32| -> f32 {
+        f32::from(tiles[(y.clamp(0, 6) * 12 + x.clamp(0, 11)) as usize]) / 255.0
+    };
     for strip in strips {
         let delta = [strip.to[0] - strip.from[0], strip.to[1] - strip.from[1]];
         let length = (delta[0] * delta[0] + delta[1] * delta[1]).sqrt();
@@ -831,19 +838,16 @@ pub(crate) fn rasterise(
                 0.0,
                 length,
             );
-            bound(
-                up[0],
-                -up[0] * strip.from[0] + ry * up[1],
-                -reach,
-                reach,
-            );
+            bound(up[0], -up[0] * strip.from[0] + ry * up[1], -reach, reach);
             if low > high {
                 continue;
             }
             // Back to pixels, a pixel wider on both sides so rounding cannot drop one the strip covers.
             let pixel_x = |lx: f32| (lx + holder[0] - origin[0]) * scale - 0.5;
-            let from_x = (pixel_x(low).floor() as i64 - 1).clamp(i64::from(min_x), i64::from(max_x)) as u32;
-            let end_x = (pixel_x(high).ceil() as i64 + 1).clamp(i64::from(min_x), i64::from(max_x)) as u32;
+            let from_x =
+                (pixel_x(low).floor() as i64 - 1).clamp(i64::from(min_x), i64::from(max_x)) as u32;
+            let end_x =
+                (pixel_x(high).ceil() as i64 + 1).clamp(i64::from(min_x), i64::from(max_x)) as u32;
             for px in from_x..end_x {
                 // The pixel's middle in holder coordinates (y up).
                 let lx = origin[0] + (px as f32 + 0.5) / scale - holder[0];
@@ -878,7 +882,9 @@ pub(crate) fn rasterise(
                     for (channel, blue) in colour.iter_mut().zip([0.0, 0.011_904, 1.0]) {
                         *channel += (blue - *channel) * weight;
                     }
-                    coverage = (centre + (outline * strip.halo.clamp(0.0, 1.0) + centre).clamp(0.0, 1.0)).clamp(0.0, 1.0);
+                    coverage = (centre
+                        + (outline * strip.halo.clamp(0.0, 1.0) + centre).clamp(0.0, 1.0))
+                    .clamp(0.0, 1.0);
                 }
                 coverage *= f32::from(strip.tint[3]) / 255.0;
                 let source = [
@@ -1091,9 +1097,10 @@ impl Drawer<'_> {
             self.slice(frame, "base_icon", 5.0, 1.0 / 1.5, *rect, WHITE);
             // `LiberationSans SDF`, bold style (the asset has no bold face: TMP widens the regular one), black like all its text.
             let font = format!("LiberationSans SDF{}", crate::text_sdf::BOLD_SUFFIX);
-            let width = self.metrics.map_or(labels[index].chars().count() as f32 * 14.0 * s * 0.6, |fonts| {
-                fonts.measure_named(Some(&font), FontRole::Body, labels[index], 14.0 * s)
-            });
+            let width = self.metrics.map_or(
+                labels[index].chars().count() as f32 * 14.0 * s * 0.6,
+                |fonts| fonts.measure_named(Some(&font), FontRole::Body, labels[index], 14.0 * s),
+            );
             frame.draws.push(UiDraw::Text {
                 font: Some(font),
                 text: labels[index].to_owned(),
@@ -1219,8 +1226,14 @@ impl Drawer<'_> {
                 diagram.used.iter().rev().copied().find(|&index| {
                     view.nodes.get(index).is_some()
                         && diagram.position(index).is_some_and(|at| {
-                            let (x, y) = (holder[0] + at[0] - NODE / 2.0, holder[1] - at[1] - NODE / 2.0);
-                            cursor_ref.x >= x && cursor_ref.x < x + NODE && cursor_ref.y >= y && cursor_ref.y < y + NODE
+                            let (x, y) = (
+                                holder[0] + at[0] - NODE / 2.0,
+                                holder[1] - at[1] - NODE / 2.0,
+                            );
+                            cursor_ref.x >= x
+                                && cursor_ref.x < x + NODE
+                                && cursor_ref.y >= y
+                                && cursor_ref.y < y + NODE
                         })
                 })
             })
@@ -1268,13 +1281,22 @@ impl Drawer<'_> {
                     node.node_type.name().to_owned()
                 }
             });
-            let value = (value_node == Some(index)).then(|| neuron_value_text(if d.live { node.value } else { 0.0 }));
+            let value = (value_node == Some(index))
+                .then(|| neuron_value_text(if d.live { node.value } else { 0.0 }));
             if name.is_some() || value.is_some() {
                 let scale = d.label.scale;
                 let (name_px, value_px) = (14.0 * scale * s, 16.0 * scale * s);
-                let name_width = name.as_deref().map_or(0.0, |text| self.measure(text, name_px, d.label.heavy));
-                let value_width = value.as_deref().map_or(0.0, |text| self.measure(text, value_px, d.label.heavy));
-                let gap = if name.is_some() && value.is_some() { 5.0 * scale * s } else { 0.0 };
+                let name_width = name
+                    .as_deref()
+                    .map_or(0.0, |text| self.measure(text, name_px, d.label.heavy));
+                let value_width = value
+                    .as_deref()
+                    .map_or(0.0, |text| self.measure(text, value_px, d.label.heavy));
+                let gap = if name.is_some() && value.is_some() {
+                    5.0 * scale * s
+                } else {
+                    0.0
+                };
                 let left = middle[0] * s - (name_width + gap + value_width) * 0.5;
                 let (name_height, value_height) = (15.65 * scale, 17.88 * scale);
                 let holder_height = match (name.is_some(), value.is_some()) {
@@ -1288,7 +1310,11 @@ impl Drawer<'_> {
                 } else {
                     "LiberationSans SDF"
                 };
-                let role = if d.label.heavy { FontRole::Bold } else { FontRole::Body };
+                let role = if d.label.heavy {
+                    FontRole::Bold
+                } else {
+                    FontRole::Body
+                };
                 if let Some(text) = name {
                     frame.draws.push(UiDraw::Text {
                         font: Some(font.to_owned()),
@@ -1303,7 +1329,10 @@ impl Drawer<'_> {
                     frame.draws.push(UiDraw::Text {
                         font: Some(font.to_owned()),
                         text,
-                        pos: Vec2::new(left + name_width + gap, (top + (holder_height - value_height) * 0.5) * s),
+                        pos: Vec2::new(
+                            left + name_width + gap,
+                            (top + (holder_height - value_height) * 0.5) * s,
+                        ),
                         px: value_px,
                         color: d.label.color,
                         role,

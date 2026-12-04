@@ -1592,7 +1592,9 @@ mod tests {
         app.apply_ui_actions(&[UiAction::Editor(EditorAction::Tab(Tab::Brain))]);
         let shown = texts(&frame_of(&app));
         assert!(
-            shown.iter().any(|text| text.contains("be saved with template")),
+            shown
+                .iter()
+                .any(|text| text.contains("be saved with template")),
             "{shown:?}"
         );
         let _ = std::fs::remove_dir_all(dir);

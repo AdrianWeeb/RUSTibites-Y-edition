@@ -32,10 +32,15 @@ pub struct Pointer {
 impl EditorState {
     /// The environment an animator action works in (`scale`: pixels per reference pixel of the cursor positions it is given).
     fn animator_env(&self, scale: f32) -> Env<'_> {
-        Env { settings: &self.settings, zones: &self.scenario.zones, scale }
+        Env {
+            settings: &self.settings,
+            zones: &self.scenario.zones,
+            scale,
+        }
     }
 
     /// The settings animators the draft holds.
+    #[allow(dead_code)]
     #[must_use]
     pub fn changers(&self) -> &[SettingsChanger] {
         &self.scenario.settings_changers
@@ -49,15 +54,24 @@ impl EditorState {
 
     /// The choices and the current one of an animator dropdown.
     #[must_use]
-    pub fn animator_dropdown(&self, target: DropdownTarget) -> Option<(Vec<crate::dropdown::Choice>, usize)> {
+    pub fn animator_dropdown(
+        &self,
+        target: DropdownTarget,
+    ) -> Option<(Vec<crate::dropdown::Choice>, usize)> {
         let env = self.animator_env(1.0);
-        self.animator.dropdown_choices(&self.scenario.settings_changers, &env, target)
+        self.animator
+            .dropdown_choices(&self.scenario.settings_changers, &env, target)
     }
 
     /// A pick in an animator dropdown's list.
     pub fn animator_pick(&mut self, target: DropdownTarget, choice: usize) -> bool {
-        let env = Env { settings: &self.settings, zones: &self.scenario.zones, scale: 1.0 };
-        self.animator.dropdown_pick(&mut self.scenario.settings_changers, &env, target, choice)
+        let env = Env {
+            settings: &self.settings,
+            zones: &self.scenario.zones,
+            scale: 1.0,
+        };
+        self.animator
+            .dropdown_pick(&mut self.scenario.settings_changers, &env, target, choice)
     }
 
     /// `SettingsChangerCreator.Submit`: the animator is added to the draft and its card opens.
@@ -66,7 +80,8 @@ impl EditorState {
         self.animator.creator.open = false;
         if changer.validate().is_ok() {
             self.scenario.settings_changers.push(changer);
-            self.open_items.push((3, (self.scenario.settings_changers.len() - 1) as u16));
+            self.open_items
+                .push((3, (self.scenario.settings_changers.len() - 1) as u16));
         }
     }
 
@@ -88,9 +103,16 @@ impl EditorState {
     }
 
     /// The actions of the text fields, the animators and the move arrows; `None` when `action` is none of them.
-    pub(super) fn apply_text_and_animators(&mut self, action: UiAction, pointer: Pointer) -> Option<bool> {
+    pub(super) fn apply_text_and_animators(
+        &mut self,
+        action: UiAction,
+        pointer: Pointer,
+    ) -> Option<bool> {
         // A press on anything but the open field's own controls closes the open fields without applying them.
-        if !matches!(action, UiAction::ZoneNameEdit(_) | UiAction::DynEditValue(_) | UiAction::ValueEditInside) {
+        if !matches!(
+            action,
+            UiAction::ZoneNameEdit(_) | UiAction::DynEditValue(_) | UiAction::ValueEditInside
+        ) {
             self.name_edit = None;
             self.value_edit = None;
         }
@@ -103,11 +125,19 @@ impl EditorState {
             UiAction::ZoneNameEdit(reference) => {
                 self.value_edit = None;
                 let name = self.name_of(reference)?;
-                if self.name_edit.as_ref().is_some_and(|(edited, _)| *edited == reference) {
+                if self
+                    .name_edit
+                    .as_ref()
+                    .is_some_and(|(edited, _)| *edited == reference)
+                {
                     self.press_in_field(pointer);
                     return Some(true);
                 }
-                if self.name_edit.as_ref().is_none_or(|(edited, _)| *edited != reference) {
+                if self
+                    .name_edit
+                    .as_ref()
+                    .is_none_or(|(edited, _)| *edited != reference)
+                {
                     self.name_caret = crate::text_field::Caret::at_end(&name);
                     self.name_edit = Some((reference, name));
                 }
@@ -115,13 +145,21 @@ impl EditorState {
             }
             UiAction::DynEditValue(field) => {
                 // The text of the point panel's value line is the field itself: a press on it moves the caret.
-                if self.value_edit.as_ref().is_some_and(|edit| edit.field == field) {
+                if self
+                    .value_edit
+                    .as_ref()
+                    .is_some_and(|edit| edit.field == field)
+                {
                     self.press_in_field(pointer);
                     return Some(true);
                 }
                 let (rules, current) = self.typed_rules(field)?;
                 self.name_edit = None;
-                let content = if rules.integer { Content::Integer } else { Content::Decimal };
+                let content = if rules.integer {
+                    Content::Integer
+                } else {
+                    Content::Decimal
+                };
                 self.value_edit = Some(ValueEdit::open(field, current * rules.factor, content));
                 Some(true)
             }
@@ -156,17 +194,29 @@ impl EditorState {
                     Some(true)
                 }
                 ControlCommand::RemoveAnimatorBase(changer, base) => {
-                    Session::remove_base(&mut self.scenario.settings_changers, usize::from(changer), usize::from(base));
+                    Session::remove_base(
+                        &mut self.scenario.settings_changers,
+                        usize::from(changer),
+                        usize::from(base),
+                    );
                     Some(true)
                 }
                 ControlCommand::RemoveAnimatorPoint(changer, point) => {
-                    self.animator.remove_point(&mut self.scenario.settings_changers, usize::from(changer), usize::from(point));
+                    self.animator.remove_point(
+                        &mut self.scenario.settings_changers,
+                        usize::from(changer),
+                        usize::from(point),
+                    );
                     Some(true)
                 }
                 _ => None,
             },
             UiAction::AnimGraph(changer, x0, y0, x1, y1) => {
-                let env = Env { settings: &self.settings, zones: &self.scenario.zones, scale: pointer.scale.max(f32::EPSILON) };
+                let env = Env {
+                    settings: &self.settings,
+                    zones: &self.scenario.zones,
+                    scale: pointer.scale.max(f32::EPSILON),
+                };
                 self.animator.graph_press(
                     &mut self.scenario.settings_changers,
                     &env,
@@ -177,16 +227,37 @@ impl EditorState {
                 );
                 Some(true)
             }
-            UiAction::ZoneToggle(reference, ze::ANIM_REPEAT) if matches!(ze::zone_ref(reference), ZoneRef::Animator(_)) => {
+            UiAction::ZoneToggle(reference, ze::ANIM_REPEAT)
+                if matches!(ze::zone_ref(reference), ZoneRef::Animator(_)) =>
+            {
                 if let ZoneRef::Animator(index) = ze::zone_ref(reference) {
                     Session::toggle_repeat(&mut self.scenario.settings_changers, index);
                 }
                 Some(true)
             }
-            UiAction::ZoneReset(reference, field) if matches!(ze::zone_ref(reference), ZoneRef::Animator(_) | ZoneRef::Creator) => {
-                let env = Env { settings: &self.settings, zones: &self.scenario.zones, scale: 1.0 };
-                if let Some((info, _)) = self.animator.slider(&self.scenario.settings_changers, &env, reference, field) {
-                    self.animator.set_value(&mut self.scenario.settings_changers, &env, reference, field, info.default, true);
+            UiAction::ZoneReset(reference, field)
+                if matches!(
+                    ze::zone_ref(reference),
+                    ZoneRef::Animator(_) | ZoneRef::Creator
+                ) =>
+            {
+                let env = Env {
+                    settings: &self.settings,
+                    zones: &self.scenario.zones,
+                    scale: 1.0,
+                };
+                if let Some((info, _)) =
+                    self.animator
+                        .slider(&self.scenario.settings_changers, &env, reference, field)
+                {
+                    self.animator.set_value(
+                        &mut self.scenario.settings_changers,
+                        &env,
+                        reference,
+                        field,
+                        info.default,
+                        true,
+                    );
                 }
                 Some(true)
             }
@@ -197,8 +268,16 @@ impl EditorState {
     /// The name of the card a name field belongs to.
     fn name_of(&self, reference: u16) -> Option<String> {
         match ze::zone_ref(reference) {
-            ZoneRef::Animator(index) => self.scenario.settings_changers.get(index).map(|changer| changer.name.clone()),
-            ZoneRef::Group(index) => self.scenario.zone_groups.get(index).map(|group| group.name.clone()),
+            ZoneRef::Animator(index) => self
+                .scenario
+                .settings_changers
+                .get(index)
+                .map(|changer| changer.name.clone()),
+            ZoneRef::Group(index) => self
+                .scenario
+                .zone_groups
+                .get(index)
+                .map(|group| group.name.clone()),
             ZoneRef::Zone(index) => self.scenario.zones.get(index).map(|zone| zone.name.clone()),
             _ => None,
         }
@@ -211,7 +290,11 @@ impl EditorState {
         };
         match ze::zone_ref(reference) {
             ZoneRef::Animator(index) => {
-                crate::animator_session::edit(&mut self.scenario.settings_changers, index, |changer| changer.name = name.clone());
+                crate::animator_session::edit(
+                    &mut self.scenario.settings_changers,
+                    index,
+                    |changer| changer.name = name.clone(),
+                );
             }
             ZoneRef::Group(index) => self.edit_group(index, |group| group.name = name.clone()),
             ZoneRef::Zone(index) => {
@@ -230,20 +313,31 @@ impl EditorState {
             FieldRef::Setting(index) => {
                 let row = crate::setting_ui_data::SETTING_UI.get(usize::from(index))?;
                 let (mode, _) = dyn_panel::slider_info_or_default(row);
-                Some((setting_rules(row, mode), dyn_panel::read_value(&self.settings, row)))
+                Some((
+                    setting_rules(row, mode),
+                    dyn_panel::read_value(&self.settings, row),
+                ))
             }
             FieldRef::Zone(index, field) => {
                 let size = self.settings.independents.simulation_size;
                 match ze::zone_ref(index) {
                     ZoneRef::Animator(_) | ZoneRef::Creator => {
                         let env = self.animator_env(1.0);
-                        let (info, value) = self.animator.slider(&self.scenario.settings_changers, &env, index, field)?;
+                        let (info, value) = self.animator.slider(
+                            &self.scenario.settings_changers,
+                            &env,
+                            index,
+                            field,
+                        )?;
                         Some((info_rules(&info, false), value))
                     }
                     ZoneRef::Group(group) => {
                         let group = self.scenario.zone_groups.get(group)?;
                         let info = ze::group_slider_info(field)?;
-                        Some((info_rules(&info, field == ze::GROUP_COUNT), ze::group_value_of(group, field)))
+                        Some((
+                            info_rules(&info, field == ze::GROUP_COUNT),
+                            ze::group_value_of(group, field),
+                        ))
                     }
                     ZoneRef::Zone(zone) => {
                         let zone = self.scenario.zones.get(zone)?;
@@ -261,12 +355,18 @@ impl EditorState {
                 let material = ze::material_kind(kind);
                 let info = ze::material_slider_info(material, field)?;
                 let current = *self.settings.materials.get(material);
-                Some((info_rules(&info, false), ze::material_value(&current, field)))
+                Some((
+                    info_rules(&info, false),
+                    ze::material_value(&current, field),
+                ))
             }
             FieldRef::Bibite(index, field) => {
                 let row = self.scenario.bibite_spawns.get(usize::from(index))?;
                 let info = crate::bibite_editor::slider_info(field)?;
-                Some((info_rules(&info, field == crate::bibite_editor::MINIMUM), crate::bibite_editor::value_of(row, field)))
+                Some((
+                    info_rules(&info, field == crate::bibite_editor::MINIMUM),
+                    crate::bibite_editor::value_of(row, field),
+                ))
             }
             _ => None,
         }
@@ -281,10 +381,23 @@ impl EditorState {
             }
             FieldRef::Zone(index, field) => match ze::zone_ref(index) {
                 ZoneRef::Animator(_) | ZoneRef::Creator => {
-                    let env = Env { settings: &self.settings, zones: &self.scenario.zones, scale: 1.0 };
-                    self.animator.set_value(&mut self.scenario.settings_changers, &env, index, field, value, false);
+                    let env = Env {
+                        settings: &self.settings,
+                        zones: &self.scenario.zones,
+                        scale: 1.0,
+                    };
+                    self.animator.set_value(
+                        &mut self.scenario.settings_changers,
+                        &env,
+                        index,
+                        field,
+                        value,
+                        false,
+                    );
                 }
-                ZoneRef::Group(group) => self.edit_group(group, |group| ze::set_group_value_unclamped(group, field, value)),
+                ZoneRef::Group(group) => self.edit_group(group, |group| {
+                    ze::set_group_value_unclamped(group, field, value)
+                }),
                 _ => {
                     if let Some(item) = self.zone_like_mut(index) {
                         ze::set_value_unclamped(item, field, value, size);
@@ -293,7 +406,11 @@ impl EditorState {
             },
             FieldRef::Material(kind, field) => {
                 let material = ze::material_kind(kind);
-                ze::set_material_value_unclamped(self.settings.materials.get_mut(material), field, value);
+                ze::set_material_value_unclamped(
+                    self.settings.materials.get_mut(material),
+                    field,
+                    value,
+                );
             }
             FieldRef::Bibite(index, field) => {
                 if let Some(row) = self.scenario.bibite_spawns.get_mut(usize::from(index)) {
@@ -329,7 +446,11 @@ impl EditorState {
         let edit = self.value_edit.as_ref()?;
         // The point panel's value line is the text itself (18 pt); a slider row's input field insets its text by 12 (16 pt).
         let line = matches!(edit.field, FieldRef::Zone(reference, ze::ANIM_POINT_TIME | ze::ANIM_POINT_VALUE) if matches!(ze::zone_ref(reference), ZoneRef::Animator(_)));
-        Some(if line { (18.0, 0.0, edit.text.clone()) } else { (16.0, 12.0, edit.text.clone()) })
+        Some(if line {
+            (18.0, 0.0, edit.text.clone())
+        } else {
+            (16.0, 12.0, edit.text.clone())
+        })
     }
 
     /// Measures the open text field's characters (the build does this each frame it shows one).
@@ -406,9 +527,17 @@ impl EditorState {
     /// A typed character goes into the open field (a name at the caret, replacing the selection).
     pub fn type_into_field(&mut self, character: char) {
         if let Some((_, text)) = self.name_edit.as_mut() {
-            let mut keys = crate::text_field::EditKeys::default();
-            keys.shift = false;
-            crate::text_field::edit(text, &mut self.name_caret, &character.to_string(), NAME_MAX_CHARS, keys);
+            let keys = crate::text_field::EditKeys {
+                shift: false,
+                ..Default::default()
+            };
+            crate::text_field::edit(
+                text,
+                &mut self.name_caret,
+                &character.to_string(),
+                NAME_MAX_CHARS,
+                keys,
+            );
         } else if let Some(edit) = self.value_edit.as_mut() {
             edit.type_char(character);
         }
@@ -417,7 +546,10 @@ impl EditorState {
     /// Backspace in the open field.
     pub fn backspace_in_field(&mut self) {
         if let Some((_, text)) = self.name_edit.as_mut() {
-            let keys = crate::text_field::EditKeys { backspace: true, ..Default::default() };
+            let keys = crate::text_field::EditKeys {
+                backspace: true,
+                ..Default::default()
+            };
             crate::text_field::edit(text, &mut self.name_caret, "", NAME_MAX_CHARS, keys);
         } else if let Some(edit) = self.value_edit.as_mut() {
             edit.backspace();
@@ -425,7 +557,12 @@ impl EditorState {
     }
 
     /// Delete / Left / Right / Home / End / Ctrl + A in the open field (Shift extends the selection).
-    pub fn key_in_field(&mut self, key: Option<crate::value_edit::CaretKey>, delete: bool, shift: bool) {
+    pub fn key_in_field(
+        &mut self,
+        key: Option<crate::value_edit::CaretKey>,
+        delete: bool,
+        shift: bool,
+    ) {
         use crate::value_edit::CaretKey;
         if let Some((_, text)) = self.name_edit.as_mut() {
             let keys = crate::text_field::EditKeys {
@@ -452,7 +589,13 @@ impl EditorState {
     /// Pastes text into the open field (Ctrl + V).
     pub fn paste_into_field(&mut self, text: &str) {
         if let Some((_, field)) = self.name_edit.as_mut() {
-            crate::text_field::edit(field, &mut self.name_caret, text, NAME_MAX_CHARS, crate::text_field::EditKeys::default());
+            crate::text_field::edit(
+                field,
+                &mut self.name_caret,
+                text,
+                NAME_MAX_CHARS,
+                crate::text_field::EditKeys::default(),
+            );
         } else if let Some(edit) = self.value_edit.as_mut() {
             edit.paste(text);
         }
@@ -473,15 +616,31 @@ impl EditorState {
         if self.animator.drag.is_none() {
             return false;
         }
-        let env = Env { settings: &self.settings, zones: &self.scenario.zones, scale: scale.max(f32::EPSILON) };
-        self.animator.graph_drag(&mut self.scenario.settings_changers, &env, cursor);
+        let env = Env {
+            settings: &self.settings,
+            zones: &self.scenario.zones,
+            scale: scale.max(f32::EPSILON),
+        };
+        self.animator
+            .graph_drag(&mut self.scenario.settings_changers, &env, cursor);
         true
     }
 
     /// A slider of an animator or of the creator follows the cursor (`x` in reference px).
     pub(super) fn drag_animator_slider(&mut self, zone: u16, field: u8, track: (f32, f32), x: f32) {
-        let env = Env { settings: &self.settings, zones: &self.scenario.zones, scale: 1.0 };
-        self.animator.slide(&mut self.scenario.settings_changers, &env, zone, field, track, x);
+        let env = Env {
+            settings: &self.settings,
+            zones: &self.scenario.zones,
+            scale: 1.0,
+        };
+        self.animator.slide(
+            &mut self.scenario.settings_changers,
+            &env,
+            zone,
+            field,
+            track,
+            x,
+        );
     }
 
     /// The mouse is let go: the slider and the graph point stop following it.

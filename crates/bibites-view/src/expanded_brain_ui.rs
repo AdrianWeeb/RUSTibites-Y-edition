@@ -146,7 +146,14 @@ const HIT_NEURON: UiId = 920_000;
 /// Help, Reset and Start / Stop (`HorizontalLayoutGroup` with padding 10, spacing 10, reversed at the right).
 #[must_use]
 pub fn top_buttons(width: f32) -> [[f32; 4]; 5] {
-    let right = |slot: f32| [width - 10.0 - BUTTON - slot * (BUTTON + 10.0), BUTTON_Y, BUTTON, BUTTON];
+    let right = |slot: f32| {
+        [
+            width - 10.0 - BUTTON - slot * (BUTTON + 10.0),
+            BUTTON_Y,
+            BUTTON,
+            BUTTON,
+        ]
+    };
     [
         [10.0, BUTTON_Y, BUTTON, BUTTON],
         right(0.0),
@@ -445,7 +452,11 @@ fn graph(
     for (index, neuron) in model.neurons.iter().enumerate() {
         let middle = place(model, neuron.pos, view);
         let rect = [middle[0] - side / 2.0, middle[1] - side / 2.0, side, side];
-        if rect[0] > window[0] || rect[1] > window[1] || rect[0] + side < 0.0 || rect[1] + side < 0.0 {
+        if rect[0] > window[0]
+            || rect[1] > window[1]
+            || rect[0] + side < 0.0
+            || rect[1] + side < 0.0
+        {
             continue;
         }
         let alpha = neuron.alpha();
@@ -641,7 +652,14 @@ fn settings_panel(frame: &mut UiFrame, d: &Drawer<'_>, app: &App, session: &Expa
         d.at(SETTINGS[2], SETTINGS[3]),
         UiAction::ExpandedBrain(ExAction::Consume),
     );
-    d.slice(frame, "Background", 10.0, 1.0 / 0.54, SETTINGS, [188, 188, 188, 255]);
+    d.slice(
+        frame,
+        "Background",
+        10.0,
+        1.0 / 0.54,
+        SETTINGS,
+        [188, 188, 188, 255],
+    );
     // The title: LiberationSans 25, left and at the bottom of its 25-high rectangle.
     let title = "Brain Inspector Settings";
     frame.text(
@@ -651,7 +669,12 @@ fn settings_panel(frame: &mut UiFrame, d: &Drawer<'_>, app: &App, session: &Expa
         WHITE,
     );
     // The close `X`.
-    let close = [SETTINGS[0] + SETTINGS[2] - 10.0 - 30.0, SETTINGS[1] + 10.0, 30.0, 30.0];
+    let close = [
+        SETTINGS[0] + SETTINGS[2] - 10.0 - 30.0,
+        SETTINGS[1] + 10.0,
+        30.0,
+        30.0,
+    ];
     d.icon(frame, "1727490", close, WHITE);
     frame.hit(
         HIT_SETTINGS + 1,
@@ -666,7 +689,12 @@ fn settings_panel(frame: &mut UiFrame, d: &Drawer<'_>, app: &App, session: &Expa
         "Long_UI",
         70.0,
         0.2,
-        [SETTINGS_VIEW[0], SETTINGS_VIEW[1] + 10.4, SETTINGS_VIEW[2], SETTINGS_VIEW[3] - 20.8],
+        [
+            SETTINGS_VIEW[0],
+            SETTINGS_VIEW[1] + 10.4,
+            SETTINGS_VIEW[2],
+            SETTINGS_VIEW[3] - 20.8,
+        ],
         WHITE,
     );
     let group = group_of(model.graph);
@@ -682,8 +710,20 @@ fn settings_panel(frame: &mut UiFrame, d: &Drawer<'_>, app: &App, session: &Expa
             "BrainViewSettingsPanel/SettingsView/BrainSettings/Viewport/Content/TurnGraphToLinear",
         ),
     };
-    let button = |frame: &mut UiFrame, rect: [f32; 4], label: &str, action: ExAction, slot: UiId, path: &str| {
-        d.slice(frame, "Button_UI", 30.0, 1.0 / 8.0, rect, [222, 223, 222, 255]);
+    let button = |frame: &mut UiFrame,
+                  rect: [f32; 4],
+                  label: &str,
+                  action: ExAction,
+                  slot: UiId,
+                  path: &str| {
+        d.slice(
+            frame,
+            "Button_UI",
+            30.0,
+            1.0 / 8.0,
+            rect,
+            [222, 223, 222, 255],
+        );
         let px = 18.0 * s;
         let width = d.fitted(label, px, false, (rect[2] - 10.0) * s);
         let size = width.min(px);
@@ -705,7 +745,14 @@ fn settings_panel(frame: &mut UiFrame, d: &Drawer<'_>, app: &App, session: &Expa
         );
         tip(frame, d, rect, path);
     };
-    button(frame, layout.graph_button, graph_label, ExAction::ToggleGraph, 2, graph_path);
+    button(
+        frame,
+        layout.graph_button,
+        graph_label,
+        ExAction::ToggleGraph,
+        2,
+        graph_path,
+    );
     button(
         frame,
         layout.disabled_button,
@@ -747,8 +794,14 @@ fn settings_panel(frame: &mut UiFrame, d: &Drawer<'_>, app: &App, session: &Expa
             value,
             format: format_of(*param),
             rules: rules_of(*param),
-            fraction: fraction_range(LINEAR, param.min(), param.max(), param.default_value(), value)
-                .clamp(0.0, 1.0),
+            fraction: fraction_range(
+                LINEAR,
+                param.min(),
+                param.max(),
+                param.default_value(),
+                value,
+            )
+            .clamp(0.0, 1.0),
             default_fraction: fraction_range(
                 LINEAR,
                 param.min(),
@@ -857,7 +910,8 @@ impl App {
         };
         // The settings panel's entry is above the view's unless the view was closed and opened again with the panel still open (the entry then
         // stays below it): the view goes first, the panel stays open and its entry stays in the stack.
-        let above = self.panels.position(crate::ui::PanelKind::ExpandedSettings) > self.panels.position(crate::ui::PanelKind::ExpandedBrain);
+        let above = self.panels.position(crate::ui::PanelKind::ExpandedSettings)
+            > self.panels.position(crate::ui::PanelKind::ExpandedBrain);
         if session.view.settings_open && above {
             session.view.settings_open = false;
             self.panels.close(crate::ui::PanelKind::ExpandedSettings);
@@ -886,7 +940,8 @@ impl App {
                         session.view.settings_open = !session.view.settings_open;
                         // `TogglePanel`: opening adds an entry on top of the stack, closing takes it out.
                         if session.view.settings_open {
-                            self.panels.open_once(crate::ui::PanelKind::ExpandedSettings);
+                            self.panels
+                                .open_once(crate::ui::PanelKind::ExpandedSettings);
                         } else {
                             self.panels.close(crate::ui::PanelKind::ExpandedSettings);
                         }
@@ -960,7 +1015,13 @@ impl App {
             return;
         }
         let fraction = ((cursor_x / scale - track.0) / span).clamp(0.0, 1.0);
-        let value = value_range(LINEAR, param.min(), param.max(), param.default_value(), fraction);
+        let value = value_range(
+            LINEAR,
+            param.min(),
+            param.max(),
+            param.default_value(),
+            fraction,
+        );
         session.model.set_param(param, value);
     }
 
@@ -1130,7 +1191,9 @@ impl App {
         session.view.drag = None;
         match drag {
             ExDrag::Neuron {
-                index, moved: false, ..
+                index,
+                moved: false,
+                ..
             } if action == Some(ExAction::Neuron(index as u16)) => {
                 if let Some(node) = session.model.neurons.get(index).map(|neuron| neuron.index) {
                     session.model.bfs(node);
@@ -1259,21 +1322,37 @@ mod tests {
         open_view(&mut app);
         app.apply_ui_actions(&[UiAction::ExpandedBrain(ExAction::Settings)]);
         app.apply_ui_actions(&[UiAction::ExpandedBrain(ExAction::Exit)]);
-        assert!(app.expanded_brain.is_none() && app.panels.is_open(crate::ui::PanelKind::ExpandedSettings));
-        let escape = FrameInput { quit: true, dt: 0.016, ..FrameInput::default() };
+        assert!(
+            app.expanded_brain.is_none()
+                && app.panels.is_open(crate::ui::PanelKind::ExpandedSettings)
+        );
+        let escape = FrameInput {
+            quit: true,
+            dt: 0.016,
+            ..FrameInput::default()
+        };
         // The Brain panel the exit opened is newer than the entry, the selection older: the entry is spent before the selection goes.
         let mut presses = 0;
         while app.panels.is_open(crate::ui::PanelKind::ExpandedSettings) && presses < 4 {
             app.handle_input(&escape);
             presses += 1;
         }
-        assert_eq!(presses, 2, "the Brain panel closes, then the left-over entry takes a press");
+        assert_eq!(
+            presses, 2,
+            "the Brain panel closes, then the left-over entry takes a press"
+        );
         assert!(app.selected.is_some(), "the selection is still there");
-        assert!(!app.panels.is_open(crate::ui::PanelKind::Escape), "no pause menu opened");
+        assert!(
+            !app.panels.is_open(crate::ui::PanelKind::Escape),
+            "no pause menu opened"
+        );
         app.handle_input(&escape);
         assert!(app.selected.is_none());
         app.handle_input(&escape);
-        assert!(app.panels.is_open(crate::ui::PanelKind::Escape), "the next press opens it");
+        assert!(
+            app.panels.is_open(crate::ui::PanelKind::Escape),
+            "the next press opens it"
+        );
     }
 
     #[test]
@@ -1281,14 +1360,26 @@ mod tests {
         let mut app = app_with_bibite();
         open_view(&mut app);
         app.apply_ui_actions(&[UiAction::ExpandedBrain(ExAction::Settings)]);
-        assert!(app.expanded_brain.as_ref().expect("open").view.settings_open);
+        assert!(
+            app.expanded_brain
+                .as_ref()
+                .expect("open")
+                .view
+                .settings_open
+        );
         app.handle_input(&FrameInput {
             quit: true,
             dt: 0.016,
             ..FrameInput::default()
         });
         assert!(app.expanded_brain.is_some());
-        assert!(!app.expanded_brain.as_ref().expect("open").view.settings_open);
+        assert!(
+            !app.expanded_brain
+                .as_ref()
+                .expect("open")
+                .view
+                .settings_open
+        );
         app.handle_input(&FrameInput {
             quit: true,
             dt: 0.016,
@@ -1441,12 +1532,19 @@ mod tests {
             .expanded_typed_rules(FieldRef::Expanded(index))
             .expect("rules");
         assert_eq!(now, 1.5);
-        assert_eq!((rules.min, rules.max, rules.out_of_bounds), (0.1, 5.0, true));
+        assert_eq!(
+            (rules.min, rules.max, rules.out_of_bounds),
+            (0.1, 5.0, true)
+        );
         assert_eq!(rules.submitted("50"), Some(50.0));
         app.expanded_apply_value(FieldRef::Expanded(index), 50.0);
         assert_eq!(model(&app).param(attraction), 50.0);
         // The name's tooltip is the setting's help.
-        assert!(attraction.help().starts_with("How strongly nodes are pulled"));
+        assert!(
+            attraction
+                .help()
+                .starts_with("How strongly nodes are pulled")
+        );
     }
 
     #[test]
@@ -1477,7 +1575,11 @@ mod tests {
             "`ResetValue` on close"
         );
         assert!(
-            app.expanded_brain.as_ref().expect("open").view.settings_open,
+            app.expanded_brain
+                .as_ref()
+                .expect("open")
+                .view
+                .settings_open,
             "the settings panel is a child with its own flag"
         );
         // Reset is a close and an open: new neurons, the defaults, and the rest stays.

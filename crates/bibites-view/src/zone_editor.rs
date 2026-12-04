@@ -286,7 +286,8 @@ impl SliderInfo {
             always_show_sign: false,
             // The fertility, biomass and size sliders are log sliders whose text keeps two decimals whatever the magnitude (the game's
             // template card shows "10.00x"); the others show significant digits.
-            precision_is_si: matches!(self.mode, SliderMode::Log { .. }) && !(self.units == "x" && self.precision == 2 && !self.si),
+            precision_is_si: matches!(self.mode, SliderMode::Log { .. })
+                && !(self.units == "x" && self.precision == 2 && !self.si),
             is_int: false,
         }
     }
@@ -1009,7 +1010,12 @@ mod tests {
     #[test]
     fn the_cards_slider_texts_follow_the_games() {
         let zone = ZoneSettings::game_defaults();
-        let text = |field: u8, value: f32| slider_info(&zone, field, 5000.0).expect("a slider").format().format(value);
+        let text = |field: u8, value: f32| {
+            slider_info(&zone, field, 5000.0)
+                .expect("a slider")
+                .format()
+                .format(value)
+        };
         assert_eq!(text(FERTILITY, 0.78), "0.78x");
         assert_eq!(text(FERTILITY, 1.0), "1.00x");
         assert_eq!(text(FERTILITY, 10.0), "10.00x");
@@ -1017,7 +1023,12 @@ mod tests {
         assert_eq!(text(PELLET_SIZE, 1.0), "1.00x");
         let mut relative = zone.clone();
         relative.radius_is_relative = true;
-        let radius = |value: f32| slider_info(&relative, RADIUS, 5000.0).expect("a slider").format().format(value);
+        let radius = |value: f32| {
+            slider_info(&relative, RADIUS, 5000.0)
+                .expect("a slider")
+                .format()
+                .format(value)
+        };
         assert_eq!(radius(0.05), "0.05000x");
     }
 }

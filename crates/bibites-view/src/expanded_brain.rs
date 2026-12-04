@@ -568,7 +568,10 @@ impl ExpandedBrain {
             return;
         }
         // The mouse position in Unity's screen space (`y` up), less the centre.
-        let up = [mouse[0] - view.size[0] / 2.0, view.size[1] - mouse[1] - view.size[1] / 2.0];
+        let up = [
+            mouse[0] - view.size[0] / 2.0,
+            view.size[1] - mouse[1] - view.size[1] / 2.0,
+        ];
         let k = self.scale * view.ui;
         // `ScreenPointToLocalPointInRectangle`: the point from the holder's pivot, in its own units.
         let local = [
@@ -707,8 +710,7 @@ impl ExpandedBrain {
             self.accelerate(at, [force * direction[0], force * direction[1]], dt);
             if kind != Kind::Hidden {
                 let away = [pos[0] - centre[0], pos[1] - centre[1]];
-                let force =
-                    (repulsion_from_centre / (length(away) * 0.004).powi(2)).min(MAX_PUSH);
+                let force = (repulsion_from_centre / (length(away) * 0.004).powi(2)).min(MAX_PUSH);
                 let direction = normalized(away);
                 self.accelerate(at, [force * direction[0], force * direction[1]], dt);
             }
@@ -918,7 +920,11 @@ impl ExpandedBrain {
             }
         }
         for &index in synapses {
-            if let Some(at) = self.synapses.iter().position(|synapse| synapse.index == index) {
+            if let Some(at) = self
+                .synapses
+                .iter()
+                .position(|synapse| synapse.index == index)
+            {
                 self.synapses[at].set_alpha_low(false);
             }
         }
@@ -1009,7 +1015,13 @@ mod tests {
         }
     }
 
-    fn synapse(index: usize, from: usize, to: usize, weight: f32, enabled: bool) -> BrainSynapseView {
+    fn synapse(
+        index: usize,
+        from: usize,
+        to: usize,
+        weight: f32,
+        enabled: bool,
+    ) -> BrainSynapseView {
         BrainSynapseView {
             index,
             innovation: 100 + index as i64,
@@ -1100,7 +1112,9 @@ mod tests {
         for index in [48, 49] {
             let hidden = &panel.neurons[panel.neuron_of(index).expect("hidden")];
             assert_eq!(hidden.kind, Kind::Hidden);
-            assert!(hidden.pos[0] >= 20_000.0 + 0.2 * 400.0 && hidden.pos[0] <= 20_000.0 + 0.8 * 400.0);
+            assert!(
+                hidden.pos[0] >= 20_000.0 + 0.2 * 400.0 && hidden.pos[0] <= 20_000.0 + 0.8 * 400.0
+            );
             assert_eq!(hidden.hidden_pos, hidden.pos);
         }
         // Every synapse has two ends, and the neurons know theirs.
@@ -1134,7 +1148,8 @@ mod tests {
     }
 
     #[test]
-    fn the_wheel_zooms_about_a_point_half_a_window_from_the_cursor_and_clamps_the_scale_not_the_step() {
+    fn the_wheel_zooms_about_a_point_half_a_window_from_the_cursor_and_clamps_the_scale_not_the_step()
+     {
         let mut panel = open(&small_view());
         let view = viewport();
         panel.scale = 1.0;
@@ -1153,7 +1168,10 @@ mod tests {
             copy.to_local([0.0, 1080.0], view)
         };
         let still = panel.to_screen(corner_before, view);
-        assert!(still[0].abs() < 0.5 && (still[1] - 1080.0).abs() < 0.5, "{still:?}");
+        assert!(
+            still[0].abs() < 0.5 && (still[1] - 1080.0).abs() < 0.5,
+            "{still:?}"
+        );
         assert!(before != after);
         // At the limit the scale stays but the canvas still moves by the unclamped step.
         panel.scale = MAX_SCALE;
@@ -1194,7 +1212,10 @@ mod tests {
         let local = [20_345.0, -10_222.0];
         let screen = panel.to_screen(local, view);
         let back = panel.to_local(screen, view);
-        assert!((back[0] - local[0]).abs() < 0.05 && (back[1] - local[1]).abs() < 0.05, "{back:?}");
+        assert!(
+            (back[0] - local[0]).abs() < 0.05 && (back[1] - local[1]).abs() < 0.05,
+            "{back:?}"
+        );
         // The graph's window is centred in the middle of the window with no pan.
         panel.pan = [0.0, 0.0];
         let middle = panel.to_screen([panel.panel[0] / 2.0, -panel.panel[1] / 2.0], view);
@@ -1215,10 +1236,20 @@ mod tests {
         panel.set_running(true);
         panel.graph = GraphType::Circular;
         panel.step(0.016, view);
-        assert_eq!(panel.neurons[at].pos, held, "it does not move while it is dragged");
-        assert_eq!(panel.neurons[at].velocity, [0.0, 0.0], "and gathers no speed");
+        assert_eq!(
+            panel.neurons[at].pos, held,
+            "it does not move while it is dragged"
+        );
+        assert_eq!(
+            panel.neurons[at].velocity,
+            [0.0, 0.0],
+            "and gathers no speed"
+        );
         let other = panel.neuron_of(49).expect("other");
-        assert!(panel.neurons[other].velocity != [0.0, 0.0] || panel.neurons[other].pos != panel.neurons[other].hidden_pos);
+        assert!(
+            panel.neurons[other].velocity != [0.0, 0.0]
+                || panel.neurons[other].pos != panel.neurons[other].hidden_pos
+        );
         panel.release_neuron(at);
         assert!(!panel.neurons[at].dragged);
         // The holder keeps it: far outside the window it is clamped to the holder's rectangle.
@@ -1323,7 +1354,10 @@ mod tests {
         // Positions follow the ranks (the step is nMax x height step over (inputs - 1)).
         let step = 2.0 * 150.0 / 1.0;
         assert_eq!(panel.neurons[b].pos, [SIDE_PADDING, -VERTICAL_PADDING]);
-        assert_eq!(panel.neurons[a].pos, [SIDE_PADDING, -VERTICAL_PADDING - step]);
+        assert_eq!(
+            panel.neurons[a].pos,
+            [SIDE_PADDING, -VERTICAL_PADDING - step]
+        );
         // The one that changed rank takes its place as its hidden position too.
         assert_eq!(panel.neurons[a].hidden_pos, panel.neurons[a].pos);
     }
@@ -1356,12 +1390,21 @@ mod tests {
         };
         assert!(!low(&panel, 0) && !low(&panel, 48) && !low(&panel, 33));
         assert!(low(&panel, 1), "an input of the same type is not reachable");
-        assert!(low(&panel, 34), "the output behind a disabled synapse is not");
+        assert!(
+            low(&panel, 34),
+            "the output behind a disabled synapse is not"
+        );
         assert!(low(&panel, 49));
         let synapse = |panel: &ExpandedBrain, index: usize| panel.synapses[index].low;
         assert!(!synapse(&panel, 0) && !synapse(&panel, 1));
-        assert!(synapse(&panel, 2), "1 -> 48: its other end is not highlighted");
-        assert!(!synapse(&panel, 3), "a disabled synapse never dims (it has its own alpha)");
+        assert!(
+            synapse(&panel, 2),
+            "1 -> 48: its other end is not highlighted"
+        );
+        assert!(
+            !synapse(&panel, 3),
+            "a disabled synapse never dims (it has its own alpha)"
+        );
         assert!(synapse(&panel, 4) && synapse(&panel, 5));
         assert_eq!(panel.synapses[3].alpha(), 0.25);
         assert_eq!(panel.synapses[4].alpha(), 0.01);

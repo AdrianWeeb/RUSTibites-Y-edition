@@ -21,7 +21,9 @@ pub fn pairs_for_dump(json_path: &Path) -> HashMap<(char, char), f32> {
     let Some(stem) = json_path.file_stem().and_then(|stem| stem.to_str()) else {
         return HashMap::new();
     };
-    let Ok(text) = std::fs::read_to_string(json_path.with_file_name(format!("{stem}_kerning.json"))) else {
+    let Ok(text) =
+        std::fs::read_to_string(json_path.with_file_name(format!("{stem}_kerning.json")))
+    else {
         return HashMap::new();
     };
     parse(&text)
@@ -77,12 +79,21 @@ mod tests {
 
     #[test]
     fn a_pair_file_gives_its_values_in_ems() {
-        let table = parse(r#"{"pointSize":90.0,"pairs":[["T","o",-3.5],["A","V",-4.5],["x","y",0.0],["ab","c",-1.0]]}"#);
-        assert_eq!(table.len(), 2, "a zero adjustment and a multi-character key are left out: {table:?}");
+        let table = parse(
+            r#"{"pointSize":90.0,"pairs":[["T","o",-3.5],["A","V",-4.5],["x","y",0.0],["ab","c",-1.0]]}"#,
+        );
+        assert_eq!(
+            table.len(),
+            2,
+            "a zero adjustment and a multi-character key are left out: {table:?}"
+        );
         assert!((table[&('T', 'o')] - -3.5 / 90.0).abs() < 1e-6);
         assert!((table[&('A', 'V')] - -0.05).abs() < 1e-6);
         assert!(parse("not json").is_empty());
-        assert!(parse(r#"{"pairs":[["T","o",-3.5]]}"#).is_empty(), "no point size");
+        assert!(
+            parse(r#"{"pairs":[["T","o",-3.5]]}"#).is_empty(),
+            "no point size"
+        );
     }
 
     #[test]
@@ -94,7 +105,11 @@ mod tests {
         }
         // Roboto Bold (point size 90): the o sits 3.47 units under a capital T; letters that sit apart have no pair.
         let bold = pairs_for_dump(&dir.join("Roboto-Bold_SDF_NoOutline.json"));
-        assert!((bold[&('T', 'o')] - -3.468_75 / 90.0).abs() < 1e-5, "{:?}", bold.get(&('T', 'o')));
+        assert!(
+            (bold[&('T', 'o')] - -3.468_75 / 90.0).abs() < 1e-5,
+            "{:?}",
+            bold.get(&('T', 'o'))
+        );
         assert!(!bold.contains_key(&('i', 'l')));
         // Liberation (point size 86).
         let liberation = pairs_for_dump(&dir.join("LiberationSans_SDF.json"));

@@ -55,7 +55,10 @@ pub struct ScenarioSaver {
 
 impl std::fmt::Debug for ScenarioSaver {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ScenarioSaver").field("name", &self.name).field("focus", &self.focus).finish_non_exhaustive()
+        f.debug_struct("ScenarioSaver")
+            .field("name", &self.name)
+            .field("focus", &self.focus)
+            .finish_non_exhaustive()
     }
 }
 
@@ -68,7 +71,7 @@ impl ScenarioSaver {
             return Some("invalid");
         }
         let lower = self.name.to_lowercase();
-        self.official.iter().any(|name| *name == lower).then_some("official")
+        self.official.contains(&lower).then_some("official")
     }
 
     /// The Save button is interactable.
@@ -137,7 +140,9 @@ impl App {
                 files
                     .into_iter()
                     .filter_map(|file| match bibites_io::read_scenario_card(&file.path) {
-                        Ok(Some(card)) if card.info.is_official => Some(card.info.name.to_lowercase()),
+                        Ok(Some(card)) if card.info.is_official => {
+                            Some(card.info.name.to_lowercase())
+                        }
                         _ => None,
                     })
                     .collect()
@@ -146,12 +151,21 @@ impl App {
         // `SceneScreenShotHandler`: the picture of the whole world as it is now.
         let image = self.world_screenshot();
         let picture_png = image.as_ref().and_then(|image| image.to_png_bytes().ok());
-        let picture = image.map(|image| Arc::new(UiTexture { width: image.width, height: image.height, rgba: image.rgba }));
+        let picture = image.map(|image| {
+            Arc::new(UiTexture {
+                width: image.width,
+                height: image.height,
+                rgba: image.rgba,
+            })
+        });
         self.scenario_saver = Some(ScenarioSaver {
             name: String::new(),
             description: String::new(),
             focus: Field::Name,
-            caret: Caret { pos: usize::MAX, anchor: None },
+            caret: Caret {
+                pos: usize::MAX,
+                anchor: None,
+            },
             previous_pause: self.paused,
             picture_png,
             picture,
@@ -239,18 +253,42 @@ impl App {
         // the player's own, and is found by its name).
         let mut template_bytes: Vec<(String, Vec<u8>)> = Vec::new();
         for row in &contents.scene.bibite_spawns {
-            let file_name = row.path.rsplit(['/', '\\']).next().unwrap_or(&row.path).to_owned();
-            if file_name.is_empty() || template_bytes.iter().any(|(entry, _)| *entry == format!("templates/{file_name}")) {
+            let file_name = row
+                .path
+                .rsplit(['/', '\\'])
+                .next()
+                .unwrap_or(&row.path)
+                .to_owned();
+            if file_name.is_empty()
+                || template_bytes
+                    .iter()
+                    .any(|(entry, _)| *entry == format!("templates/{file_name}"))
+            {
                 continue;
             }
-            let candidates = [PathBuf::from(&row.path), self.storage.templates_dir().join(&file_name), self.storage.bibites_dir().join(&file_name)];
-            if let Some(bytes) = candidates.iter().filter(|path| path.is_file()).find_map(|path| std::fs::read(path).ok()) {
+            let candidates = [
+                PathBuf::from(&row.path),
+                self.storage.templates_dir().join(&file_name),
+                self.storage.bibites_dir().join(&file_name),
+            ];
+            if let Some(bytes) = candidates
+                .iter()
+                .filter(|path| path.is_file())
+                .find_map(|path| std::fs::read(path).ok())
+            {
                 template_bytes.push((format!("templates/{file_name}"), bytes));
             }
         }
         let path = self.scenario_path(name);
-        let result = bibites_io::scenario_bundle_from_contents(&contents, name, &description, GAME_VERSION, picture, template_bytes)
-            .and_then(|bundle| bibites_io::write_scenario_bundle(&bundle, &path));
+        let result = bibites_io::scenario_bundle_from_contents(
+            &contents,
+            name,
+            &description,
+            GAME_VERSION,
+            picture,
+            template_bytes,
+        )
+        .and_then(|bundle| bibites_io::write_scenario_bundle(&bundle, &path));
         match result {
             Ok(()) => {
                 self.last_action = format!("saved scenario {}", path.display());
@@ -268,7 +306,11 @@ impl App {
             return;
         }
         let typed = std::mem::take(&mut self.typed);
-        let pasted = if input.paste_tag { self.clipboard_in.take().unwrap_or_default() } else { String::new() };
+        let pasted = if input.paste_tag {
+            self.clipboard_in.take().unwrap_or_default()
+        } else {
+            String::new()
+        };
         if self.confirm_dialog.is_some() {
             return;
         }
@@ -281,7 +323,10 @@ impl App {
         if input.backspace {
             saver.backspace();
         }
-        saver.keys(crate::text_field::EditKeys { backspace: false, ..keys });
+        saver.keys(crate::text_field::EditKeys {
+            backspace: false,
+            ..keys
+        });
         if input.enter {
             saver.enter();
         }
@@ -298,7 +343,10 @@ mod tests {
 
     /// An app on a starter world whose storage is a folder of its own.
     fn app_in(name: &str) -> (App, PathBuf) {
-        let dir = std::env::temp_dir().join(format!("rustibites-scenariosaver-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "rustibites-scenariosaver-{name}-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         let world = LoadedWorld::load(None, 7, 12, 1).expect("starter world");
         let mut app = App::new(world, Vec2::new(1280.0, 800.0), None);
@@ -308,7 +356,10 @@ mod tests {
     }
 
     fn idle() -> FrameInput {
-        FrameInput { dt: 0.016, ..FrameInput::default() }
+        FrameInput {
+            dt: 0.016,
+            ..FrameInput::default()
+        }
     }
 
     fn type_in(app: &mut App, text: &str) {
@@ -328,7 +379,10 @@ mod tests {
         let picture = saver.picture.as_ref().expect("the picture of the world");
         assert_eq!((picture.width, picture.height), (400, 400));
         // Escape closes it, and the pause it held ends.
-        app.handle_input(&FrameInput { quit: true, ..idle() });
+        app.handle_input(&FrameInput {
+            quit: true,
+            ..idle()
+        });
         assert!(app.scenario_saver.is_none() && !app.paused);
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -340,23 +394,40 @@ mod tests {
         type_in(&mut app, "Test Oasis");
         app.apply_ui_actions(&[UiAction::ScenarioSaver(ACTION_DESCRIPTION)]);
         type_in(&mut app, "Dry lands");
-        assert_eq!(app.scenario_saver.as_ref().expect("form").name, "Test Oasis");
+        assert_eq!(
+            app.scenario_saver.as_ref().expect("form").name,
+            "Test Oasis"
+        );
         app.apply_ui_actions(&[UiAction::ScenarioSaver(ACTION_SAVE)]);
         let path = dir.join("Scenarios").join("Test Oasis.zip");
         assert!(path.is_file(), "{}", app.last_action);
-        assert!(app.scenario_saver.is_none() && !app.paused, "the form closed");
-        let bundle = bibites_io::load_scenario_bundle(&path).expect("the game's own loader reads it");
+        assert!(
+            app.scenario_saver.is_none() && !app.paused,
+            "the form closed"
+        );
+        let bundle =
+            bibites_io::load_scenario_bundle(&path).expect("the game's own loader reads it");
         assert_eq!(bundle.info.name, "Test Oasis");
         assert_eq!(bundle.info.description, "Dry lands");
         assert_eq!(bundle.info.version_text, GAME_VERSION);
         assert!(!bundle.info.is_official);
         let png = bundle.img_png.as_ref().expect("img.png");
         assert_eq!(&png[..8], &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
-        assert_eq!(bundle.scenario.zones.len(), app.world.zones.explicit_count());
-        assert_eq!(bundle.scenario.zone_groups.len(), app.world.zone_groups.len());
-        assert_eq!(bundle.settings.scenario.pellet_energy, app.world.settings.scenario.pellet_energy);
+        assert_eq!(
+            bundle.scenario.zones.len(),
+            app.world.zones.explicit_count()
+        );
+        assert_eq!(
+            bundle.scenario.zone_groups.len(),
+            app.world.zone_groups.len()
+        );
+        assert_eq!(
+            bundle.settings.scenario.pellet_energy,
+            app.world.settings.scenario.pellet_energy
+        );
         // It starts a world.
-        bibites_core::world::World::new(bundle.settings, bundle.scenario, 3).expect("a world from the saved scenario");
+        bibites_core::world::World::new(bundle.settings, bundle.scenario, 3)
+            .expect("a world from the saved scenario");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -371,10 +442,20 @@ mod tests {
         std::fs::write(&path, b"old").expect("a marker");
         app.apply_ui_actions(&[UiAction::DynSaveScenario]);
         type_in(&mut app, "Twice");
-        assert!(app.scenario_saver_name_exists(), "the form warns under the name");
+        assert!(
+            app.scenario_saver_name_exists(),
+            "the form warns under the name"
+        );
         app.apply_ui_actions(&[UiAction::ScenarioSaver(ACTION_SAVE)]);
-        assert_eq!(app.confirm_dialog, Some(ConfirmKind::OverwriteScenario("Twice".to_owned())));
-        assert_eq!(std::fs::read(&path).expect("file"), b"old", "nothing is written before the answer");
+        assert_eq!(
+            app.confirm_dialog,
+            Some(ConfirmKind::OverwriteScenario("Twice".to_owned()))
+        );
+        assert_eq!(
+            std::fs::read(&path).expect("file"),
+            b"old",
+            "nothing is written before the answer"
+        );
         // Cancel keeps the form and the file.
         app.apply_ui_actions(&[UiAction::Invoke(ControlCommand::Cancel)]);
         assert!(app.scenario_saver.is_some() && app.confirm_dialog.is_none());
@@ -383,7 +464,10 @@ mod tests {
         app.apply_ui_actions(&[UiAction::ScenarioSaver(ACTION_SAVE)]);
         app.apply_ui_actions(&[UiAction::Invoke(ControlCommand::Confirm)]);
         assert!(app.scenario_saver.is_none());
-        assert!(bibites_io::load_scenario_bundle(&path).is_ok(), "the old marker was replaced");
+        assert!(
+            bibites_io::load_scenario_bundle(&path).is_ok(),
+            "the old marker was replaced"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -392,9 +476,18 @@ mod tests {
         let (mut app, dir) = app_in("refused");
         app.apply_ui_actions(&[UiAction::DynSaveScenario]);
         type_in(&mut app, "a/b");
-        assert_eq!(app.scenario_saver.as_ref().expect("form").name_problem(), Some("invalid"));
+        assert_eq!(
+            app.scenario_saver.as_ref().expect("form").name_problem(),
+            Some("invalid")
+        );
         app.apply_ui_actions(&[UiAction::ScenarioSaver(ACTION_SAVE)]);
-        assert!(!dir.join("Scenarios").exists() || std::fs::read_dir(dir.join("Scenarios")).expect("dir").next().is_none());
+        assert!(
+            !dir.join("Scenarios").exists()
+                || std::fs::read_dir(dir.join("Scenarios"))
+                    .expect("dir")
+                    .next()
+                    .is_none()
+        );
         assert!(app.scenario_saver.is_some(), "the form stays");
         let saver = app.scenario_saver.as_mut().expect("form");
         saver.name = "Default".to_owned();
@@ -412,15 +505,27 @@ mod tests {
         // Open the form while the world runs: a space typed into the name is a character, not the pause key.
         app.paused = false;
         app.accumulator = 0.0;
-        app.handle_input(&FrameInput { toggle_pause: true, ..idle() });
-        assert!(!app.paused, "the pause key is ignored while the form is open");
+        app.handle_input(&FrameInput {
+            toggle_pause: true,
+            ..idle()
+        });
+        assert!(
+            !app.paused,
+            "the pause key is ignored while the form is open"
+        );
         type_in(&mut app, "a b");
         assert_eq!(app.scenario_saver.as_ref().expect("form").name, "a b");
         app.apply_ui_actions(&[UiAction::ScenarioSaver(ACTION_DESCRIPTION)]);
         type_in(&mut app, "x");
-        app.handle_input(&FrameInput { enter: true, ..idle() });
+        app.handle_input(&FrameInput {
+            enter: true,
+            ..idle()
+        });
         type_in(&mut app, "y");
-        assert_eq!(app.scenario_saver.as_ref().expect("form").description, "x\ny");
+        assert_eq!(
+            app.scenario_saver.as_ref().expect("form").description,
+            "x\ny"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 }

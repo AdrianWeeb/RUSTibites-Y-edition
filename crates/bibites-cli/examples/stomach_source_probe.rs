@@ -31,7 +31,9 @@ fn counters(world: &World) -> HashMap<BibiteId, Counters> {
                 Counters {
                     stomach: r.stomach.total_amount(),
                     consumed: f.plant_consumed_u2 + f.meat_consumed_u2 + f.bibite_consumed_u2,
-                    swallows: f.plant_swallow_events + f.meat_swallow_events + f.bibite_swallow_events,
+                    swallows: f.plant_swallow_events
+                        + f.meat_swallow_events
+                        + f.bibite_swallow_events,
                     damage: f.bibite_damage_dealt,
                 },
             )
@@ -53,7 +55,12 @@ fn main() {
     let contents = bibites_io::load_world_contents(&path, None).expect("load the save");
     let mut world = World::from_contents(contents).expect("world");
     world.set_threads(threads);
-    eprintln!("loaded {} bibites, {} eggs, {} pellets", world.bibites.len(), world.eggs.len(), world.pellets.len());
+    eprintln!(
+        "loaded {} bibites, {} eggs, {} pellets",
+        world.bibites.len(),
+        world.eggs.len(),
+        world.pellets.len()
+    );
     let mut by_source: HashMap<&'static str, HashMap<BibiteId, Tally>> = HashMap::new();
     let mut negative_digestion: HashMap<BibiteId, (u32, f32)> = HashMap::new();
     let mut unexplained_examples: Vec<String> = Vec::new();
@@ -68,7 +75,10 @@ fn main() {
         world.tick();
         for (id, r) in world.bibites.iter() {
             for content in r.stomach.contents() {
-                if content.digestion_rate < 0.0 || !content.digestion_rate.is_finite() || !content.amount.is_finite() {
+                if content.digestion_rate < 0.0
+                    || !content.digestion_rate.is_finite()
+                    || !content.amount.is_finite()
+                {
                     let entry = negative_digestion.entry(id).or_default();
                     entry.0 += 1;
                     entry.1 = content.digestion_rate;
@@ -82,8 +92,10 @@ fn main() {
                 continue;
             }
             let f = &r.feeding;
-            let consumed = f.plant_consumed_u2 + f.meat_consumed_u2 + f.bibite_consumed_u2 - b.consumed;
-            let swallows = f.plant_swallow_events + f.meat_swallow_events + f.bibite_swallow_events - b.swallows;
+            let consumed =
+                f.plant_consumed_u2 + f.meat_consumed_u2 + f.bibite_consumed_u2 - b.consumed;
+            let swallows = f.plant_swallow_events + f.meat_swallow_events + f.bibite_swallow_events
+                - b.swallows;
             let damage = f.bibite_damage_dealt - b.damage;
             let source = if consumed > 0.0 || swallows > 0 {
                 "pellets eaten / bibites swallowed"
@@ -96,7 +108,16 @@ fn main() {
             tally.ticks += 1;
             tally.grown += grew;
             if source.starts_with("NOTHING") && unexplained_examples.len() < 40 {
-                let slots: Vec<String> = r.stomach.contents().map(|c| format!("{:?} amount {:.3} rate {:.4} eff {:.3}", c.material, c.amount, c.digestion_rate, c.efficiency)).collect();
+                let slots: Vec<String> = r
+                    .stomach
+                    .contents()
+                    .map(|c| {
+                        format!(
+                            "{:?} amount {:.3} rate {:.4} eff {:.3}",
+                            c.material, c.amount, c.digestion_rate, c.efficiency
+                        )
+                    })
+                    .collect();
                 unexplained_examples.push(format!(
                     "tick {tick}: {:?} grew {:.4} ({:.3} -> {:.3}); corpse {}; targets before {:?}; slots [{}]",
                     id,
@@ -116,7 +137,12 @@ fn main() {
     for (source, per) in sources {
         let total: f32 = per.values().map(|t| t.grown).sum();
         let ticks_sum: u32 = per.values().map(|t| t.ticks).sum();
-        println!("-- {source}: {} bibites, {} bibite-ticks, {:.1} u2 in all", per.len(), ticks_sum, total);
+        println!(
+            "-- {source}: {} bibites, {} bibite-ticks, {:.1} u2 in all",
+            per.len(),
+            ticks_sum,
+            total
+        );
         let mut top: Vec<_> = per.iter().collect();
         top.sort_by(|a, b| b.1.grown.total_cmp(&a.1.grown));
         for (id, t) in top.iter().take(8) {
@@ -151,10 +177,16 @@ fn main() {
                         .collect::<Vec<_>>()
                 )
             });
-            println!("   {:?}: grew in {} ticks, {:.2} u2 :: {}", id, t.ticks, t.grown, alive);
+            println!(
+                "   {:?}: grew in {} ticks, {:.2} u2 :: {}",
+                id, t.ticks, t.grown, alive
+            );
         }
     }
-    println!("-- slots digesting backwards (negative or not-a-number rate): {} bibites", negative_digestion.len());
+    println!(
+        "-- slots digesting backwards (negative or not-a-number rate): {} bibites",
+        negative_digestion.len()
+    );
     for (id, (n, rate)) in negative_digestion.iter().take(15) {
         println!("   {id:?}: {n} slot-ticks, last rate {rate}");
     }

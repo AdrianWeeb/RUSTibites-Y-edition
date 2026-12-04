@@ -158,7 +158,12 @@ pub fn emit(
         .iter()
         .map(|zone| {
             let centre = crate::scenario_editor::zone_shape(&zone.config, size).centre;
-            crate::species_panel::position::ZoneLabel::of(zone, &app.world.zones.globals, size, centre)
+            crate::species_panel::position::ZoneLabel::of(
+                zone,
+                &app.world.zones.globals,
+                size,
+                centre,
+            )
         })
         .collect();
     crate::species_panel::position::emit_zone_labels(
@@ -267,7 +272,10 @@ mod tests {
         // A canvas 640 reference px wider: the settings panel is flush with its right edge, and the preview hangs left of it.
         let (wide_scale, wide_pos, wide_size, wide_drawn) = place(2560.0, 1080.0);
         assert_eq!(wide_scale, 1.0);
-        assert!((wide_pos.x - (PANEL[0] + 640.0)).abs() < 0.01, "{wide_pos:?}");
+        assert!(
+            (wide_pos.x - (PANEL[0] + 640.0)).abs() < 0.01,
+            "{wide_pos:?}"
+        );
         assert!((wide_pos.y - pos.y).abs() < 0.01 && wide_size == size && wide_drawn == drawn);
     }
 

@@ -13,20 +13,27 @@ pub struct Caret {
 }
 
 fn byte_of(text: &str, chars: usize) -> usize {
-    text.char_indices().nth(chars).map_or(text.len(), |(index, _)| index)
+    text.char_indices()
+        .nth(chars)
+        .map_or(text.len(), |(index, _)| index)
 }
 
 impl Caret {
     /// A caret at the end of `text`.
     #[must_use]
     pub fn at_end(text: &str) -> Self {
-        Self { pos: text.chars().count(), anchor: None }
+        Self {
+            pos: text.chars().count(),
+            anchor: None,
+        }
     }
 
     /// The selected characters as `(from, to)`, when any.
     #[must_use]
     pub fn selection(&self) -> Option<(usize, usize)> {
-        self.anchor.filter(|anchor| *anchor != self.pos).map(|anchor| (anchor.min(self.pos), anchor.max(self.pos)))
+        self.anchor
+            .filter(|anchor| *anchor != self.pos)
+            .map(|anchor| (anchor.min(self.pos), anchor.max(self.pos)))
     }
 
     /// Selects the whole text (`onFocusSelectAll`, Ctrl + A).
@@ -237,7 +244,12 @@ pub fn nearest_edge(edges: &[f32], x: f32) -> usize {
     edges
         .iter()
         .enumerate()
-        .min_by(|a, b| (a.1 - x).abs().partial_cmp(&(b.1 - x).abs()).unwrap_or(std::cmp::Ordering::Equal))
+        .min_by(|a, b| {
+            (a.1 - x)
+                .abs()
+                .partial_cmp(&(b.1 - x).abs())
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
         .map_or(0, |(index, _)| index)
 }
 
@@ -247,17 +259,42 @@ mod tests {
     fn edit_types_at_the_caret_moves_it_and_honours_the_limit() {
         let mut text = String::from("abc");
         let mut caret = Caret::at_end(&text);
-        edit(&mut text, &mut caret, "", 5, EditKeys { left: true, ..EditKeys::default() });
+        edit(
+            &mut text,
+            &mut caret,
+            "",
+            5,
+            EditKeys {
+                left: true,
+                ..EditKeys::default()
+            },
+        );
         edit(&mut text, &mut caret, "XY", 5, EditKeys::default());
         assert_eq!(text, "abXYc");
         edit(&mut text, &mut caret, "Z", 5, EditKeys::default());
         assert_eq!(text, "abXYc", "full");
-        edit(&mut text, &mut caret, "", 5, EditKeys { backspace: true, home: true, ..EditKeys::default() });
+        edit(
+            &mut text,
+            &mut caret,
+            "",
+            5,
+            EditKeys {
+                backspace: true,
+                home: true,
+                ..EditKeys::default()
+            },
+        );
         assert_eq!(text, "abXc");
         assert_eq!(caret.pos, 0);
-        set_display_caret(Caret { pos: 2, anchor: None });
+        set_display_caret(Caret {
+            pos: 2,
+            anchor: None,
+        });
         assert_eq!(with_caret(&text), "ab|Xc");
-        set_display_caret(Caret { pos: usize::MAX, anchor: None });
+        set_display_caret(Caret {
+            pos: usize::MAX,
+            anchor: None,
+        });
         assert_eq!(with_caret("hi"), "hi|");
     }
 
@@ -299,7 +336,10 @@ mod tests {
         caret.left(true);
         assert_eq!(caret.selection(), Some((1, 3)));
         caret.delete(&mut text);
-        assert_eq!((text.as_str(), caret.pos, caret.selection()), ("e", 1, None));
+        assert_eq!(
+            (text.as_str(), caret.pos, caret.selection()),
+            ("e", 1, None)
+        );
     }
 
     #[test]

@@ -1176,14 +1176,29 @@ impl Genome {
 
     /// `BibiteGenes.OneMutation` `count` times (the game's `Mutate(n)`): a uniform gene moves by a drawn delta and is clamped to its range;
     /// the sigma is read again for each (the sigma gene itself may mutate first).
-    pub fn mutate_times<S: GenomeSettings + ?Sized>(&mut self, count: usize, rng: &mut Rng, s: &S, factor: &MutationFactor) {
+    pub fn mutate_times<S: GenomeSettings + ?Sized>(
+        &mut self,
+        count: usize,
+        rng: &mut Rng,
+        s: &S,
+        factor: &MutationFactor,
+    ) {
         for _ in 0..count {
             mutation_counters::add_gene_mutation(1);
             let index = rng.usize_below(N_GENES);
             let gene = ALL_GENES[index];
             let def = gene.def();
-            let sigma = self.gene(Gene::MutationAmountSigma) + s.background_mutation_variance() + factor.intensity_increase;
-            let delta = next_mutation_value(rng, self.genes[index], sigma, def.span(), def.purely_relative, s.relative_mutation_share());
+            let sigma = self.gene(Gene::MutationAmountSigma)
+                + s.background_mutation_variance()
+                + factor.intensity_increase;
+            let delta = next_mutation_value(
+                rng,
+                self.genes[index],
+                sigma,
+                def.span(),
+                def.purely_relative,
+                s.relative_mutation_share(),
+            );
             self.genes[index] = clamp(self.genes[index] + delta, def.min, def.max);
         }
     }

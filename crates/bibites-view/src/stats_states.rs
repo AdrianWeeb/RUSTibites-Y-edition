@@ -160,7 +160,10 @@ impl Measure for StatsMeasure<'_> {
             // TMP's synthetic bold advances every character but the last `boldSpacing` (0.07) of an em more, on the Roboto and the
             // Liberation faces alike (captured: "Tag:" at 22 is 43.31 regular and 47.94 bold, "Species ID:" at 14 is 69.8 and 79.61,
             // "Species:" at 26 in Liberation is 99.77 and 112.51, "Total Damages Suffered:" at 20 is 221.14 kerned and 251.95 bold).
-            width + text.chars().count().saturating_sub(1) as f32 * crate::text_sdf::BOLD_SPACING * size
+            width
+                + text.chars().count().saturating_sub(1) as f32
+                    * crate::text_sdf::BOLD_SPACING
+                    * size
         } else {
             width
         }

@@ -198,7 +198,12 @@ pub const TOOLBAR: [f32; 4] = [LIST[0], LIST[1], LIST[2], 78.0];
 /// The brain editor (`BrainEditor`): the rest of the tab, the panels' space (their pivots count from its bottom left).
 pub const EDITOR: [f32; 4] = [LIST[0], LIST[1] + 78.0, LIST[2], LIST[3] - 78.0];
 /// The scroll view (inset 16 on the sides and at the bottom).
-const SCROLL_VIEW: [f32; 4] = [EDITOR[0] + 16.0, EDITOR[1], EDITOR[2] - 32.0, EDITOR[3] - 16.0];
+const SCROLL_VIEW: [f32; 4] = [
+    EDITOR[0] + 16.0,
+    EDITOR[1],
+    EDITOR[2] - 32.0,
+    EDITOR[3] - 16.0,
+];
 /// A scroll bar's thickness (`Scrollbar` 12), which is also its sliding area's inset.
 const BAR: f32 = 12.0;
 /// A toolbar button.
@@ -902,10 +907,9 @@ fn clipped_icon(
     let Some(texture) = d.ui.texture_of_alias(sprite) else {
         return;
     };
-    let Some(size) = d
-        .ui
-        .texture(texture)
-        .map(|texture| (texture.width as f32, texture.height as f32))
+    let Some(size) =
+        d.ui.texture(texture)
+            .map(|texture| (texture.width as f32, texture.height as f32))
     else {
         return;
     };
@@ -1072,11 +1076,7 @@ fn toolbar(frame: &mut UiFrame, d: &Drawer<'_>, app: &App, session: &EditorSessi
     let layout = toolbar_layout(edit.save_anchors);
     let button = |frame: &mut UiFrame, x: f32, enabled: bool| -> [f32; 4] {
         let rect = [x, BUTTON_Y, BUTTON, BUTTON];
-        let tint: Rgba = if enabled {
-            WHITE
-        } else {
-            [140, 140, 140, 255]
-        };
+        let tint: Rgba = if enabled { WHITE } else { [140, 140, 140, 255] };
         d.slice(frame, "base_icon", 5.0, 1.0, rect, tint);
         rect
     };
@@ -1453,7 +1453,15 @@ fn value_cell(frame: &mut UiFrame, d: &Drawer<'_>, app: &App, cell: &Cell<'_>) -
             edit.text,
             if edit.caret_visible() { "|" } else { "" }
         );
-        put(frame, d, &shown, cell.edit[0] + 10.0, cell.centre, 16.0, FIELD);
+        put(
+            frame,
+            d,
+            &shown,
+            cell.edit[0] + 10.0,
+            cell.centre,
+            16.0,
+            FIELD,
+        );
         frame.hit(
             cell.id,
             d.at(cell.edit[0], cell.edit[1]),
@@ -1512,7 +1520,11 @@ fn slider_row(frame: &mut UiFrame, d: &Drawer<'_>, app: &App, r: &SliderRow<'_>)
     };
     // While the value is typed the edit section replaces the value and the slider: it takes what the name leaves of the row, by
     // the layout group's shares (the name's minimum 84, or its own text; the section's 100 to 200, flexible 1).
-    let name_share = if r.which == Slider::Weight { 40.0 } else { 84.0 };
+    let name_share = if r.which == Slider::Weight {
+        40.0
+    } else {
+        84.0
+    };
     let widths = distribute(
         row[2],
         15.0,
@@ -1600,11 +1612,7 @@ fn panel_buttons(
     let xs = [panel[0] + 5.0, panel[0] + 55.0, panel[0] + panel[2] - 40.0];
     for (index, ((icon, action, name, enabled), x)) in buttons.into_iter().zip(xs).enumerate() {
         let rect = [x, panel[1] + 5.0, 35.0, 35.0];
-        let tint: Rgba = if enabled {
-            WHITE
-        } else {
-            [140, 140, 140, 255]
-        };
+        let tint: Rgba = if enabled { WHITE } else { [140, 140, 140, 255] };
         d.slice(frame, "base_icon", 5.0, 1.0, rect, tint);
         d.icon(frame, icon, rect, tint);
         if enabled {
@@ -1615,7 +1623,12 @@ fn panel_buttons(
                 UiAction::Editor(EditorAction::Brain(action)),
             );
         }
-        tip(frame, d, rect, &format!("BrainEditor/{path}/buttons/{name}"));
+        tip(
+            frame,
+            d,
+            rect,
+            &format!("BrainEditor/{path}/buttons/{name}"),
+        );
     }
 }
 
@@ -1797,7 +1810,12 @@ fn node_panel(
     d.icon(
         frame,
         "DropdownArrow",
-        [dropdown[0] + dropdown[2] - 25.0, dropdown[1] + 2.5, 20.0, 20.0],
+        [
+            dropdown[0] + dropdown[2] - 25.0,
+            dropdown[1] + 2.5,
+            20.0,
+            20.0,
+        ],
         WHITE,
     );
     if hidden {
@@ -2065,7 +2083,12 @@ fn info_panel(frame: &mut UiFrame, d: &Drawer<'_>, view: &BrainView) {
         d.at(panel[2], panel[3]),
         UiAction::Editor(EditorAction::Brain(BrainAction::Consume)),
     );
-    let scroll_view = [panel[0] + 10.0, panel[1] + 10.0, panel[2] - 20.0, panel[3] - 20.0];
+    let scroll_view = [
+        panel[0] + 10.0,
+        panel[1] + 10.0,
+        panel[2] - 20.0,
+        panel[3] - 20.0,
+    ];
     let x = scroll_view[0] + 200.0;
     let width = scroll_view[2] - 9.0 - 400.0;
     let mut y = scroll_view[1] + 16.0 - view.info_scroll;
@@ -2078,7 +2101,15 @@ fn info_panel(frame: &mut UiFrame, d: &Drawer<'_>, view: &BrainView) {
             // A line shows when it is whole inside the scroll view (the renderers have no clip).
             if y >= scroll_view[1] && y + line_h <= scroll_view[1] + scroll_view[3] {
                 if centred {
-                    put_centred(frame, d, &line, x + width / 2.0, y + line_h / 2.0, size, WHITE);
+                    put_centred(
+                        frame,
+                        d,
+                        &line,
+                        x + width / 2.0,
+                        y + line_h / 2.0,
+                        size,
+                        WHITE,
+                    );
                 } else {
                     put(frame, d, &line, x, y + line_h / 2.0, size, WHITE);
                 }
@@ -2106,18 +2137,58 @@ pub fn info_scroll_max() -> f32 {
 /// The help's texts (`Brain Info Panel`): the text, its size, whether it is centred, and the space under it.
 const INFO_TEXTS: [(&str, f32, bool, f32); 13] = [
     ("Brain Editor", 50.22, true, 8.0),
-    ("Edit a bibite's brain to your heart's content!\nSimply click on an element of the brain to edit it", 24.0, false, 16.0),
+    (
+        "Edit a bibite's brain to your heart's content!\nSimply click on an element of the brain to edit it",
+        24.0,
+        false,
+        16.0,
+    ),
     ("Keyboard shortcuts:", 36.0, false, 4.0),
-    ("[SHIFT-Click Node] => Create a new Connection from that node\n   Simply click on the node you want to link to the previous one\n   *Output nodes can't have outgoing connections, so to it instead*\n\n[SPACE] => Create a node at your mouse position\n   This will open a dropdown with all avalaible choice and a search bar\n   *you can do this even when you're making a new connection*\n\n[DELETE] => Delete selected element\n   *will also remove all connections to and from a removed node*\n\n[ESCAPE] => Unselect  element, cancel node or connection placement", 24.0, false, 16.0),
+    (
+        "[SHIFT-Click Node] => Create a new Connection from that node\n   Simply click on the node you want to link to the previous one\n   *Output nodes can't have outgoing connections, so to it instead*\n\n[SPACE] => Create a node at your mouse position\n   This will open a dropdown with all avalaible choice and a search bar\n   *you can do this even when you're making a new connection*\n\n[DELETE] => Delete selected element\n   *will also remove all connections to and from a removed node*\n\n[ESCAPE] => Unselect  element, cancel node or connection placement",
+        24.0,
+        false,
+        16.0,
+    ),
     ("Brain Basics and Functionning:", 36.0, false, 4.0),
-    ("Every brain tick, 4 steps execute one after the other:\n\n1 - Recording Senses ", 28.0, false, 2.0),
-    ("The senses of the bibites are recorded and writen as the according \n", 24.0, false, 8.0),
+    (
+        "Every brain tick, 4 steps execute one after the other:\n\n1 - Recording Senses ",
+        28.0,
+        false,
+        2.0,
+    ),
+    (
+        "The senses of the bibites are recorded and writen as the according \n",
+        24.0,
+        false,
+        8.0,
+    ),
     ("2 - Propagating Activations", 28.0, false, 2.0),
-    ("Connections take the last tick's output from their outgoing node, multiply it to their Weight, and add it to their ingoing node's input. That's called the activation (node.output * connection.weight)", 24.0, false, 8.0),
+    (
+        "Connections take the last tick's output from their outgoing node, multiply it to their Weight, and add it to their ingoing node's input. That's called the activation (node.output * connection.weight)",
+        24.0,
+        false,
+        8.0,
+    ),
     ("3 - Node Activation", 28.0, false, 2.0),
-    ("Nodes collect all the activations they received, including their Bias (default activation), and (for most activation functions) sums them together. \nThis is called a node's Total Activation.\nThis total activation is then passed through the node's Activation Function (as the activation function is literally a function f(x) ) to produce an output", 24.0, false, 4.0),
-    ("*most nodes activation functions are linear (i.e. the same total activation will always produce the same output), but some depend on other values like the node's last output, and are very useful to allow memories and adaptation to evolve and develop *", 18.0, false, 8.0),
-    ("4 - Taking actions\nThe output nodes' final output value is taken and distributed to the different bibite's systems to influence behavior.\nAll of this means that information propagates one node at a time. A direct connection between an input and output node won't add any delay, but every hidden node the information has to go through before reaching an output will add one tick of delay", 24.0, false, 8.0),
+    (
+        "Nodes collect all the activations they received, including their Bias (default activation), and (for most activation functions) sums them together. \nThis is called a node's Total Activation.\nThis total activation is then passed through the node's Activation Function (as the activation function is literally a function f(x) ) to produce an output",
+        24.0,
+        false,
+        4.0,
+    ),
+    (
+        "*most nodes activation functions are linear (i.e. the same total activation will always produce the same output), but some depend on other values like the node's last output, and are very useful to allow memories and adaptation to evolve and develop *",
+        18.0,
+        false,
+        8.0,
+    ),
+    (
+        "4 - Taking actions\nThe output nodes' final output value is taken and distributed to the different bibite's systems to influence behavior.\nAll of this means that information propagates one node at a time. A direct connection between an input and output node won't add any delay, but every hidden node the information has to go through before reaching an output will add one tick of delay",
+        24.0,
+        false,
+        8.0,
+    ),
 ];
 
 /// The notice at the top of the preview while the Brain tab is open (`positionSavedMessages`): "*Nodes placement WILL (NOT) be saved with
@@ -2577,11 +2648,7 @@ impl App {
         let Some(right) = self.editor_brain_dragging() else {
             return false;
         };
-        let down = if right {
-            secondary
-        } else {
-            input.primary_down
-        };
+        let down = if right { secondary } else { input.primary_down };
         if down {
             self.editor_brain_drag_to(cursor);
         }
@@ -2809,7 +2876,10 @@ impl App {
 
     /// The rules of a typed value of the panels' sliders, and what it holds now.
     #[must_use]
-    pub fn editor_brain_typed_rules(&self, field: FieldRef) -> Option<(crate::value_edit::Rules, f32)> {
+    pub fn editor_brain_typed_rules(
+        &self,
+        field: FieldRef,
+    ) -> Option<(crate::value_edit::Rules, f32)> {
         let session = self.bibite_editor.as_ref()?;
         let edit = &session.brain;
         let node = match edit.selected {
@@ -2966,10 +3036,8 @@ mod tests {
     fn app_on_brain_tab(tag: &str) -> App {
         let loaded = LoadedWorld::load(None, 31, 8, 1).expect("starter world");
         let mut app = App::new(loaded, Vec2::new(1920.0, 1080.0), None);
-        let dir = std::env::temp_dir().join(format!(
-            "rustibites_brain_ui_{tag}_{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("rustibites_brain_ui_{tag}_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         app.storage = bibites_io::storage::StoragePaths::new(dir);
         let model = crate::template_editor::TemplateEditor::new_empty(
@@ -3109,7 +3177,10 @@ mod tests {
         }
         let middle = [(from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0];
         if canvas.contains(middle) {
-            assert!(matches!(pick(&edit, &canvas, middle), Some(Picked::Edge(_))));
+            assert!(matches!(
+                pick(&edit, &canvas, middle),
+                Some(Picked::Edge(_))
+            ));
         }
         // Outside the viewport nothing is picked, even where a node would be.
         assert_eq!(pick(&edit, &canvas, [5.0, 5.0]), None);
@@ -3210,7 +3281,10 @@ mod tests {
         let all = add_sections(&edit, "");
         // The blank brain has every input off the canvas, its outputs that are active on it.
         assert_eq!(all[0].items.len(), N_INPUTS);
-        assert!(all[1].items.len() < 15, "the active outputs are on the canvas");
+        assert!(
+            all[1].items.len() < 15,
+            "the active outputs are on the canvas"
+        );
         assert_eq!(
             all[2].items.len(),
             NodeType::COUNT - 1,
@@ -3239,7 +3313,10 @@ mod tests {
         assert_eq!(waiting.add_hides, Archetype::Output);
         let offered = add_sections(&waiting, "");
         assert!(offered[0].shown && offered[2].shown);
-        assert!(!offered[1].shown, "the kind the connection cannot take is hidden");
+        assert!(
+            !offered[1].shown,
+            "the kind the connection cannot take is hidden"
+        );
         assert!(!offered[1].items.is_empty(), "but still counted");
     }
 
@@ -3249,10 +3326,24 @@ mod tests {
         let key = put_node(&mut app, 0, Archetype::Input, [700.0, 500.0]);
         // Escape takes the selection back.
         assert!(app.editor_brain_escape());
-        assert!(app.bibite_editor.as_ref().expect("open").brain.selected.is_none());
+        assert!(
+            app.bibite_editor
+                .as_ref()
+                .expect("open")
+                .brain
+                .selected
+                .is_none()
+        );
         // A real click: press on the node, release on it.
         let canvas = app.editor_brain_canvas().expect("canvas");
-        let place = app.bibite_editor.as_ref().expect("open").brain.node(key).expect("node").pos;
+        let place = app
+            .bibite_editor
+            .as_ref()
+            .expect("open")
+            .brain
+            .node(key)
+            .expect("node")
+            .pos;
         let at = canvas.to_screen(place);
         let cursor = Vec2::new(at[0], at[1]);
         app.editor_brain_press(cursor, false);
@@ -3267,7 +3358,13 @@ mod tests {
         app.editor_brain_press(cursor, false);
         app.editor_brain_drag_to(Vec2::new(cursor.x + 5.0, cursor.y));
         assert_eq!(
-            app.bibite_editor.as_ref().expect("open").brain.node(key).expect("node").pos,
+            app.bibite_editor
+                .as_ref()
+                .expect("open")
+                .brain
+                .node(key)
+                .expect("node")
+                .pos,
             place,
             "five pixels are still a click"
         );
@@ -3303,7 +3400,14 @@ mod tests {
         // A node under the press keeps the pan from starting.
         let canvas = app.editor_brain_canvas().expect("canvas");
         let key = put_node(&mut app, 0, Archetype::Input, [600.0, 500.0]);
-        let place = app.bibite_editor.as_ref().expect("open").brain.node(key).expect("node").pos;
+        let place = app
+            .bibite_editor
+            .as_ref()
+            .expect("open")
+            .brain
+            .node(key)
+            .expect("node")
+            .pos;
         let at = canvas.to_screen(place);
         app.editor_brain_press(Vec2::new(at[0], at[1]), true);
         assert_eq!(app.editor_brain_dragging(), None);
@@ -3350,7 +3454,12 @@ mod tests {
             assert!(ids.contains(&id), "hit {id} is drawn");
         }
         // A selected hidden node shows its panel with the label, the dropdown and the bias slider.
-        put_node(&mut app, NodeType::Sigmoid as usize, Archetype::Hidden, [700.0, 500.0]);
+        put_node(
+            &mut app,
+            NodeType::Sigmoid as usize,
+            Archetype::Hidden,
+            [700.0, 500.0],
+        );
         let frame = frame_of(&app);
         let actions: Vec<UiAction> = frame.actions.iter().map(|(_, action)| *action).collect();
         assert!(actions.contains(&UiAction::DropdownOpen(DropdownTarget::NodeFunction)));
@@ -3369,7 +3478,12 @@ mod tests {
     #[test]
     fn the_function_dropdown_changes_a_hidden_nodes_function_and_its_bias() {
         let mut app = app_on_brain_tab("function");
-        put_node(&mut app, NodeType::Sigmoid as usize, Archetype::Hidden, [700.0, 500.0]);
+        put_node(
+            &mut app,
+            NodeType::Sigmoid as usize,
+            Archetype::Hidden,
+            [700.0, 500.0],
+        );
         let (choices, current) = app.editor_brain_function_choices().expect("choices");
         assert_eq!(choices.len(), 13);
         assert_eq!(choices[current].label, "Sigmoid");
@@ -3422,7 +3536,10 @@ mod tests {
             session.brain.add_mode && session.view.brain.filter_focus,
             "Space opens the add-node panel with the filter focused"
         );
-        assert!(app.typed.is_empty(), "and is not the filter's first character");
+        assert!(
+            app.typed.is_empty(),
+            "and is not the filter's first character"
+        );
         app.typed = "tanh".to_owned();
         input = FrameInput::default();
         assert!(app.editor_brain_type(&input));
@@ -3453,14 +3570,28 @@ mod tests {
             ..FrameInput::default()
         };
         app.editor_brain_frame(&delete);
-        assert!(app.bibite_editor.as_ref().expect("open").brain.selected.is_none());
+        assert!(
+            app.bibite_editor
+                .as_ref()
+                .expect("open")
+                .brain
+                .selected
+                .is_none()
+        );
     }
 
     #[test]
     fn typed_values_follow_the_sliders_rules() {
         let mut app = app_on_brain_tab("values");
-        put_node(&mut app, NodeType::Inhibitory as usize, Archetype::Hidden, [700.0, 500.0]);
-        let (rules, value) = app.editor_brain_typed_rules(FieldRef::BrainBias).expect("rules");
+        put_node(
+            &mut app,
+            NodeType::Inhibitory as usize,
+            Archetype::Hidden,
+            [700.0, 500.0],
+        );
+        let (rules, value) = app
+            .editor_brain_typed_rules(FieldRef::BrainBias)
+            .expect("rules");
         assert_eq!(value, 1.0);
         assert_eq!(
             (rules.min, rules.max, rules.out_of_bounds),
@@ -3478,7 +3609,8 @@ mod tests {
         };
         assert_eq!(session.brain.node(key).expect("node").bias, 3.5);
         assert!(
-            app.editor_brain_typed_rules(FieldRef::BrainWeight).is_none(),
+            app.editor_brain_typed_rules(FieldRef::BrainWeight)
+                .is_none(),
             "no connection is selected"
         );
         // An input's value: the slider's track is the input's own range, but a typed value has the setting's -5 ..= 5 and may leave it.
@@ -3491,7 +3623,9 @@ mod tests {
             .node(input)
             .cloned();
         let (track_low, track_high, _) = slider_range(Slider::Act, node.as_ref());
-        let (rules, _) = app.editor_brain_typed_rules(FieldRef::BrainAct).expect("rules");
+        let (rules, _) = app
+            .editor_brain_typed_rules(FieldRef::BrainAct)
+            .expect("rules");
         assert_eq!(
             (rules.min, rules.max, rules.out_of_bounds),
             (-5.0, 5.0, true)
@@ -3506,9 +3640,21 @@ mod tests {
     #[test]
     fn escape_gives_up_the_label_field_and_undoes_the_newest_thing_in_one_press() {
         let mut app = app_on_brain_tab("escape");
-        let key = put_node(&mut app, NodeType::Linear as usize, Archetype::Hidden, [700.0, 500.0]);
+        let key = put_node(
+            &mut app,
+            NodeType::Linear as usize,
+            Archetype::Hidden,
+            [700.0, 500.0],
+        );
         app.editor_brain_action(BrainAction::FocusLabel);
-        assert!(app.bibite_editor.as_ref().expect("open").view.brain.label_focus);
+        assert!(
+            app.bibite_editor
+                .as_ref()
+                .expect("open")
+                .view
+                .brain
+                .label_focus
+        );
         app.typed = " two".to_owned();
         assert!(app.editor_brain_type(&FrameInput::default()));
         let label = |app: &App| {
@@ -3549,17 +3695,41 @@ mod tests {
     #[test]
     fn pressing_anything_but_a_text_field_takes_the_keyboard_off_the_fields() {
         let mut app = app_on_brain_tab("focus");
-        put_node(&mut app, NodeType::Linear as usize, Archetype::Hidden, [700.0, 500.0]);
+        put_node(
+            &mut app,
+            NodeType::Linear as usize,
+            Archetype::Hidden,
+            [700.0, 500.0],
+        );
         let focus = UiAction::Editor(EditorAction::Brain(BrainAction::FocusLabel));
         app.apply_ui_actions(&[focus]);
-        assert!(app.bibite_editor.as_ref().expect("open").view.brain.label_focus);
+        assert!(
+            app.bibite_editor
+                .as_ref()
+                .expect("open")
+                .view
+                .brain
+                .label_focus
+        );
         app.apply_ui_actions(&[focus]);
         assert!(
-            app.bibite_editor.as_ref().expect("open").view.brain.label_focus,
+            app.bibite_editor
+                .as_ref()
+                .expect("open")
+                .view
+                .brain
+                .label_focus,
             "a press on the field itself keeps the focus"
         );
         app.apply_ui_actions(&[UiAction::Consume]);
-        assert!(!app.bibite_editor.as_ref().expect("open").view.brain.label_focus);
+        assert!(
+            !app.bibite_editor
+                .as_ref()
+                .expect("open")
+                .view
+                .brain
+                .label_focus
+        );
     }
 
     #[test]

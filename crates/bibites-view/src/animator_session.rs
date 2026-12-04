@@ -33,7 +33,11 @@ pub struct Env<'a> {
 }
 
 /// Edits animator `index`; the edited animator must still be valid, otherwise nothing changes (`false`).
-pub fn edit(changers: &mut [SettingsChanger], index: usize, change: impl FnOnce(&mut SettingsChanger)) -> bool {
+pub fn edit(
+    changers: &mut [SettingsChanger],
+    index: usize,
+    change: impl FnOnce(&mut SettingsChanger),
+) -> bool {
     let Some(current) = changers.get(index) else {
         return false;
     };
@@ -49,7 +53,9 @@ pub fn edit(changers: &mut [SettingsChanger], index: usize, change: impl FnOnce(
 /// Whether an animator already animates the setting `key` (`ScenarioSettings.animatedSettings`).
 #[must_use]
 pub fn is_animated(changers: &[SettingsChanger], key: &str) -> bool {
-    changers.iter().any(|changer| changer.settings_bases.iter().any(|base| base.key == key))
+    changers
+        .iter()
+        .any(|changer| changer.settings_bases.iter().any(|base| base.key == key))
 }
 
 impl Session {
@@ -80,25 +86,52 @@ impl Session {
 
     /// The choices of the animator dropdown `target` and the current one.
     #[must_use]
-    pub fn dropdown_choices(&self, changers: &[SettingsChanger], env: &Env<'_>, target: crate::ui::DropdownTarget) -> Option<(Vec<Choice>, usize)> {
+    pub fn dropdown_choices(
+        &self,
+        changers: &[SettingsChanger],
+        env: &Env<'_>,
+        target: crate::ui::DropdownTarget,
+    ) -> Option<(Vec<Choice>, usize)> {
         use crate::ui::DropdownTarget;
         match target {
             DropdownTarget::AnimatorPreset => Some((
-                animators::Preset::ALL.iter().map(|preset| Choice::plain(preset.label())).collect(),
-                animators::Preset::ALL.iter().position(|preset| *preset == self.creator.preset).unwrap_or(0),
+                animators::Preset::ALL
+                    .iter()
+                    .map(|preset| Choice::plain(preset.label()))
+                    .collect(),
+                animators::Preset::ALL
+                    .iter()
+                    .position(|preset| *preset == self.creator.preset)
+                    .unwrap_or(0),
             )),
             // "Select Settings", then the free settings (`SettingsChangerHandle.SetOptionList`).
             DropdownTarget::AnimatorBase(_) => {
                 let mut choices = vec![Choice::plain("Select Settings")];
-                choices.extend(Self::available(changers, env).iter().map(|entry| Choice::plain(entry.name.clone())));
+                choices.extend(
+                    Self::available(changers, env)
+                        .iter()
+                        .map(|entry| Choice::plain(entry.name.clone())),
+                );
                 Some((choices, 0))
             }
             DropdownTarget::AnimatorInterpolation(changer) => {
-                let (_, point) = self.point.filter(|(selected, _)| *selected == usize::from(changer))?;
-                let current = changers.get(usize::from(changer))?.points.get(point)?.interpolation;
+                let (_, point) = self
+                    .point
+                    .filter(|(selected, _)| *selected == usize::from(changer))?;
+                let current = changers
+                    .get(usize::from(changer))?
+                    .points
+                    .get(point)?
+                    .interpolation;
                 Some((
-                    animators::INTERPOLATIONS.iter().map(|(_, label)| Choice::plain(*label)).collect(),
-                    animators::INTERPOLATIONS.iter().position(|(mode, _)| *mode == current).unwrap_or(0),
+                    animators::INTERPOLATIONS
+                        .iter()
+                        .map(|(_, label)| Choice::plain(*label))
+                        .collect(),
+                    animators::INTERPOLATIONS
+                        .iter()
+                        .position(|(mode, _)| *mode == current)
+                        .unwrap_or(0),
                 ))
             }
             _ => None,
@@ -106,7 +139,13 @@ impl Session {
     }
 
     /// A pick in an animator dropdown's list; `false` when `target` is not one of them.
-    pub fn dropdown_pick(&mut self, changers: &mut [SettingsChanger], env: &Env<'_>, target: crate::ui::DropdownTarget, choice: usize) -> bool {
+    pub fn dropdown_pick(
+        &mut self,
+        changers: &mut [SettingsChanger],
+        env: &Env<'_>,
+        target: crate::ui::DropdownTarget,
+        choice: usize,
+    ) -> bool {
         use crate::ui::DropdownTarget;
         match target {
             DropdownTarget::AnimatorPreset => {
@@ -118,15 +157,20 @@ impl Session {
             DropdownTarget::AnimatorBase(changer) => {
                 if choice >= 1
                     && let Some(entry) = Self::available(changers, env).get(choice - 1).cloned()
-                    && let Some(value) = animators::current_value(env.settings, env.zones, &entry.key)
+                    && let Some(value) =
+                        animators::current_value(env.settings, env.zones, &entry.key)
                     && let Some(target) = changers.get_mut(usize::from(changer))
                 {
-                    target.settings_bases.push(SettingBase { key: entry.key, base: value });
+                    target.settings_bases.push(SettingBase {
+                        key: entry.key,
+                        base: value,
+                    });
                 }
             }
             DropdownTarget::AnimatorInterpolation(changer) => {
                 if let (Some((_, point)), Some((mode, _))) = (
-                    self.point.filter(|(selected, _)| *selected == usize::from(changer)),
+                    self.point
+                        .filter(|(selected, _)| *selected == usize::from(changer)),
                     animators::INTERPOLATIONS.get(choice),
                 ) {
                     let mode = *mode;
@@ -144,30 +188,69 @@ impl Session {
 
     /// The slider an animator control addresses and its value.
     #[must_use]
-    pub fn slider(&self, changers: &[SettingsChanger], env: &Env<'_>, reference: u16, field: u8) -> Option<(ze::SliderInfo, f32)> {
+    pub fn slider(
+        &self,
+        changers: &[SettingsChanger],
+        env: &Env<'_>,
+        reference: u16,
+        field: u8,
+    ) -> Option<(ze::SliderInfo, f32)> {
         match ze::zone_ref(reference) {
             ZoneRef::Creator => {
                 let info = animators::creator_field(field);
-                Some((animators::creator_slider_info(&info), self.creator.value(field)))
+                Some((
+                    animators::creator_slider_info(&info),
+                    self.creator.value(field),
+                ))
             }
             ZoneRef::Animator(index) => {
                 let changer = changers.get(index)?;
                 // The point editor's fields: the selected point's time, value and easing.
-                if matches!(field, ze::ANIM_POINT_TIME | ze::ANIM_POINT_VALUE | ze::ANIM_POINT_EASE) {
+                if matches!(
+                    field,
+                    ze::ANIM_POINT_TIME | ze::ANIM_POINT_VALUE | ze::ANIM_POINT_EASE
+                ) {
                     let (_, slot) = self.point.filter(|(selected, _)| *selected == index)?;
                     let point = changer.points.get(slot)?;
                     let linear = crate::dyn_panel::SliderMode::Linear;
                     return Some(match field {
                         ze::ANIM_POINT_TIME => (
-                            ze::SliderInfo { min: 0.0, max: 1.0e9, default: 0.0, mode: linear, units: "h", precision: 2, si: false, factor: animators::HOURS },
+                            ze::SliderInfo {
+                                min: 0.0,
+                                max: 1.0e9,
+                                default: 0.0,
+                                mode: linear,
+                                units: "h",
+                                precision: 2,
+                                si: false,
+                                factor: animators::HOURS,
+                            },
                             point.x,
                         ),
                         ze::ANIM_POINT_VALUE => (
-                            ze::SliderInfo { min: -1.0e6, max: 1.0e6, default: 1.0, mode: linear, units: "", precision: 2, si: false, factor: 1.0 },
+                            ze::SliderInfo {
+                                min: -1.0e6,
+                                max: 1.0e6,
+                                default: 1.0,
+                                mode: linear,
+                                units: "",
+                                precision: 2,
+                                si: false,
+                                factor: 1.0,
+                            },
                             point.y,
                         ),
                         _ => (
-                            ze::SliderInfo { min: 1.0, max: 10.0, default: 2.0, mode: linear, units: "", precision: 1, si: false, factor: 1.0 },
+                            ze::SliderInfo {
+                                min: 1.0,
+                                max: 10.0,
+                                default: 2.0,
+                                mode: linear,
+                                units: "",
+                                precision: 1,
+                                si: false,
+                                factor: 1.0,
+                            },
                             point.ease_factor,
                         ),
                     });
@@ -176,8 +259,12 @@ impl Session {
                     let info = animators::creator_field(animators::START);
                     return Some((animators::creator_slider_info(&info), changer.start));
                 }
-                let base = changer.settings_bases.get(usize::from(field.checked_sub(ze::ANIM_BASE_FIRST)?))?;
-                let entry = animators::catalog(env.settings, env.zones).into_iter().find(|entry| entry.key == base.key)?;
+                let base = changer
+                    .settings_bases
+                    .get(usize::from(field.checked_sub(ze::ANIM_BASE_FIRST)?))?;
+                let entry = animators::catalog(env.settings, env.zones)
+                    .into_iter()
+                    .find(|entry| entry.key == base.key)?;
                 Some((animators::base_slider_info(&entry), base.base))
             }
             _ => None,
@@ -185,11 +272,23 @@ impl Session {
     }
 
     /// An animator slider takes `value` (as it is for a typed value, kept inside the slider's range when dragged).
-    pub fn set_value(&mut self, changers: &mut [SettingsChanger], env: &Env<'_>, reference: u16, field: u8, value: f32, clamp: bool) {
+    pub fn set_value(
+        &mut self,
+        changers: &mut [SettingsChanger],
+        env: &Env<'_>,
+        reference: u16,
+        field: u8,
+        value: f32,
+        clamp: bool,
+    ) {
         let Some((info, _)) = self.slider(changers, env, reference, field) else {
             return;
         };
-        let value = if clamp { value.clamp(info.min, info.max) } else { value };
+        let value = if clamp {
+            value.clamp(info.min, info.max)
+        } else {
+            value
+        };
         match ze::zone_ref(reference) {
             ZoneRef::Creator => {
                 if clamp {
@@ -200,7 +299,10 @@ impl Session {
                 }
             }
             ZoneRef::Animator(index) => {
-                if matches!(field, ze::ANIM_POINT_TIME | ze::ANIM_POINT_VALUE | ze::ANIM_POINT_EASE) {
+                if matches!(
+                    field,
+                    ze::ANIM_POINT_TIME | ze::ANIM_POINT_VALUE | ze::ANIM_POINT_EASE
+                ) {
                     self.set_point_field(changers, env, index, field, value);
                     return;
                 }
@@ -218,14 +320,28 @@ impl Session {
     }
 
     /// An animator slider follows the cursor (`cursor_x` in screen px, `track` in reference px).
-    pub fn slide(&mut self, changers: &mut [SettingsChanger], env: &Env<'_>, reference: u16, field: u8, track: (f32, f32), cursor_x: f32) {
+    pub fn slide(
+        &mut self,
+        changers: &mut [SettingsChanger],
+        env: &Env<'_>,
+        reference: u16,
+        field: u8,
+        track: (f32, f32),
+        cursor_x: f32,
+    ) {
         let span = track.1 - track.0;
         if span <= 0.0 {
             return;
         }
         let fraction = (cursor_x / env.scale - track.0) / span;
         if let Some((info, _)) = self.slider(changers, env, reference, field) {
-            let value = crate::dyn_panel::value_range(info.mode, info.min, info.max, info.default, fraction);
+            let value = crate::dyn_panel::value_range(
+                info.mode,
+                info.min,
+                info.max,
+                info.default,
+                fraction,
+            );
             self.set_value(changers, env, reference, field, value, true);
         }
     }
@@ -245,7 +361,11 @@ impl Session {
     }
 
     /// The frame animator `index`'s graph shows: the kept one, or the curve's own (`UpdateMinMax`).
-    pub fn graph_view(&mut self, changers: &[SettingsChanger], index: usize) -> Option<animators::GraphView> {
+    pub fn graph_view(
+        &mut self,
+        changers: &[SettingsChanger],
+        index: usize,
+    ) -> Option<animators::GraphView> {
         let changer = changers.get(index)?;
         if self.views.len() < changers.len() {
             self.views.resize(changers.len(), None);
@@ -268,12 +388,23 @@ impl Session {
     /// A press on the plot of animator `index`'s graph (`rect`: its edges in reference px, `cursor` in screen px): the point under it is picked
     /// and dragged; with Ctrl the point goes (`RemovePoint`), or on empty ground a new one is added (`AddPoint`). Returns whether a point was
     /// picked for dragging (the caller then closes any open edit field).
-    pub fn graph_press(&mut self, changers: &mut [SettingsChanger], env: &Env<'_>, index: usize, rect: [f32; 4], cursor: [f32; 2], ctrl: bool) -> bool {
+    pub fn graph_press(
+        &mut self,
+        changers: &mut [SettingsChanger],
+        env: &Env<'_>,
+        index: usize,
+        rect: [f32; 4],
+        cursor: [f32; 2],
+        ctrl: bool,
+    ) -> bool {
         let Some(view) = self.graph_view(changers, index) else {
             return false;
         };
         let size = [rect[2] - rect[0], rect[3] - rect[1]];
-        let local = [cursor[0] / env.scale - rect[0], rect[3] - cursor[1] / env.scale];
+        let local = [
+            cursor[0] / env.scale - rect[0],
+            rect[3] - cursor[1] / env.scale,
+        ];
         let value = view.from_rect(local, size);
         let hit = changers[index].points.iter().position(|point| {
             let at = view.to_rect([point.x, point.y], size);
@@ -283,7 +414,9 @@ impl Session {
             (Some(point), true) => self.remove_point(changers, index, point),
             (None, true) => {
                 let mut added = None;
-                edit(changers, index, |changer| added = animators::add_point(&mut changer.points, value));
+                edit(changers, index, |changer| {
+                    added = animators::add_point(&mut changer.points, value)
+                });
                 if let Some(point) = added {
                     self.point = Some((index, point));
                     self.check_view(changers, index);
@@ -300,7 +433,12 @@ impl Session {
     }
 
     /// The dragged point follows the cursor (`OnDragHandleMoved`).
-    pub fn graph_drag(&mut self, changers: &mut [SettingsChanger], env: &Env<'_>, cursor: [f32; 2]) {
+    pub fn graph_drag(
+        &mut self,
+        changers: &mut [SettingsChanger],
+        env: &Env<'_>,
+        cursor: [f32; 2],
+    ) {
         let Some((index, point, rect)) = self.drag else {
             return;
         };
@@ -314,7 +452,9 @@ impl Session {
         ];
         let value = view.from_rect(local, size);
         let mut now = point;
-        edit(changers, index, |changer| now = animators::move_point(&mut changer.points, point, value));
+        edit(changers, index, |changer| {
+            now = animators::move_point(&mut changer.points, point, value)
+        });
         self.drag = Some((index, now, rect));
         self.point = Some((index, now));
         self.check_view(changers, index);
@@ -323,7 +463,9 @@ impl Session {
     /// `RemovePoint`: the first point and the last two stay.
     pub fn remove_point(&mut self, changers: &mut [SettingsChanger], index: usize, point: usize) {
         let mut removed = false;
-        edit(changers, index, |changer| removed = animators::remove_point(&mut changer.points, point));
+        edit(changers, index, |changer| {
+            removed = animators::remove_point(&mut changer.points, point)
+        });
         if removed {
             self.point = None;
             self.check_view(changers, index);
@@ -331,7 +473,14 @@ impl Session {
     }
 
     /// A typed time or value (or the easing slider) of the selected point.
-    fn set_point_field(&mut self, changers: &mut [SettingsChanger], _env: &Env<'_>, index: usize, field: u8, value: f32) {
+    fn set_point_field(
+        &mut self,
+        changers: &mut [SettingsChanger],
+        _env: &Env<'_>,
+        index: usize,
+        field: u8,
+        value: f32,
+    ) {
         let Some((_, slot)) = self.point.filter(|(selected, _)| *selected == index) else {
             return;
         };
@@ -341,8 +490,12 @@ impl Session {
                 return;
             };
             match field {
-                ze::ANIM_POINT_TIME => now = animators::move_point(&mut changer.points, slot, [value, point.y]),
-                ze::ANIM_POINT_VALUE => now = animators::move_point(&mut changer.points, slot, [point.x, value]),
+                ze::ANIM_POINT_TIME => {
+                    now = animators::move_point(&mut changer.points, slot, [value, point.y])
+                }
+                ze::ANIM_POINT_VALUE => {
+                    now = animators::move_point(&mut changer.points, slot, [point.x, value])
+                }
                 _ => changer.points[slot].ease_factor = value.clamp(1.0, 10.0),
             }
         });

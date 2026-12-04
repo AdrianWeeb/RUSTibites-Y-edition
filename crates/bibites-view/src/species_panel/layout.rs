@@ -44,7 +44,12 @@ pub(crate) struct InfoTexts<'a> {
 }
 
 /// The panel solved for `editing` (the editor as wide as the name was at its start: `nameEditorLayout.minWidth`).
-fn solve_info(texts: &InfoTexts<'_>, editing: Option<bool>, editor_width: f32, measure: &dyn Measure) -> Solved {
+fn solve_info(
+    texts: &InfoTexts<'_>,
+    editing: Option<bool>,
+    editor_width: f32,
+    measure: &dyn Measure,
+) -> Solved {
     let active = |path: &str, node: &LNode| {
         if path.ends_with("NameRow/InputField (TMP)") {
             editing.is_some()
@@ -86,7 +91,10 @@ fn solve_info(texts: &InfoTexts<'_>, editing: Option<bool>, editor_width: f32, m
         let preferred = |text: &str| Elem {
             ignore: false,
             min: [-1.0; 2],
-            pref: [measure.text_width("Roboto-Regular SDF", text, 14.0, true) + 10.0, -1.0],
+            pref: [
+                measure.text_width("Roboto-Regular SDF", text, 14.0, true) + 10.0,
+                -1.0,
+            ],
             flex: [-1.0; 2],
         };
         if path.ends_with("NameRow/InputField (TMP)") {
@@ -130,7 +138,9 @@ pub(crate) fn info_layout(texts: &InfoTexts<'_>, measure: &dyn Measure) -> InfoL
         solved
             .rects
             .get(&format!("{ROOT}/{rel}"))
-            .map_or([0.0; 4], |r| [OVERLAY.x + r[0], OVERLAY.y + r[1], r[2], r[3]])
+            .map_or([0.0; 4], |r| {
+                [OVERLAY.x + r[0], OVERLAY.y + r[1], r[2], r[3]]
+            })
     };
     let name_rows = format!("{PREVIEW}/SpeciesNameAndID/NameRow");
     let id_row = format!("{PREVIEW}/SpeciesNameAndID/IDRow");
@@ -172,7 +182,12 @@ pub(crate) fn info_layout(texts: &InfoTexts<'_>, measure: &dyn Measure) -> InfoL
             holder("PruneButton"),
             holder("Edit"),
         ],
-        lines: [body("Line"), body("Line (1)"), body("Line (3)"), body("Line (2)")],
+        lines: [
+            body("Line"),
+            body("Line (1)"),
+            body("Line (3)"),
+            body("Line (2)"),
+        ],
         notes_label: body("Notes Section/Text (TMP)"),
         notes: body("Notes Section/Description"),
     }
@@ -210,6 +225,7 @@ pub(crate) fn genes_inner_width(texts: &GenesTexts<'_>, measure: &dyn Measure) -
             |parent| 20.0 + bold(parent, 14.0) + distance(texts.parent_distance),
         )
         + 5.0;
-    let compared = 150.0 + (30.0 + bold(texts.compared, 14.0)) + distance(texts.compared_distance) + 5.0;
+    let compared =
+        150.0 + (30.0 + bold(texts.compared, 14.0)) + distance(texts.compared_distance) + 5.0;
     lines.max(name).max(parent).max(compared)
 }

@@ -2,10 +2,12 @@
 //! [`crate::zone_cards`] (numbers read from the live game).
 
 use super::{
-    CardSliderGeometry, Ctx, DynHit, DynTip, FieldRef, ListsInput, Node, SliderSpec, UiAction, card_slider_row, card_text, fraction_range, info_rules,
-    sprite_node, text_node,
+    CardSliderGeometry, Ctx, DynHit, DynTip, FieldRef, ListsInput, Node, SliderSpec, UiAction,
+    card_slider_row, card_text, fraction_range, info_rules, sprite_node, text_node,
 };
-use crate::zone_cards::{self, BAR_H, CLOSED_HEADER_H, HEADER_H, ROW_H, RowKind, RowPlace, Section};
+use crate::zone_cards::{
+    self, BAR_H, CLOSED_HEADER_H, HEADER_H, ROW_H, RowKind, RowPlace, Section,
+};
 use crate::zone_editor as ze;
 use bibites_core::settings::ZoneSettings;
 
@@ -20,7 +22,14 @@ fn overlaps(ctx: &Ctx<'_>, cursor: f32, height: f32) -> bool {
 
 /// A left-aligned label in a row of a card: 10 in from the row's left edge (the label's own margin).
 fn label(root: &mut Node, path: &str, text: &str, x: f32, y: f32, width: f32) {
-    root.children.push(card_text(path, text, 20.0, [x + 10.0, y, x + width, y + ROW_H], "Left", INK));
+    root.children.push(card_text(
+        path,
+        text,
+        20.0,
+        [x + 10.0, y, x + width, y + ROW_H],
+        "Left",
+        INK,
+    ));
 }
 
 /// The path of a row of the edit section in the prefab (the Image multipliers and the node names are keyed by it).
@@ -82,11 +91,24 @@ struct Binding<'a> {
 }
 
 /// One dropdown row: the label and a dropdown frame holding the current choice and an arrow (`dropdown_parts` gives the widths).
-fn dropdown_row(root: &mut Node, hits: &mut Vec<DynHit>, base: &str, (x, y, w): (f32, f32, f32), text: &str, choice: &str, action: UiAction) {
+fn dropdown_row(
+    root: &mut Node,
+    hits: &mut Vec<DynHit>,
+    base: &str,
+    (x, y, w): (f32, f32, f32),
+    text: &str,
+    choice: &str,
+    action: UiAction,
+) {
     let [name_w, dropdown_w] = zone_cards::dropdown_parts(w);
     label(root, &format!("{base}/Name"), text, x, y, name_w);
     let dx = x + name_w + 15.0;
-    root.children.push(sprite_node(&format!("{base}/Dropdown"), "UISprite", [dx, y, dx + dropdown_w, y + ROW_H], [1.0; 4]));
+    root.children.push(sprite_node(
+        &format!("{base}/Dropdown"),
+        "UISprite",
+        [dx, y, dx + dropdown_w, y + ROW_H],
+        [1.0; 4],
+    ));
     root.children.push(card_text(
         &format!("{base}/Dropdown/Label"),
         choice,
@@ -108,14 +130,32 @@ fn dropdown_row(root: &mut Node, hits: &mut Vec<DynHit>, base: &str, (x, y, w): 
 }
 
 /// One toggle row: the label and a 30 x 30 box in the middle of the toggle's room, with a checkmark when it is on.
-fn toggle_row(root: &mut Node, hits: &mut Vec<DynHit>, base: &str, (x, y, w): (f32, f32, f32), text: &str, on: bool, action: UiAction) {
+fn toggle_row(
+    root: &mut Node,
+    hits: &mut Vec<DynHit>,
+    base: &str,
+    (x, y, w): (f32, f32, f32),
+    text: &str,
+    on: bool,
+    action: UiAction,
+) {
     let [name_w, toggle_w] = zone_cards::toggle_parts(w);
     label(root, &format!("{base}/Name"), text, x, y, name_w);
     let bx = x + name_w + 15.0 + toggle_w * 0.5 - 15.0;
     let rect = [bx, y, bx + 30.0, y + ROW_H];
-    root.children.push(sprite_node(&format!("{base}/Toggle/Background"), "base_icon", rect, [1.0; 4]));
+    root.children.push(sprite_node(
+        &format!("{base}/Toggle/Background"),
+        "base_icon",
+        rect,
+        [1.0; 4],
+    ));
     if on {
-        root.children.push(sprite_node(&format!("{base}/Toggle/Background/Checkmark"), "checkmark_icon", rect, [1.0; 4]));
+        root.children.push(sprite_node(
+            &format!("{base}/Toggle/Background/Checkmark"),
+            "checkmark_icon",
+            rect,
+            [1.0; 4],
+        ));
     }
     hits.push(DynHit {
         rect: [rect[0], rect[1], 30.0, ROW_H],
@@ -124,17 +164,29 @@ fn toggle_row(root: &mut Node, hits: &mut Vec<DynHit>, base: &str, (x, y, w): (f
 }
 
 /// One row of an edit section at `origin` (the section's top-left corner).
-fn paint_row(ctx: &mut Ctx<'_>, root: &mut Node, base: &str, binding: Binding<'_>, origin: (f32, f32), place: &RowPlace) {
+fn paint_row(
+    ctx: &mut Ctx<'_>,
+    root: &mut Node,
+    base: &str,
+    binding: Binding<'_>,
+    origin: (f32, f32),
+    place: &RowPlace,
+) {
     let (x, y) = (origin.0 + place.x, origin.1 + place.y);
     if !ctx.visible(y, ROW_H) {
         return;
     }
     let field = place.field;
     let zone = binding.zone;
-    let row_base = format!("{base}/Edit Section/{}", row_path(field, binding.template, zone));
+    let row_base = format!(
+        "{base}/Edit Section/{}",
+        row_path(field, binding.template, zone)
+    );
     let reference = FieldRef::Zone(binding.index, field);
     let text = ze::name_of(field);
-    if let Some(tip) = ze::help_key(zone, field).and_then(|key| crate::tooltip::of_item("zone", key)) {
+    if let Some(tip) =
+        ze::help_key(zone, field).and_then(|key| crate::tooltip::of_item("zone", key))
+    {
         let name_w = match place.kind {
             RowKind::Dropdown => zone_cards::dropdown_parts(place.w)[0],
             RowKind::Slider => zone_cards::slider_parts(place.w)[0],
@@ -173,7 +225,13 @@ fn paint_row(ctx: &mut Ctx<'_>, root: &mut Node, base: &str, binding: Binding<'_
                 name: text,
                 text: info.format().format(value),
                 fraction: fraction_range(info.mode, info.min, info.max, info.default, value),
-                default_fraction: fraction_range(info.mode, info.min, info.max, info.default, info.default),
+                default_fraction: fraction_range(
+                    info.mode,
+                    info.min,
+                    info.max,
+                    info.default,
+                    info.default,
+                ),
                 field: reference,
                 format: info.format(),
                 rules: info_rules(&info, false),
@@ -188,22 +246,49 @@ fn paint_row(ctx: &mut Ctx<'_>, root: &mut Node, base: &str, binding: Binding<'_
                 panel_w,
             };
             let editing = ctx.input.edit.filter(|edit| edit.field == reference);
-            card_slider_row(root, &mut ctx.hits, editing, &row_base, (x, y), &geometry, &spec);
+            card_slider_row(
+                root,
+                &mut ctx.hits,
+                editing,
+                &row_base,
+                (x, y),
+                &geometry,
+                &spec,
+            );
         }
     }
 }
 
 /// The rows of `section`, drawn on `root` below `origin`.
-fn paint_section(ctx: &mut Ctx<'_>, root: &mut Node, base: &str, binding: Binding<'_>, origin: (f32, f32), section: &Section) {
+fn paint_section(
+    ctx: &mut Ctx<'_>,
+    root: &mut Node,
+    base: &str,
+    binding: Binding<'_>,
+    origin: (f32, f32),
+    section: &Section,
+) {
     for place in &section.rows {
         paint_row(ctx, root, base, binding, origin, place);
     }
 }
 
 /// The unframed delete button of a card header: a 30 x 30 button whose icon, 50 x 50, is centred on it.
-fn delete_button(ctx: &mut Ctx<'_>, root: &mut Node, base: &str, x1: f32, top: f32, action: UiAction) {
+fn delete_button(
+    ctx: &mut Ctx<'_>,
+    root: &mut Node,
+    base: &str,
+    x1: f32,
+    top: f32,
+    action: UiAction,
+) {
     let (cx, cy) = (x1 - 25.0, top + 25.0);
-    root.children.push(sprite_node(&format!("{base}/Header/Delete/Text (TMP)"), "exit_icon", [cx - 25.0, cy - 25.0, cx + 25.0, cy + 25.0], [1.0; 4]));
+    root.children.push(sprite_node(
+        &format!("{base}/Header/Delete/Text (TMP)"),
+        "exit_icon",
+        [cx - 25.0, cy - 25.0, cx + 25.0, cy + 25.0],
+        [1.0; 4],
+    ));
     ctx.hits.push(DynHit {
         rect: [x1 - 40.0, top + 10.0, 30.0, 30.0],
         action,
@@ -211,18 +296,45 @@ fn delete_button(ctx: &mut Ctx<'_>, root: &mut Node, base: &str, x1: f32, top: f
 }
 
 /// The two move arrows at the left of an open header (`Mover`: 19 x 34, the second one turned over).
-pub(super) fn mover(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, list: u8, index: usize, len: usize, root: &mut Node, base: &str, x0: f32, top: f32) {
+#[allow(clippy::too_many_arguments)]
+pub(super) fn mover(
+    ctx: &mut Ctx<'_>,
+    lists: &ListsInput<'_>,
+    list: u8,
+    index: usize,
+    len: usize,
+    root: &mut Node,
+    base: &str,
+    x0: f32,
+    top: f32,
+) {
     // The arrows move the card in the shown order; the first card cannot go up and the last cannot go down (`ReorderableItem.UpdateButtons`).
     let order = crate::dyn_panel::card_order(lists.order, list, len);
     let at = order.iter().position(|item| *item == index).unwrap_or(0);
     if at > 0 {
-        ctx.hits.push(DynHit { rect: [x0 + 2.0, top + 8.0, 35.0, 17.0], action: UiAction::ListMove(list, index as u16, true) });
+        ctx.hits.push(DynHit {
+            rect: [x0 + 2.0, top + 8.0, 35.0, 17.0],
+            action: UiAction::ListMove(list, index as u16, true),
+        });
     }
     if at + 1 < order.len() {
-        ctx.hits.push(DynHit { rect: [x0 + 2.0, top + 25.0, 35.0, 17.0], action: UiAction::ListMove(list, index as u16, false) });
+        ctx.hits.push(DynHit {
+            rect: [x0 + 2.0, top + 25.0, 35.0, 17.0],
+            action: UiAction::ListMove(list, index as u16, false),
+        });
     }
-    let up = sprite_node(&format!("{base}/Header/Mover/UpButton"), "Arrow", [x0 + 2.0, top + 8.0, x0 + 37.0, top + 25.0], [1.0; 4]);
-    let mut down = sprite_node(&format!("{base}/Header/Mover/DownButton"), "Arrow", [x0 + 2.0, top + 25.0, x0 + 37.0, top + 42.0], [1.0; 4]);
+    let up = sprite_node(
+        &format!("{base}/Header/Mover/UpButton"),
+        "Arrow",
+        [x0 + 2.0, top + 8.0, x0 + 37.0, top + 25.0],
+        [1.0; 4],
+    );
+    let mut down = sprite_node(
+        &format!("{base}/Header/Mover/DownButton"),
+        "Arrow",
+        [x0 + 2.0, top + 25.0, x0 + 37.0, top + 42.0],
+        [1.0; 4],
+    );
     down.rect.local_rotation = crate::ui_runtime::Quaternion {
         x: 0.0,
         y: 0.0,
@@ -235,11 +347,29 @@ pub(super) fn mover(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, list: u8, index: 
 
 /// The bar at the bottom of an open card (`CloseButton`) or under a closed one (`OpenButton`): a framed bar with a 35 x 17 arrow, turned over
 /// while the card is closed.
-fn bar(ctx: &mut Ctx<'_>, root: &mut Node, base: &str, (x0, x1): (f32, f32), top: f32, open: bool, action: UiAction) {
+fn bar(
+    ctx: &mut Ctx<'_>,
+    root: &mut Node,
+    base: &str,
+    (x0, x1): (f32, f32),
+    top: f32,
+    open: bool,
+    action: UiAction,
+) {
     let name = if open { "CloseButton" } else { "OpenButton" };
-    root.children.push(sprite_node(&format!("{base}/{name}"), "base_icon", [x0, top, x1, top + BAR_H], [1.0; 4]));
+    root.children.push(sprite_node(
+        &format!("{base}/{name}"),
+        "base_icon",
+        [x0, top, x1, top + BAR_H],
+        [1.0; 4],
+    ));
     let centre = (x0 + x1) * 0.5;
-    let mut arrow = sprite_node(&format!("{base}/{name}/icon"), "Arrow", [centre - 17.5, top + 1.5, centre + 17.5, top + 18.5], [1.0; 4]);
+    let mut arrow = sprite_node(
+        &format!("{base}/{name}/icon"),
+        "Arrow",
+        [centre - 17.5, top + 1.5, centre + 17.5, top + 18.5],
+        [1.0; 4],
+    );
     if !open {
         arrow.rect.local_rotation = crate::ui_runtime::Quaternion {
             x: 0.0,
@@ -260,17 +390,26 @@ fn name_text(lists: &ListsInput<'_>, reference: u16, name: &str) -> String {
     lists
         .name_edit
         .filter(|(edited, _)| *edited == reference)
-        .map_or_else(|| name.to_owned(), |(_, text)| crate::text_field::with_caret(text))
+        .map_or_else(
+            || name.to_owned(),
+            |(_, text)| crate::text_field::with_caret(text),
+        )
 }
 
 /// The height of an open zone card: its header, the edit section and the bar.
+#[allow(dead_code)]
 pub(super) fn open_zone_height(width: f32, zone: &ZoneSettings) -> f32 {
     HEADER_H + zone_cards::zone_section(width, zone).height + BAR_H
 }
 
 /// An open zone card of the world's Zones list (`ZoneSettingsHandle` with its edit section open): the header with the move arrows, the name and
 /// the delete button, the two columns of controls and the bar that closes it. Returns its height.
-pub(super) fn paint_open_zone(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, index: usize, cursor: f32) -> f32 {
+pub(super) fn paint_open_zone(
+    ctx: &mut Ctx<'_>,
+    lists: &ListsInput<'_>,
+    index: usize,
+    cursor: f32,
+) -> f32 {
     let (x0, x1) = (ctx.geometry.content_x[0], ctx.geometry.content_x[1]);
     let zone = &lists.zones[index];
     let section = zone_cards::zone_section(x1 - x0, zone);
@@ -280,10 +419,30 @@ pub(super) fn paint_open_zone(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, index: 
     }
     let base = format!("UI/ScenarioEditor/Items/0/Item{index}/ZoneHandle(Clone)");
     let (view_top, view_bottom) = (ctx.view_top, ctx.view_bottom);
-    let mut root = sprite_node(&base, "base_icon", [x0, cursor.max(view_top), x1, (cursor + height).min(view_bottom)], [1.0; 4]);
+    let mut root = sprite_node(
+        &base,
+        "base_icon",
+        [
+            x0,
+            cursor.max(view_top),
+            x1,
+            (cursor + height).min(view_bottom),
+        ],
+        [1.0; 4],
+    );
     let reference = index as u16;
     if ctx.visible(cursor, HEADER_H) {
-        mover(ctx, lists, 0, index, lists.zones.len(), &mut root, &base, x0, cursor);
+        mover(
+            ctx,
+            lists,
+            0,
+            index,
+            lists.zones.len(),
+            &mut root,
+            &base,
+            x0,
+            cursor,
+        );
         root.children.push(text_node(
             &format!("{base}/Header/zoneName/line"),
             &name_text(lists, reference, &zone.name),
@@ -294,7 +453,14 @@ pub(super) fn paint_open_zone(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, index: 
             rect: [x0 + 49.0, cursor + 9.8, x1 - 60.0 - x0 - 49.0, 30.5],
             action: UiAction::ZoneNameEdit(reference),
         });
-        delete_button(ctx, &mut root, &base, x1, cursor, (lists.delete_item)(0, index as u16));
+        delete_button(
+            ctx,
+            &mut root,
+            &base,
+            x1,
+            cursor,
+            (lists.delete_item)(0, index as u16),
+        );
     }
     let binding = Binding {
         index: reference,
@@ -303,10 +469,25 @@ pub(super) fn paint_open_zone(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, index: 
         template: false,
         sim_size: lists.sim_size,
     };
-    paint_section(ctx, &mut root, &base, binding, (x0, cursor + HEADER_H), &section);
+    paint_section(
+        ctx,
+        &mut root,
+        &base,
+        binding,
+        (x0, cursor + HEADER_H),
+        &section,
+    );
     let bar_top = cursor + height - BAR_H;
     if ctx.visible(bar_top, BAR_H) {
-        bar(ctx, &mut root, &base, (x0, x1), bar_top, true, UiAction::ZoneOpen(0, index as u16));
+        bar(
+            ctx,
+            &mut root,
+            &base,
+            (x0, x1),
+            bar_top,
+            true,
+            UiAction::ZoneOpen(0, index as u16),
+        );
     }
     ctx.add(root);
     height
@@ -315,14 +496,21 @@ pub(super) fn paint_open_zone(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, index: 
 /// The height of a zone group card.
 fn group_height(width: f32, open: bool, group: &bibites_core::settings::ZoneGroupSettings) -> f32 {
     if open {
-        zone_cards::group_card(width, zone_cards::template_section(width - 20.0, &group.template).height).height
+        zone_cards::group_card(
+            width,
+            zone_cards::template_section(width - 20.0, &group.template).height,
+        )
+        .height
     } else {
         CLOSED_HEADER_H + BAR_H
     }
 }
 
 /// The text of the count or density slider and where its handle sits.
-fn group_slider(group: &bibites_core::settings::ZoneGroupSettings, field: u8) -> (SliderSpec<'static>, &'static str) {
+fn group_slider(
+    group: &bibites_core::settings::ZoneGroupSettings,
+    field: u8,
+) -> (SliderSpec<'static>, &'static str) {
     let info = ze::group_slider_info(field).expect("a group slider");
     let value = ze::group_value_of(group, field);
     let reference = FieldRef::Zone(ze::group_ref(0), field);
@@ -330,22 +518,41 @@ fn group_slider(group: &bibites_core::settings::ZoneGroupSettings, field: u8) ->
     format.is_int = field == ze::GROUP_COUNT;
     (
         SliderSpec {
-            name: if field == ze::GROUP_COUNT { "Zones Count" } else { "Zones Density" },
+            name: if field == ze::GROUP_COUNT {
+                "Zones Count"
+            } else {
+                "Zones Density"
+            },
             text: format.format(value),
             fraction: fraction_range(info.mode, info.min, info.max, info.default, value),
-            default_fraction: fraction_range(info.mode, info.min, info.max, info.default, info.default),
+            default_fraction: fraction_range(
+                info.mode,
+                info.min,
+                info.max,
+                info.default,
+                info.default,
+            ),
             field: reference,
             format,
             rules: info_rules(&info, field == ze::GROUP_COUNT),
         },
-        if field == ze::GROUP_COUNT { "count" } else { "density" },
+        if field == ze::GROUP_COUNT {
+            "count"
+        } else {
+            "density"
+        },
     )
 }
 
 /// The zone groups of the Zones tab (`ZoneGroupHandle`): a card each, 5 apart, open or closed on its own bar. An open card shows the group's
 /// name with the move arrows and a delete button, whether the count scales with the simulation and the count (or the density), the template
 /// zone's settings with a button that rolls the zones again, and a bar that closes it. Returns the height of the list.
-pub(super) fn layout_groups(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, min_height: f32, y: f32) -> f32 {
+pub(super) fn layout_groups(
+    ctx: &mut Ctx<'_>,
+    lists: &ListsInput<'_>,
+    min_height: f32,
+    y: f32,
+) -> f32 {
     const GAP: f32 = 5.0;
     let (x0, x1) = (ctx.geometry.content_x[0], ctx.geometry.content_x[1]);
     let width = x1 - x0;
@@ -364,13 +571,30 @@ pub(super) fn layout_groups(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, min_heigh
 }
 
 /// One group card at `cursor`.
-fn paint_group(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, index: usize, open: bool, cursor: f32, height: f32) {
+fn paint_group(
+    ctx: &mut Ctx<'_>,
+    lists: &ListsInput<'_>,
+    index: usize,
+    open: bool,
+    cursor: f32,
+    height: f32,
+) {
     let (x0, x1) = (ctx.geometry.content_x[0], ctx.geometry.content_x[1]);
     let width = x1 - x0;
     let group = &lists.groups[index];
     let base = format!("UI/ScenarioEditor/Items/1/Item{index}/ZoneGroupHandle(Clone)");
     let (view_top, view_bottom) = (ctx.view_top, ctx.view_bottom);
-    let mut root = sprite_node(&base, "base_icon", [x0, cursor.max(view_top), x1, (cursor + height).min(view_bottom)], [1.0; 4]);
+    let mut root = sprite_node(
+        &base,
+        "base_icon",
+        [
+            x0,
+            cursor.max(view_top),
+            x1,
+            (cursor + height).min(view_bottom),
+        ],
+        [1.0; 4],
+    );
     let name_ref = ze::group_ref(index);
     let toggle = UiAction::ZoneOpen(1, index as u16);
     if !open {
@@ -394,7 +618,17 @@ fn paint_group(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, index: usize, open: bo
     let template_section = zone_cards::template_section(width - 20.0, &template);
     let card = zone_cards::group_card(width, template_section.height);
     if ctx.visible(cursor, zone_cards::HEADER_H) {
-        mover(ctx, lists, 1, index, lists.groups.len(), &mut root, &base, x0, cursor);
+        mover(
+            ctx,
+            lists,
+            1,
+            index,
+            lists.groups.len(),
+            &mut root,
+            &base,
+            x0,
+            cursor,
+        );
         root.children.push(text_node(
             &format!("{base}/Header/groupName/line"),
             &name_text(lists, name_ref, &group.name),
@@ -405,7 +639,14 @@ fn paint_group(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, index: usize, open: bo
             rect: [x0 + 49.0, cursor + 9.8, x1 - 60.0 - x0 - 49.0, 30.5],
             action: UiAction::ZoneNameEdit(name_ref),
         });
-        delete_button(ctx, &mut root, &base, x1, cursor, (lists.delete_item)(1, index as u16));
+        delete_button(
+            ctx,
+            &mut root,
+            &base,
+            x1,
+            cursor,
+            (lists.delete_item)(1, index as u16),
+        );
     }
     // "Count scales with sim" (left) and the count or the density (right).
     let line_y = cursor + card.params_y;
@@ -423,9 +664,19 @@ fn paint_group(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, index: usize, open: bo
         ));
         let bx = left + label_w + 15.0 + check_w * 0.5 - 15.0;
         let rect = [bx, line_y, bx + 30.0, line_y + ROW_H];
-        root.children.push(sprite_node(&format!("{toggle_base}/Toggle/Background"), "base_icon", rect, [1.0; 4]));
+        root.children.push(sprite_node(
+            &format!("{toggle_base}/Toggle/Background"),
+            "base_icon",
+            rect,
+            [1.0; 4],
+        ));
         if group.scale_with_sim {
-            root.children.push(sprite_node(&format!("{toggle_base}/Toggle/Background/Checkmark"), "checkmark_icon", rect, [1.0; 4]));
+            root.children.push(sprite_node(
+                &format!("{toggle_base}/Toggle/Background/Checkmark"),
+                "checkmark_icon",
+                rect,
+                [1.0; 4],
+            ));
         }
         ctx.hits.push(DynHit {
             rect: [rect[0], rect[1], 30.0, ROW_H],
@@ -435,7 +686,11 @@ fn paint_group(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, index: usize, open: bo
             rect: [left, line_y, label_w, ROW_H],
             tip: group_tip(ze::GROUP_SCALE),
         });
-        let field = if group.scale_with_sim { ze::GROUP_DENSITY } else { ze::GROUP_COUNT };
+        let field = if group.scale_with_sim {
+            ze::GROUP_DENSITY
+        } else {
+            ze::GROUP_COUNT
+        };
         let (mut spec, name) = group_slider(group, field);
         spec.field = FieldRef::Zone(name_ref, field);
         let right = x0 + card.params_x[1];
@@ -449,7 +704,15 @@ fn paint_group(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, index: usize, open: bo
             panel_w,
         };
         let editing = ctx.input.edit.filter(|edit| edit.field == spec.field);
-        card_slider_row(&mut root, &mut ctx.hits, editing, &format!("{base}/Group Parameters/Line/RightRow/{name}"), (right, line_y), &geometry, &spec);
+        card_slider_row(
+            &mut root,
+            &mut ctx.hits,
+            editing,
+            &format!("{base}/Group Parameters/Line/RightRow/{name}"),
+            (right, line_y),
+            &geometry,
+            &spec,
+        );
         ctx.tips.push(DynTip {
             rect: [right, line_y, name_w, ROW_H],
             tip: group_tip(field),
@@ -482,8 +745,18 @@ fn paint_group(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, index: usize, open: bo
         }
         root.children.push(count_text);
         let reroll = [x1 - 50.0, caption_y, x1 - 10.0, caption_y + 40.0];
-        root.children.push(sprite_node(&format!("{line_base}/RerollButton"), "base_icon", reroll, [1.0; 4]));
-        root.children.push(sprite_node(&format!("{line_base}/RerollButton/icon"), "reset_icon", reroll, [1.0; 4]));
+        root.children.push(sprite_node(
+            &format!("{line_base}/RerollButton"),
+            "base_icon",
+            reroll,
+            [1.0; 4],
+        ));
+        root.children.push(sprite_node(
+            &format!("{line_base}/RerollButton/icon"),
+            "reset_icon",
+            reroll,
+            [1.0; 4],
+        ));
         ctx.hits.push(DynHit {
             rect: [reroll[0], reroll[1], 40.0, 40.0],
             action: UiAction::Invoke(crate::ui::ControlCommand::RerollZoneGroup(index as u16)),
@@ -496,7 +769,12 @@ fn paint_group(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, index: usize, open: bo
         root.children.push(sprite_node(
             &template_base,
             "base_icon",
-            [x0 + 10.0, template_y.max(view_top), x1 - 10.0, (template_y + template_section.height).min(view_bottom)],
+            [
+                x0 + 10.0,
+                template_y.max(view_top),
+                x1 - 10.0,
+                (template_y + template_section.height).min(view_bottom),
+            ],
             [1.0; 4],
         ));
         let binding = Binding {
@@ -506,7 +784,14 @@ fn paint_group(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, index: usize, open: bo
             template: true,
             sim_size: lists.sim_size,
         };
-        paint_section(ctx, &mut root, &template_base, binding, (x0 + 10.0, template_y), &template_section);
+        paint_section(
+            ctx,
+            &mut root,
+            &template_base,
+            binding,
+            (x0 + 10.0, template_y),
+            &template_section,
+        );
     }
     let bar_top = cursor + card.bar_y;
     if ctx.visible(bar_top, BAR_H) {
@@ -522,8 +807,14 @@ fn group_tip(field: u8) -> crate::tooltip::Tip {
             "Count scales with sim",
             "Is the number of random zones fixed or should it be proportional to the simulation area (bigger sim => more zones)?",
         ),
-        ze::GROUP_COUNT => ("Zones Count", "How many Zones should be generated on startup?"),
-        _ => ("Zones Density", "How many Zones should be generated on startup?"),
+        ze::GROUP_COUNT => (
+            "Zones Count",
+            "How many Zones should be generated on startup?",
+        ),
+        _ => (
+            "Zones Density",
+            "How many Zones should be generated on startup?",
+        ),
     };
     crate::tooltip::Tip {
         path: "",

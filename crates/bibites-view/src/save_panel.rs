@@ -433,7 +433,8 @@ impl SavePanel {
             return;
         }
         let overshoot = ELASTIC_LIMIT;
-        self.scroll = (self.scroll - notches * WHEEL_STEP).clamp(-overshoot, self.max_scroll() + overshoot);
+        self.scroll =
+            (self.scroll - notches * WHEEL_STEP).clamp(-overshoot, self.max_scroll() + overshoot);
     }
 
     /// `ScrollRect.LateUpdate` for the elastic movement: a content past its ends is pulled back by `SmoothDamp` with the `elasticity` as its smooth time.
@@ -660,7 +661,10 @@ impl App {
         for row in &panel.rows {
             // A save that has not changed since it was last read keeps its verdict (a 700 MB one takes a second to open).
             if let Some(reason) = crate::menu::checked_save_problem(&row.path) {
-                self.error_popups.push(("Corrupted Save".to_owned(), crate::error_popup::corrupted_text(&row.path, &reason)));
+                self.error_popups.push((
+                    "Corrupted Save".to_owned(),
+                    crate::error_popup::corrupted_text(&row.path, &reason),
+                ));
             }
         }
         self.save_panel = Some(panel);
@@ -828,7 +832,13 @@ impl App {
 
     /// The pointer on the list's scrollbar (the window loop hands over the raw pointer): a press on the handle takes hold of it, one on the track
     /// moves the list a page toward the pointer, and the held button drags the handle.
-    pub(crate) fn save_panel_pointer(&mut self, cursor: Vec2, pressed: bool, down: bool, dt: f32) -> Option<SaveAction> {
+    pub(crate) fn save_panel_pointer(
+        &mut self,
+        cursor: Vec2,
+        pressed: bool,
+        down: bool,
+        dt: f32,
+    ) -> Option<SaveAction> {
         let panel = self.save_panel.as_mut()?;
         let scale = UiFrame::scaler(self.camera.screen.x, self.camera.screen.y);
         let at = cursor / scale;
@@ -843,10 +853,20 @@ impl App {
                 if drag.moved {
                     let wanted = drag.start_scroll - (at.y - drag.start_y);
                     let max = panel.max_scroll();
-                    let over = if wanted < 0.0 { wanted } else if wanted > max { wanted - max } else { 0.0 };
+                    let over = if wanted < 0.0 {
+                        wanted
+                    } else if wanted > max {
+                        wanted - max
+                    } else {
+                        0.0
+                    };
                     let base = wanted.clamp(0.0, max);
                     let before = panel.scroll;
-                    panel.scroll = if over == 0.0 { base } else { base + rubber(over, VIEW_H) };
+                    panel.scroll = if over == 0.0 {
+                        base
+                    } else {
+                        base + rubber(over, VIEW_H)
+                    };
                     let dt = dt.max(1e-4);
                     panel.inertia = panel.inertia * 0.5 + (panel.scroll - before) / dt * 0.5;
                     drag.last_y = at.y;
@@ -885,7 +905,13 @@ impl App {
         let scale = UiFrame::scaler(self.camera.screen.x, self.camera.screen.y);
         let at = cursor / scale;
         panel.inertia = 0.0;
-        panel.drag = Some(ContentDrag { start_y: at.y, start_scroll: panel.scroll, last_y: at.y, moved: false, click });
+        panel.drag = Some(ContentDrag {
+            start_y: at.y,
+            start_scroll: panel.scroll,
+            last_y: at.y,
+            moved: false,
+            click,
+        });
     }
 
     /// The wheel over the list scrolls it (the window loop hands it over, and the camera does not zoom).
@@ -1014,7 +1040,12 @@ pub fn draw(
         }
         if !masked {
             let clip = [layout.view[0], top, layout.view[2], VIEW_H];
-            frame.draws.push(UiDraw::Clip(Some([d.at(clip[0], clip[1]).x, d.at(clip[0], clip[1]).y, clip[2] * s, clip[3] * s])));
+            frame.draws.push(UiDraw::Clip(Some([
+                d.at(clip[0], clip[1]).x,
+                d.at(clip[0], clip[1]).y,
+                clip[2] * s,
+                clip[3] * s,
+            ])));
             masked = true;
         }
         let rect = [layout.view[0] + CONTENT_PAD[0], y, row_w, ROW_H];
@@ -1259,7 +1290,12 @@ fn draw_input(
         edges.push(wide(&prefix));
     }
     *panel.edges.borrow_mut() = (d.at(x, 0.0).x, edges.iter().map(|edge| edge * s).collect());
-    let at_edge = |place: usize| edges.get(place).copied().unwrap_or_else(|| edges.last().copied().unwrap_or(0.0));
+    let at_edge = |place: usize| {
+        edges
+            .get(place)
+            .copied()
+            .unwrap_or_else(|| edges.last().copied().unwrap_or(0.0))
+    };
     if panel.name.is_empty() {
         put(frame, "Enter name...", PLACEHOLDER);
     } else {
@@ -1458,7 +1494,10 @@ mod tests {
         app.apply_ui_actions(&[UiAction::SavePanel(SaveAction::Name)]);
         app.typed = "abcdef".to_owned();
         let key = |f: &dyn Fn(&mut FrameInput)| {
-            let mut input = FrameInput { dt: 0.016, ..FrameInput::default() };
+            let mut input = FrameInput {
+                dt: 0.016,
+                ..FrameInput::default()
+            };
             f(&mut input);
             input
         };
@@ -1483,7 +1522,10 @@ mod tests {
         app.handle_input(&key(&|i| i.backspace = true));
         assert_eq!(app.save_panel.as_ref().expect("panel").name, "cdXf");
         app.handle_input(&key(&|i| i.select_all_key = true));
-        assert_eq!(app.save_panel.as_ref().expect("panel").caret.selection(), Some((0, 4)));
+        assert_eq!(
+            app.save_panel.as_ref().expect("panel").caret.selection(),
+            Some((0, 4))
+        );
         // A press on the focused field puts the caret under the pointer: the characters' edges are known once it was drawn.
         {
             let panel = app.save_panel.as_ref().expect("panel");
@@ -1502,7 +1544,11 @@ mod tests {
         app.apply_ui_actions(&[UiAction::Invoke(ControlCommand::OpenSavePanel)]);
         let panel = app.save_panel.as_mut().expect("panel");
         panel.rows = (0..40)
-            .map(|index| SaveRow { path: PathBuf::from(format!("{index}.zip")), name: index.to_string(), date: String::new() })
+            .map(|index| SaveRow {
+                path: PathBuf::from(format!("{index}.zip")),
+                name: index.to_string(),
+                date: String::new(),
+            })
             .collect();
         panel.scroll = 500.0;
         let scale = UiFrame::scaler(1280.0, 800.0);
@@ -1510,15 +1556,25 @@ mod tests {
         // A press that does not move gives its click back on release.
         app.save_panel_hold_press(at(300.0), SaveAction::Row(3));
         assert_eq!(app.save_panel_pointer(at(302.0), false, true, 0.016), None);
-        assert_eq!(app.save_panel_pointer(at(302.0), false, false, 0.016), Some(SaveAction::Row(3)));
+        assert_eq!(
+            app.save_panel_pointer(at(302.0), false, false, 0.016),
+            Some(SaveAction::Row(3))
+        );
         // A press that moves drags the content with the pointer (up: the list goes further down), gives no click and keeps some speed.
         app.save_panel_hold_press(at(400.0), SaveAction::Row(3));
         for step in 1..=10 {
-            assert_eq!(app.save_panel_pointer(at(400.0 - 20.0 * step as f32), false, true, 0.016), None);
+            assert_eq!(
+                app.save_panel_pointer(at(400.0 - 20.0 * step as f32), false, true, 0.016),
+                None
+            );
         }
         let dragged = app.save_panel.as_ref().expect("panel").scroll;
         assert!((dragged - 700.0).abs() < 1e-3, "{dragged}");
-        assert_eq!(app.save_panel_pointer(at(200.0), false, false, 0.016), None, "a drag is not a click");
+        assert_eq!(
+            app.save_panel_pointer(at(200.0), false, false, 0.016),
+            None,
+            "a drag is not a click"
+        );
         let speed = app.save_panel.as_ref().expect("panel").inertia;
         assert!(speed > 100.0, "{speed}");
         for _ in 0..10 {
@@ -1529,7 +1585,10 @@ mod tests {
         for _ in 0..600 {
             app.save_panel.as_mut().expect("panel").spring(0.016);
         }
-        assert!(app.save_panel.as_ref().expect("panel").inertia.abs() <= 1.0 || app.save_panel.as_ref().expect("panel").scroll >= 0.0);
+        assert!(
+            app.save_panel.as_ref().expect("panel").inertia.abs() <= 1.0
+                || app.save_panel.as_ref().expect("panel").scroll >= 0.0
+        );
         std::fs::remove_dir_all(dir).ok();
     }
 
@@ -1753,9 +1812,15 @@ mod tests {
         // Another install without it gets it back.
         std::fs::remove_file(templates.join("mine.bb8template")).expect("remove");
         let browser = bibites_io::storage::SaveBrowser::new(app.storage.clone());
-        assert_eq!(browser.restore_missing_templates(&save), vec!["mine.bb8template".to_owned()]);
+        assert_eq!(
+            browser.restore_missing_templates(&save),
+            vec!["mine.bb8template".to_owned()]
+        );
         assert!(templates.join("mine.bb8template").is_file());
-        assert!(browser.restore_missing_templates(&save).is_empty(), "nothing is overwritten");
+        assert!(
+            browser.restore_missing_templates(&save).is_empty(),
+            "nothing is overwritten"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

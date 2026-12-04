@@ -68,11 +68,25 @@ pub fn distribute(available: f32, parts: &[(f32, f32, f32)], spacing: f32) -> Ve
         let extra = available - pref;
         parts
             .iter()
-            .map(|part| part.1 + if flex > 0.0 { extra * part.2 / flex } else { 0.0 })
+            .map(|part| {
+                part.1
+                    + if flex > 0.0 {
+                        extra * part.2 / flex
+                    } else {
+                        0.0
+                    }
+            })
             .collect()
     } else {
-        let t = if pref > min { ((available - min) / (pref - min)).clamp(0.0, 1.0) } else { 0.0 };
-        parts.iter().map(|part| part.0 + (part.1 - part.0) * t).collect()
+        let t = if pref > min {
+            ((available - min) / (pref - min)).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        parts
+            .iter()
+            .map(|part| part.0 + (part.1 - part.0) * t)
+            .collect()
     }
 }
 
@@ -80,7 +94,11 @@ pub fn distribute(available: f32, parts: &[(f32, f32, f32)], spacing: f32) -> Ve
 /// slider panel: 100, 200; flexible 2, 1, 1; 15 apart).
 #[must_use]
 pub fn slider_parts(width: f32) -> [f32; 3] {
-    let parts = distribute(width, &[(100.0, 125.0, 2.0), (60.0, 80.0, 1.0), (100.0, 200.0, 1.0)], 15.0);
+    let parts = distribute(
+        width,
+        &[(100.0, 125.0, 2.0), (60.0, 80.0, 1.0), (100.0, 200.0, 1.0)],
+        15.0,
+    );
     [parts[0], parts[1], parts[2]]
 }
 
@@ -107,7 +125,13 @@ fn columns(pad: f32, width: f32) -> (f32, f32, f32) {
 }
 
 fn row(field: u8, kind: RowKind, x: f32, y: f32, w: f32) -> RowPlace {
-    RowPlace { field, kind, x, y, w }
+    RowPlace {
+        field,
+        kind,
+        x,
+        y,
+        w,
+    }
 }
 
 /// What the movement type adds next to the movement dropdown: a target dropdown, and the speed slider of a free zone.
@@ -169,7 +193,10 @@ pub fn zone_section(width: f32, zone: &ZoneSettings) -> Section {
         rows.push(row(field, Slider, right, y + slot as f32 * ROW_H, column));
     }
     y += 2.0 * ROW_H;
-    Section { rows, height: y + 5.0 }
+    Section {
+        rows,
+        height: y + 5.0,
+    }
 }
 
 /// The template card of a zone group `width` wide (`ZoneGroupHandle`'s own `ZoneHandle`, which has no header and no place of its own): a box
@@ -214,7 +241,10 @@ pub fn template_section(width: f32, zone: &ZoneSettings) -> Section {
         rows.push(row(sizes[1], Slider, right, y, column));
     }
     y += ROW_H;
-    Section { rows, height: y + 10.0 }
+    Section {
+        rows,
+        height: y + 10.0,
+    }
 }
 
 /// Where the parts of an open zone group card sit, from its top-left corner (the card is `width` wide).
@@ -332,7 +362,12 @@ mod tests {
 
     /// Every captured state, laid out the same way and held to the game's numbers (a column is `width` ± 1.5: the game's layout rounds a
     /// little differently for a row that has company in the section).
-    fn check(group: &str, top: f32, layout: &dyn Fn(f32, &ZoneSettings) -> Section, card_height: &dyn Fn(f32) -> f32) {
+    fn check(
+        group: &str,
+        top: f32,
+        layout: &dyn Fn(f32, &ZoneSettings) -> Section,
+        card_height: &dyn Fn(f32) -> f32,
+    ) {
         let fixture = fixture();
         let states = fixture[group].as_object().expect("states");
         assert!(states.len() >= 9);
@@ -341,9 +376,17 @@ mod tests {
             let width = size[0].as_f64().expect("width") as f32;
             let section = layout(width, &zone_of(state));
             let height = size[1].as_f64().expect("height") as f32;
-            assert!((card_height(section.height) - height).abs() < 0.6, "{group} {state}: height {} against {height}", card_height(section.height));
+            assert!(
+                (card_height(section.height) - height).abs() < 0.6,
+                "{group} {state}: height {} against {height}",
+                card_height(section.height)
+            );
             let rows = expected["rows"].as_array().expect("rows");
-            assert_eq!(rows.len(), section.rows.len(), "{group} {state}: the rows shown");
+            assert_eq!(
+                rows.len(),
+                section.rows.len(),
+                "{group} {state}: the rows shown"
+            );
             for entry in rows {
                 let name = entry[0].as_str().expect("name");
                 let (x, y, w) = (
@@ -357,16 +400,30 @@ mod tests {
                     .iter()
                     .find(|place| place.field == field)
                     .unwrap_or_else(|| panic!("{group} {state}: {name} is not laid out"));
-                assert!((place.x - x).abs() < 1.5, "{group} {state} {name}: x {} against {x}", place.x);
-                assert!((place.y + top - y).abs() < 0.6, "{group} {state} {name}: y {} against {y}", place.y + top);
-                assert!((place.w - w).abs() < 1.5, "{group} {state} {name}: w {} against {w}", place.w);
+                assert!(
+                    (place.x - x).abs() < 1.5,
+                    "{group} {state} {name}: x {} against {x}",
+                    place.x
+                );
+                assert!(
+                    (place.y + top - y).abs() < 0.6,
+                    "{group} {state} {name}: y {} against {y}",
+                    place.y + top
+                );
+                assert!(
+                    (place.w - w).abs() < 1.5,
+                    "{group} {state} {name}: w {} against {w}",
+                    place.w
+                );
             }
         }
     }
 
     #[test]
     fn the_zone_card_is_laid_out_as_the_game_lays_it_out() {
-        check("zone", HEADER_H, &zone_section, &|edit| HEADER_H + edit + BAR_H);
+        check("zone", HEADER_H, &zone_section, &|edit| {
+            HEADER_H + edit + BAR_H
+        });
     }
 
     #[test]
@@ -383,17 +440,36 @@ mod tests {
         let height = size[1].as_f64().expect("h") as f32;
         let template = template_section(width - 20.0, &zone_of("default"));
         let card = group_card(width, template.height);
-        assert!((card.height - height).abs() < 0.6, "height {} against {height}", card.height);
+        assert!(
+            (card.height - height).abs() < 0.6,
+            "height {} against {height}",
+            card.height
+        );
         let nodes = open["nodes"].as_object().expect("nodes");
         let at = |path: &str| -> [f64; 4] {
             let entry = nodes[path].as_array().unwrap_or_else(|| panic!("{path}"));
-            [entry[0].as_f64().unwrap(), entry[1].as_f64().unwrap(), entry[2].as_f64().unwrap(), entry[3].as_f64().unwrap()]
+            [
+                entry[0].as_f64().unwrap(),
+                entry[1].as_f64().unwrap(),
+                entry[2].as_f64().unwrap(),
+                entry[3].as_f64().unwrap(),
+            ]
         };
         assert!((f64::from(card.params_y) - at("Group Parameters/Line")[1]).abs() < 0.6);
-        assert!((f64::from(card.params_x[1]) - at("Group Parameters/Line/RightRow")[0]).abs() < 0.6);
+        assert!(
+            (f64::from(card.params_x[1]) - at("Group Parameters/Line/RightRow")[0]).abs() < 0.6
+        );
         assert!((f64::from(card.params_w) - at("Group Parameters/Line/LeftRow")[2]).abs() < 0.6);
-        assert!((f64::from(card.template_line_y) - at("Group Parameters/Template Section/Line")[1]).abs() < 0.6);
-        assert!((f64::from(card.template_y) - at("Group Parameters/Template Section/ZoneHandle")[1]).abs() < 0.6);
+        assert!(
+            (f64::from(card.template_line_y) - at("Group Parameters/Template Section/Line")[1])
+                .abs()
+                < 0.6
+        );
+        assert!(
+            (f64::from(card.template_y) - at("Group Parameters/Template Section/ZoneHandle")[1])
+                .abs()
+                < 0.6
+        );
         assert!((f64::from(card.bar_y) - at("CloseButton")[1]).abs() < 0.6);
         // The parts of the rows of the line: the count slider's row and the toggle's.
         let [name, value, slider] = slider_parts(card.params_w);
@@ -402,8 +478,13 @@ mod tests {
         assert!((f64::from(value) - at(&format!("{count}/FloatInfoText"))[2]).abs() < 0.6);
         assert!((f64::from(slider) - at(&format!("{count}/NormalSecton"))[2]).abs() < 0.6);
         let [label, check] = toggle_parts(card.params_w);
-        assert!((f64::from(label) - at("Group Parameters/Line/LeftRow/countType/Name")[2]).abs() < 0.6);
-        assert!((f64::from(check) - at("Group Parameters/Line/LeftRow/countType/Toggle")[2]).abs() < 0.6);
+        assert!(
+            (f64::from(label) - at("Group Parameters/Line/LeftRow/countType/Name")[2]).abs() < 0.6
+        );
+        assert!(
+            (f64::from(check) - at("Group Parameters/Line/LeftRow/countType/Toggle")[2]).abs()
+                < 0.6
+        );
         // A closed card is its header and the bar.
         let closed = &fixture["group"]["closed"];
         let closed_height = closed["size"][1].as_f64().expect("h") as f32;
@@ -414,9 +495,17 @@ mod tests {
     fn the_parts_of_a_row_share_the_width_like_the_layout_group_does() {
         // 442.5 and 432.5 wide columns (read from the game).
         let [name, value, slider] = slider_parts(442.5);
-        assert!((name - 128.75).abs() < 0.01 && (value - 81.875).abs() < 0.01 && (slider - 201.875).abs() < 0.01);
+        assert!(
+            (name - 128.75).abs() < 0.01
+                && (value - 81.875).abs() < 0.01
+                && (slider - 201.875).abs() < 0.01
+        );
         let [name, value, slider] = slider_parts(432.5);
-        assert!((name - 124.569).abs() < 0.01 && (value - 79.655).abs() < 0.01 && (slider - 198.276).abs() < 0.01);
+        assert!(
+            (name - 124.569).abs() < 0.01
+                && (value - 79.655).abs() < 0.01
+                && (slider - 198.276).abs() < 0.01
+        );
         let [name, dropdown] = dropdown_parts(442.5);
         assert!((name - 224.375).abs() < 0.01 && (dropdown - 203.125).abs() < 0.01);
         let [name, check] = toggle_parts(442.5);

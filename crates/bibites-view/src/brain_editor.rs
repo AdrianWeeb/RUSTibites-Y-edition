@@ -33,7 +33,11 @@ pub const MAX_ZOOM: f32 = 5.0;
 const STICKY: f32 = 10.0;
 
 /// What a template is saved with: its nodes, its connections and the positions it keeps (by node innovation).
-pub type TemplateParts = (Vec<NodeRecord>, Vec<SynapseRecord>, BTreeMap<i64, (f32, f32)>);
+pub type TemplateParts = (
+    Vec<NodeRecord>,
+    Vec<SynapseRecord>,
+    BTreeMap<i64, (f32, f32)>,
+);
 
 /// A node's identity on the canvas: stable while its index changes.
 pub type NodeKey = u32;

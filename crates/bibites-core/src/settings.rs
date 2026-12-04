@@ -3248,7 +3248,10 @@ mod tests {
         assert!(changer.validate().is_ok());
 
         changer.points.push(SplinePoint::new(10.0, 3.0));
-        assert!(changer.validate().is_ok(), "two points at one time are a jump, which the game allows");
+        assert!(
+            changer.validate().is_ok(),
+            "two points at one time are a jump, which the game allows"
+        );
         changer.points = vec![SplinePoint::new(0.0, 1.0), SplinePoint::new(-1.0, 2.0)];
         assert!(changer.validate().is_err(), "decreasing x must be rejected");
         changer.points = vec![SplinePoint::new(0.0, 1.0)];
@@ -3258,7 +3261,10 @@ mod tests {
             "a negative start is a phase shift in the game (a published scenario starts at -43200)"
         );
         changer.start = f32::NAN;
-        assert!(changer.validate().is_err(), "a start that is not a number must be rejected");
+        assert!(
+            changer.validate().is_err(),
+            "a start that is not a number must be rejected"
+        );
         changer.start = 0.0;
         changer.points[0].x = f32::NAN;
         assert!(

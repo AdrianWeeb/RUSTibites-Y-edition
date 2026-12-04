@@ -385,7 +385,12 @@ pub fn layout(def: &Def, window: [f32; 2], measure: &dyn Fn(&str, bool) -> f32) 
         width,
         height,
     ];
-    let icon_border = [rect[0] + PADDING[0], rect[1] + PADDING[2], ICON_BORDER, ICON_BORDER];
+    let icon_border = [
+        rect[0] + PADDING[0],
+        rect[1] + PADDING[2],
+        ICON_BORDER,
+        ICON_BORDER,
+    ];
     let icon = [
         icon_border[0] + (ICON_BORDER - ICON) / 2.0,
         icon_border[1] + (ICON_BORDER - ICON) / 2.0,
@@ -424,7 +429,14 @@ pub fn draw(frame: &mut UiFrame, d: &Drawer<'_>, state: &Achievements, width: f3
     let place = layout(&def, [width / s, height / s], &measure);
     let alpha = popup.alpha;
     state.shown_at.set(Some(place.rect));
-    d.slice(frame, "base_icon", 5.0, 2.0, place.rect, faded([255, 255, 255, 255], alpha));
+    d.slice(
+        frame,
+        "base_icon",
+        5.0,
+        2.0,
+        place.rect,
+        faded([255, 255, 255, 255], alpha),
+    );
     d.slice(
         frame,
         "base_icon",
@@ -486,7 +498,10 @@ mod tests {
         assert_eq!(list.len(), 20);
         assert_eq!(list[0].title, "Bibite Engineer");
         assert!(list[4].secret && list[4].id == "ACH_SIM_1FPS");
-        assert_eq!(list[7].desc, "Kill half the population of your sim in a single click...\nYou monster...");
+        assert_eq!(
+            list[7].desc,
+            "Kill half the population of your sim in a single click...\nYou monster..."
+        );
         // `NameToAchievementKey`: the name without spaces, upper case, and the level.
         assert_eq!(challenge_id("Like Rabbits", 2), "ACH_LIKERABBITS_2STAR");
         assert_eq!(list[8].id, "ACH_APOCALYPSE_1STAR");
@@ -531,12 +546,16 @@ mod tests {
         let game = GamePrefs::parse("i\tACH_USER_SNAP\t1\n");
         let mut other = Achievements::with_game(game);
         assert!(other.is_unlocked("ACH_USER_SNAP"));
-        assert!(!other.trigger("ACH_USER_SNAP"), "already unlocked in the game");
+        assert!(
+            !other.trigger("ACH_USER_SNAP"),
+            "already unlocked in the game"
+        );
         let _ = std::fs::remove_dir_all(&paths.root);
     }
 
     #[test]
-    fn a_new_unlock_takes_the_popup_over_and_the_popup_waits_five_seconds_then_fades_unless_hovered() {
+    fn a_new_unlock_takes_the_popup_over_and_the_popup_waits_five_seconds_then_fades_unless_hovered()
+     {
         let mut state = Achievements::default();
         state.trigger("ACH_SIM_7DAYS");
         state.tick(4.9, false);
@@ -552,7 +571,10 @@ mod tests {
         // A new unlock replaces it, at full alpha again.
         state.trigger("ACH_USER_SNAP");
         let popup = state.popup.as_ref().expect("popup");
-        assert_eq!((popup.id.as_str(), popup.alpha, popup.age), ("ACH_USER_SNAP", 1.0, 0.0));
+        assert_eq!(
+            (popup.id.as_str(), popup.alpha, popup.age),
+            ("ACH_USER_SNAP", 1.0, 0.0)
+        );
         // Unhovered, it is gone after another two seconds past the five.
         state.tick(5.0, false);
         state.tick(1.0, false);
@@ -592,8 +614,7 @@ mod tests {
         assert!(place.desc_lines.len() >= 2, "{:?}", place.desc_lines);
         for line in &place.desc_lines {
             assert!(
-                line.chars().count() as f32 * 12.0 <= title + 1e-3
-                    || !line.contains(' '),
+                line.chars().count() as f32 * 12.0 <= title + 1e-3 || !line.contains(' '),
                 "{line:?}"
             );
         }
@@ -616,7 +637,10 @@ mod tests {
                 "rockstar_placeholder_colored".to_owned()
             ]
         );
-        assert_eq!(icon_names("ACH_SIM_1FPS", false)[1], "rockstar_placeholder_grayscale");
+        assert_eq!(
+            icon_names("ACH_SIM_1FPS", false)[1],
+            "rockstar_placeholder_grayscale"
+        );
     }
 
     // ------------------------------------------------------------------------------------ the triggers, through the app
@@ -639,7 +663,10 @@ mod tests {
         kill(&mut app);
         assert!(app.achievements.is_unlocked("ACH_USER_SNAP"));
         assert_eq!(
-            app.achievements.popup.as_ref().map(|popup| popup.id.as_str()),
+            app.achievements
+                .popup
+                .as_ref()
+                .map(|popup| popup.id.as_str()),
             Some("ACH_USER_SNAP")
         );
         // A second time nothing changes (`triggeredThanos`, and it is unlocked).
@@ -665,9 +692,17 @@ mod tests {
         let mut app = app();
         // The scan looks once a second of real time.
         let id = app.world.live_bibite_ids()[0];
-        app.world.bibites.get_mut(id).expect("bibite").clock.time_alive = 86_500.0;
+        app.world
+            .bibites
+            .get_mut(id)
+            .expect("bibite")
+            .clock
+            .time_alive = 86_500.0;
         app.advance(0.5);
-        assert!(!app.achievements.is_unlocked("ACH_BIBITE_1DAY"), "not looked at yet");
+        assert!(
+            !app.achievements.is_unlocked("ACH_BIBITE_1DAY"),
+            "not looked at yet"
+        );
         app.advance(0.6);
         assert!(app.achievements.is_unlocked("ACH_BIBITE_1DAY"));
         // 100 children (any ids: the list's length counts).
@@ -688,7 +723,11 @@ mod tests {
             app.time_keeper.render_frame(now, false);
             app.achievements_frame(1.0, true);
         }
-        assert!(app.achievements.is_unlocked("ACH_SIM_1FPS"), "{:?}", app.time_keeper.fps());
+        assert!(
+            app.achievements.is_unlocked("ACH_SIM_1FPS"),
+            "{:?}",
+            app.time_keeper.fps()
+        );
     }
 
     #[test]
@@ -700,9 +739,15 @@ mod tests {
         for _ in 0..98 {
             app.editor_saved_achievements();
         }
-        assert!(!app.achievements.is_unlocked("ACH_BIBITE_EDITOR_100"), "99 saves");
+        assert!(
+            !app.achievements.is_unlocked("ACH_BIBITE_EDITOR_100"),
+            "99 saves"
+        );
         app.editor_saved_achievements();
-        assert!(app.achievements.is_unlocked("ACH_BIBITE_EDITOR_100"), "the hundredth");
+        assert!(
+            app.achievements.is_unlocked("ACH_BIBITE_EDITOR_100"),
+            "the hundredth"
+        );
     }
 
     #[test]
@@ -724,7 +769,9 @@ mod tests {
         let drawer = Drawer::new(1.0, &assets, None, app.cursor);
         draw(&mut frame, &drawer, &app.achievements, 1920.0, 1080.0);
         let rect = app.achievements.shown_at.get().expect("drawn");
-        assert!((rect[0] + rect[2] - 1907.0).abs() < 0.5 && (rect[1] + rect[3] - 1067.0).abs() < 0.5);
+        assert!(
+            (rect[0] + rect[2] - 1907.0).abs() < 0.5 && (rect[1] + rect[3] - 1067.0).abs() < 0.5
+        );
         let texts: Vec<String> = frame
             .draws
             .iter()

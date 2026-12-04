@@ -150,7 +150,11 @@ pub struct InfoLayout {
 /// image goes from `initialY` to `initialY + verticalTravelOnSelection`, 11 higher).
 #[must_use]
 pub fn tab_rect(index: u8, raised: bool) -> [f32; 4] {
-    let centre_y = if raised { TAB_REST - TAB_RISE } else { TAB_REST };
+    let centre_y = if raised {
+        TAB_REST - TAB_RISE
+    } else {
+        TAB_REST
+    };
     [
         OVERLAY.x + 30.0 + f32::from(index) * 50.0 - 20.0,
         centre_y - 20.0,
@@ -173,6 +177,7 @@ pub fn close_tab_rect(panel_width: f32) -> [f32; 4] {
 }
 
 /// A top bar button: `0` Mesh, `1` Tree, `2` Settings, `3` Exit.
+#[allow(dead_code)]
 #[must_use]
 pub fn bar_button(index: usize) -> [f32; 4] {
     bar_button_in(index, 1920.0)
@@ -181,7 +186,12 @@ pub fn bar_button(index: usize) -> [f32; 4] {
 /// A top bar button on a canvas `canvas_width` reference px wide: `TopRight` is anchored to the bar's right edge, so the buttons keep to it.
 #[must_use]
 pub fn bar_button_in(index: usize, canvas_width: f32) -> [f32; 4] {
-    [canvas_width - 175.0 + index as f32 * 50.0 - 20.0, 5.0, 40.0, 40.0]
+    [
+        canvas_width - 175.0 + index as f32 * 50.0 - 20.0,
+        5.0,
+        40.0,
+        40.0,
+    ]
 }
 
 /// The top bar's title: `LiberationSans SDF - Fallback`, 24, bold style (TMP widens the regular atlas), white.
@@ -348,7 +358,8 @@ impl App {
             let keys = self.edit_keys(input);
             if self.edit_caret_owner != 3 {
                 self.edit_caret_owner = 3;
-                self.edit_caret = crate::text_field::Caret::at_end(self.species_ui.name.as_deref().unwrap_or(""));
+                self.edit_caret =
+                    crate::text_field::Caret::at_end(self.species_ui.name.as_deref().unwrap_or(""));
             }
             let typed = format!("{typed}{pasted}");
             if let Some(name) = self.species_ui.name.as_mut() {
@@ -413,7 +424,10 @@ impl App {
     /// the tree is placed again for it and the mesh is made again (`RectTransformChangeHandler`).
     pub fn sync_lineage_canvas(&mut self) {
         let canvas = self.lineage_canvas();
-        if self.lineage_view.set_canvas(canvas) && self.lineage_view.mesh_mode && self.lineage_view.mesh.built {
+        if self.lineage_view.set_canvas(canvas)
+            && self.lineage_view.mesh_mode
+            && self.lineage_view.mesh.built
+        {
             self.rebuild_lineage_view();
         }
     }
@@ -521,7 +535,9 @@ impl App {
     /// The tree's window takes the wheel (Ctrl zooms, Shift scrolls sideways), the right button (a drag
     /// pans) and the scroll bars (`LineageWindow.Update`, `AncestralLineageScroll`).
     pub fn lineage_input(&mut self, input: &FrameInput) {
-        use crate::lineage_view::{Drag, WHEEL_ZOOM, handle_rect, horizontal_track, vertical_track};
+        use crate::lineage_view::{
+            Drag, WHEEL_ZOOM, handle_rect, horizontal_track, vertical_track,
+        };
         // The window loop hands the panel what the pointer really did (see `App::lineage_raw`).
         let raw = self.lineage_raw.take();
         let merged;
@@ -830,12 +846,20 @@ impl App {
         };
         // `template.description = species.description`: the dialog's defaults are the template's name (the species') and that description.
         let (name, description) = (record.name(), record.description.clone());
-        self.begin_save_dialog(crate::save_dialog::Target::Species(id), name, description, false);
+        self.begin_save_dialog(
+            crate::save_dialog::Target::Species(id),
+            name,
+            description,
+            false,
+        );
     }
 
     /// The template the Save dialog writes for species `id`: the species' template with the generation of its first specimen
     /// (`template.generation = generationOfFirstSpecimen`); the dialog's Save gives it the typed name and description.
-    pub(crate) fn species_save_source(&self, id: SpeciesId) -> Option<bibites_core::world::TemplateSource> {
+    pub(crate) fn species_save_source(
+        &self,
+        id: SpeciesId,
+    ) -> Option<bibites_core::world::TemplateSource> {
         let mut source = self.species_template_source(id)?;
         source.meta.generation = self.world.species.get(id)?.generation_of_first_specimen;
         Some(source)
@@ -1071,12 +1095,21 @@ pub fn genes_layout(inner: f32, has_parent: bool) -> GenesLayout {
     let button = inner - 5.0 - 150.0 - 80.0;
     GenesLayout {
         // 5 + header 70.26 (66.26 without a parent) + 5 + the holder's 5 padding + the lines + 10.
-        panel: [px, py, inner + 15.0, 5.0 + header + 5.0 + 5.0 + lines + 10.0],
+        panel: [
+            px,
+            py,
+            inner + 15.0,
+            5.0 + header + 5.0 + 5.0 + lines + 10.0,
+        ],
         parent_title: [hx, hy + 26.44, 150.0, parent_row],
         parent_button: [
             hx + 150.0,
             hy + 26.44,
-            if has_parent { button } else { inner - 5.0 - 150.0 },
+            if has_parent {
+                button
+            } else {
+                inner - 5.0 - 150.0
+            },
             parent_row,
         ],
         parent_distance: [hx + inner - 5.0 - 80.0, hy + 26.44, 80.0, 20.41],
@@ -1224,9 +1257,10 @@ impl Drawer<'_> {
 
     /// The width of `text` in the captured font `name` (a ` +bold` suffix asks for TMP's synthetic bold) at `px`.
     pub(crate) fn measure_named(&self, name: &str, text: &str, px: f32) -> f32 {
-        self.metrics.map_or(text.chars().count() as f32 * px * 0.55, |fonts| {
-            fonts.measure_named(Some(name), FontRole::Body, text, px)
-        })
+        self.metrics
+            .map_or(text.chars().count() as f32 * px * 0.55, |fonts| {
+                fonts.measure_named(Some(name), FontRole::Body, text, px)
+            })
     }
 
     pub(crate) fn measure(&self, text: &str, px: f32, bold: bool) -> f32 {
@@ -1728,7 +1762,14 @@ impl Drawer<'_> {
 
     /// `text` flush right in `rect`, vertically centred, in `Roboto-Regular SDF` bold without the extra advance (the gene values: a live capture
     /// gives a "0.816" the regular width, ink 320 to 355 in its 90 wide cell, with the bold weight's strokes).
-    fn right_semibold(&self, frame: &mut UiFrame, rect: [f32; 4], text: &str, px: f32, color: Rgba) {
+    fn right_semibold(
+        &self,
+        frame: &mut UiFrame,
+        rect: [f32; 4],
+        text: &str,
+        px: f32,
+        color: Rgba,
+    ) {
         let size = px * self.s;
         let font = format!("Roboto-Regular SDF{}", crate::text_sdf::BOLD_FLAT_SUFFIX);
         let width = self.measure_named(&font, text, size);
@@ -1772,7 +1813,10 @@ impl Drawer<'_> {
                     14.0 * s,
                     FIELD_INK,
                 );
-                let before: String = text.chars().take(app.edit_caret.pos.min(text.chars().count())).collect();
+                let before: String = text
+                    .chars()
+                    .take(app.edit_caret.pos.min(text.chars().count()))
+                    .collect();
                 let caret_x = field[0] + 5.0 + self.measure(&before, 14.0 * s, false) / s;
                 frame.rect(
                     self.at(caret_x, field[1] + 4.0),
@@ -2080,7 +2124,10 @@ impl Drawer<'_> {
         }
         // The line and column the caret is on: the last line that starts at or before it.
         let caret_at = app.edit_caret.pos.min(entry.description.chars().count());
-        let caret_line = starts.iter().rposition(|start| *start <= caret_at).unwrap_or(0);
+        let caret_line = starts
+            .iter()
+            .rposition(|start| *start <= caret_at)
+            .unwrap_or(0);
         let caret_column = caret_at - starts.get(caret_line).copied().unwrap_or(0);
         let capacity = ((field[3] - 13.0) / line_h).floor().max(1.0) as usize;
         let skip = lines.len().saturating_sub(capacity);
@@ -2088,7 +2135,10 @@ impl Drawer<'_> {
         if lines.iter().all(String::is_empty) && !focused {
             // The placeholder is italic (`Roboto-Regular SDF`, `FontStyles.Italic`) at half the text's alpha.
             frame.draws.push(UiDraw::Text {
-                font: Some(format!("Roboto-Regular SDF{}", crate::text_sdf::ITALIC_SUFFIX)),
+                font: Some(format!(
+                    "Roboto-Regular SDF{}",
+                    crate::text_sdf::ITALIC_SUFFIX
+                )),
                 text: "Enter text...".to_owned(),
                 pos: self.at(field[0] + 10.0, field[1] + 6.5),
                 px,
@@ -2444,7 +2494,8 @@ mod tests {
     }
 
     #[test]
-    fn save_opens_the_save_dialog_on_the_species_and_writes_its_template_where_the_library_lists_it() {
+    fn save_opens_the_save_dialog_on_the_species_and_writes_its_template_where_the_library_lists_it()
+     {
         let mut app = app_with_species();
         let (root, _) = family(&mut app);
         let dir = std::env::temp_dir().join(format!("rustibites-species-{}", std::process::id()));
@@ -2452,7 +2503,11 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("the folder");
         app.storage = bibites_io::storage::StoragePaths::new(dir.clone());
         app.user_settings_path = Some(dir.join("settings.json"));
-        app.world.species.get_mut(root).expect("the species").generation_of_first_specimen = 12;
+        app.world
+            .species
+            .get_mut(root)
+            .expect("the species")
+            .generation_of_first_specimen = 12;
         app.select_species_info(Some(root));
         assert!(!app.save_as_template && !app.paused);
         app.apply_ui_actions(&[UiAction::SpeciesSave]);
@@ -2463,11 +2518,19 @@ mod tests {
         assert_eq!(dialog.description, "root notes");
         assert!(dialog.as_template && !dialog.allow_saved);
         assert!(app.save_as_template && app.paused);
-        assert!(crate::user_settings::UserSettings::load(Some(dir.join("settings.json"))).flag("Save as template"));
+        assert!(
+            crate::user_settings::UserSettings::load(Some(dir.join("settings.json")))
+                .flag("Save as template")
+        );
         assert!(!dir.join("Bibites").exists());
         // The box cannot be clicked off.
         app.apply_ui_actions(&[UiAction::SaveDialogToggle(0)]);
-        assert!(app.save_dialog.as_ref().is_some_and(|dialog| dialog.as_template) && app.save_as_template);
+        assert!(
+            app.save_dialog
+                .as_ref()
+                .is_some_and(|dialog| dialog.as_template)
+                && app.save_as_template
+        );
         // The player renames the template and rewrites the notes.
         {
             let dialog = app.save_dialog.as_mut().expect("the dialog");
@@ -2477,27 +2540,52 @@ mod tests {
         app.apply_ui_actions(&[UiAction::Invoke(ControlCommand::SaveDialogConfirm)]);
         assert!(app.save_dialog.is_none() && !app.paused);
         // `SaveBibiteDialogHandle.GetSavePath`: `Bibites/Templates/<name>.bb8template`; not next to the saved bibites, where no Library looks.
-        let file = dir.join("Bibites").join("Templates").join("Orca line.bb8template");
+        let file = dir
+            .join("Bibites")
+            .join("Templates")
+            .join("Orca line.bb8template");
         assert!(file.is_file(), "{}", file.display());
-        assert!(!dir.join("Bibites").join("Zzroot zzspecies.bb8template").exists());
+        assert!(
+            !dir.join("Bibites")
+                .join("Zzroot zzspecies.bb8template")
+                .exists()
+        );
         assert!(!dir.join("Bibites").join("Orca line.bb8template").exists());
         let loaded = bibites_io::load_template(&file).expect("a template the game can load");
         assert_eq!(loaded.template.description.as_deref(), Some("my notes"));
         assert_eq!(loaded.template.name.as_deref(), Some("Orca line"));
-        assert_eq!(loaded.meta.generation, 12, "the generation of the species' first specimen");
+        assert_eq!(
+            loaded.meta.generation, 12,
+            "the generation of the species' first specimen"
+        );
         // The Library lists it.
         let listed = bibites_io::storage::list_library_entries(&app.storage);
-        let entry = listed.iter().find(|entry| entry.path == file).expect("the Library lists the saved template");
+        let entry = listed
+            .iter()
+            .find(|entry| entry.path == file)
+            .expect("the Library lists the saved template");
         assert_eq!(entry.name, "Orca line");
         assert_eq!(entry.kind, bibites_io::storage::TemplateKind::Template);
         // The species keeps its own name.
-        assert_eq!(app.world.species.get(root).map(|record| record.name()).as_deref(), Some("Zzroot zzspecies"));
+        assert_eq!(
+            app.world
+                .species
+                .get(root)
+                .map(|record| record.name())
+                .as_deref(),
+            Some("Zzroot zzspecies")
+        );
         // Cancel writes nothing and gives the pause back.
         app.apply_ui_actions(&[UiAction::SpeciesSave]);
         assert!(app.save_dialog.is_some() && app.paused);
         app.apply_ui_actions(&[UiAction::Invoke(ControlCommand::SaveDialogCancel)]);
         assert!(app.save_dialog.is_none() && !app.paused);
-        assert_eq!(std::fs::read_dir(dir.join("Bibites").join("Templates")).expect("the folder").count(), 1);
+        assert_eq!(
+            std::fs::read_dir(dir.join("Bibites").join("Templates"))
+                .expect("the folder")
+                .count(),
+            1
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -2509,40 +2597,85 @@ mod tests {
         app.lineage_view.zoom_to(1.0);
         let draw = |app: &App| {
             let mut frame = UiFrame::new(1.0);
-            crate::hud::draw_extra_panels(&mut frame, app, &UiAssets::empty(), None, 1920.0, 1080.0, false);
+            crate::hud::draw_extra_panels(
+                &mut frame,
+                app,
+                &UiAssets::empty(),
+                None,
+                1920.0,
+                1080.0,
+                false,
+            );
             frame
         };
         let centre_of = |frame: &UiFrame, wanted: UiAction| {
-            let id = frame.actions.iter().find(|(_, action)| *action == wanted).map(|(id, _)| *id).expect("the control is drawn");
-            let (_, pos, size) = *frame.hits.iter().find(|(hit, _, _)| *hit == id).expect("with a rectangle");
+            let id = frame
+                .actions
+                .iter()
+                .find(|(_, action)| *action == wanted)
+                .map(|(id, _)| *id)
+                .expect("the control is drawn");
+            let (_, pos, size) = *frame
+                .hits
+                .iter()
+                .find(|(hit, _, _)| *hit == id)
+                .expect("with a rectangle");
             pos + size * 0.5
         };
         // The panel's own buttons answer while no dialog is up ...
         let before = draw(&app);
-        let (place, save) = (centre_of(&before, UiAction::SpeciesPlace), centre_of(&before, UiAction::SpeciesSave));
+        let (place, save) = (
+            centre_of(&before, UiAction::SpeciesPlace),
+            centre_of(&before, UiAction::SpeciesSave),
+        );
         assert_eq!(before.action_at(place), Some(UiAction::SpeciesPlace));
         // ... Save opens the dialog over them: its screen blocker takes their clicks, its own buttons answer, and it is drawn after the panel.
         app.apply_ui_actions(&[UiAction::SpeciesSave]);
         let after = draw(&app);
-        assert_eq!(after.action_at(place), Some(UiAction::Consume), "the panel under the dialog is blocked");
+        assert_eq!(
+            after.action_at(place),
+            Some(UiAction::Consume),
+            "the panel under the dialog is blocked"
+        );
         assert_eq!(after.action_at(save), Some(UiAction::Consume));
         let confirm = UiAction::Invoke(ControlCommand::SaveDialogConfirm);
         assert_eq!(after.action_at(centre_of(&after, confirm)), Some(confirm));
         let first = |frame: &UiFrame, wanted: &str| {
-            frame.draws.iter().position(|draw| matches!(draw, UiDraw::Text { text, .. } if text.trim() == wanted))
+            frame
+                .draws
+                .iter()
+                .position(|draw| matches!(draw, UiDraw::Text { text, .. } if text.trim() == wanted))
         };
-        let (panel_label, dialog_title) = (first(&after, "Species ID:").expect("the panel"), first(&after, "Save Bibite").expect("the dialog"));
-        assert!(dialog_title > panel_label, "the dialog is drawn over the panel");
+        let (panel_label, dialog_title) = (
+            first(&after, "Species ID:").expect("the panel"),
+            first(&after, "Save Bibite").expect("the dialog"),
+        );
+        assert!(
+            dialog_title > panel_label,
+            "the dialog is drawn over the panel"
+        );
         // The tree under it gets neither the wheel nor the zoom of Ctrl + wheel while the dialog is up ...
         let at = Vec2::new(900.0, 500.0);
-        let zoom_in = FrameInput { cursor: at, wheel: 1.0, ctrl_down: true, ..FrameInput::default() };
+        let zoom_in = FrameInput {
+            cursor: at,
+            wheel: 1.0,
+            ctrl_down: true,
+            ..FrameInput::default()
+        };
         let (zoom, pos) = (app.lineage_view.zoom, app.lineage_view.pos);
         key(&mut app, zoom_in);
-        assert_eq!((app.lineage_view.zoom, app.lineage_view.pos), (zoom, pos), "the view under the dialog stays");
+        assert_eq!(
+            (app.lineage_view.zoom, app.lineage_view.pos),
+            (zoom, pos),
+            "the view under the dialog stays"
+        );
         // ... and gets them again once it is closed.
         app.apply_ui_actions(&[UiAction::Invoke(ControlCommand::SaveDialogCancel)]);
         key(&mut app, zoom_in);
-        assert!(app.lineage_view.zoom != zoom, "Ctrl + wheel zooms the tree without the dialog");
+        assert!(
+            app.lineage_view.zoom != zoom,
+            "Ctrl + wheel zooms the tree without the dialog"
+        );
     }
 
     #[test]
@@ -2677,7 +2810,11 @@ mod tests {
         };
         let measure = crate::stats_states::text_measure(Some(&fonts));
         // The captured game (`GET /d/ui` after opening each species on the Genes tab): 405.91, 405.91 and 445.75 wide.
-        let width = |name: &str, parent: Option<&str>, parent_distance: &str, compared: &str, distance: &str| {
+        let width = |name: &str,
+                     parent: Option<&str>,
+                     parent_distance: &str,
+                     compared: &str,
+                     distance: &str| {
             layout::genes_inner_width(
                 &layout::GenesTexts {
                     name,
@@ -2690,7 +2827,13 @@ mod tests {
             ) + 15.0
         };
         // The longest gene name ("Pheromones Sensing Radius:", 185.91 wide) decides.
-        let got = width("Rouxkhous memetifius", Some("Neo via"), "(+614.0%)", "Neo via", "(9.209)");
+        let got = width(
+            "Rouxkhous memetifius",
+            Some("Neo via"),
+            "(+614.0%)",
+            "Neo via",
+            "(9.209)",
+        );
         assert!((got - 405.91).abs() < 1.5, "{got}");
         let got = width("Turny boy", None, "", "Turny boy", "(0.000)");
         assert!((got - 405.91).abs() < 1.5, "{got}");
@@ -3387,7 +3530,8 @@ mod tests {
             assert_eq!(routed.wheel, 0.0, "the camera does not zoom");
             app.handle_input(&routed);
             assert!(
-                app.lineage_view.zoom < before - 1e-4 || app.lineage_view.zoom <= app.lineage_view.min_zoom() + 1e-4,
+                app.lineage_view.zoom < before - 1e-4
+                    || app.lineage_view.zoom <= app.lineage_view.min_zoom() + 1e-4,
                 "zoomed out: {before} -> {}",
                 app.lineage_view.zoom
             );
@@ -3404,7 +3548,8 @@ mod tests {
             );
             app.handle_input(&routed);
             assert!(
-                app.lineage_view.zoom > before + 1e-4 || app.lineage_view.zoom >= crate::lineage_tree::MAX_ZOOM - 1e-4,
+                app.lineage_view.zoom > before + 1e-4
+                    || app.lineage_view.zoom >= crate::lineage_tree::MAX_ZOOM - 1e-4,
                 "zoomed in: {before} -> {}",
                 app.lineage_view.zoom
             );
@@ -3412,18 +3557,41 @@ mod tests {
         // The plain wheel scrolls.
         app.lineage_view.zoom_to(1.0);
         let pos = app.lineage_view.pos;
-        let routed = route(&mut app, FrameInput { cursor: at, wheel: 2.0, ..FrameInput::default() });
+        let routed = route(
+            &mut app,
+            FrameInput {
+                cursor: at,
+                wheel: 2.0,
+                ..FrameInput::default()
+            },
+        );
         app.handle_input(&routed);
-        assert!((app.lineage_view.pos[1] - (pos[1] - 70.0)).abs() < 1e-3, "{pos:?} -> {:?}", app.lineage_view.pos);
+        assert!(
+            (app.lineage_view.pos[1] - (pos[1] - 70.0)).abs() < 1e-3,
+            "{pos:?} -> {:?}",
+            app.lineage_view.pos
+        );
         // The scroll bar's handle takes a press (the loop clears the primary button over the UI).
         let (_, vertical) = app.lineage_view.bars();
         let track = crate::lineage_view::vertical_track(app.lineage_view.geometry());
         let handle = crate::lineage_view::handle_rect(track, vertical, true);
         let grab = Vec2::new(handle[0] + handle[2] / 2.0, handle[1] + handle[3] / 2.0);
-        let press = FrameInput { cursor: grab, primary_down: true, primary_pressed: true, ..FrameInput::default() };
+        let press = FrameInput {
+            cursor: grab,
+            primary_down: true,
+            primary_pressed: true,
+            ..FrameInput::default()
+        };
         let routed = route(&mut app, press);
         app.handle_input(&routed);
-        assert!(matches!(app.lineage_view.drag, crate::lineage_view::Drag::VerticalBar(_)), "{:?}", app.lineage_view.drag);
+        assert!(
+            matches!(
+                app.lineage_view.drag,
+                crate::lineage_view::Drag::VerticalBar(_)
+            ),
+            "{:?}",
+            app.lineage_view.drag
+        );
     }
 
     // ---- the Settings panel -----------------------------------------------------------------
@@ -4026,24 +4194,53 @@ mod tests {
             let label = format!("window {w} x {h}, canvas {canvas:?}");
             // The view reaches 10 short of the canvas' right and bottom edges, 15 and 50 from the left and the top.
             assert_eq!(g.view, crate::lineage_view::view_in(canvas), "{label}");
-            assert!((g.view[0] + g.view[2] - (canvas[0] - 10.0)).abs() < 0.01, "{label}");
-            assert!((g.view[1] + g.view[3] - (canvas[1] - 10.0)).abs() < 0.01, "{label}");
+            assert!(
+                (g.view[0] + g.view[2] - (canvas[0] - 10.0)).abs() < 0.01,
+                "{label}"
+            );
+            assert!(
+                (g.view[1] + g.view[3] - (canvas[1] - 10.0)).abs() < 0.01,
+                "{label}"
+            );
             // The navy viewport is drawn where the geometry says (the bars' room is what it gives up).
             let drawn = frame.draws.iter().find_map(|draw| match draw {
                 UiDraw::Rect { pos, size, color } if *color == navy => Some((*pos, *size)),
                 _ => None,
             });
             let (pos, size) = drawn.expect("the navy viewport");
-            let (vx, vy, vw, vh) = (g.viewport[0] * s, g.viewport[1] * s, g.viewport[2] * s, g.viewport[3] * s);
-            assert!((pos.x - vx).abs() < 0.01 && (pos.y - vy).abs() < 0.01, "{label}: {pos:?}");
-            assert!((size.x - vw).abs() < 0.01 && (size.y - vh).abs() < 0.01, "{label}: {size:?}");
+            let (vx, vy, vw, vh) = (
+                g.viewport[0] * s,
+                g.viewport[1] * s,
+                g.viewport[2] * s,
+                g.viewport[3] * s,
+            );
+            assert!(
+                (pos.x - vx).abs() < 0.01 && (pos.y - vy).abs() < 0.01,
+                "{label}: {pos:?}"
+            );
+            assert!(
+                (size.x - vw).abs() < 0.01 && (size.y - vh).abs() < 0.01,
+                "{label}: {size:?}"
+            );
             // The buttons keep to the bar's right edge (the Exit button's right edge is 5 in from the canvas', its middle 25), the Settings panel to the overlay's (40 in).
-            let hit_of = |id: u32| frame.hits.iter().find(|(hit, _, _)| *hit == id).map(|(_, pos, size)| (*pos, *size));
+            let hit_of = |id: u32| {
+                frame
+                    .hits
+                    .iter()
+                    .find(|(hit, _, _)| *hit == id)
+                    .map(|(_, pos, size)| (*pos, *size))
+            };
             let (exit_pos, exit_size) = hit_of(HIT_BAR_BUTTON + 3).expect("the Exit button");
-            assert!(((exit_pos.x + exit_size.x) / s - (canvas[0] - 5.0)).abs() < 0.01, "{label}: the Exit button");
+            assert!(
+                ((exit_pos.x + exit_size.x) / s - (canvas[0] - 5.0)).abs() < 0.01,
+                "{label}: the Exit button"
+            );
             assert_eq!(bar_button_in(3, canvas[0])[0] + 20.0, canvas[0] - 25.0);
             let (panel_pos, panel_size) = hit_of(210_000).expect("the Settings panel");
-            assert!(((panel_pos.x + panel_size.x) / s - (canvas[0] - 40.0)).abs() < 0.01, "{label}");
+            assert!(
+                ((panel_pos.x + panel_size.x) / s - (canvas[0] - 40.0)).abs() < 0.01,
+                "{label}"
+            );
             assert!((panel_size.x / s - 745.5).abs() < 0.01, "{label}");
             // The title is centred on the canvas: its three runs are laid out about the middle.
             let px = 24.0 * s;
@@ -4051,24 +4248,58 @@ mod tests {
                 .draws
                 .iter()
                 .filter_map(|draw| match draw {
-                    UiDraw::Text { text, pos, px: size, .. } if (*size - px).abs() < 0.01 && pos.y < 50.0 * s => Some((pos.x, text.chars().count(), *size)),
+                    UiDraw::Text {
+                        text,
+                        pos,
+                        px: size,
+                        ..
+                    } if (*size - px).abs() < 0.01 && pos.y < 50.0 * s => {
+                        Some((pos.x, text.chars().count(), *size))
+                    }
                     _ => None,
                 })
                 .collect();
             assert!(runs.len() >= 3, "{label}: {runs:?}");
             let (left, last) = (runs[0].0, runs[2]);
             let right = last.0 + last.1 as f32 * last.2 * 0.56;
-            assert!(((left + right) / 2.0 - canvas[0] / 2.0 * s).abs() < 1.5 * s, "{label}: the title is centred: {left} .. {right}");
+            assert!(
+                ((left + right) / 2.0 - canvas[0] / 2.0 * s).abs() < 1.5 * s,
+                "{label}: the title is centred: {left} .. {right}"
+            );
             // The tree was placed for the viewport: the content never leaves it (clamping changes nothing).
             let pos = app.lineage_view.pos;
             app.lineage_view.clamp();
             assert_eq!(app.lineage_view.pos, pos, "{label}");
             // The far corner of the view answers the right button (a drag pans) and the wheel; the corner of a 1920 x 1080 canvas did only.
-            let corner = Vec2::new((g.view[0] + g.view[2] - 40.0) * s, (g.view[1] + g.view[3] - 40.0) * s);
-            key(&mut app, FrameInput { cursor: corner, secondary_down: true, ..FrameInput::default() });
-            assert!(matches!(app.lineage_view.drag, crate::lineage_view::Drag::Pan(_)), "{label}: {:?}", app.lineage_view.drag);
-            key(&mut app, FrameInput { cursor: corner, ..FrameInput::default() });
-            assert_eq!(app.lineage_view.drag, crate::lineage_view::Drag::None, "{label}");
+            let corner = Vec2::new(
+                (g.view[0] + g.view[2] - 40.0) * s,
+                (g.view[1] + g.view[3] - 40.0) * s,
+            );
+            key(
+                &mut app,
+                FrameInput {
+                    cursor: corner,
+                    secondary_down: true,
+                    ..FrameInput::default()
+                },
+            );
+            assert!(
+                matches!(app.lineage_view.drag, crate::lineage_view::Drag::Pan(_)),
+                "{label}: {:?}",
+                app.lineage_view.drag
+            );
+            key(
+                &mut app,
+                FrameInput {
+                    cursor: corner,
+                    ..FrameInput::default()
+                },
+            );
+            assert_eq!(
+                app.lineage_view.drag,
+                crate::lineage_view::Drag::None,
+                "{label}"
+            );
         }
     }
 
@@ -4082,16 +4313,29 @@ mod tests {
         let wide = app.lineage_view.geometry();
         assert!(wide.view[2] > 2000.0, "{:?}", wide.view);
         assert!(app.lineage_view.zoom >= app.lineage_view.min_zoom() - 1e-4);
-        assert!(app.lineage_view.zoom >= zoom - 1e-4 || app.lineage_view.zoom <= app.lineage_view.min_zoom() + 1e-4);
+        assert!(
+            app.lineage_view.zoom >= zoom - 1e-4
+                || app.lineage_view.zoom <= app.lineage_view.min_zoom() + 1e-4
+        );
         app.lineage_select_panel(false);
         if app.lineage_view.mesh.built {
             let g = app.lineage_view.geometry();
-            assert!((app.lineage_view.mesh.size[0] - g.viewport[2]).abs() < 0.5, "{:?} vs {:?}", app.lineage_view.mesh.size, g.viewport);
+            assert!(
+                (app.lineage_view.mesh.size[0] - g.viewport[2]).abs() < 0.5,
+                "{:?} vs {:?}",
+                app.lineage_view.mesh.size,
+                g.viewport
+            );
             app.camera.set_screen(Vec2::new(1920.0, 1200.0));
             app.sync_lineage_canvas();
             let g = app.lineage_view.geometry();
             assert!((g.view[3] - 1140.0).abs() < 0.01, "{:?}", g.view);
-            assert!((app.lineage_view.mesh.size[0] - g.viewport[2]).abs() < 0.5, "{:?} vs {:?}", app.lineage_view.mesh.size, g.viewport);
+            assert!(
+                (app.lineage_view.mesh.size[0] - g.viewport[2]).abs() < 0.5,
+                "{:?} vs {:?}",
+                app.lineage_view.mesh.size,
+                g.viewport
+            );
         }
     }
 }
@@ -4110,9 +4354,15 @@ mod scroll_probe {
             return;
         };
         let loaded = LoadedWorld::load(Some(std::path::Path::new(&path)), 1, 0, 1).expect("load");
-        let assets = if std::env::var("PROBE_NO_ASSETS").is_ok() { None } else { crate::assets::GameAssets::discover().ok().flatten() };
+        let assets = if std::env::var("PROBE_NO_ASSETS").is_ok() {
+            None
+        } else {
+            crate::assets::GameAssets::discover().ok().flatten()
+        };
         let mut app = App::new(loaded, Vec2::new(1920.0, 1080.0), assets);
-        app.world.species.set_n_records(app.world.species.n_records().max(5));
+        app.world
+            .species
+            .set_n_records(app.world.species.n_records().max(5));
         let ui = crate::ui::UiAssets::discover().ok().flatten();
         let empty = UiAssets::empty();
         for mesh in [true, false] {
@@ -4125,28 +4375,82 @@ mod scroll_probe {
                 app.handle_input(&input);
                 let input_ms = start.elapsed().as_secs_f64() * 1000.0;
                 let mut frame = UiFrame::new(1.0);
-                emit(&mut frame, app, ui.as_ref().unwrap_or(&empty), None, 1920.0, 1080.0);
+                emit(
+                    &mut frame,
+                    app,
+                    ui.as_ref().unwrap_or(&empty),
+                    None,
+                    1920.0,
+                    1080.0,
+                );
                 let total = start.elapsed().as_secs_f64() * 1000.0;
                 if total > 10.0 {
-                    eprintln!("slow frame {label}: input {input_ms:.1} ms, emit {:.1} ms", total - input_ms);
+                    eprintln!(
+                        "slow frame {label}: input {input_ms:.1} ms, emit {:.1} ms",
+                        total - input_ms
+                    );
                 }
                 times.push((label, total));
             };
-            frame_ms(&mut app, "first", FrameInput { cursor: at, ..FrameInput::default() });
+            frame_ms(
+                &mut app,
+                "first",
+                FrameInput {
+                    cursor: at,
+                    ..FrameInput::default()
+                },
+            );
             for _ in 0..40 {
-                frame_ms(&mut app, "scroll", FrameInput { cursor: at, wheel: -1.0, ..FrameInput::default() });
+                frame_ms(
+                    &mut app,
+                    "scroll",
+                    FrameInput {
+                        cursor: at,
+                        wheel: -1.0,
+                        ..FrameInput::default()
+                    },
+                );
             }
             for _ in 0..30 {
-                frame_ms(&mut app, "zoom", FrameInput { cursor: at, wheel: 1.0, ctrl_down: true, ..FrameInput::default() });
+                frame_ms(
+                    &mut app,
+                    "zoom",
+                    FrameInput {
+                        cursor: at,
+                        wheel: 1.0,
+                        ctrl_down: true,
+                        ..FrameInput::default()
+                    },
+                );
             }
             for _ in 0..30 {
-                frame_ms(&mut app, "zoomout", FrameInput { cursor: at, wheel: -1.0, ctrl_down: true, ..FrameInput::default() });
+                frame_ms(
+                    &mut app,
+                    "zoomout",
+                    FrameInput {
+                        cursor: at,
+                        wheel: -1.0,
+                        ctrl_down: true,
+                        ..FrameInput::default()
+                    },
+                );
             }
             for _ in 0..40 {
-                frame_ms(&mut app, "idle", FrameInput { cursor: at, ..FrameInput::default() });
+                frame_ms(
+                    &mut app,
+                    "idle",
+                    FrameInput {
+                        cursor: at,
+                        ..FrameInput::default()
+                    },
+                );
             }
             for label in ["first", "scroll", "zoom", "zoomout", "idle"] {
-                let mut v: Vec<f64> = times.iter().filter(|(l, _)| *l == label).map(|(_, t)| *t).collect();
+                let mut v: Vec<f64> = times
+                    .iter()
+                    .filter(|(l, _)| *l == label)
+                    .map(|(_, t)| *t)
+                    .collect();
                 v.sort_by(|a, b| a.partial_cmp(b).unwrap());
                 eprintln!(
                     "{} {label:>8}: n {:>3} median {:7.2} ms  p90 {:7.2}  max {:7.2}",

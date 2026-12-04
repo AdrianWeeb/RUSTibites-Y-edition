@@ -614,7 +614,8 @@ impl SaveBrowser {
                 self.paths.bibites_dir().join(&name)
             };
             if !row.is_external && name.to_ascii_lowercase().ends_with(".bb8template") {
-                let official = crate::load_template(&source).is_ok_and(|loaded| loaded.template.is_official);
+                let official =
+                    crate::load_template(&source).is_ok_and(|loaded| loaded.template.is_official);
                 if official {
                     continue;
                 }
@@ -901,7 +902,11 @@ pub fn save_problem(path: &Path) -> Option<String> {
         Err(error) => return Some(error.to_string()),
     };
     // `GetSceneOfSave`: `scene.bb8scene`, else `scene.json`.
-    let name = if archive.by_name("scene.bb8scene").is_ok() { "scene.bb8scene" } else { "scene.json" };
+    let name = if archive.by_name("scene.bb8scene").is_ok() {
+        "scene.bb8scene"
+    } else {
+        "scene.json"
+    };
     let mut entry = match archive.by_name(name) {
         Ok(entry) => entry,
         Err(error) => return Some(error.to_string()),
@@ -911,7 +916,9 @@ pub fn save_problem(path: &Path) -> Option<String> {
         return Some(error.to_string());
     }
     let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
-    serde_json::from_slice::<serde_json::Value>(bytes).err().map(|error| error.to_string())
+    serde_json::from_slice::<serde_json::Value>(bytes)
+        .err()
+        .map(|error| error.to_string())
 }
 
 /// The version a save was written by (`GetVersionOfFile` over the scene): `None` when the file has no readable scene or version.
@@ -919,7 +926,11 @@ pub fn save_problem(path: &Path) -> Option<String> {
 pub fn save_version(path: &Path) -> Option<crate::version::Version> {
     let file = std::fs::File::open(path).ok()?;
     let mut archive = zip::ZipArchive::new(file).ok()?;
-    let name = if archive.by_name("scene.bb8scene").is_ok() { "scene.bb8scene" } else { "scene.json" };
+    let name = if archive.by_name("scene.bb8scene").is_ok() {
+        "scene.bb8scene"
+    } else {
+        "scene.json"
+    };
     let mut entry = archive.by_name(name).ok()?;
     let mut bytes = Vec::new();
     std::io::Read::read_to_end(&mut entry, &mut bytes).ok()?;

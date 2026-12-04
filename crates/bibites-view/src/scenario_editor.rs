@@ -291,7 +291,11 @@ impl EditorState {
     pub fn item_name(&self, list: u8, index: usize) -> String {
         match list {
             0 => self.scenario.zones.get(index).map(|zone| zone.name.clone()),
-            3 => self.scenario.settings_changers.get(index).map(|changer| changer.name.clone()),
+            3 => self
+                .scenario
+                .settings_changers
+                .get(index)
+                .map(|changer| changer.name.clone()),
             _ => self
                 .scenario
                 .zone_groups
@@ -445,9 +449,13 @@ impl EditorState {
             }
             UiAction::ZoneToggle(zone, field) => {
                 let size = self.settings.independents.simulation_size;
-                if let crate::zone_editor::ZoneRef::Group(group) = crate::zone_editor::zone_ref(zone) {
+                if let crate::zone_editor::ZoneRef::Group(group) =
+                    crate::zone_editor::zone_ref(zone)
+                {
                     if field == crate::zone_editor::GROUP_SCALE {
-                        self.edit_group(group, |group| group.scale_with_sim = !group.scale_with_sim);
+                        self.edit_group(group, |group| {
+                            group.scale_with_sim = !group.scale_with_sim
+                        });
                     }
                 } else if let Some(item) = self.zone_like_mut(zone) {
                     crate::zone_editor::toggle(item, field);
@@ -477,9 +485,11 @@ impl EditorState {
     fn zone_like_mut(&mut self, index: u16) -> Option<&mut bibites_core::settings::ZoneSettings> {
         match crate::zone_editor::zone_ref(index) {
             crate::zone_editor::ZoneRef::Zone(zone) => self.scenario.zones.get_mut(zone),
-            crate::zone_editor::ZoneRef::Template(group) => {
-                self.scenario.zone_groups.get_mut(group).map(|group| &mut group.template)
-            }
+            crate::zone_editor::ZoneRef::Template(group) => self
+                .scenario
+                .zone_groups
+                .get_mut(group)
+                .map(|group| &mut group.template),
             crate::zone_editor::ZoneRef::Group(_)
             | crate::zone_editor::ZoneRef::Animator(_)
             | crate::zone_editor::ZoneRef::Creator => None,
@@ -487,7 +497,11 @@ impl EditorState {
     }
 
     /// A zone group's own setting changed: its two ways of counting agree again (`ZoneGroupSettings.AlignCountTypes`).
-    fn edit_group(&mut self, group: usize, edit: impl FnOnce(&mut bibites_core::settings::ZoneGroupSettings)) {
+    fn edit_group(
+        &mut self,
+        group: usize,
+        edit: impl FnOnce(&mut bibites_core::settings::ZoneGroupSettings),
+    ) {
         let size = self.settings.independents.simulation_size;
         if let Some(group) = self.scenario.zone_groups.get_mut(group) {
             edit(group);
@@ -521,7 +535,9 @@ impl EditorState {
                     crate::dropdown::ROBOTO,
                 ))
             }
-            DropdownTarget::AnimatorPreset | DropdownTarget::AnimatorBase(_) | DropdownTarget::AnimatorInterpolation(_) => {
+            DropdownTarget::AnimatorPreset
+            | DropdownTarget::AnimatorBase(_)
+            | DropdownTarget::AnimatorInterpolation(_) => {
                 let (choices, current) = self.animator_dropdown(target)?;
                 Some((choices, current, crate::dropdown::ROBOTO))
             }
@@ -560,9 +576,9 @@ impl EditorState {
                 crate::bibite_editor::set_choice(row, field, choice, &zones);
                 true
             }
-            DropdownTarget::AnimatorPreset | DropdownTarget::AnimatorBase(_) | DropdownTarget::AnimatorInterpolation(_) => {
-                self.animator_pick(target, choice)
-            }
+            DropdownTarget::AnimatorPreset
+            | DropdownTarget::AnimatorBase(_)
+            | DropdownTarget::AnimatorInterpolation(_) => self.animator_pick(target, choice),
             _ => false,
         }
     }
@@ -584,15 +600,25 @@ impl EditorState {
                     self.drag_animator_slider(zone, field, (f32::from(x0), f32::from(x1)), x);
                     return true;
                 }
-                if let crate::zone_editor::ZoneRef::Group(group) = crate::zone_editor::zone_ref(zone) {
+                if let crate::zone_editor::ZoneRef::Group(group) =
+                    crate::zone_editor::zone_ref(zone)
+                {
                     let Some(info) = crate::zone_editor::group_slider_info(field) else {
                         return false;
                     };
                     if span <= 0.0 {
                         return false;
                     }
-                    let value = dyn_panel::value_range(info.mode, info.min, info.max, info.default, (x - f32::from(x0)) / span);
-                    self.edit_group(group, |group| crate::zone_editor::set_group_value(group, field, value));
+                    let value = dyn_panel::value_range(
+                        info.mode,
+                        info.min,
+                        info.max,
+                        info.default,
+                        (x - f32::from(x0)) / span,
+                    );
+                    self.edit_group(group, |group| {
+                        crate::zone_editor::set_group_value(group, field, value)
+                    });
                     return true;
                 }
                 let Some(item) = self.zone_like_mut(zone) else {
@@ -1170,9 +1196,24 @@ pub fn state_key(state: &EditorState, tps_defaults: [i32; 5]) -> u64 {
     format!("{:?}", state.scenario.bibite_spawns).hash(&mut hasher);
     state.open_items.hash(&mut hasher);
     state.dyn_state.order.hash(&mut hasher);
-    format!("{:?}{:?}{:?}{:?}", state.scenario.settings_changers, state.animator, state.name_edit, state.name_caret).hash(&mut hasher);
+    format!(
+        "{:?}{:?}{:?}{:?}",
+        state.scenario.settings_changers, state.animator, state.name_edit, state.name_caret
+    )
+    .hash(&mut hasher);
     // (The blink phase, not the idle time: the picture only changes when the caret appears or goes.)
-    format!("{:?}{}", state.value_edit.as_ref().map(|edit| (edit.field, &edit.text, edit.caret)), state.value_edit.as_ref().is_some_and(|edit| edit.caret_visible())).hash(&mut hasher);
+    format!(
+        "{:?}{}",
+        state
+            .value_edit
+            .as_ref()
+            .map(|edit| (edit.field, &edit.text, edit.caret)),
+        state
+            .value_edit
+            .as_ref()
+            .is_some_and(|edit| edit.caret_visible())
+    )
+    .hash(&mut hasher);
     format!("{:?}", state.settings.materials).hash(&mut hasher);
     state.challenge.is_some().hash(&mut hasher);
     hasher.finish()
@@ -1212,11 +1253,18 @@ pub fn build(captured: &Node, input: &EditorInput<'_>) -> Option<EditorBuild> {
         .map(|row| crate::bibite_editor::display_name(&row.path, input.library))
         .collect();
     // The settings an animator could take over (the Animation list's base items name them).
-    let catalog = if tab == TAB_ANIMS { state.animator_catalog() } else { Vec::new() };
+    let catalog = if tab == TAB_ANIMS {
+        state.animator_catalog()
+    } else {
+        Vec::new()
+    };
     crate::text_field::set_display_caret(if state.name_edit.is_some() {
         state.name_caret
     } else {
-        crate::text_field::Caret { pos: usize::MAX, anchor: None }
+        crate::text_field::Caret {
+            pos: usize::MAX,
+            anchor: None,
+        }
     });
     if !groups.is_empty() {
         let dyn_input = DynInput {
@@ -1241,7 +1289,10 @@ pub fn build(captured: &Node, input: &EditorInput<'_>) -> Option<EditorBuild> {
                 in_sim: false,
                 delete_item: |list, index| UiAction::Menu(MenuCommand::EditorDelete(list, index)),
                 sim_size: state.settings.independents.simulation_size,
-                name_edit: state.name_edit.as_ref().map(|(reference, text)| (*reference, text.as_str())),
+                name_edit: state
+                    .name_edit
+                    .as_ref()
+                    .map(|(reference, text)| (*reference, text.as_str())),
             }),
         };
         let viewport_h = SCROLL_GEOMETRY.viewport[3] - SCROLL_GEOMETRY.viewport[1];

@@ -3,8 +3,8 @@
 //! Repeat rows, a 400 high graph; the creator is a 605 wide panel at the left of the tab).
 
 use super::{
-    CardSliderGeometry, Ctx, DynHit, DynTip, FieldRef, ListsInput, Node, SliderSpec, UiAction, card_slider_row, card_text, field_image,
-    fraction_range, info_rules, sprite_node, text_node,
+    CardSliderGeometry, Ctx, DynHit, DynTip, FieldRef, ListsInput, Node, SliderSpec, UiAction,
+    card_slider_row, card_text, field_image, fraction_range, info_rules, sprite_node, text_node,
 };
 use crate::animators::{self, Animatable, CreatorField, GraphView, HOURS};
 use crate::zone_cards::{BAR_H, CLOSED_HEADER_H, HEADER_H, ROW_H};
@@ -36,7 +36,12 @@ fn card_height(open: bool, changer: &SettingsChanger) -> f32 {
 }
 
 /// The animators of the Animation tab: a card each, 5 apart, open or closed on its own bar. Returns the height of the list.
-pub(super) fn layout_animators(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, min_height: f32, y: f32) -> f32 {
+pub(super) fn layout_animators(
+    ctx: &mut Ctx<'_>,
+    lists: &ListsInput<'_>,
+    min_height: f32,
+    y: f32,
+) -> f32 {
     const GAP: f32 = 5.0;
     let mut cursor = y;
     for index in crate::dyn_panel::card_order(lists.order, 3, lists.changers.len()) {
@@ -53,19 +58,45 @@ pub(super) fn layout_animators(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, min_he
 }
 
 /// One animator's card.
-fn paint_card(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, index: usize, open: bool, cursor: f32, height: f32) {
+fn paint_card(
+    ctx: &mut Ctx<'_>,
+    lists: &ListsInput<'_>,
+    index: usize,
+    open: bool,
+    cursor: f32,
+    height: f32,
+) {
     let (x0, x1) = (ctx.geometry.content_x[0], ctx.geometry.content_x[1]);
     let width = x1 - x0;
     let changer = &lists.changers[index];
-    let base = format!("DynamicSettingsPanel/AnimationsPanel/Animator List/ChangerHandle(Clone)#{index}");
+    let base =
+        format!("DynamicSettingsPanel/AnimationsPanel/Animator List/ChangerHandle(Clone)#{index}");
     let (view_top, view_bottom) = (ctx.view_top, ctx.view_bottom);
-    let mut root = sprite_node(&base, "base_icon", [x0, cursor.max(view_top), x1, (cursor + height).min(view_bottom)], [1.0; 4]);
+    let mut root = sprite_node(
+        &base,
+        "base_icon",
+        [
+            x0,
+            cursor.max(view_top),
+            x1,
+            (cursor + height).min(view_bottom),
+        ],
+        [1.0; 4],
+    );
     let reference = ze::animator_ref(index);
     let toggle = UiAction::ZoneOpen(3, index as u16);
-    let typing = lists.name_edit.filter(|(edited, _)| *edited == reference).map(|(_, text)| text);
+    let typing = lists
+        .name_edit
+        .filter(|(edited, _)| *edited == reference)
+        .map(|(_, text)| text);
     if !open {
         if ctx.visible(cursor, CLOSED_HEADER_H) {
-            root.children.push(text_node(&format!("{base}/Header/nameEdit/line"), &changer.name, 26.0, [x0 + 10.0, cursor + 8.0, x1 - 10.0, cursor + 38.47]));
+            root.children.push(text_node(
+                &format!("{base}/Header/nameEdit/line"),
+                &changer.name,
+                26.0,
+                [x0 + 10.0, cursor + 8.0, x1 - 10.0, cursor + 38.47],
+            ));
         }
         let bar_top = cursor + CLOSED_HEADER_H;
         if ctx.visible(bar_top, BAR_H) {
@@ -76,15 +107,35 @@ fn paint_card(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, index: usize, open: boo
     }
     // The header: the move arrows, the name (a click types a new one) and the delete button.
     if ctx.visible(cursor, HEADER_H) {
-        super::zone_cards_ui::mover(ctx, lists, 3, index, lists.changers.len(), &mut root, &base, x0, cursor);
+        super::zone_cards_ui::mover(
+            ctx,
+            lists,
+            3,
+            index,
+            lists.changers.len(),
+            &mut root,
+            &base,
+            x0,
+            cursor,
+        );
         let shown = typing.map_or_else(|| changer.name.clone(), crate::text_field::with_caret);
-        root.children.push(text_node(&format!("{base}/Header/nameEdit/line"), &shown, 26.0, [x0 + 49.0, cursor + 9.8, x1 - 60.0, cursor + 40.27]));
+        root.children.push(text_node(
+            &format!("{base}/Header/nameEdit/line"),
+            &shown,
+            26.0,
+            [x0 + 49.0, cursor + 9.8, x1 - 60.0, cursor + 40.27],
+        ));
         ctx.hits.push(DynHit {
             rect: [x0 + 49.0, cursor + 9.8, x1 - 60.0 - x0 - 49.0, 30.5],
             action: UiAction::ZoneNameEdit(reference),
         });
         let (cx, cy) = (x1 - 25.0, cursor + 25.0);
-        root.children.push(sprite_node(&format!("{base}/Header/Button (1)/Text (TMP)"), "exit_icon", [cx - 25.0, cy - 25.0, cx + 25.0, cy + 25.0], [1.0; 4]));
+        root.children.push(sprite_node(
+            &format!("{base}/Header/Button (1)/Text (TMP)"),
+            "exit_icon",
+            [cx - 25.0, cy - 25.0, cx + 25.0, cy + 25.0],
+            [1.0; 4],
+        ));
         ctx.hits.push(DynHit {
             rect: [x1 - 40.0, cursor + 10.0, 30.0, 30.0],
             action: UiAction::Invoke(crate::ui::ControlCommand::DeleteAnimator(index as u16)),
@@ -110,7 +161,12 @@ fn paint_card(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, index: usize, open: boo
         root.children.push(sprite_node(
             &format!("{base}/Edit Section/BasesSection"),
             "base_icon",
-            [x0 + 10.0, box_top.max(view_top), x1 - 10.0, (box_top + box_h).min(view_bottom)],
+            [
+                x0 + 10.0,
+                box_top.max(view_top),
+                x1 - 10.0,
+                (box_top + box_h).min(view_bottom),
+            ],
             [1.0; 4],
         ));
     }
@@ -124,7 +180,8 @@ fn paint_card(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, index: usize, open: boo
         }
         let entry = lists.catalog.iter().find(|entry| entry.key == animated.key);
         let name = entry.map_or_else(|| animated.key.clone(), |entry| entry.name.clone());
-        let item_base = format!("{base}/Edit Section/BasesSection/basesHolder/SettingBaseItem(Clone)#{slot}");
+        let item_base =
+            format!("{base}/Edit Section/BasesSection/basesHolder/SettingBaseItem(Clone)#{slot}");
         let field = ze::ANIM_BASE_FIRST + slot as u8;
         let (info, format) = match entry {
             Some(entry) => (animators::base_slider_info(entry), entry.format.clone()),
@@ -146,7 +203,13 @@ fn paint_card(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, index: usize, open: boo
             name: &name,
             text: format.format(animated.base),
             fraction: fraction_range(info.mode, info.min, info.max, info.default, animated.base),
-            default_fraction: fraction_range(info.mode, info.min, info.max, info.default, info.default),
+            default_fraction: fraction_range(
+                info.mode,
+                info.min,
+                info.max,
+                info.default,
+                info.default,
+            ),
             field: FieldRef::Zone(reference, field),
             format,
             rules: info_rules(&info, false),
@@ -169,26 +232,76 @@ fn paint_card(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, index: usize, open: boo
             panel_w,
         };
         let editing = ctx.input.edit.filter(|edit| edit.field == slider.field);
-        card_slider_row(&mut root, &mut ctx.hits, editing, &item_base, (origin, row_y), &geometry, &slider);
+        card_slider_row(
+            &mut root,
+            &mut ctx.hits,
+            editing,
+            &item_base,
+            (origin, row_y),
+            &geometry,
+            &slider,
+        );
         let cross = [item_x.1 - 35.0, item_top, item_x.1, item_top + 35.0];
-        root.children.push(sprite_node(&format!("{item_base}/RemoveButton"), "base_icon", cross, [1.0, 1.0, 1.0, 0.0]));
-        root.children.push(sprite_node(&format!("{item_base}/RemoveButton/icon"), "exit_icon", cross, [1.0; 4]));
-        root.children.push(super::field_image(&format!("{item_base}/liner"), None, [item_x.0, item_top + 35.0, item_x.1, item_top + 37.0], [0.433_962, 0.433_962, 0.433_962, 1.0]));
+        root.children.push(sprite_node(
+            &format!("{item_base}/RemoveButton"),
+            "base_icon",
+            cross,
+            [1.0, 1.0, 1.0, 0.0],
+        ));
+        root.children.push(sprite_node(
+            &format!("{item_base}/RemoveButton/icon"),
+            "exit_icon",
+            cross,
+            [1.0; 4],
+        ));
+        root.children.push(super::field_image(
+            &format!("{item_base}/liner"),
+            None,
+            [item_x.0, item_top + 35.0, item_x.1, item_top + 37.0],
+            [0.433_962, 0.433_962, 0.433_962, 1.0],
+        ));
         ctx.hits.push(DynHit {
             rect: [cross[0], cross[1], 35.0, 35.0],
-            action: UiAction::Invoke(crate::ui::ControlCommand::RemoveAnimatorBase(index as u16, slot as u16)),
+            action: UiAction::Invoke(crate::ui::ControlCommand::RemoveAnimatorBase(
+                index as u16,
+                slot as u16,
+            )),
         });
     }
     let add_y = box_top + 10.0 + changer.settings_bases.len() as f32 * BASE_H + 10.0;
     if ctx.visible(add_y, ROW_H) {
         let add_base = format!("{base}/Edit Section/BasesSection/AddLine/addDropdown");
         // `AddLine` (876 x 30): the name 150 wide, then the 460 wide dropdown 15 on.
-        root.children.push(card_text(&format!("{add_base}/Name"), "Add Setting:", 20.0, [item_x.0, add_y, item_x.0 + 150.0, add_y + ROW_H], "Left", INK));
+        root.children.push(card_text(
+            &format!("{add_base}/Name"),
+            "Add Setting:",
+            20.0,
+            [item_x.0, add_y, item_x.0 + 150.0, add_y + ROW_H],
+            "Left",
+            INK,
+        ));
         let dx = item_x.0 + 165.0;
         let dw = 460.0;
-        root.children.push(sprite_node(&format!("{add_base}/Dropdown"), "UISprite", [dx, add_y, dx + dw, add_y + ROW_H], [1.0; 4]));
-        root.children.push(card_text(&format!("{add_base}/Dropdown/Label"), "Select Settings", 16.0, [dx + 10.0, add_y + 7.0, dx + dw - 25.0, add_y + 24.0], "Left", 0.196_078_43));
-        root.children.push(sprite_node(&format!("{add_base}/Dropdown/Arrow"), "DropdownArrow", [dx + dw - 35.0, add_y, dx + dw - 5.0, add_y + ROW_H], [1.0; 4]));
+        root.children.push(sprite_node(
+            &format!("{add_base}/Dropdown"),
+            "UISprite",
+            [dx, add_y, dx + dw, add_y + ROW_H],
+            [1.0; 4],
+        ));
+        root.children.push(card_text(
+            &format!("{add_base}/Dropdown/Label"),
+            "Select Settings",
+            16.0,
+            [dx + 10.0, add_y + 7.0, dx + dw - 25.0, add_y + 24.0],
+            "Left",
+            0.196_078_43,
+        ));
+        root.children.push(sprite_node(
+            &format!("{add_base}/Dropdown/Arrow"),
+            "DropdownArrow",
+            [dx + dw - 35.0, add_y, dx + dw - 5.0, add_y + ROW_H],
+            [1.0; 4],
+        ));
         ctx.hits.push(DynHit {
             rect: [dx, add_y, dw, ROW_H],
             action: UiAction::DropdownOpen(crate::ui::DropdownTarget::AnimatorBase(index as u16)),
@@ -205,7 +318,13 @@ fn paint_card(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, index: usize, open: boo
             name: "Start Time",
             text: start.format().format(changer.start),
             fraction: fraction_range(info.mode, info.min, info.max, info.default, changer.start),
-            default_fraction: fraction_range(info.mode, info.min, info.max, info.default, info.default),
+            default_fraction: fraction_range(
+                info.mode,
+                info.min,
+                info.max,
+                info.default,
+                info.default,
+            ),
             field: start_ref,
             format: start.format(),
             rules: info_rules(&info, false),
@@ -223,13 +342,33 @@ fn paint_card(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, index: usize, open: boo
         };
         let editing = ctx.input.edit.filter(|edit| edit.field == start_ref);
         let origin = (x0 + 10.0, curve_top + 5.0);
-        card_slider_row(&mut root, &mut ctx.hits, editing, &format!("{base}/Edit Section/CurveSection/SettingSlider"), origin, &geometry, &spec);
+        card_slider_row(
+            &mut root,
+            &mut ctx.hits,
+            editing,
+            &format!("{base}/Edit Section/CurveSection/SettingSlider"),
+            origin,
+            &geometry,
+            &spec,
+        );
         let reset = [x1 - 10.0 - 40.0, curve_top, x1 - 10.0, curve_top + 40.0];
-        root.children.push(sprite_node(&format!("{base}/Edit Section/CurveSection/SettingSlider/NormalSecton/ResetButton"), "base_icon", reset, [1.0; 4]));
         root.children.push(sprite_node(
-            &format!("{base}/Edit Section/CurveSection/SettingSlider/NormalSecton/ResetButton/buttonIcon"),
+            &format!("{base}/Edit Section/CurveSection/SettingSlider/NormalSecton/ResetButton"),
+            "base_icon",
+            reset,
+            [1.0; 4],
+        ));
+        root.children.push(sprite_node(
+            &format!(
+                "{base}/Edit Section/CurveSection/SettingSlider/NormalSecton/ResetButton/buttonIcon"
+            ),
             "reset_icon",
-            [reset[0] + 2.0, reset[1] + 2.0, reset[2] - 2.0, reset[3] - 2.0],
+            [
+                reset[0] + 2.0,
+                reset[1] + 2.0,
+                reset[2] - 2.0,
+                reset[3] - 2.0,
+            ],
             [1.0; 4],
         ));
         ctx.hits.push(DynHit {
@@ -244,12 +383,29 @@ fn paint_card(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, index: usize, open: boo
     let repeat_y = curve_top + 45.0;
     if ctx.visible(repeat_y, ROW_H) {
         let repeat_base = format!("{base}/Edit Section/CurveSection/basicToggle");
-        root.children.push(card_text(&format!("{repeat_base}/Name"), "Repeat", 20.0, [x0 + 20.0, repeat_y, x0 + 300.0, repeat_y + ROW_H], "Left", INK));
+        root.children.push(card_text(
+            &format!("{repeat_base}/Name"),
+            "Repeat",
+            20.0,
+            [x0 + 20.0, repeat_y, x0 + 300.0, repeat_y + ROW_H],
+            "Left",
+            INK,
+        ));
         let bx = x1 - 10.0 - 50.0 - 15.0;
         let rect = [bx, repeat_y, bx + 30.0, repeat_y + ROW_H];
-        root.children.push(sprite_node(&format!("{repeat_base}/Toggle/Background"), "base_icon", rect, [1.0; 4]));
+        root.children.push(sprite_node(
+            &format!("{repeat_base}/Toggle/Background"),
+            "base_icon",
+            rect,
+            [1.0; 4],
+        ));
         if changer.repeat {
-            root.children.push(sprite_node(&format!("{repeat_base}/Toggle/Background/Checkmark"), "checkmark_icon", rect, [1.0; 4]));
+            root.children.push(sprite_node(
+                &format!("{repeat_base}/Toggle/Background/Checkmark"),
+                "checkmark_icon",
+                rect,
+                [1.0; 4],
+            ));
         }
         ctx.hits.push(DynHit {
             rect: [rect[0], rect[1], 30.0, ROW_H],
@@ -265,7 +421,14 @@ fn paint_card(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, index: usize, open: boo
     }
     let graph_top = repeat_y + 30.0 + 5.0;
     if !ctx.dry && graph_top + GRAPH_H > ctx.view_top && graph_top < ctx.view_bottom {
-        paint_graph(ctx, lists, &mut root, &base, index, [x0 + 10.0, graph_top, row_w, GRAPH_H]);
+        paint_graph(
+            ctx,
+            lists,
+            &mut root,
+            &base,
+            index,
+            [x0 + 10.0, graph_top, row_w, GRAPH_H],
+        );
     }
     let bar_top = cursor + height - BAR_H;
     if ctx.visible(bar_top, BAR_H) {
@@ -286,11 +449,29 @@ fn animator_tip(title: &'static str, content: &'static str) -> crate::tooltip::T
 }
 
 /// The bar under (or at the bottom of) a card.
-fn bar(ctx: &mut Ctx<'_>, root: &mut Node, base: &str, (x0, x1): (f32, f32), top: f32, open: bool, action: UiAction) {
+fn bar(
+    ctx: &mut Ctx<'_>,
+    root: &mut Node,
+    base: &str,
+    (x0, x1): (f32, f32),
+    top: f32,
+    open: bool,
+    action: UiAction,
+) {
     let name = if open { "CloseButton" } else { "OpenButton" };
-    root.children.push(sprite_node(&format!("{base}/{name}"), "base_icon", [x0, top, x1, top + BAR_H], [1.0; 4]));
+    root.children.push(sprite_node(
+        &format!("{base}/{name}"),
+        "base_icon",
+        [x0, top, x1, top + BAR_H],
+        [1.0; 4],
+    ));
     let centre = (x0 + x1) * 0.5;
-    let mut arrow = sprite_node(&format!("{base}/{name}/icon"), "Arrow", [centre - 17.5, top + 1.5, centre + 17.5, top + 18.5], [1.0; 4]);
+    let mut arrow = sprite_node(
+        &format!("{base}/{name}/icon"),
+        "Arrow",
+        [centre - 17.5, top + 1.5, centre + 17.5, top + 18.5],
+        [1.0; 4],
+    );
     if !open {
         arrow.rect.local_rotation = crate::ui_runtime::Quaternion {
             x: 0.0,
@@ -307,11 +488,23 @@ fn bar(ctx: &mut Ctx<'_>, root: &mut Node, base: &str, (x0, x1): (f32, f32), top
 }
 
 /// The graph of a curve (`EditableLineGraph`): `rect` is `[x, y, width, height]` of the 400 high graph.
-fn paint_graph(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, root: &mut Node, base: &str, index: usize, rect: [f32; 4]) {
+fn paint_graph(
+    ctx: &mut Ctx<'_>,
+    lists: &ListsInput<'_>,
+    root: &mut Node,
+    base: &str,
+    index: usize,
+    rect: [f32; 4],
+) {
     let changer = &lists.changers[index];
     let [gx, gy, gw, gh] = rect;
     let path = format!("{base}/Edit Section/CurveSection/EditableGraph/GraphBody");
-    root.children.push(field_image(&format!("{path}/BackGround"), None, [gx, gy, gx + gw, gy + gh], [0.156_863, 0.156_863, 0.156_863, 1.0]));
+    root.children.push(field_image(
+        &format!("{path}/BackGround"),
+        None,
+        [gx, gy, gx + gw, gy + gh],
+        [0.156_863, 0.156_863, 0.156_863, 1.0],
+    ));
     // The plot: 50 from the left for the value labels, 25 from the right, under the 38.1 of the title; 320.14 high.
     let (px0, py0) = (gx + 50.0, gy + 39.1);
     let (pw, ph) = (gw - 75.0, 320.14);
@@ -323,8 +516,22 @@ fn paint_graph(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, root: &mut Node, base:
         .flatten()
         .unwrap_or_else(|| animators::graph_view(&changer.points));
     let white = [1.0, 1.0, 1.0, 1.0];
-    let mut title = card_text(&format!("{path}/Title section/Title"), "Animation Curve", 18.0, [gx, gy + 7.0, gx + gw, gy + 29.0], "Center", 1.0);
-    title.texts.iter_mut().for_each(|text| text.color = Some(crate::ui_runtime::Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }));
+    let mut title = card_text(
+        &format!("{path}/Title section/Title"),
+        "Animation Curve",
+        18.0,
+        [gx, gy + 7.0, gx + gw, gy + 29.0],
+        "Center",
+        1.0,
+    );
+    title.texts.iter_mut().for_each(|text| {
+        text.color = Some(crate::ui_runtime::Color {
+            r: 1.0,
+            g: 1.0,
+            b: 1.0,
+            a: 1.0,
+        })
+    });
     root.children.push(title);
     // The grid: 21 vertical and 11 horizontal lines, with the labels.
     let grid = [0.0, 0.0, 0.0, 1.0];
@@ -340,22 +547,74 @@ fn paint_graph(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, root: &mut Node, base:
     };
     for k in 0..animators::GRAPH_NX {
         let x = px0 + k as f32 * pw / (animators::GRAPH_NX - 1) as f32;
-        root.children.push(field_image(&format!("{path}/Y+Graph/Graph/xLine{k}"), None, [x - 1.0, py0, x + 1.0, py0 + ph], grid));
+        root.children.push(field_image(
+            &format!("{path}/Y+Graph/Graph/xLine{k}"),
+            None,
+            [x - 1.0, py0, x + 1.0, py0 + ph],
+            grid,
+        ));
         let value = (view.min[0] + k as f32 * view.x_step) * HOURS;
-        let mut label = card_text(&format!("{path}/xAxis/xHolder/xLine(Clone){k}/FloatInfoText"), &label_format.format(value), 12.0, [x - 25.0, py0 + ph + 2.0, x + 25.0, py0 + ph + 17.0], "Center", 1.0);
-        label.texts.iter_mut().for_each(|text| text.color = Some(crate::ui_runtime::Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }));
+        let mut label = card_text(
+            &format!("{path}/xAxis/xHolder/xLine(Clone){k}/FloatInfoText"),
+            &label_format.format(value),
+            12.0,
+            [x - 25.0, py0 + ph + 2.0, x + 25.0, py0 + ph + 17.0],
+            "Center",
+            1.0,
+        );
+        label.texts.iter_mut().for_each(|text| {
+            text.color = Some(crate::ui_runtime::Color {
+                r: 1.0,
+                g: 1.0,
+                b: 1.0,
+                a: 1.0,
+            })
+        });
         root.children.push(label);
     }
     for k in 0..animators::GRAPH_NY {
         let y = py0 + ph - k as f32 * ph / (animators::GRAPH_NY - 1) as f32;
-        root.children.push(field_image(&format!("{path}/Y+Graph/Graph/yLine{k}"), None, [px0, y - 1.0, px0 + pw, y + 1.0], grid));
+        root.children.push(field_image(
+            &format!("{path}/Y+Graph/Graph/yLine{k}"),
+            None,
+            [px0, y - 1.0, px0 + pw, y + 1.0],
+            grid,
+        ));
         let value = view.min[1] + k as f32 * view.y_step;
-        let mut label = card_text(&format!("{path}/Y+Graph/yAxis/yHolder/yLine(Clone){k}/FloatInfoText"), &label_format.format(value), 11.05, [gx, y - 7.0, gx + 48.0, y + 7.0], "Center", 1.0);
-        label.texts.iter_mut().for_each(|text| text.color = Some(crate::ui_runtime::Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }));
+        let mut label = card_text(
+            &format!("{path}/Y+Graph/yAxis/yHolder/yLine(Clone){k}/FloatInfoText"),
+            &label_format.format(value),
+            11.05,
+            [gx, y - 7.0, gx + 48.0, y + 7.0],
+            "Center",
+            1.0,
+        );
+        label.texts.iter_mut().for_each(|text| {
+            text.color = Some(crate::ui_runtime::Color {
+                r: 1.0,
+                g: 1.0,
+                b: 1.0,
+                a: 1.0,
+            })
+        });
         root.children.push(label);
     }
-    let mut unit = card_text(&format!("{path}/xLabelSection/xAxisLabel"), "time (h)", 16.0, [gx, gy + 378.0, gx + gw - 25.0, gy + 399.0], "Center", 1.0);
-    unit.texts.iter_mut().for_each(|text| text.color = Some(crate::ui_runtime::Color { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }));
+    let mut unit = card_text(
+        &format!("{path}/xLabelSection/xAxisLabel"),
+        "time (h)",
+        16.0,
+        [gx, gy + 378.0, gx + gw - 25.0, gy + 399.0],
+        "Center",
+        1.0,
+    );
+    unit.texts.iter_mut().for_each(|text| {
+        text.color = Some(crate::ui_runtime::Color {
+            r: 1.0,
+            g: 1.0,
+            b: 1.0,
+            a: 1.0,
+        })
+    });
     root.children.push(unit);
     // The curve: its value at every second column of the plot, drawn as a line two wide.
     let columns = (pw / 2.0).floor() as usize;
@@ -370,7 +629,12 @@ fn paint_graph(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, root: &mut Node, base:
         let (top, bottom) = (previous.min(y) - 1.0, previous.max(y) + 1.0);
         let x = px0 + cx as f32 * 2.0;
         if top < py0 + ph + 2.0 && bottom > py0 - 2.0 {
-            root.children.push(field_image(&format!("{path}/Y+Graph/Graph/linesHolder/Line{cx}"), None, [x - 2.0, top.max(py0 - 2.0), x, bottom.min(py0 + ph + 2.0)], white));
+            root.children.push(field_image(
+                &format!("{path}/Y+Graph/Graph/linesHolder/Line{cx}"),
+                None,
+                [x - 2.0, top.max(py0 - 2.0), x, bottom.min(py0 + ph + 2.0)],
+                white,
+            ));
         }
         previous = y;
     }
@@ -386,7 +650,12 @@ fn paint_graph(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, root: &mut Node, base:
             if x >= px0 && x <= px0 + pw {
                 let mut y = py0;
                 while y < py0 + ph {
-                    root.children.push(field_image(&format!("{path}/Y+Graph/Graph/indicatorLine{}", y as i32), None, [x - 1.0, y, x + 1.0, (y + 4.0).min(py0 + ph)], white));
+                    root.children.push(field_image(
+                        &format!("{path}/Y+Graph/Graph/indicatorLine{}", y as i32),
+                        None,
+                        [x - 1.0, y, x + 1.0, (y + 4.0).min(py0 + ph)],
+                        white,
+                    ));
                     y += 8.0;
                 }
             }
@@ -398,7 +667,11 @@ fn paint_graph(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, root: &mut Node, base:
         let (cx, cy) = (px0 + at[0], py0 + ph - at[1]);
         let selected = lists.selected_point == Some((index, slot));
         let radius = if selected { 9.0 } else { 7.5 };
-        let tint = if selected { [0.65, 0.81, 1.0, 1.0] } else { white };
+        let tint = if selected {
+            [0.65, 0.81, 1.0, 1.0]
+        } else {
+            white
+        };
         root.children.push(sprite_node(
             &format!("{path}/Y+Graph/Graph/SplineHandlesHolder/SplinePointHandle(Clone){slot}"),
             "base_circle_icon",
@@ -409,14 +682,29 @@ fn paint_graph(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, root: &mut Node, base:
     // The graph's one hit region: a press picks the point under it (or, with Ctrl, adds one or removes the picked one) and drags it.
     ctx.hits.push(DynHit {
         rect: [px0 - 10.0, py0 - 10.0, pw + 20.0, ph + 20.0],
-        action: UiAction::AnimGraph(index as u16, px0.round() as u16, py0.round() as u16, (px0 + pw).round() as u16, (py0 + ph).round() as u16),
+        action: UiAction::AnimGraph(
+            index as u16,
+            px0.round() as u16,
+            py0.round() as u16,
+            (px0 + pw).round() as u16,
+            (py0 + ph).round() as u16,
+        ),
     });
     // The selected point's panel (`PointEditor`).
     if let Some((selected, slot)) = lists.selected_point
         && selected == index
         && slot < changer.points.len()
     {
-        paint_point_editor(ctx, root, &path, index, slot, changer, &view, [px0, py0, pw, ph]);
+        paint_point_editor(
+            ctx,
+            root,
+            &path,
+            index,
+            slot,
+            changer,
+            &view,
+            [px0, py0, pw, ph],
+        );
     }
 }
 
@@ -442,10 +730,23 @@ fn paint_point_editor(
     let height = if linear { 113.0 } else { 142.0 };
     let at = view.to_rect([point.x, point.y], [pw, ph]);
     let (cx, cy) = (px0 + at[0], py0 + ph - at[1]);
-    let left = if cx > 960.0 { cx - 10.0 - 280.0 } else { cx + 10.0 };
-    let top = if cy < 540.0 { cy + 10.0 } else { cy - 10.0 - height };
+    let left = if cx > 960.0 {
+        cx - 10.0 - 280.0
+    } else {
+        cx + 10.0
+    };
+    let top = if cy < 540.0 {
+        cy + 10.0
+    } else {
+        cy - 10.0 - height
+    };
     let base = format!("{path}/Y+Graph/Graph/PointEditor");
-    root.children.push(sprite_node(&base, "base_icon", [left, top, left + 280.0, top + height], [1.0; 4]));
+    root.children.push(sprite_node(
+        &base,
+        "base_icon",
+        [left, top, left + 280.0, top + height],
+        [1.0; 4],
+    ));
     // The panel swallows the presses on it (its controls come after).
     ctx.hits.push(DynHit {
         rect: [left, top, 280.0, height],
@@ -454,18 +755,60 @@ fn paint_point_editor(
     let reference = ze::animator_ref(index);
     let (x, mut row_y) = (left + 15.0, top + 15.0);
     let rows: [(&str, String, u8); 2] = [
-        ("Time", FloatValueFormat { prefix: "", units: "h", precision: 2, factor: HOURS, si: false, always_show_sign: false, precision_is_si: false, is_int: false }.format(point.x), ze::ANIM_POINT_TIME),
-        ("Value", FloatValueFormat { prefix: "", units: "", precision: 2, factor: 1.0, si: false, always_show_sign: false, precision_is_si: false, is_int: false }.format(point.y), ze::ANIM_POINT_VALUE),
+        (
+            "Time",
+            FloatValueFormat {
+                prefix: "",
+                units: "h",
+                precision: 2,
+                factor: HOURS,
+                si: false,
+                always_show_sign: false,
+                precision_is_si: false,
+                is_int: false,
+            }
+            .format(point.x),
+            ze::ANIM_POINT_TIME,
+        ),
+        (
+            "Value",
+            FloatValueFormat {
+                prefix: "",
+                units: "",
+                precision: 2,
+                factor: 1.0,
+                si: false,
+                always_show_sign: false,
+                precision_is_si: false,
+                is_int: false,
+            }
+            .format(point.y),
+            ze::ANIM_POINT_VALUE,
+        ),
     ];
     // `simpleTextLine`: the name 95 wide, 5 apart, the value text taking the rest (150).
     for (label, text, field) in rows {
-        root.children.push(card_text(&format!("{base}/{label}/name"), label, 18.0, [x, row_y, x + 95.0, row_y + 25.0], "Left", INK));
+        root.children.push(card_text(
+            &format!("{base}/{label}/name"),
+            label,
+            18.0,
+            [x, row_y, x + 95.0, row_y + 25.0],
+            "Left",
+            INK,
+        ));
         let shown = ctx
             .input
             .edit
             .filter(|edit| edit.field == FieldRef::Zone(reference, field))
             .map_or(text, |edit| crate::text_field::with_caret(&edit.text));
-        root.children.push(card_text(&format!("{base}/{label}/line"), &shown, 18.0, [x + 100.0, row_y, x + 250.0, row_y + 25.0], "Left", INK));
+        root.children.push(card_text(
+            &format!("{base}/{label}/line"),
+            &shown,
+            18.0,
+            [x + 100.0, row_y, x + 250.0, row_y + 25.0],
+            "Left",
+            INK,
+        ));
         ctx.hits.push(DynHit {
             rect: [x + 100.0, row_y, 150.0, 25.0],
             action: UiAction::DynEditValue(FieldRef::Zone(reference, field)),
@@ -473,42 +816,125 @@ fn paint_point_editor(
         row_y += 29.0;
     }
     // `simpleDropdown`: "Interp." 92 wide and the 158 wide dropdown (the label 16 pt inset 10 / 25, the 20 x 20 arrow 5 from the end).
-    root.children.push(card_text(&format!("{base}/simpleDropdown/Title"), "Interp.", 18.0, [x, row_y, x + 92.0, row_y + 25.0], "Left", INK));
-    let choice = animators::INTERPOLATIONS.iter().find(|(mode, _)| *mode == point.interpolation).map_or("Linear", |(_, label)| *label);
+    root.children.push(card_text(
+        &format!("{base}/simpleDropdown/Title"),
+        "Interp.",
+        18.0,
+        [x, row_y, x + 92.0, row_y + 25.0],
+        "Left",
+        INK,
+    ));
+    let choice = animators::INTERPOLATIONS
+        .iter()
+        .find(|(mode, _)| *mode == point.interpolation)
+        .map_or("Linear", |(_, label)| *label);
     let dx = x + 92.0;
-    root.children.push(sprite_node(&format!("{base}/simpleDropdown/Dropdown"), "UISprite", [dx, row_y, dx + 158.0, row_y + 25.0], [1.0; 4]));
-    root.children.push(card_text(&format!("{base}/simpleDropdown/Dropdown/Label"), choice, 16.0, [dx + 10.0, row_y + 3.0, dx + 133.0, row_y + 22.0], "Left", 0.196_078_43));
-    root.children.push(sprite_node(&format!("{base}/simpleDropdown/Dropdown/Arrow"), "DropdownArrow", [dx + 133.0, row_y + 2.5, dx + 153.0, row_y + 22.5], [1.0; 4]));
+    root.children.push(sprite_node(
+        &format!("{base}/simpleDropdown/Dropdown"),
+        "UISprite",
+        [dx, row_y, dx + 158.0, row_y + 25.0],
+        [1.0; 4],
+    ));
+    root.children.push(card_text(
+        &format!("{base}/simpleDropdown/Dropdown/Label"),
+        choice,
+        16.0,
+        [dx + 10.0, row_y + 3.0, dx + 133.0, row_y + 22.0],
+        "Left",
+        0.196_078_43,
+    ));
+    root.children.push(sprite_node(
+        &format!("{base}/simpleDropdown/Dropdown/Arrow"),
+        "DropdownArrow",
+        [dx + 133.0, row_y + 2.5, dx + 153.0, row_y + 22.5],
+        [1.0; 4],
+    ));
     ctx.hits.push(DynHit {
         rect: [dx, row_y, 158.0, 25.0],
-        action: UiAction::DropdownOpen(crate::ui::DropdownTarget::AnimatorInterpolation(index as u16)),
+        action: UiAction::DropdownOpen(crate::ui::DropdownTarget::AnimatorInterpolation(
+            index as u16,
+        )),
     });
     row_y += 29.0;
     // `simpleSlider` (only for an interpolation that eases): "Easing" 90 wide, a 100 wide slider panel (its slider 5 in from both ends, a 20 x 20
     // handle), and the value text 50 wide at the right.
     if !linear {
-        root.children.push(card_text(&format!("{base}/simpleSlider/Name"), "Easing", 18.0, [x, row_y, x + 90.0, row_y + 25.0], "Left", INK));
+        root.children.push(card_text(
+            &format!("{base}/simpleSlider/Name"),
+            "Easing",
+            18.0,
+            [x, row_y, x + 90.0, row_y + 25.0],
+            "Left",
+            INK,
+        ));
         let panel_x = x + 95.0;
         let track = (panel_x + 5.0, panel_x + 95.0);
         let fraction = ((point.ease_factor - 1.0) / 9.0).clamp(0.0, 1.0);
         let centre = track.0 + fraction * (track.1 - track.0);
-        root.children.push(sprite_node(&format!("{base}/simpleSlider/NormalSecton/SliderPanel/Slider/Background"), "Background", [track.0, row_y + 5.0, track.1 + 5.0, row_y + 20.0], [1.0, 1.0, 1.0, 0.254_901_97]));
-        root.children.push(sprite_node(&format!("{base}/simpleSlider/NormalSecton/SliderPanel/Slider/Fill Area/Fill"), "UISprite", [track.0 - 5.0, row_y + 5.0, centre + 5.0 + 5.0 * fraction, row_y + 20.0], [1.0; 4]));
-        root.children.push(sprite_node(&format!("{base}/simpleSlider/NormalSecton/SliderPanel/Slider/Handle Slide Area/Handle"), "base_circle_icon", [centre - 10.0, row_y + 2.5, centre + 10.0, row_y + 22.5], [1.0; 4]));
-        root.children.push(card_text(&format!("{base}/simpleSlider/FloatInfoText"), &format!("{:.1}", point.ease_factor), 18.0, [x + 200.0, row_y, x + 250.0, row_y + 25.0], "Right", INK));
+        root.children.push(sprite_node(
+            &format!("{base}/simpleSlider/NormalSecton/SliderPanel/Slider/Background"),
+            "Background",
+            [track.0, row_y + 5.0, track.1 + 5.0, row_y + 20.0],
+            [1.0, 1.0, 1.0, 0.254_901_97],
+        ));
+        root.children.push(sprite_node(
+            &format!("{base}/simpleSlider/NormalSecton/SliderPanel/Slider/Fill Area/Fill"),
+            "UISprite",
+            [
+                track.0 - 5.0,
+                row_y + 5.0,
+                centre + 5.0 + 5.0 * fraction,
+                row_y + 20.0,
+            ],
+            [1.0; 4],
+        ));
+        root.children.push(sprite_node(
+            &format!(
+                "{base}/simpleSlider/NormalSecton/SliderPanel/Slider/Handle Slide Area/Handle"
+            ),
+            "base_circle_icon",
+            [centre - 10.0, row_y + 2.5, centre + 10.0, row_y + 22.5],
+            [1.0; 4],
+        ));
+        root.children.push(card_text(
+            &format!("{base}/simpleSlider/FloatInfoText"),
+            &format!("{:.1}", point.ease_factor),
+            18.0,
+            [x + 200.0, row_y, x + 250.0, row_y + 25.0],
+            "Right",
+            INK,
+        ));
         ctx.hits.push(DynHit {
             rect: [panel_x, row_y, 100.0, 25.0],
-            action: UiAction::ZoneSlide(reference, ze::ANIM_POINT_EASE, track.0.round() as u16, track.1.round() as u16),
+            action: UiAction::ZoneSlide(
+                reference,
+                ze::ANIM_POINT_EASE,
+                track.0.round() as u16,
+                track.1.round() as u16,
+            ),
         });
     }
     // The delete button (25 x 25, 5 in from the top right corner; not for the first point, nor when only two are left).
     if slot > 0 && changer.points.len() > 2 {
         let rect = [left + 250.0, top + 5.0, left + 275.0, top + 30.0];
-        root.children.push(sprite_node(&format!("{base}/DeleteButton"), "base_icon_thin", rect, [1.0; 4]));
-        root.children.push(sprite_node(&format!("{base}/DeleteButton/icon"), "Delete_0", rect, [1.0; 4]));
+        root.children.push(sprite_node(
+            &format!("{base}/DeleteButton"),
+            "base_icon_thin",
+            rect,
+            [1.0; 4],
+        ));
+        root.children.push(sprite_node(
+            &format!("{base}/DeleteButton/icon"),
+            "Delete_0",
+            rect,
+            [1.0; 4],
+        ));
         ctx.hits.push(DynHit {
             rect: [rect[0], rect[1], 25.0, 25.0],
-            action: UiAction::Invoke(crate::ui::ControlCommand::RemoveAnimatorPoint(index as u16, slot as u16)),
+            action: UiAction::Invoke(crate::ui::ControlCommand::RemoveAnimatorPoint(
+                index as u16,
+                slot as u16,
+            )),
         });
     }
 }
@@ -538,7 +964,11 @@ pub const EDITOR_CREATOR: CreatorPlace = CreatorPlace {
 
 /// The creator panel (`SettingsChangerCreator`): a 605 wide panel with the preset dropdown, the sliders of the preset and the Cancel and OK
 /// buttons, drawn over the tab at the left of its panel. Returns its nodes and click regions.
-pub(super) fn creator_panel(lists: &ListsInput<'_>, edit: Option<&crate::value_edit::ValueEdit>, place: CreatorPlace) -> Option<(Vec<Node>, Vec<DynHit>, Vec<DynTip>)> {
+pub(super) fn creator_panel(
+    lists: &ListsInput<'_>,
+    edit: Option<&crate::value_edit::ValueEdit>,
+    place: CreatorPlace,
+) -> Option<(Vec<Node>, Vec<DynHit>, Vec<DynTip>)> {
     let creator = lists.creator?;
     if !creator.open {
         return None;
@@ -550,21 +980,72 @@ pub(super) fn creator_panel(lists: &ListsInput<'_>, edit: Option<&crate::value_e
     let base = place.base;
     let mut hits = Vec::new();
     let mut tips = Vec::new();
-    let mut root = sprite_node(base, "Button_UI", [x0, y0, x0 + width, y0 + height], [1.0; 4]);
+    let mut root = sprite_node(
+        base,
+        "Button_UI",
+        [x0, y0, x0 + width, y0 + height],
+        [1.0; 4],
+    );
     // The panel swallows the clicks on it.
     hits.push(DynHit {
         rect: [x0, y0, width, height],
         action: UiAction::Consume,
     });
-    root.children.push(card_text(&format!("{base}/DialogTitle"), "Animator Presets", 28.0, [x0, y0 + 2.0, x0 + width, y0 + 34.0], "Center", 0.0));
+    root.children.push(card_text(
+        &format!("{base}/DialogTitle"),
+        "Animator Presets",
+        28.0,
+        [x0, y0 + 2.0, x0 + width, y0 + 34.0],
+        "Center",
+        0.0,
+    ));
     // The preset dropdown.
-    root.children.push(card_text(&format!("{base}/Body/simpleDropdown/Title"), "Preset", 26.0, [x0 + 60.0, y0 + 50.0, x0 + 200.0, y0 + 82.0], "Left", INK));
+    root.children.push(card_text(
+        &format!("{base}/Body/simpleDropdown/Title"),
+        "Preset",
+        26.0,
+        [x0 + 60.0, y0 + 50.0, x0 + 200.0, y0 + 82.0],
+        "Left",
+        INK,
+    ));
     let dropdown = [x0 + 210.0, y0 + 46.0, x0 + 532.0, y0 + 80.0];
-    root.children.push(sprite_node(&format!("{base}/Body/simpleDropdown/Dropdown"), "UISprite", dropdown, [1.0; 4]));
-    root.children.push(card_text(&format!("{base}/Body/simpleDropdown/Dropdown/Label"), creator.preset.label(), 19.65, [dropdown[0] + 10.0, dropdown[1] + 7.0, dropdown[2] - 30.0, dropdown[3] - 7.0], "Left", 0.196_078_43));
-    root.children.push(sprite_node(&format!("{base}/Body/simpleDropdown/Dropdown/Arrow"), "DropdownArrow", [dropdown[2] - 28.0, dropdown[1] + 7.0, dropdown[2] - 8.0, dropdown[3] - 7.0], [1.0; 4]));
+    root.children.push(sprite_node(
+        &format!("{base}/Body/simpleDropdown/Dropdown"),
+        "UISprite",
+        dropdown,
+        [1.0; 4],
+    ));
+    root.children.push(card_text(
+        &format!("{base}/Body/simpleDropdown/Dropdown/Label"),
+        creator.preset.label(),
+        19.65,
+        [
+            dropdown[0] + 10.0,
+            dropdown[1] + 7.0,
+            dropdown[2] - 30.0,
+            dropdown[3] - 7.0,
+        ],
+        "Left",
+        0.196_078_43,
+    ));
+    root.children.push(sprite_node(
+        &format!("{base}/Body/simpleDropdown/Dropdown/Arrow"),
+        "DropdownArrow",
+        [
+            dropdown[2] - 28.0,
+            dropdown[1] + 7.0,
+            dropdown[2] - 8.0,
+            dropdown[3] - 7.0,
+        ],
+        [1.0; 4],
+    ));
     hits.push(DynHit {
-        rect: [dropdown[0], dropdown[1], dropdown[2] - dropdown[0], dropdown[3] - dropdown[1]],
+        rect: [
+            dropdown[0],
+            dropdown[1],
+            dropdown[2] - dropdown[0],
+            dropdown[3] - dropdown[1],
+        ],
         action: UiAction::DropdownOpen(crate::ui::DropdownTarget::AnimatorPreset),
     });
     // The sliders of the preset.
@@ -577,8 +1058,20 @@ pub(super) fn creator_panel(lists: &ListsInput<'_>, edit: Option<&crate::value_e
         let spec = SliderSpec {
             name: info.name,
             text: info.format().format(value),
-            fraction: fraction_range(slider_info.mode, slider_info.min, slider_info.max, slider_info.default, value),
-            default_fraction: fraction_range(slider_info.mode, slider_info.min, slider_info.max, slider_info.default, slider_info.default),
+            fraction: fraction_range(
+                slider_info.mode,
+                slider_info.min,
+                slider_info.max,
+                slider_info.default,
+                value,
+            ),
+            default_fraction: fraction_range(
+                slider_info.mode,
+                slider_info.min,
+                slider_info.max,
+                slider_info.default,
+                slider_info.default,
+            ),
             field: reference,
             format: info.format(),
             rules: info_rules(&slider_info, false),
@@ -593,7 +1086,15 @@ pub(super) fn creator_panel(lists: &ListsInput<'_>, edit: Option<&crate::value_e
         };
         let editing = edit.filter(|edit| edit.field == reference);
         let mut row_nodes = Node::default();
-        card_slider_row(&mut row_nodes, &mut hits, editing, &format!("{base}/Body/{}", info.name), (x0 + 12.0, row_y), &geometry, &spec);
+        card_slider_row(
+            &mut row_nodes,
+            &mut hits,
+            editing,
+            &format!("{base}/Body/{}", info.name),
+            (x0 + 12.0, row_y),
+            &geometry,
+            &spec,
+        );
         // The creator's rows are bigger than a card's: the name is 26, the value 20.
         for child in &mut row_nodes.children {
             let size = if child.path.ends_with("/Name") {
@@ -603,7 +1104,10 @@ pub(super) fn creator_panel(lists: &ListsInput<'_>, edit: Option<&crate::value_e
             } else {
                 continue;
             };
-            child.texts.iter_mut().for_each(|text| text.font_size = size);
+            child
+                .texts
+                .iter_mut()
+                .for_each(|text| text.font_size = size);
         }
         root.children.extend(row_nodes.children);
         tips.push(DynTip {
@@ -620,13 +1124,48 @@ pub(super) fn creator_panel(lists: &ListsInput<'_>, edit: Option<&crate::value_e
     // Cancel (left) and OK (right).
     let buttons_y = y0 + height - 40.0;
     for (label, rect, command) in [
-        ("Cancel", [x0 + 13.0, buttons_y, x0 + 93.0, buttons_y + 35.0], crate::ui::ControlCommand::CloseAnimatorCreator),
-        ("OK", [x0 + width - 108.0, buttons_y, x0 + width - 8.0, buttons_y + 35.0], crate::ui::ControlCommand::SubmitAnimatorCreator),
+        (
+            "Cancel",
+            [x0 + 13.0, buttons_y, x0 + 93.0, buttons_y + 35.0],
+            crate::ui::ControlCommand::CloseAnimatorCreator,
+        ),
+        (
+            "OK",
+            [
+                x0 + width - 108.0,
+                buttons_y,
+                x0 + width - 8.0,
+                buttons_y + 35.0,
+            ],
+            crate::ui::ControlCommand::SubmitAnimatorCreator,
+        ),
     ] {
-        let button = if label == "Cancel" { "DismissButton" } else { "AcceptButton" };
-        root.children.push(sprite_node(&format!("{base}/buttonHolder/{button}"), "Button_UI", rect, if label == "Cancel" { [1.0, 1.0, 1.0, 0.878_431] } else { [1.0; 4] }));
-        let mut text = card_text(&format!("{base}/buttonHolder/{button}/Text (TMP)"), label, if label == "OK" { 22.35 } else { 20.0 }, [rect[0], rect[1], rect[2], rect[3]], "Center", if label == "OK" { 0.0 } else { INK });
-        text.texts.iter_mut().for_each(|component| component.font_size = if label == "OK" { 22.35 } else { 20.0 });
+        let button = if label == "Cancel" {
+            "DismissButton"
+        } else {
+            "AcceptButton"
+        };
+        root.children.push(sprite_node(
+            &format!("{base}/buttonHolder/{button}"),
+            "Button_UI",
+            rect,
+            if label == "Cancel" {
+                [1.0, 1.0, 1.0, 0.878_431]
+            } else {
+                [1.0; 4]
+            },
+        ));
+        let mut text = card_text(
+            &format!("{base}/buttonHolder/{button}/Text (TMP)"),
+            label,
+            if label == "OK" { 22.35 } else { 20.0 },
+            [rect[0], rect[1], rect[2], rect[3]],
+            "Center",
+            if label == "OK" { 0.0 } else { INK },
+        );
+        text.texts
+            .iter_mut()
+            .for_each(|component| component.font_size = if label == "OK" { 22.35 } else { 20.0 });
         root.children.push(text);
         hits.push(DynHit {
             rect: [rect[0], rect[1], rect[2] - rect[0], rect[3] - rect[1]],

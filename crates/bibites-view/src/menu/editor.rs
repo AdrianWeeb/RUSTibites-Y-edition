@@ -159,7 +159,8 @@ impl MenuState {
             }
             // The Zone Groups list's button is wired to a method the game does not have: nothing happens.
             MenuCommand::EditorClear(1) => {
-                self.status = "Remove All of the Zone Groups list does nothing in the game".to_owned();
+                self.status =
+                    "Remove All of the Zone Groups list does nothing in the game".to_owned();
             }
             MenuCommand::EditorClear(list) => {
                 // The button is disabled while the list is empty.
@@ -311,7 +312,8 @@ impl MenuState {
     #[must_use]
     pub fn editor_typing(&self) -> bool {
         self.editor.as_deref().is_some_and(|editor| {
-            matches!(editor.popup, Some(EditorPopup::Save { .. })) || (editor.popup.is_none() && editor.field_open())
+            matches!(editor.popup, Some(EditorPopup::Save { .. }))
+                || (editor.popup.is_none() && editor.field_open())
         })
     }
 
@@ -324,11 +326,18 @@ impl MenuState {
 
     /// A frame passes; returns whether the open value field's caret changed its look.
     pub fn editor_tick(&mut self, dt: f32) -> bool {
-        self.editor.as_deref_mut().is_some_and(|editor| editor.tick_field(dt))
+        self.editor
+            .as_deref_mut()
+            .is_some_and(|editor| editor.tick_field(dt))
     }
 
     /// A caret key in a typed value (Delete, the arrows, Home, End, Ctrl + A).
-    pub fn editor_caret_key(&mut self, key: Option<crate::value_edit::CaretKey>, delete: bool, shift: bool) {
+    pub fn editor_caret_key(
+        &mut self,
+        key: Option<crate::value_edit::CaretKey>,
+        delete: bool,
+        shift: bool,
+    ) {
         if let Some(editor) = self.editor.as_deref_mut() {
             editor.key_in_field(key, delete, shift);
         }
@@ -751,7 +760,13 @@ mod tests {
         {
             let editor = menu.editor.as_deref_mut().unwrap();
             editor.measure_field(&|text, _| text.chars().count() as f32 * 10.0);
-            editor.pointer = crate::scenario_editor::Pointer { ctrl: false, cursor: [131.0, 5.0], rect: Some([100.0, 0.0, 300.0, 30.0]), shift: false, scale: 1.0 };
+            editor.pointer = crate::scenario_editor::Pointer {
+                ctrl: false,
+                cursor: [131.0, 5.0],
+                rect: Some([100.0, 0.0, 300.0, 30.0]),
+                shift: false,
+                scale: 1.0,
+            };
         }
         assert!(menu.editor_action(UiAction::ZoneNameEdit(reference)));
         assert_eq!(menu.editor().unwrap().name_caret.pos, 3);
@@ -784,8 +799,17 @@ mod tests {
         assert!(menu.editor_action(UiAction::ZoneSlide(reference, ze::ANIM_START, 100, 400)));
         assert!(menu.editor_drag(Vec2::new(400.0, 0.0), 1920.0, 1080.0));
         menu.editor_release();
-        assert!(changers(&menu)[0].start > 0.0, "{}", changers(&menu)[0].start);
-        assert!(menu.editor.as_deref_mut().unwrap().animator_pick(DropdownTarget::AnimatorBase(0), 1));
+        assert!(
+            changers(&menu)[0].start > 0.0,
+            "{}",
+            changers(&menu)[0].start
+        );
+        assert!(
+            menu.editor
+                .as_deref_mut()
+                .unwrap()
+                .animator_pick(DropdownTarget::AnimatorBase(0), 1)
+        );
         assert_eq!(changers(&menu)[0].settings_bases.len(), 1);
         assert!(menu.editor_action(UiAction::Invoke(ControlCommand::RemoveAnimatorBase(0, 0))));
         assert!(changers(&menu)[0].settings_bases.is_empty());
@@ -798,12 +822,21 @@ mod tests {
 
         // Delete asks first; the card that goes takes its place in the order with it.
         assert!(menu.editor_action(UiAction::Invoke(ControlCommand::DeleteAnimator(0))));
-        assert_eq!(menu.editor().unwrap().popup, Some(EditorPopup::DeleteItem(3, 0)));
+        assert_eq!(
+            menu.editor().unwrap().popup,
+            Some(EditorPopup::DeleteItem(3, 0))
+        );
         menu.menu_command(MenuCommand::EditorAnswer(true));
         assert_eq!(changers(&menu).len(), 1);
-        assert_eq!(crate::dyn_panel::card_order(&menu.editor().unwrap().dyn_state.order, 3, 1), vec![0]);
+        assert_eq!(
+            crate::dyn_panel::card_order(&menu.editor().unwrap().dyn_state.order, 3, 1),
+            vec![0]
+        );
         // A typed value in a settings row, and a typed zone name.
-        let index = crate::setting_ui_data::SETTING_UI.iter().position(|row| row.field == "dragCoefficient").expect("a settings row");
+        let index = crate::setting_ui_data::SETTING_UI
+            .iter()
+            .position(|row| row.field == "dragCoefficient")
+            .expect("a settings row");
         assert!(menu.editor_action(UiAction::DynEditValue(FieldRef::Setting(index as u16))));
         for _ in 0..12 {
             menu.editor_backspace();
@@ -812,7 +845,13 @@ mod tests {
             menu.editor_type(character);
         }
         menu.editor_enter();
-        assert_eq!(crate::dyn_panel::read_value(&menu.editor().unwrap().settings, &crate::setting_ui_data::SETTING_UI[index]), 7.0);
+        assert_eq!(
+            crate::dyn_panel::read_value(
+                &menu.editor().unwrap().settings,
+                &crate::setting_ui_data::SETTING_UI[index]
+            ),
+            7.0
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -821,7 +860,8 @@ mod tests {
     #[test]
     fn an_animator_made_in_the_editor_goes_into_the_scenario_that_starts() {
         use crate::ui::{ControlCommand, DropdownTarget};
-        let dir = std::env::temp_dir().join(format!("rustibites-anim-start-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("rustibites-anim-start-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
         let Some((mut menu, _)) = editor_menu(&dir) else {
@@ -832,21 +872,44 @@ mod tests {
         assert!(menu.editor_action(UiAction::Invoke(ControlCommand::OpenAnimatorCreator)));
         menu.editor_creator_preset_for_capture(1);
         assert!(menu.editor_action(UiAction::Invoke(ControlCommand::SubmitAnimatorCreator)));
-        assert!(menu.editor.as_deref_mut().unwrap().animator_pick(DropdownTarget::AnimatorBase(0), 1));
+        assert!(
+            menu.editor
+                .as_deref_mut()
+                .unwrap()
+                .animator_pick(DropdownTarget::AnimatorBase(0), 1)
+        );
         let drafted = menu.editor().unwrap().changers().to_vec();
         assert_eq!(drafted.len(), 1);
-        assert_eq!(drafted[0].settings_bases.len(), 1, "the animator holds a setting");
+        assert_eq!(
+            drafted[0].settings_bases.len(),
+            1,
+            "the animator holds a setting"
+        );
         // The bundle Start writes, read back the way the new world reads it.
         let path = dir.join("draft.zip");
-        write_editor_bundle(menu.editor().unwrap(), &path, Some(("Pulses", ""))).expect("the draft is written");
+        write_editor_bundle(menu.editor().unwrap(), &path, Some(("Pulses", "")))
+            .expect("the draft is written");
         let bundle = bibites_io::load_scenario_bundle(&path).expect("the bundle reads back");
         assert_eq!(bundle.scenario.settings_changers.len(), 1);
         assert_eq!(bundle.scenario.settings_changers[0].name, drafted[0].name);
-        assert_eq!(bundle.scenario.settings_changers[0].settings_bases, drafted[0].settings_bases);
-        assert_eq!(bundle.scenario.settings_changers[0].points.len(), drafted[0].points.len());
+        assert_eq!(
+            bundle.scenario.settings_changers[0].settings_bases,
+            drafted[0].settings_bases
+        );
+        assert_eq!(
+            bundle.scenario.settings_changers[0].points.len(),
+            drafted[0].points.len()
+        );
         let contents = bibites_io::world::scenario_world_contents(&bundle);
-        assert_eq!(contents.settings_changers.len(), 1, "the world is made with the animator");
-        assert_eq!(contents.settings_changers[0].settings_bases, drafted[0].settings_bases);
+        assert_eq!(
+            contents.settings_changers.len(),
+            1,
+            "the world is made with the animator"
+        );
+        assert_eq!(
+            contents.settings_changers[0].settings_bases,
+            drafted[0].settings_bases
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

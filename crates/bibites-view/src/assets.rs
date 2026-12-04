@@ -308,7 +308,12 @@ impl ToolSprites {
         let degree = (hue.rem_euclid(1.0) * 360.0).round() as u32 % CRYSTAL_HUES;
         let height = first.rect[3];
         Some(SpriteRef {
-            rect: [first.rect[0], first.rect[1] + degree * height, first.rect[2], height],
+            rect: [
+                first.rect[0],
+                first.rect[1] + degree * height,
+                first.rect[2],
+                height,
+            ],
             ..first
         })
     }
@@ -349,8 +354,13 @@ pub fn crystal_pixels(art: &Atlas, hue: f32) -> Vec<u8> {
     let mut out = vec![0u8; w * h * 4];
     for y in 0..h {
         for x in 0..w {
-            let uv = [(x as f32 + 0.5) / w as f32, 1.0 - (y as f32 + 0.5) / h as f32];
-            let Some(rgba) = crate::internals_shaders::laser_pixel(uv, [1.0; 4], &cb0, &cb1, &fetch) else {
+            let uv = [
+                (x as f32 + 0.5) / w as f32,
+                1.0 - (y as f32 + 0.5) / h as f32,
+            ];
+            let Some(rgba) =
+                crate::internals_shaders::laser_pixel(uv, [1.0; 4], &cb0, &cb1, &fetch)
+            else {
                 continue;
             };
             for k in 0..4 {
@@ -2256,13 +2266,16 @@ mod tests {
     /// metadata, which the public repository holds without any picture.
     fn game_pictures_present(root: &Path) -> bool {
         fn any_png(dir: &Path) -> bool {
-            let Ok(entries) = std::fs::read_dir(dir) else { return false };
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                return false;
+            };
             entries.flatten().any(|entry| {
                 let path = entry.path();
                 if path.is_dir() {
                     any_png(&path)
                 } else {
-                    path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("png"))
+                    path.extension()
+                        .is_some_and(|extension| extension.eq_ignore_ascii_case("png"))
                 }
             })
         }
@@ -2308,13 +2321,19 @@ mod tests {
             for preferred in [&[][..], &[(2, 1)][..]] {
                 for row in 0..sheet.grid.rows {
                     for column in 0..sheet.grid.columns {
-                        let direct = alpha_fallback_sprite(sheet, column, row, preferred, |sprite| {
-                            assets.sprite_alpha_nonzero(&sprite)
-                        });
+                        let direct =
+                            alpha_fallback_sprite(sheet, column, row, preferred, |sprite| {
+                                assets.sprite_alpha_nonzero(&sprite)
+                            });
                         // The first call works it out, the second one is remembered: both are the full search's answer.
                         for _ in 0..2 {
-                            let kept = assets.sheet_sprite_with_alpha_fallback(sheet, column, row, preferred);
-                            assert_eq!(kept, direct, "cell ({column}, {row}) preferred {preferred:?} of the sheet in atlas {}", sheet.atlas);
+                            let kept = assets
+                                .sheet_sprite_with_alpha_fallback(sheet, column, row, preferred);
+                            assert_eq!(
+                                kept, direct,
+                                "cell ({column}, {row}) preferred {preferred:?} of the sheet in atlas {}",
+                                sheet.atlas
+                            );
                         }
                         checked += 1;
                     }
@@ -2333,23 +2352,47 @@ mod crystal_tests {
     #[test]
     fn the_colour_killers_crystal_has_the_colours_the_game_shows_at_a_hue() {
         // The art of `laser_crystal` (magenta, seven colours) as the game's texture has it, 15 x 15.
-        let art_colours: [[u8; 3]; 7] = [[255, 105, 253], [251, 174, 255], [143, 18, 170], [191, 24, 189], [234, 51, 232], [77, 21, 120], [253, 213, 255]];
+        let art_colours: [[u8; 3]; 7] = [
+            [255, 105, 253],
+            [251, 174, 255],
+            [143, 18, 170],
+            [191, 24, 189],
+            [234, 51, 232],
+            [77, 21, 120],
+            [253, 213, 255],
+        ];
         let mut rgba = Vec::new();
         for index in 0..225 {
             let c = art_colours[index % 7];
             rgba.extend([c[0], c[1], c[2], 255]);
         }
-        let art = Atlas { name: "laser_crystal".to_owned(), width: 15, height: 15, rgba };
+        let art = Atlas {
+            name: "laser_crystal".to_owned(),
+            width: 15,
+            height: 15,
+            rgba,
+        };
         let green = crystal_pixels(&art, 0.4);
         let mut seen: Vec<[u8; 3]> = green.chunks_exact(4).map(|p| [p[0], p[1], p[2]]).collect();
         seen.sort_unstable();
         seen.dedup();
         // The seven colours of the game's capture of a killer of hue 0.4 (a bright green crystal): the same value and saturation as the art, the hue turned.
-        let mut expected: Vec<[u8; 3]> = vec![[18, 170, 52], [51, 234, 127], [105, 255, 167], [24, 191, 93], [174, 255, 203], [24, 120, 21], [213, 255, 228]];
+        let mut expected: Vec<[u8; 3]> = vec![
+            [18, 170, 52],
+            [51, 234, 127],
+            [105, 255, 167],
+            [24, 191, 93],
+            [174, 255, 203],
+            [24, 120, 21],
+            [213, 255, 228],
+        ];
         expected.sort_unstable();
         for (got, want) in seen.iter().zip(&expected) {
             for k in 0..3 {
-                assert!((i32::from(got[k]) - i32::from(want[k])).abs() <= 2, "{seen:?} against {expected:?}");
+                assert!(
+                    (i32::from(got[k]) - i32::from(want[k])).abs() <= 2,
+                    "{seen:?} against {expected:?}"
+                );
             }
         }
         assert_eq!(seen.len(), expected.len());
@@ -2359,10 +2402,21 @@ mod crystal_tests {
         assert!((hsv_full(0.4)[2] - 0.4).abs() < 1e-5 && hsv_full(0.4)[0] == 0.0);
         // The baked atlas picks a degree: hue 0.4 is cell 144.
         let sprites = ToolSprites {
-            crystal_hues: Some(SpriteRef { atlas: 3, rect: [0, 0, 15, 15], ppu: 1.0, pivot: Vec2::splat(0.5) }),
+            crystal_hues: Some(SpriteRef {
+                atlas: 3,
+                rect: [0, 0, 15, 15],
+                ppu: 1.0,
+                pivot: Vec2::splat(0.5),
+            }),
             ..ToolSprites::default()
         };
-        assert_eq!(sprites.crystal_hue_cell(0.4).map(|s| s.rect), Some([0, 144 * 15, 15, 15]));
-        assert_eq!(sprites.crystal_hue_cell(1.0).map(|s| s.rect), Some([0, 0, 15, 15]));
+        assert_eq!(
+            sprites.crystal_hue_cell(0.4).map(|s| s.rect),
+            Some([0, 144 * 15, 15, 15])
+        );
+        assert_eq!(
+            sprites.crystal_hue_cell(1.0).map(|s| s.rect),
+            Some([0, 0, 15, 15])
+        );
     }
 }

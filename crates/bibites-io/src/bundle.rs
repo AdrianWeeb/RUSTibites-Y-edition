@@ -714,7 +714,9 @@ pub fn load_save_bundle(path: impl AsRef<Path>) -> Result<SaveBundle> {
 /// The zip is written to a file beside `path`, which takes `path`'s place when it is whole: a save that overwrites another (the quick save, an overwrite
 /// the player confirmed) keeps the old one when the new one cannot be finished (a full disk, a failure while it is written, a killed program).
 pub fn write_save_bundle(bundle: &SaveBundle, path: impl AsRef<Path>) -> Result<()> {
-    crate::write_replacing(path.as_ref(), |beside| write_save_bundle_in_place(bundle, beside))
+    crate::write_replacing(path.as_ref(), |beside| {
+        write_save_bundle_in_place(bundle, beside)
+    })
 }
 
 /// [`write_save_bundle`] straight into `path`.
@@ -927,7 +929,8 @@ fn parse_bibite(value: &Value, version_text: &str, settings: &SimSettings) -> Re
         let size_ratio = loaded.genome.gene(Gene::SizeRatio);
         if size_ratio > 0.0 {
             // `BibiteBody.LoadState`: `growth.growth = d2Size / (SizeRatio * SizeRatio)`: the square and the quotient are one double expression, rounded once.
-            (f64::from(body.d2_size.unwrap_or(0.0)) / (f64::from(size_ratio) * f64::from(size_ratio))) as f32
+            (f64::from(body.d2_size.unwrap_or(0.0))
+                / (f64::from(size_ratio) * f64::from(size_ratio))) as f32
         } else {
             0.0
         }
@@ -1024,11 +1027,9 @@ fn parse_bibite(value: &Value, version_text: &str, settings: &SimSettings) -> Re
     ))
 }
 
-fn parse_egg(
-    value: &Value,
-    version_text: &str,
-    settings: &SimSettings,
-) -> Result<(EggSave, Extra, (Option<i32>, Option<i32>), i32)> {
+type ParsedEgg = (EggSave, Extra, (Option<i32>, Option<i32>), i32);
+
+fn parse_egg(value: &Value, version_text: &str, settings: &SimSettings) -> Result<ParsedEgg> {
     let value = with_version(value, version_text)?;
     let file: Bb8File = serde_json::from_value(value.clone())
         .map_err(|error| Error::invalid_data(format!("invalid egg JSON: {error}")))?;

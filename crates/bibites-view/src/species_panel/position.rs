@@ -385,7 +385,12 @@ pub(crate) fn emit_zone_labels(
             mid_x + label.centre[0] * square[2] * 0.5,
             mid_y + label.centre[1] * square[3] * 0.5,
         ];
-        let colour: Rgba = [255, 255, 255, (label.alpha.clamp(0.0, 1.0) * 255.0).round() as u8];
+        let colour: Rgba = [
+            255,
+            255,
+            255,
+            (label.alpha.clamp(0.0, 1.0) * 255.0).round() as u8,
+        ];
         let mut line = |text: &str, px: f32, top: f32| {
             let width = measure(text, px * s);
             frame.bold(
@@ -436,7 +441,12 @@ pub fn build_view(app: &App, id: SpeciesId, time: i32) -> Option<View> {
         let zone_point = zone_point(zone, sim, time);
         if zone_point.present() {
             let shape = zone_shape(zone, &zone_point, sim);
-            labels.push(ZoneLabel::of(zone, &app.world.zones.globals, sim, shape.centre));
+            labels.push(ZoneLabel::of(
+                zone,
+                &app.world.zones.globals,
+                sim,
+                shape.centre,
+            ));
             shapes.push(shape);
         }
     }

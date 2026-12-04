@@ -129,13 +129,21 @@ fn paint_shape_row(row: &mut [u8], shape: &ShapeRow) {
     let width = row.len() / 4;
     let first = left.max(0.0).floor() as usize;
     let last = (right.min(width as f32).ceil().max(0.0) as usize).min(width);
-    let band = if shape.focused { BORDER_FOCUSED } else { BORDER };
+    let band = if shape.focused {
+        BORDER_FOCUSED
+    } else {
+        BORDER
+    };
     let colour = mix(shape.colours.1, shape.colours.0, shape.own);
     let x = if shape.focused { 1.0 } else { shape.own };
     // The part of the row that is all the shape's own colour (pixels the shape covers completely, clear of the border's gradient) is written as it
     // is: it is most of every tile (a tile is 262 144 pixels, and the blend below does a handful of divisions each).
     let clear_left = left + band * shape.across.0 + 1.0;
-    let clear_right = if shape.focused { right - band * shape.across.1 - 1.0 } else { right };
+    let clear_right = if shape.focused {
+        right - band * shape.across.1 - 1.0
+    } else {
+        right
+    };
     let inner_start = (clear_left.max(0.0).ceil() as usize).clamp(first, last);
     let inner_end = (clear_right.max(0.0).floor() as usize).clamp(inner_start, last);
     if inner_end > inner_start {
@@ -301,7 +309,10 @@ fn warm_tiles(layout: &MeshLayout, k: f32, selected: Option<SpeciesId>, wanted: 
     if missing.len() < 2 {
         return; // one is painted by its own `tile`
     }
-    let workers = std::thread::available_parallelism().map_or(2, usize::from).min(8).min(missing.len());
+    let workers = std::thread::available_parallelism()
+        .map_or(2, usize::from)
+        .min(8)
+        .min(missing.len());
     let painted: Vec<((i32, i32), Vec<u8>)> = std::thread::scope(|scope| {
         let handles: Vec<_> = (0..workers)
             .map(|worker| {
@@ -316,20 +327,35 @@ fn warm_tiles(layout: &MeshLayout, k: f32, selected: Option<SpeciesId>, wanted: 
                 })
             })
             .collect();
-        handles.into_iter().flat_map(|handle| handle.join().unwrap_or_default()).collect()
+        handles
+            .into_iter()
+            .flat_map(|handle| handle.join().unwrap_or_default())
+            .collect()
     });
     let stamp = CLOCK.fetch_add(1, Ordering::Relaxed);
     if let Ok(mut kept) = TILES.lock() {
         for ((i, j), rgba) in painted {
             let image = rgba.chunks_exact(4).any(|pixel| pixel[3] != 0).then(|| {
-                Arc::new(UiTexture { width: TILE as u32, height: TILE as u32, rgba })
+                Arc::new(UiTexture {
+                    width: TILE as u32,
+                    height: TILE as u32,
+                    rgba,
+                })
             });
             if kept.len() >= CAPACITY
-                && let Some(oldest) = kept.iter().enumerate().min_by_key(|(_, found)| found.used).map(|(at, _)| at)
+                && let Some(oldest) = kept
+                    .iter()
+                    .enumerate()
+                    .min_by_key(|(_, found)| found.used)
+                    .map(|(at, _)| at)
             {
                 kept.swap_remove(oldest);
             }
-            kept.push(Kept { key: key_of(i, j), image, used: stamp });
+            kept.push(Kept {
+                key: key_of(i, j),
+                image,
+                used: stamp,
+            });
         }
     }
 }
@@ -401,7 +427,14 @@ impl Drawer<'_> {
             .meshes
             .iter()
             .filter_map(|mesh| {
-                mesh.preview.map(|preview| (mesh.species, crate::preview::MESH, [PREVIEWER, PREVIEWER], unit_of(preview)))
+                mesh.preview.map(|preview| {
+                    (
+                        mesh.species,
+                        crate::preview::MESH,
+                        [PREVIEWER, PREVIEWER],
+                        unit_of(preview),
+                    )
+                })
             })
             .collect();
         app.warm_species_pictures(&wanted);
@@ -446,7 +479,13 @@ impl Drawer<'_> {
         // The tiles that show and are not kept are painted together, on as many threads as there are cores (a zoom step paints all of them).
         let wanted: Vec<(i32, i32)> = (first_j..last_j)
             .flat_map(|j| (first_i..last_i).map(move |i| (i, j)))
-            .filter(|&(i, j)| intersect([x0 + i as f32 * size, y0 + j as f32 * size, size, size], clip).is_some())
+            .filter(|&(i, j)| {
+                intersect(
+                    [x0 + i as f32 * size, y0 + j as f32 * size, size, size],
+                    clip,
+                )
+                .is_some()
+            })
             .collect();
         warm_tiles(&view.mesh, k, selected, &wanted);
         for j in first_j..last_j {
@@ -686,9 +725,15 @@ mod tests {
             halfway[2] > near[2] && halfway[2] < expected[2],
             "{near:?} {halfway:?} {expected:?}"
         );
-        assert_eq!(painted(&layout, None, profile.left + 6.0, height)[..3], expected[..]);
+        assert_eq!(
+            painted(&layout, None, profile.left + 6.0, height)[..3],
+            expected[..]
+        );
         // The right edge has no border at all.
-        assert_eq!(painted(&layout, None, profile.right - 1.0, height)[..3], expected[..]);
+        assert_eq!(
+            painted(&layout, None, profile.right - 1.0, height)[..3],
+            expected[..]
+        );
         // Beyond the shape nothing is painted.
         assert_eq!(painted(&layout, None, profile.left - 40.0, height)[3], 0);
         // The selected species' outline is yellow, 10 units wide and on both edges (`FocusMesh`: `_BorderWidth` 1, `_Focus`).
@@ -746,7 +791,11 @@ mod tests {
             "half and half on the ramp {middle:?}"
         );
         let high = paint(child.top_height() - 1.0);
-        assert_eq!(high, [0, 0, 255, 255], "its parent's colour at the very top {high:?}");
+        assert_eq!(
+            high,
+            [0, 0, 255, 255],
+            "its parent's colour at the very top {high:?}"
+        );
     }
 
     #[test]
@@ -777,14 +826,19 @@ mod tests {
         let bottom = (layout.size[1] / TILE as f32).ceil() as i32 - 1;
         // A scale no other test uses, so that nothing of these is kept yet.
         let k = 0.8125;
-        let wanted: Vec<(i32, i32)> = (0..4).flat_map(|i| (0..=bottom).map(move |j| (i, j))).collect();
+        let wanted: Vec<(i32, i32)> = (0..4)
+            .flat_map(|i| (0..=bottom).map(move |j| (i, j)))
+            .collect();
         warm_tiles(&layout, k, Some(ids[1]), &wanted);
         for &(i, j) in &wanted {
             let kept = tile(&layout, k, Some(ids[1]), i, j);
             let alone = rasterise_tile(&layout, k, Some(ids[1]), i, j);
             match kept {
                 Some(image) => assert_eq!(image.rgba, alone, "tile {i},{j}"),
-                None => assert!(alone.chunks_exact(4).all(|pixel| pixel[3] == 0), "tile {i},{j} is empty"),
+                None => assert!(
+                    alone.chunks_exact(4).all(|pixel| pixel[3] == 0),
+                    "tile {i},{j} is empty"
+                ),
             }
         }
     }
@@ -812,9 +866,19 @@ mod tests {
             assert_eq!(row[4 * 100..4 * 100 + 4], row[4 * 101..4 * 101 + 4]);
             assert_eq!(row[4 * 100 + 3], 255);
             assert_eq!(row[4 * 5 + 3], 0, "outside");
-            assert!(row[4 * 10 + 3] < 255, "the left edge pixel is partly covered");
-            assert!(row[4 * 170 + 3] < 255, "the right edge pixel is partly covered");
-            assert_ne!(row[4 * 12..4 * 12 + 3], row[4 * 100..4 * 100 + 3], "the border gradient is not the fill");
+            assert!(
+                row[4 * 10 + 3] < 255,
+                "the left edge pixel is partly covered"
+            );
+            assert!(
+                row[4 * 170 + 3] < 255,
+                "the right edge pixel is partly covered"
+            );
+            assert_ne!(
+                row[4 * 12..4 * 12 + 3],
+                row[4 * 100..4 * 100 + 3],
+                "the border gradient is not the fill"
+            );
         }
     }
 

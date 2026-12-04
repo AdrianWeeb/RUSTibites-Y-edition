@@ -257,9 +257,10 @@ pub fn draw(
     let sz = |w: f32, h: f32| Vec2::new(w * s, h * s);
     let white: Rgba = [255, 255, 255, 255];
     let label_ink: Rgba = [38, 38, 38, 255];
-    let label = |frame: &mut UiFrame, text: &str, px: f32, color: Rgba, rect: [f32; 4], align: f32| {
-        tmp_label_aligned(frame, metrics, s, ROBOTO, text, px, color, rect, align);
-    };
+    let label =
+        |frame: &mut UiFrame, text: &str, px: f32, color: Rgba, rect: [f32; 4], align: f32| {
+            tmp_label_aligned(frame, metrics, s, ROBOTO, text, px, color, rect, align);
+        };
     let gene = app.graphs_gene.min(N_GENES - 1);
     let def = &GENE_DEFS[gene];
     let info = gene_info(gene);
@@ -267,10 +268,24 @@ pub fn draw(
 
     // The dropdown (`GraphsPanel.genesDropdown`): "Gene Distribution:" (Roboto-Bold 30, 10 of margin), then the 250 x 35 box (a `UISprite`, ppu 200)
     // with the gene's name (18.75) and the arrow in its right 40, which stands 2.5 above and below it.
-    label(frame, "Gene Distribution:", 30.0, white, [60.0, 85.0, 290.0, 35.2], 0.0);
+    label(
+        frame,
+        "Gene Distribution:",
+        30.0,
+        white,
+        [60.0, 85.0, 290.0, 35.2],
+        0.0,
+    );
     let boxed = [365.0, 85.1, 250.0, 35.0];
     sliced_image(frame, ui, s, "UISprite", 10.0, 0.5, boxed, white);
-    label(frame, info.name, 18.75, label_ink, [375.0, 92.1, 215.0, 22.0], 0.0);
+    label(
+        frame,
+        info.name,
+        18.75,
+        label_ink,
+        [375.0, 92.1, 215.0, 22.0],
+        0.0,
+    );
     icon_image(frame, ui, s, "DropdownArrow", [575.0, 82.6, 40.0, 40.0]);
     let (box_pos, box_size) = (at(boxed[0], boxed[1]), sz(boxed[2], boxed[3]));
     frame.hit(
@@ -292,7 +307,11 @@ pub fn draw(
     for k in 0..N_Y {
         // From the top: `yLines` (11 of them) are spread over the plot's height.
         let c = PLOT[1] + PLOT[3] * k as f32 / (N_Y - 1) as f32;
-        frame.rect(at(101.0, c - line_w / 2.0), sz(1745.0, line_w), [10, 10, 10, 255]);
+        frame.rect(
+            at(101.0, c - line_w / 2.0),
+            sz(1745.0, line_w),
+            [10, 10, 10, 255],
+        );
         // `yLines[k].UpdateValue(k / (nY - 1) * top)`, whole numbers; the label is centred in the 50 wide axis (Roboto-Bold 11.05, white).
         let along = 1.0 - k as f32 / (N_Y - 1) as f32;
         label(
@@ -306,7 +325,11 @@ pub fn draw(
     }
     for k in 0..N_X {
         let c = 101.0 + 69.72 * k as f32;
-        frame.rect(at(c - line_w / 2.0, 181.0), sz(line_w, 781.0), [0, 0, 0, 255]);
+        frame.rect(
+            at(c - line_w / 2.0, 181.0),
+            sz(line_w, 781.0),
+            [0, 0, 0, 255],
+        );
         // `xLines[k].UpdateValue(minValue + span * k / (nX - 1))`, in the gene's own format (Roboto-Bold 12 in a 50 x 15 box under the plot).
         label(
             frame,
@@ -369,7 +392,13 @@ pub fn draw(
     let value = app.graphs_gene_time_value();
     let centre = handle_x(SLIDER, min, max, value);
     if ui.texture_of_alias("base_circle_icon").is_some() {
-        icon_image(frame, ui, s, "base_circle_icon", [centre - 10.0, SLIDER[1], 20.0, 20.0]);
+        icon_image(
+            frame,
+            ui,
+            s,
+            "base_circle_icon",
+            [centre - 10.0, SLIDER[1], 20.0, 20.0],
+        );
     } else {
         let diameter = (20.0 * s).round().max(2.0) as u32;
         frame.draws.push(UiDraw::Pixels {
@@ -395,7 +424,14 @@ pub fn draw(
         sz(SLIDER[2] + 5.0, SLIDER[3]),
         UiAction::GenesTimeSlide(ends.0, ends.1),
     );
-    label(frame, &time_text(value), 24.0, white, [1705.0, 998.4, 165.0, 28.1], 1.0);
+    label(
+        frame,
+        &time_text(value),
+        24.0,
+        white,
+        [1705.0, 998.4, 165.0, 28.1],
+        1.0,
+    );
 }
 
 #[cfg(test)]

@@ -55,13 +55,13 @@ struct Field {
 }
 
 thread_local! {
-    static FIELD: RefCell<Field> = RefCell::new(Field {
+    static FIELD: RefCell<Field> = const { RefCell::new(Field {
         particles: Vec::new(),
         pending: Vec::new(),
         seen: 0,
         last_time: None,
         rng: 0xD1B5_4A32_D192_ED03,
-    });
+    }) };
 }
 
 impl Field {
@@ -83,7 +83,12 @@ impl Field {
             let azimuth = self.random() * std::f32::consts::TAU;
             let dir = Vec2::new(azimuth.cos(), azimuth.sin());
             let row = ((self.random() * 4.0) as usize).min(3);
-            self.particles.push(Particle { pos: at + dir * distance, dir, age: 0.0, row });
+            self.particles.push(Particle {
+                pos: at + dir * distance,
+                dir,
+                age: 0.0,
+                row,
+            });
         }
     }
 }
@@ -110,7 +115,8 @@ fn curve(keys: &[(f32, f32, f32, f32)], t: f32) -> f32 {
 }
 
 /// `VelocityModule.radial`: 1 at birth, 0 at the end of the life.
-const RADIAL_CURVE: [(f32, f32, f32, f32); 2] = [(0.0, 1.0, 0.0, 0.0), (1.0, 0.0, -1.715_328, -1.715_328)];
+const RADIAL_CURVE: [(f32, f32, f32, f32); 2] =
+    [(0.0, 1.0, 0.0, 0.0), (1.0, 0.0, -1.715_328, -1.715_328)];
 /// `TextureSheetAnimation.frameOverTime`: the share of the ten frames.
 const FRAME_CURVE: [(f32, f32, f32, f32); 4] = [
     (0.0, 0.507_293_7, 1.765_511, 3.453_98),
@@ -196,9 +202,17 @@ fn gradient(t: f32) -> ([f32; 3], f32) {
         A
     } else {
         let u = (t - COLOR_KEY) / (1.0 - COLOR_KEY);
-        [A[0] + (B[0] - A[0]) * u, A[1] + (B[1] - A[1]) * u, A[2] + (B[2] - A[2]) * u]
+        [
+            A[0] + (B[0] - A[0]) * u,
+            A[1] + (B[1] - A[1]) * u,
+            A[2] + (B[2] - A[2]) * u,
+        ]
     };
-    let alpha = if t <= ALPHA_KEY { 0.807_843_1 } else { 0.807_843_1 * (1.0 - (t - ALPHA_KEY) / (1.0 - ALPHA_KEY)) };
+    let alpha = if t <= ALPHA_KEY {
+        0.807_843_1
+    } else {
+        0.807_843_1 * (1.0 - (t - ALPHA_KEY) / (1.0 - ALPHA_KEY))
+    };
     (c, alpha.max(0.0))
 }
 
@@ -284,7 +298,13 @@ mod tests {
     use super::*;
 
     fn field_with(particle: Particle) -> Field {
-        Field { particles: vec![particle], pending: Vec::new(), seen: 0, last_time: None, rng: 1 }
+        Field {
+            particles: vec![particle],
+            pending: Vec::new(),
+            seen: 0,
+            last_time: None,
+            rng: 1,
+        }
     }
 
     #[test]
@@ -300,7 +320,10 @@ mod tests {
     fn the_colour_keeps_the_particles_hue_and_the_textures_brightness() {
         // Dark red (0.62, 0.05, 0.07) over a full-brightness texel is a bright red with a touch of blue.
         let bright = colored([0.622_641_5, 0.049_928_8, 0.067_080_5], 1.0);
-        assert!((bright[0] - 1.0).abs() < 1e-5 && bright[1] < 0.15 && bright[2] < 0.2, "{bright:?}");
+        assert!(
+            (bright[0] - 1.0).abs() < 1e-5 && bright[1] < 0.15 && bright[2] < 0.2,
+            "{bright:?}"
+        );
         let dim = colored([0.622_641_5, 0.049_928_8, 0.067_080_5], 0.5);
         assert!((dim[0] - 0.5).abs() < 1e-5);
         // A grey stays grey.
@@ -318,12 +341,23 @@ mod tests {
 
     #[test]
     fn a_particle_is_drawn_inside_its_seven_unit_square_and_only_while_it_lives() {
-        let particle = Particle { pos: Vec2::new(10.0, 20.0), dir: Vec2::new(1.0, 0.0), age: 0.1, row: 2 };
+        let particle = Particle {
+            pos: Vec2::new(10.0, 20.0),
+            dir: Vec2::new(1.0, 0.0),
+            age: 0.1,
+            row: 2,
+        };
         let field = field_with(particle);
         let pixels = drawn_of(&field, Vec2::new(-100.0, -100.0), Vec2::new(100.0, 100.0));
         assert!(!pixels.is_empty());
         for pixel in &pixels {
-            assert!(pixel.min.x >= 6.4 && pixel.max.x <= 13.6 && pixel.min.y >= 16.4 && pixel.max.y <= 23.6, "{pixel:?}");
+            assert!(
+                pixel.min.x >= 6.4
+                    && pixel.max.x <= 13.6
+                    && pixel.min.y >= 16.4
+                    && pixel.max.y <= 23.6,
+                "{pixel:?}"
+            );
             assert_eq!(pixel.color[3], 206);
         }
         // Out of view: nothing.

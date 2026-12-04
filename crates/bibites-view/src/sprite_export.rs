@@ -29,8 +29,15 @@ fn render_part(assets: &GameAssets, sprite: SpriteRef, tint: [u8; 4], hue_shift:
     // The camera looks at the middle of the sprite's rectangle: with the pivot at `pivot`, that is (0.5 - pivot.x, pivot.y - 0.5) sprite sizes from the
     // anchor, and the sprite is drawn at one pixel per sprite pixel.
     let anchor = Vec2::ZERO;
-    let center = Vec2::new((0.5 - sprite.pivot.x) * size.x, (sprite.pivot.y - 0.5) * size.y);
-    let camera = Camera { center, zoom: sprite.ppu, screen: Vec2::new(width as f32, height as f32) };
+    let center = Vec2::new(
+        (0.5 - sprite.pivot.x) * size.x,
+        (sprite.pivot.y - 0.5) * size.y,
+    );
+    let camera = Camera {
+        center,
+        zoom: sprite.ppu,
+        screen: Vec2::new(width as f32, height as f32),
+    };
     let scene = Scene {
         background: [0, 0, 0, 0],
         primitives: vec![Primitive::Sprite {
@@ -48,11 +55,22 @@ fn render_part(assets: &GameAssets, sprite: SpriteRef, tint: [u8; 4], hue_shift:
         }],
         ..Scene::new()
     };
-    let image = render_scene(&scene, &camera, width as u32, height as u32, 1, &assets.atlases);
+    let image = render_scene(
+        &scene,
+        &camera,
+        width as u32,
+        height as u32,
+        1,
+        &assets.atlases,
+    );
     Part {
         width,
         height,
-        rgba: image.rgba.chunks_exact(4).map(|p| [p[0], p[1], p[2], p[3]]).collect(),
+        rgba: image
+            .rgba
+            .chunks_exact(4)
+            .map(|p| [p[0], p[1], p[2], p[3]])
+            .collect(),
     }
 }
 
@@ -73,31 +91,72 @@ fn over(dst: [u8; 4], src: [u8; 4]) -> [u8; 4] {
     if out <= 0.0 {
         return [0, 0, 0, 0];
     }
-    let mix = |s: u8, d: u8| ((f32::from(s) * a + f32::from(d) * b * (1.0 - a)) / out).round() as u8;
-    [mix(src[0], dst[0]), mix(src[1], dst[1]), mix(src[2], dst[2]), (out * 255.0).round() as u8]
+    let mix =
+        |s: u8, d: u8| ((f32::from(s) * a + f32::from(d) * b * (1.0 - a)) / out).round() as u8;
+    [
+        mix(src[0], dst[0]),
+        mix(src[1], dst[1]),
+        mix(src[2], dst[2]),
+        (out * 255.0).round() as u8,
+    ]
 }
 
 /// The sheet of a genome as `(width, height, RGBA)`, at one pixel per sprite pixel, for the sprite tier `size_index`.
 #[must_use]
-pub fn sheet(assets: &GameAssets, genome: &Genome, size_index: usize) -> Option<(usize, usize, Vec<[u8; 4]>)> {
+pub fn sheet(
+    assets: &GameAssets,
+    genome: &Genome,
+    size_index: usize,
+) -> Option<(usize, usize, Vec<[u8; 4]>)> {
     let genes = genome.values();
     let total = crate::assets::total_organ_wag(genes);
-    let share = |gene: f32| if total > 0.0 { gene.max(0.0) / total } else { 0.0 };
+    let share = |gene: f32| {
+        if total > 0.0 {
+            gene.max(0.0) / total
+        } else {
+            0.0
+        }
+    };
     let strength = share(genes[31]).sqrt();
     let defence = share(genes[29]);
     let hue_shift = assets.tint_mode == crate::assets::TintMode::HueShift;
     let skin = rgba(crate::assets::body_color(genes));
     let eye = rgba(crate::assets::eye_color(genes));
     let body = render_part(assets, assets.body_sprite(size_index, 0)?, skin, hue_shift);
-    let mouth = render_part(assets, assets.mouth_sprite(size_index, genes[16], strength)?, skin, hue_shift);
-    let arm = render_part(assets, assets.arm_sprite(size_index, genes[4])?, skin, hue_shift);
-    let exo = render_part(assets, assets.exoskeleton_sprite(size_index, 0, defence)?, skin, hue_shift);
-    let eyes = render_part(assets, assets.eye_sprite(size_index, genes[13], genes[12], false)?, eye, hue_shift);
+    let mouth = render_part(
+        assets,
+        assets.mouth_sprite(size_index, genes[16], strength)?,
+        skin,
+        hue_shift,
+    );
+    let arm = render_part(
+        assets,
+        assets.arm_sprite(size_index, genes[4])?,
+        skin,
+        hue_shift,
+    );
+    let exo = render_part(
+        assets,
+        assets.exoskeleton_sprite(size_index, 0, defence)?,
+        skin,
+        hue_shift,
+    );
+    let eyes = render_part(
+        assets,
+        assets.eye_sprite(size_index, genes[13], genes[12], false)?,
+        eye,
+        hue_shift,
+    );
     let width = body.width + mouth.width;
     let height = body.height + 2 * arm.height;
     let mut canvas = vec![[0u8, 0, 0, 0]; width * height];
     // Unity's rows count from the bottom; here from the top, so a part whose bottom is at `y` has its top row at `height - y - part.height`.
-    let put = |canvas: &mut Vec<[u8; 4]>, part: &Part, x: usize, bottom: usize, flip: bool, blend: bool| {
+    let put = |canvas: &mut Vec<[u8; 4]>,
+               part: &Part,
+               x: usize,
+               bottom: usize,
+               flip: bool,
+               blend: bool| {
         let top = height.saturating_sub(bottom + part.height);
         for py in 0..part.height {
             let source_row = if flip { part.height - 1 - py } else { py };
@@ -116,11 +175,32 @@ pub fn sheet(assets: &GameAssets, genome: &Genome, size_index: usize) -> Option<
         }
     };
     put(&mut canvas, &body, 0, arm.height, false, false);
-    put(&mut canvas, &mouth, body.width, (height - mouth.height) / 2, false, false);
-    put(&mut canvas, &arm, body.width - arm.width, body.height + arm.height, false, false);
+    put(
+        &mut canvas,
+        &mouth,
+        body.width,
+        (height - mouth.height) / 2,
+        false,
+        false,
+    );
+    put(
+        &mut canvas,
+        &arm,
+        body.width - arm.width,
+        body.height + arm.height,
+        false,
+        false,
+    );
     put(&mut canvas, &arm, body.width - arm.width, 0, true, false);
     put(&mut canvas, &exo, 0, (height - exo.height) / 2, false, true);
-    put(&mut canvas, &eyes, width - eyes.width, (height - eyes.height) / 2, false, true);
+    put(
+        &mut canvas,
+        &eyes,
+        width - eyes.width,
+        (height - eyes.height) / 2,
+        false,
+        true,
+    );
     Some((width, height, canvas))
 }
 
@@ -136,7 +216,13 @@ pub fn png(assets: &GameAssets, genome: &Genome, size_index: usize, ratio: u32) 
             rgba.extend_from_slice(&pixels[(y / ratio) * width + x / ratio]);
         }
     }
-    crate::render::Image { width: out_w as u32, height: out_h as u32, rgba }.to_png_bytes().ok()
+    crate::render::Image {
+        width: out_w as u32,
+        height: out_h as u32,
+        rgba,
+    }
+    .to_png_bytes()
+    .ok()
 }
 
 #[cfg(test)]
@@ -159,12 +245,18 @@ mod tests {
         assert_eq!(height as u32, body[3] + 2 * arm[3]);
         assert!(pixels.iter().any(|p| p[3] == 255), "something is drawn");
         // The top and bottom strips are the two arms: the same picture, one upside down, so the sheet is not empty there.
-        let strip = |rows: std::ops::Range<usize>| pixels[rows.start * width..rows.end * width].iter().filter(|p| p[3] > 0).count();
+        let strip = |rows: std::ops::Range<usize>| {
+            pixels[rows.start * width..rows.end * width]
+                .iter()
+                .filter(|p| p[3] > 0)
+                .count()
+        };
         let arm_rows = arm[3] as usize;
         assert!(strip(0..arm_rows) > 0 && strip(height - arm_rows..height) > 0);
         if let Ok(dir) = std::env::var("SPRITE_DUMP") {
             let bytes = png(&assets, &genome, index, PIXEL_RATIO).expect("png");
-            std::fs::write(std::path::Path::new(&dir).join("sprite_sheet.png"), bytes).expect("write");
+            std::fs::write(std::path::Path::new(&dir).join("sprite_sheet.png"), bytes)
+                .expect("write");
         }
     }
 

@@ -37,12 +37,18 @@ const SPACING: f32 = 20.0;
 /// The room a row has.
 const INNER_W: f32 = VIEWPORT_W - PADDING[0] - PADDING[1];
 /// The scroll bar's track (`Scrollbar Vertical`: 20 wide, 20 from the right edge, 40 shorter than the panel).
+#[allow(dead_code)]
 pub const BAR_TRACK: [f32; 4] = bar_track(PANEL);
 
 /// The scroll bar's track of a panel placed at `panel` (see [`panel`]).
 #[must_use]
 pub const fn bar_track(panel: [f32; 4]) -> [f32; 4] {
-    [panel[0] + panel[2] - 40.0, panel[1] + 20.0, 20.0, panel[3] - 40.0]
+    [
+        panel[0] + panel[2] - 40.0,
+        panel[1] + 20.0,
+        20.0,
+        panel[3] - 40.0,
+    ]
 }
 /// Hit ids of the panel (one for the panel, then one per control).
 const HIT_PANEL: u32 = 210_000;
@@ -417,12 +423,18 @@ impl Drawer<'_> {
         let text_x = rect[0] + 12.0 * s;
         let middle = rect[1] + rect[3] / 2.0 + 0.5 * s;
         let line = 23.0 * s;
-        let before = |chars: usize| text_width(&edit.text.chars().take(chars).collect::<String>(), 20.0) * s;
+        let before =
+            |chars: usize| text_width(&edit.text.chars().take(chars).collect::<String>(), 20.0) * s;
         let width = before(edit.caret.pos);
         if let Some((from, to)) = edit.caret.selection() {
             clip_rect(
                 frame,
-                [text_x + before(from), middle - line / 2.0, before(to) - before(from), line],
+                [
+                    text_x + before(from),
+                    middle - line / 2.0,
+                    before(to) - before(from),
+                    line,
+                ],
                 [168, 206, 255, 192],
                 clip,
             );
@@ -714,7 +726,8 @@ impl Drawer<'_> {
                 everything,
             );
         }
-        let handle = crate::lineage_view::handle_rect(bar_track(panel(self.canvas[0])), flipped, true);
+        let handle =
+            crate::lineage_view::handle_rect(bar_track(panel(self.canvas[0])), flipped, true);
         if let Some(texture) = self.ui.texture_of_alias("UISprite") {
             let rect = [handle[0] * s, handle[1] * s, handle[2] * s, handle[3] * s];
             clip_nine_slice(
@@ -766,7 +779,14 @@ impl Drawer<'_> {
 
     /// `text` in the bold face, auto-sized like TMP (`enableAutoSizing`: the largest size up to `px` reference px at which the text wrapped at the
     /// spaces to the width of `cell` fits its height; a long name takes two lines at 17.05), left aligned and centred vertically in `cell`.
-    pub(crate) fn wrapped_cell(&self, frame: &mut UiFrame, text: &str, cell: [f32; 4], px: f32, clip: [f32; 4]) {
+    pub(crate) fn wrapped_cell(
+        &self,
+        frame: &mut UiFrame,
+        text: &str,
+        cell: [f32; 4],
+        px: f32,
+        clip: [f32; 4],
+    ) {
         let wrap = |size: f32| -> Vec<String> {
             let mut lines: Vec<String> = Vec::new();
             let mut line = String::new();
@@ -797,7 +817,12 @@ impl Drawer<'_> {
         let line_height = size * 1.17;
         let top = cell[1] + (cell[3] - line_height * lines.len() as f32) / 2.0;
         for (index, line) in lines.into_iter().enumerate() {
-            let at = [cell[0], top + index as f32 * line_height, cell[2], line_height];
+            let at = [
+                cell[0],
+                top + index as f32 * line_height,
+                cell[2],
+                line_height,
+            ];
             if inside_rect(at, clip) {
                 frame.bold(line, Vec2::new(at[0], at[1]), size, WHITE);
             }

@@ -419,6 +419,7 @@ pub fn closest_bibite_in_circle(
             continue;
         }
         let distance = record.pos.distance(center);
+        #[allow(clippy::neg_cmp_op_on_partial_ord)]
         if !(distance - record.body.geometry.effective_radius > radius)
             && best.is_none_or(|(nearest, _)| distance < nearest)
         {

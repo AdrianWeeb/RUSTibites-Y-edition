@@ -71,7 +71,10 @@ impl Hardware {
                 return Self::from_json(&String::from_utf8_lossy(&output.stdout));
             }
         }
-        Self { threads: calibration::available_threads(), ..Self::default() }
+        Self {
+            threads: calibration::available_threads(),
+            ..Self::default()
+        }
     }
 
     /// Reads the answer of the query (a JSON object; a missing or odd field stays empty).
@@ -80,27 +83,61 @@ impl Hardware {
         let Ok(value) = serde_json::from_str::<serde_json::Value>(text.trim()) else {
             return Self::default();
         };
-        let number = |key: &str| value.get(key).and_then(serde_json::Value::as_u64).unwrap_or(0) as usize;
+        let number = |key: &str| {
+            value
+                .get(key)
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0) as usize
+        };
         let gpus = match value.get("gpus") {
-            Some(serde_json::Value::Array(names)) => names.iter().filter_map(|name| name.as_str()).map(str::to_owned).collect(),
+            Some(serde_json::Value::Array(names)) => names
+                .iter()
+                .filter_map(|name| name.as_str())
+                .map(str::to_owned)
+                .collect(),
             Some(serde_json::Value::String(name)) => vec![name.clone()],
             _ => Vec::new(),
         };
-        Self { cpu: value.get("cpu").and_then(serde_json::Value::as_str).unwrap_or("").trim().to_owned(), cores: number("cores"), threads: number("threads"), gpus }
+        Self {
+            cpu: value
+                .get("cpu")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .to_owned(),
+            cores: number("cores"),
+            threads: number("threads"),
+            gpus,
+        }
     }
 
     /// The graphics adapter the program most likely draws with: the first that is not the software one Windows keeps for when there is no driver.
     #[must_use]
     pub fn main_gpu(&self) -> Option<&str> {
-        self.gpus.iter().map(String::as_str).find(|name| !name.to_ascii_lowercase().contains("basic render")).or_else(|| self.gpus.first().map(String::as_str))
+        self.gpus
+            .iter()
+            .map(String::as_str)
+            .find(|name| !name.to_ascii_lowercase().contains("basic render"))
+            .or_else(|| self.gpus.first().map(String::as_str))
     }
 }
 
 /// A name without what clutters a line: the trademark signs, "Processor", "CPU", the clock and the vendor.
 #[must_use]
 pub fn short_name(name: &str) -> String {
-    let mut text = name.replace("(R)", "").replace("(TM)", "").replace("(tm)", "");
-    for word in ["Processor", "CPU", "Graphics", "with Radeon", "NVIDIA ", "AMD ", "Intel "] {
+    let mut text = name
+        .replace("(R)", "")
+        .replace("(TM)", "")
+        .replace("(tm)", "");
+    for word in [
+        "Processor",
+        "CPU",
+        "Graphics",
+        "with Radeon",
+        "NVIDIA ",
+        "AMD ",
+        "Intel ",
+    ] {
         text = text.replace(word, "");
     }
     // "@ 3.60GHz" and the like.
@@ -147,18 +184,39 @@ impl Graphics {
     }
 
     fn to_text(self) -> String {
-        let number = |value: Option<f32>| value.map_or_else(|| "-".to_owned(), |ms| format!("{ms:.3}"));
-        format!("{GRAPHICS_KEY}={},{:.3},{},{}\n", self.primitives, self.scene_ms, number(self.gpu_ms), number(self.cpu_ms))
+        let number =
+            |value: Option<f32>| value.map_or_else(|| "-".to_owned(), |ms| format!("{ms:.3}"));
+        format!(
+            "{GRAPHICS_KEY}={},{:.3},{},{}\n",
+            self.primitives,
+            self.scene_ms,
+            number(self.gpu_ms),
+            number(self.cpu_ms)
+        )
     }
 
     fn from_text(text: &str) -> Option<Self> {
-        let line = text.lines().find_map(|line| line.strip_prefix(GRAPHICS_KEY).and_then(|rest| rest.strip_prefix('=')))?;
+        let line = text.lines().find_map(|line| {
+            line.strip_prefix(GRAPHICS_KEY)
+                .and_then(|rest| rest.strip_prefix('='))
+        })?;
         let parts: Vec<&str> = line.trim().split(',').collect();
         let [primitives, scene, gpu, cpu] = parts[..] else {
             return None;
         };
-        let optional = |part: &str| if part == "-" { Some(None) } else { part.parse::<f32>().ok().map(Some) };
-        Some(Self { primitives: primitives.parse().ok()?, scene_ms: scene.parse().ok()?, gpu_ms: optional(gpu)?, cpu_ms: optional(cpu)? })
+        let optional = |part: &str| {
+            if part == "-" {
+                Some(None)
+            } else {
+                part.parse::<f32>().ok().map(Some)
+            }
+        };
+        Some(Self {
+            primitives: primitives.parse().ok()?,
+            scene_ms: scene.parse().ok()?,
+            gpu_ms: optional(gpu)?,
+            cpu_ms: optional(cpu)?,
+        })
     }
 }
 
@@ -218,7 +276,10 @@ impl Lines {
     /// Every line in one string, to see whether the page has to be painted again.
     #[must_use]
     pub fn signature(&self) -> String {
-        format!("{}|{}|{}|{}|{}", self.button, self.status, self.machine, self.multicore, self.graphics)
+        format!(
+            "{}|{}|{}|{}|{}",
+            self.button, self.status, self.machine, self.multicore, self.graphics
+        )
     }
 }
 
@@ -226,11 +287,18 @@ impl Calibrator {
     /// A calibrator with nothing run and nothing stored.
     #[must_use]
     pub fn new() -> Self {
-        Self { model: Arc::new(Mutex::new(Model { use_calibration: true, ..Model::default() })) }
+        Self {
+            model: Arc::new(Mutex::new(Model {
+                use_calibration: true,
+                ..Model::default()
+            })),
+        }
     }
 
     fn lock(&self) -> MutexGuard<'_, Model> {
-        self.model.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.model
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     /// Reads the stored calibration in `root` (the settings' folder). A stored one for a machine with another number of threads is kept out and said so.
@@ -269,7 +337,11 @@ impl Calibrator {
     #[must_use]
     pub fn profile(&self) -> Option<MachineProfile> {
         let model = self.lock();
-        if model.use_calibration { model.result.as_ref().map(Calibration::profile) } else { None }
+        if model.use_calibration {
+            model.result.as_ref().map(Calibration::profile)
+        } else {
+            None
+        }
     }
 
     /// Whether the profile changed since the last call (a result, the check box, a stored file read): the window gives it to the simulation.
@@ -313,10 +385,15 @@ impl Calibrator {
             model.hardware_asked = true;
         }
         let model = Arc::clone(&self.model);
-        let _ = std::thread::Builder::new().name("hardware".to_owned()).spawn(move || {
-            let hardware = Hardware::query();
-            model.lock().unwrap_or_else(std::sync::PoisonError::into_inner).hardware = Some(hardware);
-        });
+        let _ = std::thread::Builder::new()
+            .name("hardware".to_owned())
+            .spawn(move || {
+                let hardware = Hardware::query();
+                model
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .hardware = Some(hardware);
+            });
     }
 
     /// Starts the test on a thread of its own with `config`, keeping the result in `root`. Returns what is wrong when it cannot (it is also the page's line).
@@ -335,31 +412,49 @@ impl Calibrator {
                 return Err(model.note.clone());
             }
             model.note.clear();
-            model.running = Some(Running { progress: Progress { done: 0, total: 0, what: "Starting".to_owned() }, cancel: Arc::clone(&cancel) });
+            model.running = Some(Running {
+                progress: Progress {
+                    done: 0,
+                    total: 0,
+                    what: "Starting".to_owned(),
+                },
+                cancel: Arc::clone(&cancel),
+            });
         }
         self.ask_hardware();
         let model = Arc::clone(&self.model);
-        let spawned = std::thread::Builder::new().name("calibration".to_owned()).spawn(move || {
-            let outcome = calibration::run(&config, &cancel, &mut |progress| {
-                if let Some(running) = model.lock().unwrap_or_else(std::sync::PoisonError::into_inner).running.as_mut() {
-                    running.progress = progress.clone();
+        let spawned = std::thread::Builder::new()
+            .name("calibration".to_owned())
+            .spawn(move || {
+                let outcome = calibration::run(&config, &cancel, &mut |progress| {
+                    if let Some(running) = model
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .running
+                        .as_mut()
+                    {
+                        running.progress = progress.clone();
+                    }
+                });
+                let mut model = model
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                model.running = None;
+                match outcome {
+                    Ok(found) => {
+                        write_file(&root, &found, None);
+                        model.result = Some(found);
+                        model.graphics = None;
+                        model.stale = false;
+                        model.changed = true;
+                        model.graphics_due = true;
+                    }
+                    Err(Stop::Cancelled) => model.note = "Stopped: nothing was changed".to_owned(),
+                    Err(Stop::NoWorld) => {
+                        model.note = "The test could not build its worlds".to_owned()
+                    }
                 }
             });
-            let mut model = model.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            model.running = None;
-            match outcome {
-                Ok(found) => {
-                    write_file(&root, &found, None);
-                    model.result = Some(found);
-                    model.graphics = None;
-                    model.stale = false;
-                    model.changed = true;
-                    model.graphics_due = true;
-                }
-                Err(Stop::Cancelled) => model.note = "Stopped: nothing was changed".to_owned(),
-                Err(Stop::NoWorld) => model.note = "The test could not build its worlds".to_owned(),
-            }
-        });
         if let Err(error) = spawned {
             let mut model = self.lock();
             model.running = None;
@@ -391,15 +486,32 @@ impl Calibrator {
                 } else {
                     format!("{threads} threads")
                 };
-                if cpu.is_empty() { shape } else { format!("{cpu}: {shape}") }
+                if cpu.is_empty() {
+                    shape
+                } else {
+                    format!("{cpu}: {shape}")
+                }
             }
         };
         let status = if let Some(running) = &model.running {
-            if running.progress.total == 0 { running.progress.what.clone() } else { format!("{}/{} {}", running.progress.done + 1, running.progress.total, running.progress.what) }
+            if running.progress.total == 0 {
+                running.progress.what.clone()
+            } else {
+                format!(
+                    "{}/{} {}",
+                    running.progress.done + 1,
+                    running.progress.total,
+                    running.progress.what
+                )
+            }
         } else if !model.note.is_empty() {
             model.note.clone()
         } else if let Some(result) = &model.result {
-            let busy = if result.noisy() { "; the machine was busy: run it again" } else { "" };
+            let busy = if result.noisy() {
+                "; the machine was busy: run it again"
+            } else {
+                ""
+            };
             format!("Done in {:.0} s{busy}", result.seconds)
         } else if model.stale {
             "The stored test is for another machine: run it again".to_owned()
@@ -408,28 +520,65 @@ impl Calibrator {
         };
         let multicore = match &model.result {
             None => "Not measured".to_owned(),
-            Some(result) if result.rows.is_empty() => "One thread: every world runs on it".to_owned(),
+            Some(result) if result.rows.is_empty() => {
+                "One thread: every world runs on it".to_owned()
+            }
             Some(result) => {
-                let used = if model.use_calibration { "" } else { " (not used)" };
-                format!("{} workers, from {} bibites, up to {:.1}x{used}", result.workers, result.pool_bibites, result.speedup)
+                let used = if model.use_calibration {
+                    ""
+                } else {
+                    " (not used)"
+                };
+                format!(
+                    "{} workers, from {} bibites, up to {:.1}x{used}",
+                    result.workers, result.pool_bibites, result.speedup
+                )
             }
         };
-        let adapter = hardware.and_then(|hardware| hardware.main_gpu()).map(short_name).filter(|name| !name.is_empty());
+        let adapter = hardware
+            .and_then(|hardware| hardware.main_gpu())
+            .map(short_name)
+            .filter(|name| !name.is_empty());
         let graphics = match (adapter, model.graphics) {
             (adapter, Some(graphics)) => {
                 let way = |ms: Option<f32>, name: &str| ms.map(|ms| format!("{name} {ms:.1} ms"));
-                let costs = [way(graphics.gpu_ms, "GPU"), way(graphics.cpu_ms, "CPU")].into_iter().flatten().collect::<Vec<_>>().join(", ");
-                let costs = if costs.is_empty() { "no GPU shader here".to_owned() } else { costs };
+                let costs = [way(graphics.gpu_ms, "GPU"), way(graphics.cpu_ms, "CPU")]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                let costs = if costs.is_empty() {
+                    "no GPU shader here".to_owned()
+                } else {
+                    costs
+                };
                 match adapter {
                     Some(adapter) => format!("{adapter}: {costs}"),
                     None => costs,
                 }
             }
             (Some(adapter), None) => format!("{adapter} (not tested yet)"),
-            (None, None) => if hardware.is_some() { "Not tested yet".to_owned() } else { "Looking...".to_owned() },
+            (None, None) => {
+                if hardware.is_some() {
+                    "Not tested yet".to_owned()
+                } else {
+                    "Looking...".to_owned()
+                }
+            }
         };
-        let button = if model.running.is_some() { "Stop" } else { "Run Test" }.to_owned();
-        Lines { button, status: fit_line(&status), machine: fit_line(&machine), multicore: fit_line(&multicore), graphics: fit_line(&graphics) }
+        let button = if model.running.is_some() {
+            "Stop"
+        } else {
+            "Run Test"
+        }
+        .to_owned();
+        Lines {
+            button,
+            status: fit_line(&status),
+            machine: fit_line(&machine),
+            multicore: fit_line(&multicore),
+            graphics: fit_line(&graphics),
+        }
     }
 }
 
@@ -446,7 +595,10 @@ fn write_file(root: &Path, result: &Calibration, graphics: Option<Graphics>) {
     }
     // Written beside, then moved over the old file, so a stop in the middle leaves the one that was there.
     let (path, temporary) = (file_in(root), root.join(format!("{FILE}.tmp")));
-    if std::fs::create_dir_all(root).is_ok() && std::fs::write(&temporary, text).is_ok() && std::fs::rename(&temporary, &path).is_err() {
+    if std::fs::create_dir_all(root).is_ok()
+        && std::fs::write(&temporary, text).is_ok()
+        && std::fs::rename(&temporary, &path).is_err()
+    {
         let _ = std::fs::remove_file(&temporary);
     }
 }
@@ -483,7 +635,10 @@ pub fn button_pressed() {
         calibrator.cancel();
     } else {
         // (The reason it did not start is on the page's status line.)
-        let _ = calibrator.start(Config::full(calibration::available_threads()), default_root());
+        let _ = calibrator.start(
+            Config::full(calibration::available_threads()),
+            default_root(),
+        );
     }
 }
 
@@ -545,16 +700,31 @@ pub fn graphics_test(
     // A packed world, seen from close: the sprites are big enough to be sprites (not the dots of the zoomed-out view).
     let world = calibration::synthetic_world_in(CROWD, 0x6A11, 120.0).ok()?;
     let screen = bibites_core::math::Vec2::new(WIDTH as f32, HEIGHT as f32);
-    let camera = crate::render::Camera::new(bibites_core::math::Vec2::ZERO, HEIGHT as f32 / 60.0, screen);
+    let camera =
+        crate::render::Camera::new(bibites_core::math::Vec2::ZERO, HEIGHT as f32 / 60.0, screen);
     let mut scene = crate::render::Scene::default();
-    let options = crate::render::SceneOptions { grid: false, ..crate::render::SceneOptions::default() };
+    let options = crate::render::SceneOptions {
+        grid: false,
+        ..crate::render::SceneOptions::default()
+    };
     let built = Instant::now();
-    crate::render::build_scene(&mut scene, &world, &camera, None, &options, Some(assets), None);
+    crate::render::build_scene(
+        &mut scene,
+        &world,
+        &camera,
+        None,
+        &options,
+        Some(assets),
+        None,
+    );
     let scene_ms = built.elapsed().as_secs_f32() * 1000.0;
     let primitives = scene.primitives.len();
 
     let target = render_target(WIDTH, HEIGHT);
-    let drawing = Camera2D { render_target: Some(target.clone()), ..Camera2D::from_display_rect(Rect::new(0.0, 0.0, WIDTH as f32, HEIGHT as f32)) };
+    let drawing = Camera2D {
+        render_target: Some(target.clone()),
+        ..Camera2D::from_display_rect(Rect::new(0.0, 0.0, WIDTH as f32, HEIGHT as f32))
+    };
     // What reading a picture back costs by itself (the same for every way): a cleared picture, the same wait.
     let time_way = |draw: &dyn Fn()| -> f32 {
         let mut best = f32::MAX;
@@ -582,7 +752,12 @@ pub fn graphics_test(
     };
     let gpu_ms = hue.map(|material| per_draw(Some(material)));
     let cpu_ms = Some(per_draw(None));
-    Some(Graphics { primitives, scene_ms, gpu_ms, cpu_ms })
+    Some(Graphics {
+        primitives,
+        scene_ms,
+        gpu_ms,
+        cpu_ms,
+    })
 }
 
 /// `RUSTIBITES_CALIBRATE=tiny|quick|full`: the test runs as soon as the window is up (in the frames' own way: the test of the graphics follows the processor's part),
@@ -591,7 +766,10 @@ pub fn autorun_finished() -> bool {
     use std::sync::atomic::AtomicU32;
     static MODE: OnceLock<Option<String>> = OnceLock::new();
     static STATE: AtomicU32 = AtomicU32::new(0);
-    let Some(mode) = MODE.get_or_init(|| std::env::var("RUSTIBITES_CALIBRATE").ok()).as_deref() else {
+    let Some(mode) = MODE
+        .get_or_init(|| std::env::var("RUSTIBITES_CALIBRATE").ok())
+        .as_deref()
+    else {
         return false;
     };
     let calibrator = calibrator();
@@ -611,7 +789,8 @@ pub fn autorun_finished() -> bool {
     }
     // Done when the processor's part has, and the graphics test has had its turn (a few frames: it runs in the frame after the processor's part ends).
     static WAITED: AtomicU32 = AtomicU32::new(0);
-    let finished = !calibrator.running() && (calibrator.graphics().is_some() || WAITED.fetch_add(1, Ordering::Relaxed) >= 30);
+    let finished = !calibrator.running()
+        && (calibrator.graphics().is_some() || WAITED.fetch_add(1, Ordering::Relaxed) >= 30);
     if !finished {
         return false;
     }
@@ -647,7 +826,10 @@ mod tests {
     use super::*;
 
     fn temp_root(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("rustibites-calibration-{name}-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!(
+            "rustibites-calibration-{name}-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&root);
         root
     }
@@ -655,21 +837,35 @@ mod tests {
     fn wait_until_done(calibrator: &Calibrator) {
         let deadline = Instant::now() + std::time::Duration::from_secs(60);
         while calibrator.running() {
-            assert!(Instant::now() < deadline, "the tiny test took over a minute");
+            assert!(
+                Instant::now() < deadline,
+                "the tiny test took over a minute"
+            );
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
     }
 
     #[test]
     fn the_answer_of_the_hardware_query_is_read_whatever_shape_a_single_adapter_comes_in() {
-        let two = Hardware::from_json(r#"{"cpu":"AMD Ryzen 5 3600 6-Core Processor             ","cores":6,"threads":12,"gpus":["Microsoft Basic Render Driver","NVIDIA GeForce GTX 1660"]}"#);
+        let two = Hardware::from_json(
+            r#"{"cpu":"AMD Ryzen 5 3600 6-Core Processor             ","cores":6,"threads":12,"gpus":["Microsoft Basic Render Driver","NVIDIA GeForce GTX 1660"]}"#,
+        );
         assert_eq!((two.cores, two.threads), (6, 12));
         assert_eq!(two.cpu, "AMD Ryzen 5 3600 6-Core Processor");
-        assert_eq!(two.main_gpu(), Some("NVIDIA GeForce GTX 1660"), "not the software adapter");
+        assert_eq!(
+            two.main_gpu(),
+            Some("NVIDIA GeForce GTX 1660"),
+            "not the software adapter"
+        );
         // PowerShell writes a list of one as a bare string in some versions.
-        let one = Hardware::from_json(r#"{"cpu":"Intel(R) Core(TM) i7-9700K CPU @ 3.60GHz","cores":8,"threads":8,"gpus":"Intel(R) UHD Graphics 630"}"#);
+        let one = Hardware::from_json(
+            r#"{"cpu":"Intel(R) Core(TM) i7-9700K CPU @ 3.60GHz","cores":8,"threads":8,"gpus":"Intel(R) UHD Graphics 630"}"#,
+        );
         assert_eq!(one.gpus, ["Intel(R) UHD Graphics 630"]);
-        let basic_only = Hardware { gpus: vec!["Microsoft Basic Render Driver".to_owned()], ..Hardware::default() };
+        let basic_only = Hardware {
+            gpus: vec!["Microsoft Basic Render Driver".to_owned()],
+            ..Hardware::default()
+        };
         assert_eq!(basic_only.main_gpu(), Some("Microsoft Basic Render Driver"));
         assert_eq!(Hardware::from_json("not json"), Hardware::default());
         assert_eq!(Hardware::default().main_gpu(), None);
@@ -677,8 +873,14 @@ mod tests {
 
     #[test]
     fn names_lose_what_clutters_a_line_and_lines_are_cut_to_the_rows_width() {
-        assert_eq!(short_name("AMD Ryzen 5 3600 6-Core Processor"), "Ryzen 5 3600 6-Core");
-        assert_eq!(short_name("Intel(R) Core(TM) i7-9700K CPU @ 3.60GHz"), "Core i7-9700K");
+        assert_eq!(
+            short_name("AMD Ryzen 5 3600 6-Core Processor"),
+            "Ryzen 5 3600 6-Core"
+        );
+        assert_eq!(
+            short_name("Intel(R) Core(TM) i7-9700K CPU @ 3.60GHz"),
+            "Core i7-9700K"
+        );
         assert_eq!(short_name("NVIDIA GeForce GTX 1660"), "GeForce GTX 1660");
         assert_eq!(short_name("AMD Radeon(TM) Graphics"), "Radeon");
         let long = "x".repeat(80);
@@ -690,20 +892,62 @@ mod tests {
 
     #[test]
     fn the_graphics_result_is_kept_in_the_file_and_decides_the_shader() {
-        let measured = Graphics { primitives: 1_500, scene_ms: 0.9, gpu_ms: Some(0.4), cpu_ms: Some(3.2) };
+        let measured = Graphics {
+            primitives: 1_500,
+            scene_ms: 0.9,
+            gpu_ms: Some(0.4),
+            cpu_ms: Some(3.2),
+        };
         assert_eq!(Graphics::from_text(&measured.to_text()), Some(measured));
-        let no_shader = Graphics { gpu_ms: None, ..measured };
+        let no_shader = Graphics {
+            gpu_ms: None,
+            ..measured
+        };
         assert_eq!(Graphics::from_text(&no_shader.to_text()), Some(no_shader));
         assert_eq!(Graphics::from_text("threads=4\n"), None);
-        assert_eq!(Graphics::from_text("graphics=1,2,3\n"), None, "a line of the wrong shape says nothing");
+        assert_eq!(
+            Graphics::from_text("graphics=1,2,3\n"),
+            None,
+            "a line of the wrong shape says nothing"
+        );
         assert!(measured.prefers_gpu_shader());
         // A software renderer: the GPU way is several times slower than the processor's.
-        assert!(!Graphics { gpu_ms: Some(9.0), cpu_ms: Some(3.0), ..measured }.prefers_gpu_shader());
+        assert!(
+            !Graphics {
+                gpu_ms: Some(9.0),
+                cpu_ms: Some(3.0),
+                ..measured
+            }
+            .prefers_gpu_shader()
+        );
         // What a real card measured in the window (GTX 1660 SUPER: 3.9 against 3.5 ms, 4.4 against 3.7): noise, the GPU stays.
-        assert!(Graphics { gpu_ms: Some(3.9), cpu_ms: Some(3.5), ..measured }.prefers_gpu_shader());
-        assert!(Graphics { gpu_ms: Some(4.4), cpu_ms: Some(3.7), ..measured }.prefers_gpu_shader());
-        assert!(Graphics { cpu_ms: None, ..measured }.prefers_gpu_shader());
-        assert!(no_shader.prefers_gpu_shader(), "no measurement of the shader: it is tried at start and falls back by itself");
+        assert!(
+            Graphics {
+                gpu_ms: Some(3.9),
+                cpu_ms: Some(3.5),
+                ..measured
+            }
+            .prefers_gpu_shader()
+        );
+        assert!(
+            Graphics {
+                gpu_ms: Some(4.4),
+                cpu_ms: Some(3.7),
+                ..measured
+            }
+            .prefers_gpu_shader()
+        );
+        assert!(
+            Graphics {
+                cpu_ms: None,
+                ..measured
+            }
+            .prefers_gpu_shader()
+        );
+        assert!(
+            no_shader.prefers_gpu_shader(),
+            "no measurement of the shader: it is tried at start and falls back by itself"
+        );
     }
 
     #[test]
@@ -712,22 +956,42 @@ mod tests {
         let calibrator = Calibrator::new();
         assert_eq!(calibrator.profile(), None, "nothing run: no profile");
         assert!(!calibrator.take_changed());
-        calibrator.start(Config::tiny(3), root.clone()).expect("it starts");
-        assert_eq!(calibrator.start(Config::tiny(3), root.clone()), Err("A test is already going on".to_owned()), "one at a time");
+        calibrator
+            .start(Config::tiny(3), root.clone())
+            .expect("it starts");
+        assert_eq!(
+            calibrator.start(Config::tiny(3), root.clone()),
+            Err("A test is already going on".to_owned()),
+            "one at a time"
+        );
         assert_eq!(calibrator.lines().button, "Stop");
         wait_until_done(&calibrator);
         assert_eq!(calibrator.lines().button, "Run Test");
-        assert!(calibrator.lines().status.starts_with("Done in "), "{:?}", calibrator.lines());
+        assert!(
+            calibrator.lines().status.starts_with("Done in "),
+            "{:?}",
+            calibrator.lines()
+        );
         let profile = calibrator.profile().expect("a profile now");
         assert!((2..=3).contains(&profile.workers));
-        assert!(calibrator.take_changed() && !calibrator.take_changed(), "the simulation is told once");
-        assert!(calibrator.take_graphics_due() && !calibrator.take_graphics_due(), "and the window is asked for its test once");
+        assert!(
+            calibrator.take_changed() && !calibrator.take_changed(),
+            "the simulation is told once"
+        );
+        assert!(
+            calibrator.take_graphics_due() && !calibrator.take_graphics_due(),
+            "and the window is asked for its test once"
+        );
         assert!(file_in(&root).is_file());
         // The check box: off takes the profile away without forgetting the result.
         calibrator.set_use(false);
         assert_eq!(calibrator.profile(), None);
         assert!(calibrator.take_changed());
-        assert!(calibrator.lines().multicore.contains("(not used)"), "{:?}", calibrator.lines().multicore);
+        assert!(
+            calibrator.lines().multicore.contains("(not used)"),
+            "{:?}",
+            calibrator.lines().multicore
+        );
         calibrator.set_use(true);
         assert_eq!(calibrator.profile(), Some(profile));
         // A new calibrator reads the file back (for the machine the numbers were made on only: the tiny test claimed three threads).
@@ -736,8 +1000,16 @@ mod tests {
         if calibration::available_threads() == 3 {
             assert_eq!(again.profile(), Some(profile));
         } else {
-            assert_eq!(again.profile(), None, "a file for another machine is not used");
-            assert!(again.lines().status.contains("another machine"), "{:?}", again.lines().status);
+            assert_eq!(
+                again.profile(),
+                None,
+                "a file for another machine is not used"
+            );
+            assert!(
+                again.lines().status.contains("another machine"),
+                "{:?}",
+                again.lines().status
+            );
         }
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -748,18 +1020,31 @@ mod tests {
         let calibrator = Calibrator::new();
         calibrator.set_world_running(true);
         let refused = calibrator.start(Config::tiny(2), root.clone());
-        assert!(refused.as_ref().is_err_and(|why| why.contains("Pause the world")), "{refused:?}");
+        assert!(
+            refused
+                .as_ref()
+                .is_err_and(|why| why.contains("Pause the world")),
+            "{refused:?}"
+        );
         assert!(calibrator.lines().status.contains("Pause the world"));
         assert!(!calibrator.running());
         calibrator.set_world_running(false);
         // A bigger test than the tiny one, so there is time to stop it.
-        let slow = Config { sizes: vec![1_000, 2_000, 3_000], rounds: 3, ..Config::tiny(2) };
+        let slow = Config {
+            sizes: vec![1_000, 2_000, 3_000],
+            rounds: 3,
+            ..Config::tiny(2)
+        };
         calibrator.start(slow, root.clone()).expect("it starts");
         calibrator.cancel();
         wait_until_done(&calibrator);
         assert_eq!(calibrator.profile(), None);
         assert!(!calibrator.take_changed());
-        assert!(calibrator.lines().status.contains("Stopped"), "{:?}", calibrator.lines().status);
+        assert!(
+            calibrator.lines().status.contains("Stopped"),
+            "{:?}",
+            calibrator.lines().status
+        );
         assert!(!file_in(&root).exists(), "nothing was written");
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -774,30 +1059,79 @@ mod tests {
         // With the hardware known and a result in.
         {
             let mut model = calibrator.lock();
-            model.hardware = Some(Hardware { cpu: "AMD Ryzen 5 3600 6-Core Processor".to_owned(), cores: 6, threads: 12, gpus: vec!["NVIDIA GeForce GTX 1660".to_owned()] });
-            model.result = Some(Calibration { threads: 12, workers: 12, pool_bibites: 880, start_level: 1, speedup: 2.34, noise: 0.5, seconds: 29.6, when: 1, worker_rows: vec![], rows: vec![calibration::SizeRow { bibites: 1, bodies: 1, ns: [1.0; 5] }] });
-            model.graphics = Some(Graphics { primitives: 1_000, scene_ms: 0.8, gpu_ms: Some(0.46), cpu_ms: Some(3.21) });
+            model.hardware = Some(Hardware {
+                cpu: "AMD Ryzen 5 3600 6-Core Processor".to_owned(),
+                cores: 6,
+                threads: 12,
+                gpus: vec!["NVIDIA GeForce GTX 1660".to_owned()],
+            });
+            model.result = Some(Calibration {
+                threads: 12,
+                workers: 12,
+                pool_bibites: 880,
+                start_level: 1,
+                speedup: 2.34,
+                noise: 0.5,
+                seconds: 29.6,
+                when: 1,
+                worker_rows: vec![],
+                rows: vec![calibration::SizeRow {
+                    bibites: 1,
+                    bodies: 1,
+                    ns: [1.0; 5],
+                }],
+            });
+            model.graphics = Some(Graphics {
+                primitives: 1_000,
+                scene_ms: 0.8,
+                gpu_ms: Some(0.46),
+                cpu_ms: Some(3.21),
+            });
         }
         let lines = calibrator.lines();
         assert_eq!(lines.machine, "Ryzen 5 3600 6-Core: 6 cores, 12 threads");
         assert_eq!(lines.multicore, "12 workers, from 880 bibites, up to 2.3x");
-        assert_eq!(lines.status, "Done in 30 s; the machine was busy: run it again");
+        assert_eq!(
+            lines.status,
+            "Done in 30 s; the machine was busy: run it again"
+        );
         assert_eq!(lines.graphics, "GeForce GTX 1660: GPU 0.5 ms, CPU 3.2 ms");
-        for line in [&lines.button, &lines.status, &lines.machine, &lines.multicore, &lines.graphics] {
+        for line in [
+            &lines.button,
+            &lines.status,
+            &lines.machine,
+            &lines.multicore,
+            &lines.graphics,
+        ] {
             assert!(line.chars().count() <= LINE_CHARS, "{line}");
         }
         // The signature changes when a line does.
         let before = lines.signature();
         calibrator.lock().graphics = None;
         assert_ne!(before, calibrator.lines().signature());
-        assert_eq!(calibrator.lines().graphics, "GeForce GTX 1660 (not tested yet)");
+        assert_eq!(
+            calibrator.lines().graphics,
+            "GeForce GTX 1660 (not tested yet)"
+        );
     }
 
     #[test]
     fn the_checkbox_has_a_help_text_and_the_page_names_are_the_ones_the_menu_looks_for() {
-        assert!(help_of(LABEL_USE).is_some_and(|(title, text)| title == "Use Calibration" && text.contains("same either way")));
+        assert!(help_of(LABEL_USE).is_some_and(
+            |(title, text)| title == "Use Calibration" && text.contains("same either way")
+        ));
         assert!(help_of("Streams").is_none());
-        let all = [names::RUN, names::STATUS, names::MACHINE, names::MULTICORE, names::GRAPHICS];
-        assert_eq!(all.iter().collect::<std::collections::BTreeSet<_>>().len(), all.len(), "no two nodes share a name");
+        let all = [
+            names::RUN,
+            names::STATUS,
+            names::MACHINE,
+            names::MULTICORE,
+            names::GRAPHICS,
+        ];
+        assert_eq!(
+            all.iter().collect::<std::collections::BTreeSet<_>>().len(),
+            all.len(),
+            "no two nodes share a name"
+        );
     }
 }

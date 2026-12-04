@@ -60,11 +60,27 @@ pub const CALIBRATION: Page = Page {
     title: "Calibration",
     rows: &[
         Row::Toggle(LABEL_USE),
-        Row::Button { label: "Calibration Test", node: names::RUN, text: "Run Test" },
-        Row::Info { label: "Status", node: names::STATUS },
-        Row::Info { label: "Machine", node: names::MACHINE },
-        Row::Info { label: "Multi-Core", node: names::MULTICORE },
-        Row::Info { label: "Graphics", node: names::GRAPHICS },
+        Row::Button {
+            label: "Calibration Test",
+            node: names::RUN,
+            text: "Run Test",
+        },
+        Row::Info {
+            label: "Status",
+            node: names::STATUS,
+        },
+        Row::Info {
+            label: "Machine",
+            node: names::MACHINE,
+        },
+        Row::Info {
+            label: "Multi-Core",
+            node: names::MULTICORE,
+        },
+        Row::Info {
+            label: "Graphics",
+            node: names::GRAPHICS,
+        },
     ],
 };
 
@@ -93,7 +109,13 @@ pub(crate) fn add_page_buttons(session: &mut RuntimeSession) {
 
 fn add_buttons_to(node: &mut Node) -> bool {
     if node.path.ends_with("/SettingsPanel/SelectorPanel/List") {
-        add_button_after(node, "Controls Button", CALIBRATION_BUTTON, CALIBRATION_BUTTON_LABEL, 1.0);
+        add_button_after(
+            node,
+            "Controls Button",
+            CALIBRATION_BUTTON,
+            CALIBRATION_BUTTON_LABEL,
+            1.0,
+        );
         return true;
     }
     node.children.iter_mut().any(add_buttons_to)
@@ -104,9 +126,12 @@ fn add_button_after(list: &mut Node, after: &str, name: &str, label: &str, steps
     if list.children.iter().any(|child| child.name == name) {
         return;
     }
-    let (Some(at), Some(template)) =
-        (list.children.iter().position(|child| child.name == after), list.children.iter().find(|child| child.name == "Controls Button"))
-    else {
+    let (Some(at), Some(template)) = (
+        list.children.iter().position(|child| child.name == after),
+        list.children
+            .iter()
+            .find(|child| child.name == "Controls Button"),
+    ) else {
         return;
     };
     let mut button = template.clone();
@@ -130,21 +155,37 @@ fn add_button_after(list: &mut Node, after: &str, name: &str, label: &str, steps
 /// Turns `session`, a capture of the Game page, into `page`: the Game page's groups go, and the one group of the page's rows takes their place. Returns whether the
 /// page could be made (the capture has the parts it is made of).
 pub(crate) fn make_page(session: &mut RuntimeSession, page: &Page) -> bool {
-    let Some(button) = find_by_suffix(&session.canvases, "/SettingsPanel/SelectorPanel/List/Reset Warnings").cloned() else {
+    let Some(button) = find_by_suffix(
+        &session.canvases,
+        "/SettingsPanel/SelectorPanel/List/Reset Warnings",
+    )
+    .cloned() else {
         return false;
     };
-    session.canvases.iter_mut().any(|canvas| page_in(canvas, page, &button))
+    session
+        .canvases
+        .iter_mut()
+        .any(|canvas| page_in(canvas, page, &button))
 }
 
 fn page_in(node: &mut Node, page: &Page, button: &Node) -> bool {
-    if node.path.ends_with("/PagesPanels/Game/Scroll View/Viewport/Content/GameHolder") {
-        let Some(group) = node.children.first().and_then(|save| group_of(save, page, button)) else {
+    if node
+        .path
+        .ends_with("/PagesPanels/Game/Scroll View/Viewport/Content/GameHolder")
+    {
+        let Some(group) = node
+            .children
+            .first()
+            .and_then(|save| group_of(save, page, button))
+        else {
             return false;
         };
         node.children = vec![group];
         return true;
     }
-    node.children.iter_mut().any(|child| page_in(child, page, button))
+    node.children
+        .iter_mut()
+        .any(|child| page_in(child, page, button))
 }
 
 fn find_by_suffix<'a>(nodes: &'a [Node], suffix: &str) -> Option<&'a Node> {
@@ -168,13 +209,32 @@ struct Parts {
 /// The group of a page's rows: the Save Settings group of the capture (a title and six rows), with the rows made over.
 fn group_of(save: &Node, page: &Page, button: &Node) -> Option<Node> {
     let mut group = save.clone();
-    set_label(group.children.iter_mut().find(|child| child.name == "Text (TMP)")?, page.title);
-    let holder = group.children.iter_mut().find(|child| child.name == "SettingsHolder")?;
-    let slots: Vec<[f32; 4]> = holder.children.iter().filter_map(|row| row.native_rect).collect();
+    set_label(
+        group
+            .children
+            .iter_mut()
+            .find(|child| child.name == "Text (TMP)")?,
+        page.title,
+    );
+    let holder = group
+        .children
+        .iter_mut()
+        .find(|child| child.name == "SettingsHolder")?;
+    let slots: Vec<[f32; 4]> = holder
+        .children
+        .iter()
+        .filter_map(|row| row.native_rect)
+        .collect();
     if slots.len() < SLOTS {
         return None;
     }
-    let first = |prefix: &str| holder.children.iter().find(|row| row.name.starts_with(prefix)).cloned();
+    let first = |prefix: &str| {
+        holder
+            .children
+            .iter()
+            .find(|row| row.name.starts_with(prefix))
+            .cloned()
+    };
     let toggle = first("SettingToggle")?;
     let slider = first("SettingSlider")?;
     // Where a row's parts sit in the slider row: the name takes the left, the control (slider, here the buttons or the text) the right.
@@ -204,13 +264,24 @@ fn make_row(row: &Row, slot: [f32; 4], parts: &Parts, button: &Node) -> Option<N
             let mut row = plain_row(parts, slot, label);
             let [_, y0, right, y1] = row.native_rect?;
             let text = child(&row, "Name")?.clone();
-            row.children.push(made_from(&text, node, [parts.value_start, y0, right, y1], ""));
+            row.children.push(made_from(
+                &text,
+                node,
+                [parts.value_start, y0, right, y1],
+                "",
+            ));
             row
         }
         Row::Button { label, node, text } => {
             let mut row = plain_row(parts, slot, label);
             let [_, y0, right, y1] = row.native_rect?;
-            let made = button_from(button, &row.path, node, text, [parts.control_start, y0, right, y1]);
+            let made = button_from(
+                button,
+                &row.path,
+                node,
+                text,
+                [parts.control_start, y0, right, y1],
+            );
             row.children.push(made);
             row
         }
@@ -248,7 +319,11 @@ fn narrow_name(row: &mut Node, end: f32) {
 /// A text node made from `template` (a row's name) at `rect`, named `name`, saying `text`.
 fn made_from(template: &Node, name: &str, rect: [f32; 4], text: &str) -> Node {
     let mut node = template.clone();
-    let parent = node.path.rsplit_once('/').map_or("", |(parent, _)| parent).to_owned();
+    let parent = node
+        .path
+        .rsplit_once('/')
+        .map_or("", |(parent, _)| parent)
+        .to_owned();
     node.path = format!("{parent}/{name}");
     node.name = name.to_owned();
     node.native_rect = Some(rect);
@@ -317,18 +392,25 @@ fn set_label(node: &mut Node, text: &str) {
     }
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::ui_runtime::TextComponent;
 
     fn node(name: &str, path: &str, rect: Option<[f32; 4]>) -> Node {
-        Node { name: name.to_owned(), path: path.to_owned(), native_rect: rect, ..Node::default() }
+        Node {
+            name: name.to_owned(),
+            path: path.to_owned(),
+            native_rect: rect,
+            ..Node::default()
+        }
     }
 
     fn texted(mut node: Node, text: &str) -> Node {
-        node.texts.push(TextComponent { text: text.to_owned(), ..TextComponent::default() });
+        node.texts.push(TextComponent {
+            text: text.to_owned(),
+            ..TextComponent::default()
+        });
         node
     }
 
@@ -337,24 +419,52 @@ mod tests {
     fn session() -> RuntimeSession {
         let column = "UI/SettingsPanel/SelectorPanel/List";
         let mut list = node("List", column, None);
-        for (index, (name, label)) in
-            [("GraphicsButton", "Graphic Settings"), ("Gameplay Button", "Game Settings"), ("Controls Button", "Hotkeys"), ("spacer", ""), ("Reset Warnings", "Reset Warnings")]
-                .into_iter()
-                .enumerate()
+        for (index, (name, label)) in [
+            ("GraphicsButton", "Graphic Settings"),
+            ("Gameplay Button", "Game Settings"),
+            ("Controls Button", "Hotkeys"),
+            ("spacer", ""),
+            ("Reset Warnings", "Reset Warnings"),
+        ]
+        .into_iter()
+        .enumerate()
         {
             let y0 = 775.0 - index as f32 * 100.0;
             let path = format!("{column}/{name}");
             let mut button = node(name, &path, Some([1379.0, y0, 1855.0, y0 + 80.0]));
             button.sibling_index = index as i32;
-            button.children.push(texted(node("Text (TMP)", &format!("{path}/Text (TMP)"), Some([1389.0, y0, 1845.0, y0 + 80.0])), label));
+            button.children.push(texted(
+                node(
+                    "Text (TMP)",
+                    &format!("{path}/Text (TMP)"),
+                    Some([1389.0, y0, 1845.0, y0 + 80.0]),
+                ),
+                label,
+            ));
             list.children.push(button);
         }
-        let holder_path = "UI/SettingsPanel/PagesPanels/Game/Scroll View/Viewport/Content/GameHolder";
+        let holder_path =
+            "UI/SettingsPanel/PagesPanels/Game/Scroll View/Viewport/Content/GameHolder";
         let group_path = format!("{holder_path}/SettingGroupPrefab(Clone)");
-        let mut group = node("SettingGroupPrefab(Clone)", &group_path, Some([115.0, 535.0, 1222.0, 965.0]));
-        group.children.push(texted(node("Text (TMP)", &format!("{group_path}/Text (TMP)"), Some([115.0, 915.0, 1222.0, 965.0])), "Save Settings"));
+        let mut group = node(
+            "SettingGroupPrefab(Clone)",
+            &group_path,
+            Some([115.0, 535.0, 1222.0, 965.0]),
+        );
+        group.children.push(texted(
+            node(
+                "Text (TMP)",
+                &format!("{group_path}/Text (TMP)"),
+                Some([115.0, 915.0, 1222.0, 965.0]),
+            ),
+            "Save Settings",
+        ));
         let rows_path = format!("{group_path}/SettingsHolder");
-        let mut rows = node("SettingsHolder", &rows_path, Some([115.0, 535.0, 1222.0, 905.0]));
+        let mut rows = node(
+            "SettingsHolder",
+            &rows_path,
+            Some([115.0, 535.0, 1222.0, 905.0]),
+        );
         for slot in 0..SLOTS {
             let y0 = 855.0 - slot as f32 * 60.0;
             let kind = match slot {
@@ -364,15 +474,41 @@ mod tests {
             };
             let path = format!("{rows_path}/{kind}");
             let mut row = node(kind, &path, Some([115.0, y0, 1222.0, y0 + 40.0]));
-            row.children.push(texted(node("Name", &format!("{path}/Name"), Some([115.0, y0, 857.0, y0 + 40.0])), &format!("Row {slot}")));
+            row.children.push(texted(
+                node(
+                    "Name",
+                    &format!("{path}/Name"),
+                    Some([115.0, y0, 857.0, y0 + 40.0]),
+                ),
+                &format!("Row {slot}"),
+            ));
             if slot == SLOTS - 1 {
                 row.children.last_mut().unwrap().native_rect = Some([115.0, y0, 548.0, y0 + 40.0]);
-                row.children.push(texted(node("FloatInfoText", &format!("{path}/FloatInfoText"), Some([563.0, y0, 798.0, y0 + 40.0])), "2k"));
-                row.children.push(node("NormalSecton", &format!("{path}/NormalSecton"), Some([813.0, y0, 1222.0, y0 + 40.0])));
+                row.children.push(texted(
+                    node(
+                        "FloatInfoText",
+                        &format!("{path}/FloatInfoText"),
+                        Some([563.0, y0, 798.0, y0 + 40.0]),
+                    ),
+                    "2k",
+                ));
+                row.children.push(node(
+                    "NormalSecton",
+                    &format!("{path}/NormalSecton"),
+                    Some([813.0, y0, 1222.0, y0 + 40.0]),
+                ));
             } else if slot == 1 {
-                row.children.push(node("Dropdown", &format!("{path}/Dropdown"), Some([968.0, y0, 1165.0, y0 + 40.0])));
+                row.children.push(node(
+                    "Dropdown",
+                    &format!("{path}/Dropdown"),
+                    Some([968.0, y0, 1165.0, y0 + 40.0]),
+                ));
             } else {
-                row.children.push(node("Toggle", &format!("{path}/Toggle"), Some([872.0, y0, 1222.0, y0 + 40.0])));
+                row.children.push(node(
+                    "Toggle",
+                    &format!("{path}/Toggle"),
+                    Some([872.0, y0, 1222.0, y0 + 40.0]),
+                ));
             }
             rows.children.push(row);
         }
@@ -383,7 +519,10 @@ mod tests {
         let mut canvas = node("UI", "UI", None);
         canvas.children.push(list);
         canvas.children.push(game_holder);
-        RuntimeSession { canvases: vec![canvas], ..RuntimeSession::default() }
+        RuntimeSession {
+            canvases: vec![canvas],
+            ..RuntimeSession::default()
+        }
     }
 
     fn list(session: &RuntimeSession) -> &Node {
@@ -396,77 +535,178 @@ mod tests {
     }
 
     fn label_of(row: &Node) -> &str {
-        row.children.iter().find(|part| part.name == "Name").unwrap().texts[0].text.as_str()
+        row.children
+            .iter()
+            .find(|part| part.name == "Name")
+            .unwrap()
+            .texts[0]
+            .text
+            .as_str()
     }
 
     #[test]
-    fn the_calibration_button_is_a_copy_of_the_hotkeys_button_one_step_lower_with_its_own_paths_and_label() {
+    fn the_calibration_button_is_a_copy_of_the_hotkeys_button_one_step_lower_with_its_own_paths_and_label()
+     {
         let mut session = session();
         add_page_buttons(&mut session);
         let list = list(&session);
-        let names: Vec<&str> = list.children.iter().map(|button| button.name.as_str()).collect();
-        assert_eq!(names, ["GraphicsButton", "Gameplay Button", "Controls Button", CALIBRATION_BUTTON, "spacer", "Reset Warnings"]);
-        assert_eq!(list.children.iter().map(|button| button.sibling_index).collect::<Vec<_>>(), [0, 1, 2, 3, 4, 5], "the ones after it moved down");
+        let names: Vec<&str> = list
+            .children
+            .iter()
+            .map(|button| button.name.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "GraphicsButton",
+                "Gameplay Button",
+                "Controls Button",
+                CALIBRATION_BUTTON,
+                "spacer",
+                "Reset Warnings"
+            ]
+        );
+        assert_eq!(
+            list.children
+                .iter()
+                .map(|button| button.sibling_index)
+                .collect::<Vec<_>>(),
+            [0, 1, 2, 3, 4, 5],
+            "the ones after it moved down"
+        );
         let hotkeys = list.children[2].native_rect.unwrap();
         let button = &list.children[3];
         let rect = button.native_rect.unwrap();
-        assert!((hotkeys[1] - rect[1] - BUTTON_STEP).abs() < 1e-3 && (hotkeys[3] - rect[3] - BUTTON_STEP).abs() < 1e-3);
-        assert!(button.path.ends_with(&format!("/List/{}", button.name)) && button.children[0].path.ends_with(&format!("/List/{}/Text (TMP)", button.name)));
+        assert!(
+            (hotkeys[1] - rect[1] - BUTTON_STEP).abs() < 1e-3
+                && (hotkeys[3] - rect[3] - BUTTON_STEP).abs() < 1e-3
+        );
+        assert!(
+            button.path.ends_with(&format!("/List/{}", button.name))
+                && button.children[0]
+                    .path
+                    .ends_with(&format!("/List/{}/Text (TMP)", button.name))
+        );
         assert_eq!(button.children[0].texts[0].text, CALIBRATION_BUTTON_LABEL);
-        assert_eq!(list.children[2].children[0].texts[0].text, "Hotkeys", "the copy left the original alone");
+        assert_eq!(
+            list.children[2].children[0].texts[0].text, "Hotkeys",
+            "the copy left the original alone"
+        );
         // Added once only; a session without the column is left as it is.
         let before = format!("{:?}", list.children);
         add_page_buttons(&mut session);
         assert_eq!(format!("{:?}", self::list(&session).children), before);
-        let mut other = RuntimeSession { canvases: vec![node("UI", "UI", None)], ..RuntimeSession::default() };
+        let mut other = RuntimeSession {
+            canvases: vec![node("UI", "UI", None)],
+            ..RuntimeSession::default()
+        };
         add_page_buttons(&mut other);
         assert!(other.canvases[0].children.is_empty());
     }
 
     #[test]
-    fn the_calibration_page_is_one_group_of_six_rows_a_check_box_a_button_and_four_lines_in_the_places_of_the_captures_rows() {
+    fn the_calibration_page_is_one_group_of_six_rows_a_check_box_a_button_and_four_lines_in_the_places_of_the_captures_rows()
+     {
         let mut session = session();
         assert!(make_page(&mut session, &CALIBRATION));
         let holder = &session.canvases[0].children[1];
-        assert_eq!(holder.children.len(), 1, "the other groups of the Game page are gone");
+        assert_eq!(
+            holder.children.len(),
+            1,
+            "the other groups of the Game page are gone"
+        );
         assert_eq!(holder.children[0].children[0].texts[0].text, "Calibration");
         let rows = rows(&session);
         assert_eq!(rows.len(), SLOTS);
         let labels: Vec<&str> = rows.iter().map(label_of).collect();
-        assert_eq!(labels, ["Use Calibration", "Calibration Test", "Status", "Machine", "Multi-Core", "Graphics"]);
+        assert_eq!(
+            labels,
+            [
+                "Use Calibration",
+                "Calibration Test",
+                "Status",
+                "Machine",
+                "Multi-Core",
+                "Graphics"
+            ]
+        );
         for (slot, row) in rows.iter().enumerate() {
             let y0 = 855.0 - slot as f32 * 60.0;
-            assert_eq!(row.native_rect.unwrap(), [115.0, y0, 1222.0, y0 + 40.0], "row {slot}");
+            assert_eq!(
+                row.native_rect.unwrap(),
+                [115.0, y0, 1222.0, y0 + 40.0],
+                "row {slot}"
+            );
             assert_eq!(row.sibling_index, slot as i32);
         }
         // The first is a check box row: the menu binds it to its setting by its name.
-        assert!(rows[0].name.starts_with("SettingToggle") && rows[0].children.iter().any(|part| part.name == "Toggle"));
+        assert!(
+            rows[0].name.starts_with("SettingToggle")
+                && rows[0].children.iter().any(|part| part.name == "Toggle")
+        );
         // The test button: one button over the control column, saying what it does.
-        let run = rows[1].children.iter().find(|part| part.name == names::RUN).expect("the button");
+        let run = rows[1]
+            .children
+            .iter()
+            .find(|part| part.name == names::RUN)
+            .expect("the button");
         let y0 = 855.0 - 60.0;
         assert_eq!(run.native_rect.unwrap(), [813.0, y0, 1222.0, y0 + 40.0]);
         assert_eq!(run.children[0].texts[0].text, "Run Test");
-        assert!(run.path.ends_with("/SettingToggle(Clone)/CalibrationRun") && run.children[0].path.ends_with("/CalibrationRun/Text (TMP)"));
+        assert!(
+            run.path.ends_with("/SettingToggle(Clone)/CalibrationRun")
+                && run.children[0].path.ends_with("/CalibrationRun/Text (TMP)")
+        );
         // The four lines: the name at the left, the live text from where the slider rows' values start to the row's end.
-        for (row, node) in [(2, names::STATUS), (3, names::MACHINE), (4, names::MULTICORE), (5, names::GRAPHICS)] {
-            assert!(rows[row].children.iter().all(|part| part.name != "Toggle"), "no box in a line of text");
-            let text = rows[row].children.iter().find(|part| part.name == node).expect("the live text");
+        for (row, node) in [
+            (2, names::STATUS),
+            (3, names::MACHINE),
+            (4, names::MULTICORE),
+            (5, names::GRAPHICS),
+        ] {
+            assert!(
+                rows[row].children.iter().all(|part| part.name != "Toggle"),
+                "no box in a line of text"
+            );
+            let text = rows[row]
+                .children
+                .iter()
+                .find(|part| part.name == node)
+                .expect("the live text");
             let y0 = 855.0 - row as f32 * 60.0;
-            assert_eq!(text.native_rect.unwrap(), [563.0, y0, 1222.0, y0 + 40.0], "{node}");
-            let name = rows[row].children.iter().find(|part| part.name == "Name").unwrap();
-            assert_eq!(name.native_rect.unwrap()[2], 548.0, "the name stops where the slider rows' names stop");
+            assert_eq!(
+                text.native_rect.unwrap(),
+                [563.0, y0, 1222.0, y0 + 40.0],
+                "{node}"
+            );
+            let name = rows[row]
+                .children
+                .iter()
+                .find(|part| part.name == "Name")
+                .unwrap();
+            assert_eq!(
+                name.native_rect.unwrap()[2],
+                548.0,
+                "the name stops where the slider rows' names stop"
+            );
         }
     }
 
     #[test]
     fn the_page_is_found_by_its_session_name() {
-        assert_eq!(page_named(CALIBRATION_SESSION).map(|page| page.title), Some("Calibration"));
+        assert_eq!(
+            page_named(CALIBRATION_SESSION).map(|page| page.title),
+            Some("Calibration")
+        );
         assert!(page_named("main_menu_settings_gameplay").is_none());
     }
 
     #[test]
     fn a_capture_without_the_parts_gives_no_page_and_no_change() {
-        let mut empty = RuntimeSession { canvases: vec![node("UI", "UI", None)], ..RuntimeSession::default() };
+        let mut empty = RuntimeSession {
+            canvases: vec![node("UI", "UI", None)],
+            ..RuntimeSession::default()
+        };
         assert!(!make_page(&mut empty, &CALIBRATION));
         let mut no_game_page = session();
         no_game_page.canvases[0].children.pop();

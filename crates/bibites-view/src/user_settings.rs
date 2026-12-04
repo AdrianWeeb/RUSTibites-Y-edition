@@ -730,8 +730,13 @@ impl UserSettings {
     pub fn set_fraction(&mut self, index: usize, fraction: f32) -> bool {
         let fraction = fraction.clamp(0.0, 1.0);
         let (value, range) = match DEFS[index].kind {
-            Kind::Int(min, max) => ((min as f32 + fraction * (max - min) as f32).round(), (max - min) as f32),
-            Kind::Percent(min, max) | Kind::Seconds(min, max) | Kind::Float(min, max) => (min + fraction * (max - min), max - min),
+            Kind::Int(min, max) => (
+                (min as f32 + fraction * (max - min) as f32).round(),
+                (max - min) as f32,
+            ),
+            Kind::Percent(min, max) | Kind::Seconds(min, max) | Kind::Float(min, max) => {
+                (min + fraction * (max - min), max - min)
+            }
             _ => return false,
         };
         let value = Value::Number(value);
@@ -1036,16 +1041,26 @@ mod tests {
     fn a_press_on_a_sliders_handle_that_works_out_the_same_place_changes_nothing() {
         let (mut settings, path) = fresh("slider-handle-press");
         let width = index_of("Fine Grid Line Width").expect("width");
-        assert!(settings.set_fraction(width, 0.123), "a real move is a change");
+        assert!(
+            settings.set_fraction(width, 0.123),
+            "a real move is a change"
+        );
         let stored = settings.number("Fine Grid Line Width");
         // The file is gone: a call that changed nothing must not write it again.
         std::fs::remove_file(&path).expect("settings file");
         // What a press on the handle works out from the handle's pixel: the same place, a hair off either way.
         for noise in [0.0_f32, 1.0e-7, -1.0e-7, 3.0e-7, -3.0e-7] {
             let fraction = settings.fraction(width) + noise;
-            assert!(!settings.set_fraction(width, fraction), "noise of {noise} is not a change");
+            assert!(
+                !settings.set_fraction(width, fraction),
+                "noise of {noise} is not a change"
+            );
         }
-        assert_eq!(settings.number("Fine Grid Line Width"), stored, "the value is left as it was");
+        assert_eq!(
+            settings.number("Fine Grid Line Width"),
+            stored,
+            "the value is left as it was"
+        );
         assert!(!path.exists(), "and the file is not rewritten");
         // One pixel of a 300 px track is a change.
         assert!(settings.set_fraction(width, settings.fraction(width) + 1.0 / 300.0));
@@ -1071,7 +1086,10 @@ mod tests {
         let text = std::fs::read_to_string(&path).expect("settings file");
         let parsed: serde_json::Value = serde_json::from_str(&text).expect("a whole JSON file");
         assert_eq!(parsed["version"], 2);
-        assert!(!beside.exists(), "the file beside it took the settings file's place");
+        assert!(
+            !beside.exists(),
+            "the file beside it took the settings file's place"
+        );
         // A second change replaces the first whole, and a restart reads it.
         settings.toggle(index_of("Show Grid").expect("Show Grid"));
         assert!(!beside.exists());

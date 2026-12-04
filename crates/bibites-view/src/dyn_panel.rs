@@ -130,6 +130,7 @@ pub enum Row {
     /// A big section title (`Title (1)`: "Bibite Settings").
     Heading(&'static str),
     /// An empty list: a box of `height` px holding the grey placeholder line.
+    #[allow(dead_code)]
     EmptyList {
         template: &'static str,
         text: &'static str,
@@ -574,13 +575,15 @@ pub fn slider_info_or_default(row: &SettingUi) -> (SliderMode, Option<(f32, Vec<
     })
 }
 
+type SliderInfo = (SliderMode, Option<(f32, Vec<&'static str>)>);
+
 /// Slider mode of `key` and, when it belongs to a `FixedSum` group, `(sum, all member keys)`.
-pub fn slider_info(key: &str) -> Option<(SliderMode, Option<(f32, Vec<&'static str>)>)> {
+pub fn slider_info(key: &str) -> Option<SliderInfo> {
     fn walk(
         rows: &[Row],
         key: &str,
         fixed: Option<(f32, Vec<&'static str>)>,
-    ) -> Option<(SliderMode, Option<(f32, Vec<&'static str>)>)> {
+    ) -> Option<SliderInfo> {
         for row in rows {
             match row {
                 Row::Slider(name, mode) if *name == key => return Some((*mode, fixed)),
@@ -726,7 +729,11 @@ impl DynState {
         let Some(at) = order.iter().position(|item| *item == index) else {
             return;
         };
-        let to = if up { at.checked_sub(1) } else { Some(at + 1).filter(|to| *to < order.len()) };
+        let to = if up {
+            at.checked_sub(1)
+        } else {
+            Some(at + 1).filter(|to| *to < order.len())
+        };
         if let Some(to) = to {
             order.swap(at, to);
             self.order[usize::from(list)] = order.into_iter().map(|item| item as u16).collect();
@@ -875,7 +882,10 @@ pub fn state_key(input: &DynInput<'_>) -> u64 {
             format!("{:?}", lists.changers).hash(&mut hasher);
             format!("{:?}", lists.creator).hash(&mut hasher);
             lists.selected_point.hash(&mut hasher);
-            lists.sim_time.map(|time| (time * 10.0) as i64).hash(&mut hasher);
+            lists
+                .sim_time
+                .map(|time| (time * 10.0) as i64)
+                .hash(&mut hasher);
             format!("{:?}", lists.graph_views).hash(&mut hasher);
         }
         // The Zones tab shows every zone's settings (they also move by themselves).
@@ -1110,9 +1120,10 @@ pub(crate) fn set_label(node: &mut Node, text: &str) {
         let max = component.font_size;
         if let Some(fonts) = crate::text_sdf::shared() {
             let name = component.font.as_ref().map(|font| font.name.clone());
-            component.font_size = crate::text_sdf::fit_size(10.0_f32.min(max), max, available, |size| {
-                fonts.measure_named(name.as_deref(), crate::ui::FontRole::Bold, text, size)
-            });
+            component.font_size =
+                crate::text_sdf::fit_size(10.0_f32.min(max), max, available, |size| {
+                    fonts.measure_named(name.as_deref(), crate::ui::FontRole::Bold, text, size)
+                });
         } else {
             let full = text.chars().count() as f32 * 0.49 * max;
             if full > available {
@@ -1401,12 +1412,32 @@ fn layout_header_in_sim(
     let (x0, x1) = (ctx.geometry.content_x[0], ctx.geometry.content_x[1]);
     let top = y + (height - BUTTON) * 0.5;
     let root_path = format!("DynamicSettingsPanel/Header/{title}");
-    let mut root = sprite_node(&root_path, "base_icon", [x0, y, x1, y + height], [1.0, 1.0, 1.0, 0.0]);
+    let mut root = sprite_node(
+        &root_path,
+        "base_icon",
+        [x0, y, x1, y + height],
+        [1.0, 1.0, 1.0, 0.0],
+    );
     root.images.clear();
     let child = |suffix: &str| format!("{root_path}/{suffix}");
-    root.children.push(sprite_node(&child("Add"), "base_icon", [x0, top, x0 + BUTTON, top + BUTTON], [1.0; 4]));
-    root.children.push(sprite_node(&child("Add/icon"), "plus_icon", [x0, top, x0 + BUTTON, top + BUTTON], [1.0; 4]));
-    let mut name = text_node(&child("Title"), title, size, [x0 + BUTTON, y, x1 - BUTTON, y + height]);
+    root.children.push(sprite_node(
+        &child("Add"),
+        "base_icon",
+        [x0, top, x0 + BUTTON, top + BUTTON],
+        [1.0; 4],
+    ));
+    root.children.push(sprite_node(
+        &child("Add/icon"),
+        "plus_icon",
+        [x0, top, x0 + BUTTON, top + BUTTON],
+        [1.0; 4],
+    ));
+    let mut name = text_node(
+        &child("Title"),
+        title,
+        size,
+        [x0 + BUTTON, y, x1 - BUTTON, y + height],
+    );
     if let Some(text) = name.texts.first_mut() {
         text.font = Some(crate::ui_runtime::FontRef {
             name: font.to_owned(),
@@ -1427,7 +1458,12 @@ fn layout_header_in_sim(
     } else {
         [1.0; 4]
     };
-    root.children.push(sprite_node(&child("Remove All"), "base_icon", [x1 - BUTTON, top, x1, top + BUTTON], frame_tint));
+    root.children.push(sprite_node(
+        &child("Remove All"),
+        "base_icon",
+        [x1 - BUTTON, top, x1, top + BUTTON],
+        frame_tint,
+    ));
     root.children.push(sprite_node(
         &child("Remove All/icon"),
         "exit_icon",
@@ -1757,7 +1793,12 @@ fn layout_items(ctx: &mut Ctx<'_>, list: u8, template: &str, min_height: f32, y:
                     [1.0; 4],
                 );
                 if !open {
-                    arrow.rect.local_rotation = crate::ui_runtime::Quaternion { x: 0.0, y: 0.0, z: 1.0, w: 0.0 };
+                    arrow.rect.local_rotation = crate::ui_runtime::Quaternion {
+                        x: 0.0,
+                        y: 0.0,
+                        z: 1.0,
+                        w: 0.0,
+                    };
                 }
                 root.children.push(arrow);
                 ctx.hits.push(DynHit {
@@ -2016,7 +2057,14 @@ fn card_row_name(field: u8) -> &'static str {
 }
 
 /// A text node of a card: `alignment`, a grey and a size.
-fn card_text(path: &str, text: &str, size: f32, rect: [f32; 4], alignment: &str, gray: f32) -> Node {
+fn card_text(
+    path: &str,
+    text: &str,
+    size: f32,
+    rect: [f32; 4],
+    alignment: &str,
+    gray: f32,
+) -> Node {
     let mut node = text_node(path, text, size, rect);
     for component in &mut node.texts {
         component.alignment = alignment.to_owned();
@@ -2041,9 +2089,21 @@ fn card_dropdown_row(
     action: UiAction,
 ) {
     let name_w = col_w - 15.0 - 202.1;
-    root.children.push(card_text(&format!("{base}/Name"), label, 20.0, [x + 10.0, y, x + name_w, y + 30.0], "Left", 0.164_705_88));
+    root.children.push(card_text(
+        &format!("{base}/Name"),
+        label,
+        20.0,
+        [x + 10.0, y, x + name_w, y + 30.0],
+        "Left",
+        0.164_705_88,
+    ));
     let dx = x + name_w + 15.0;
-    root.children.push(sprite_node(&format!("{base}/Dropdown"), "UISprite", [dx, y, dx + 202.1, y + 30.0], [1.0; 4]));
+    root.children.push(sprite_node(
+        &format!("{base}/Dropdown"),
+        "UISprite",
+        [dx, y, dx + 202.1, y + 30.0],
+        [1.0; 4],
+    ));
     root.children.push(card_text(
         &format!("{base}/Dropdown/Label"),
         choice,
@@ -2052,7 +2112,12 @@ fn card_dropdown_row(
         "Left",
         0.196_078_43,
     ));
-    root.children.push(sprite_node(&format!("{base}/Dropdown/Arrow"), "DropdownArrow", [dx + 172.1, y, dx + 202.1, y + 30.0], [1.0; 4]));
+    root.children.push(sprite_node(
+        &format!("{base}/Dropdown/Arrow"),
+        "DropdownArrow",
+        [dx + 172.1, y, dx + 202.1, y + 30.0],
+        [1.0; 4],
+    ));
     hits.push(DynHit {
         rect: [dx, y, 202.1, 30.0],
         action,
@@ -2090,32 +2155,61 @@ fn card_slider_row(
         panel_x,
         panel_w,
     } = *geometry;
-    root.children.push(card_text(&format!("{base}/Name"), spec.name, 20.0, [x + 10.0, y, x + name_w, y + 30.0], "Left", 0.164_705_88));
+    root.children.push(card_text(
+        &format!("{base}/Name"),
+        spec.name,
+        20.0,
+        [x + 10.0, y, x + name_w, y + 30.0],
+        "Left",
+        0.164_705_88,
+    ));
     let px = x + panel_x;
     if let Some(edit) = edit {
         // `OpenEditPanel`: the input field takes the slider's place (and the value text goes).
         let rect = [px, y, px + panel_w, y + 30.0];
         let path = format!("{base}/EditSection/InputField (TMP)");
-        root.children.push(field_image(&path, Some("InputFieldBackground"), rect, [1.0; 4]));
+        root.children.push(field_image(
+            &path,
+            Some("InputFieldBackground"),
+            rect,
+            [1.0; 4],
+        ));
         let area = [rect[0] + 12.0, rect[1] + 6.5, rect[2] - 10.0, rect[3] - 6.5];
         let ink = FIELD_INK;
-        let before = |chars: usize| value_edit::text_width(&edit.text.chars().take(chars).collect::<String>(), 16.0);
+        let before = |chars: usize| {
+            value_edit::text_width(&edit.text.chars().take(chars).collect::<String>(), 16.0)
+        };
         if let Some((from, to)) = edit.caret.selection() {
             root.children.push(field_image(
                 &format!("{path}/Text Area/Selection"),
                 None,
-                [area[0] + before(from), area[1], area[0] + before(to), area[3]],
+                [
+                    area[0] + before(from),
+                    area[1],
+                    area[0] + before(to),
+                    area[3],
+                ],
                 [0.658_823_5, 0.807_843_2, 1.0, 0.752_941_2],
             ));
         }
         if edit.text.is_empty() {
-            let mut hint = field_text(&format!("{path}/Text Area/Placeholder"), "Enter value...", area, [ink[0], ink[1], ink[2], 0.5]);
+            let mut hint = field_text(
+                &format!("{path}/Text Area/Placeholder"),
+                "Enter value...",
+                area,
+                [ink[0], ink[1], ink[2], 0.5],
+            );
             for component in &mut hint.texts {
                 component.font_size = 16.0;
             }
             root.children.push(hint);
         } else {
-            let mut typed = field_text(&format!("{path}/Text Area/Text"), &edit.text, area, [ink[0], ink[1], ink[2], 1.0]);
+            let mut typed = field_text(
+                &format!("{path}/Text Area/Text"),
+                &edit.text,
+                area,
+                [ink[0], ink[1], ink[2], 1.0],
+            );
             for component in &mut typed.texts {
                 component.font_size = 16.0;
             }
@@ -2137,9 +2231,21 @@ fn card_slider_row(
         return;
     }
     let value_rect = [x + value_x, y + 5.0, x + value_x + value_w, y + 25.0];
-    root.children.push(card_text(&format!("{base}/FloatInfoText"), &spec.text, 16.0, value_rect, value_align, 0.164_705_88));
+    root.children.push(card_text(
+        &format!("{base}/FloatInfoText"),
+        &spec.text,
+        16.0,
+        value_rect,
+        value_align,
+        0.164_705_88,
+    ));
     hits.push(DynHit {
-        rect: [value_rect[0], value_rect[1], value_rect[2] - value_rect[0], value_rect[3] - value_rect[1]],
+        rect: [
+            value_rect[0],
+            value_rect[1],
+            value_rect[2] - value_rect[0],
+            value_rect[3] - value_rect[1],
+        ],
         action: UiAction::DynEditValue(spec.field),
     });
     let (track_x0, track_x1) = (px + 10.0, px + panel_w - 10.0);
@@ -2153,7 +2259,12 @@ fn card_slider_row(
     root.children.push(sprite_node(
         &format!("{base}/NormalSecton/SliderPanel/Slider/Fill Area/Fill"),
         "UISprite",
-        [track_x0 - 5.0, y + 5.0, centre + 5.0 + 5.0 * spec.fraction, y + 25.0],
+        [
+            track_x0 - 5.0,
+            y + 5.0,
+            centre + 5.0 + 5.0 * spec.fraction,
+            y + 25.0,
+        ],
         [1.0; 4],
     ));
     root.children.push(sprite_node(
@@ -2164,7 +2275,9 @@ fn card_slider_row(
     ));
     hits.push(DynHit {
         rect: [px, y, panel_w, 30.0],
-        action: spec.field.slide(track_x0.round() as u16, track_x1.round() as u16),
+        action: spec
+            .field
+            .slide(track_x0.round() as u16, track_x1.round() as u16),
     });
 }
 
@@ -2173,7 +2286,12 @@ fn card_slider_row(
 /// slider (left: tagging, spawn zone, priority, growth at spawn; right, bottom aligned: the custom tag while tagging is custom, spawn logic, target
 /// count, mutate genes). One card is open at a time (`DefaultBibitesPanel.ItemClicked`: a click on a closed card selects it; the first one is
 /// selected when the panel is filled): the open card is 206 high, a closed one 50.5.
-fn layout_bibite_cards_in_sim(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, min_height: f32, y: f32) -> f32 {
+fn layout_bibite_cards_in_sim(
+    ctx: &mut Ctx<'_>,
+    lists: &ListsInput<'_>,
+    min_height: f32,
+    y: f32,
+) -> f32 {
     const PAD: f32 = 10.0;
     const OPEN_H: f32 = 206.0;
     const CLOSED_H: f32 = 50.5;
@@ -2201,8 +2319,14 @@ fn layout_bibite_cards_in_sim(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, min_hei
                 .get(index)
                 .cloned()
                 .unwrap_or_else(|| row.path.clone());
-            let root_path = format!("DynamicSettingsPanel/Bibites/Card{index}/BibiteSettingsHandle(Clone)");
-            let mut root = sprite_node(&root_path, "base_icon", [x0, cursor, x1, cursor + height], [1.0; 4]);
+            let root_path =
+                format!("DynamicSettingsPanel/Bibites/Card{index}/BibiteSettingsHandle(Clone)");
+            let mut root = sprite_node(
+                &root_path,
+                "base_icon",
+                [x0, cursor, x1, cursor + height],
+                [1.0; 4],
+            );
             let child = |suffix: &str| format!("{root_path}/{suffix}");
             // The header row is 35 high with the delete button, the name's own 30.5 without it.
             let header_h = if open { 35.0 } else { 30.5 };
@@ -2220,8 +2344,18 @@ fn layout_bibite_cards_in_sim(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, min_hei
                 });
             } else {
                 let (bx, by) = (x1 - PAD - 35.0, cursor + PAD);
-                root.children.push(sprite_node(&child("Header/DeleteButton"), "base_icon", [bx, by, bx + 35.0, by + 35.0], [1.0; 4]));
-                root.children.push(sprite_node(&child("Header/DeleteButton/Icon"), "Delete_0", [bx, by, bx + 35.0, by + 35.0], [1.0; 4]));
+                root.children.push(sprite_node(
+                    &child("Header/DeleteButton"),
+                    "base_icon",
+                    [bx, by, bx + 35.0, by + 35.0],
+                    [1.0; 4],
+                ));
+                root.children.push(sprite_node(
+                    &child("Header/DeleteButton/Icon"),
+                    "Delete_0",
+                    [bx, by, bx + 35.0, by + 35.0],
+                    [1.0; 4],
+                ));
                 ctx.hits.push(DynHit {
                     rect: [bx, by, 35.0, 35.0],
                     action: (lists.delete_item)(list, index as u16),
@@ -2251,14 +2385,26 @@ fn layout_bibite_cards_in_sim(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, min_hei
                 // The right column sits at the bottom of the left one's height.
                 let right_top = grid_top + (4 - right.len()) as f32 * ROW_STEP;
                 let spawned = has(crate::bibite_editor::SPAWNED);
-                for (column_x, column_top, column) in [(left_x, grid_top, &left[..]), (right_x, right_top, &right[..])] {
+                for (column_x, column_top, column) in [
+                    (left_x, grid_top, &left[..]),
+                    (right_x, right_top, &right[..]),
+                ] {
                     for (slot, field) in column.iter().copied().enumerate() {
                         let row_y = column_top + slot as f32 * ROW_STEP;
                         let reference = FieldRef::Bibite(index as u16, field);
                         let label = crate::bibite_editor::name_of(field);
-                        let side = if column_x == left_x { "Left Row" } else { "Right Row" };
-                        let base = child(&format!("Edit Section/Two Rows/{side}/{}", card_row_name(field)));
-                        if let Some(tip) = crate::bibite_editor::help_key(field).and_then(|key| crate::tooltip::of_item("bibite", key)) {
+                        let side = if column_x == left_x {
+                            "Left Row"
+                        } else {
+                            "Right Row"
+                        };
+                        let base = child(&format!(
+                            "Edit Section/Two Rows/{side}/{}",
+                            card_row_name(field)
+                        ));
+                        if let Some(tip) = crate::bibite_editor::help_key(field)
+                            .and_then(|key| crate::tooltip::of_item("bibite", key))
+                        {
                             ctx.tips.push(DynTip {
                                 rect: [column_x, row_y, col_w - 15.0 - 202.1, 30.0],
                                 tip,
@@ -2272,7 +2418,10 @@ fn layout_bibite_cards_in_sim(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, min_hei
                                 (column_x, row_y, col_w),
                                 label,
                                 &crate::bibite_editor::choice_label(row, field, lists.all_zones),
-                                UiAction::DropdownOpen(crate::ui::DropdownTarget::Bibite(index as u16, field)),
+                                UiAction::DropdownOpen(crate::ui::DropdownTarget::Bibite(
+                                    index as u16,
+                                    field,
+                                )),
                             ),
                             crate::bibite_editor::Kind::Slider => {
                                 let Some(info) = crate::bibite_editor::slider_info(field) else {
@@ -2282,11 +2431,26 @@ fn layout_bibite_cards_in_sim(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, min_hei
                                 let spec = SliderSpec {
                                     name: label,
                                     text: info.format().format(value),
-                                    fraction: fraction_range(info.mode, info.min, info.max, info.default, value),
-                                    default_fraction: fraction_range(info.mode, info.min, info.max, info.default, info.default),
+                                    fraction: fraction_range(
+                                        info.mode,
+                                        info.min,
+                                        info.max,
+                                        info.default,
+                                        value,
+                                    ),
+                                    default_fraction: fraction_range(
+                                        info.mode,
+                                        info.min,
+                                        info.max,
+                                        info.default,
+                                        info.default,
+                                    ),
                                     field: reference,
                                     format: info.format(),
-                                    rules: info_rules(&info, field == crate::bibite_editor::MINIMUM),
+                                    rules: info_rules(
+                                        &info,
+                                        field == crate::bibite_editor::MINIMUM,
+                                    ),
                                 };
                                 let geometry = if field == crate::bibite_editor::PRIORITY {
                                     CardSliderGeometry {
@@ -2317,35 +2481,69 @@ fn layout_bibite_cards_in_sim(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, min_hei
                                     }
                                 };
                                 let editing = ctx.input.edit.filter(|edit| edit.field == reference);
-                                card_slider_row(&mut root, &mut ctx.hits, editing, &base, (column_x, row_y), &geometry, &spec);
-                                if field == crate::bibite_editor::MINIMUM && spawned && editing.is_none() {
+                                card_slider_row(
+                                    &mut root,
+                                    &mut ctx.hits,
+                                    editing,
+                                    &base,
+                                    (column_x, row_y),
+                                    &geometry,
+                                    &spec,
+                                );
+                                if field == crate::bibite_editor::MINIMUM
+                                    && spawned
+                                    && editing.is_none()
+                                {
                                     // `SpawnedSection`: how many this row has spawned, its 12 x 12 reset button and the "/" before the target.
-                                    let n = crate::bibite_editor::text_of(row, crate::bibite_editor::SPAWNED);
+                                    let n = crate::bibite_editor::text_of(
+                                        row,
+                                        crate::bibite_editor::SPAWNED,
+                                    );
                                     root.children.push(card_text(
                                         &format!("{base}/SpawnedSection/FloatInfoText"),
                                         &n,
                                         16.0,
-                                        [column_x + 152.2, row_y + 5.6, column_x + 170.6, row_y + 24.4],
+                                        [
+                                            column_x + 152.2,
+                                            row_y + 5.6,
+                                            column_x + 170.6,
+                                            row_y + 24.4,
+                                        ],
                                         "Center",
                                         0.164_705_88,
                                     ));
                                     root.children.push(sprite_node(
                                         &format!("{base}/SpawnedSection/Button"),
                                         "base_icon",
-                                        [column_x + 175.6, row_y + 9.0, column_x + 187.6, row_y + 21.0],
+                                        [
+                                            column_x + 175.6,
+                                            row_y + 9.0,
+                                            column_x + 187.6,
+                                            row_y + 21.0,
+                                        ],
                                         [1.0; 4],
                                     ));
                                     root.children.push(sprite_node(
                                         &format!("{base}/SpawnedSection/Button/icon"),
                                         "reset_icon",
-                                        [column_x + 175.6, row_y + 9.0, column_x + 187.6, row_y + 21.0],
+                                        [
+                                            column_x + 175.6,
+                                            row_y + 9.0,
+                                            column_x + 187.6,
+                                            row_y + 21.0,
+                                        ],
                                         [1.0; 4],
                                     ));
                                     root.children.push(card_text(
                                         &format!("{base}/SpawnedSection/Slash"),
                                         "/",
                                         16.0,
-                                        [column_x + 192.6, row_y + 5.6, column_x + 199.1, row_y + 24.4],
+                                        [
+                                            column_x + 192.6,
+                                            row_y + 5.6,
+                                            column_x + 199.1,
+                                            row_y + 24.4,
+                                        ],
                                         "Center",
                                         0.164_705_88,
                                     ));
@@ -2354,8 +2552,14 @@ fn layout_bibite_cards_in_sim(ctx: &mut Ctx<'_>, lists: &ListsInput<'_>, min_hei
                             crate::bibite_editor::Kind::Text => {
                                 if field == crate::bibite_editor::CUSTOM_TAG {
                                     // `customTag`: the tag's input field, 10 in from the column's left edge.
-                                    let rect = [column_x + 10.0, row_y, column_x + col_w, row_y + 30.0];
-                                    root.children.push(sprite_node(&format!("{base}/renameField"), "InputFieldBackground", rect, [1.0; 4]));
+                                    let rect =
+                                        [column_x + 10.0, row_y, column_x + col_w, row_y + 30.0];
+                                    root.children.push(sprite_node(
+                                        &format!("{base}/renameField"),
+                                        "InputFieldBackground",
+                                        rect,
+                                        [1.0; 4],
+                                    ));
                                     let mut tag = text_node(
                                         &format!("{base}/renameField/Text Area/Text"),
                                         &crate::bibite_editor::text_of(row, field),
@@ -2555,10 +2759,18 @@ pub(crate) fn offset_action(action: UiAction, dx: f32) -> UiAction {
     let by = |x: u16| (f32::from(x) + dx).round().clamp(0.0, f32::from(u16::MAX)) as u16;
     match action {
         UiAction::DynSlide(index, x0, x1) => UiAction::DynSlide(index, by(x0), by(x1)),
-        UiAction::ZoneSlide(index, field, x0, x1) => UiAction::ZoneSlide(index, field, by(x0), by(x1)),
-        UiAction::BibiteSlide(index, field, x0, x1) => UiAction::BibiteSlide(index, field, by(x0), by(x1)),
-        UiAction::MaterialSlide(kind, field, x0, x1) => UiAction::MaterialSlide(kind, field, by(x0), by(x1)),
-        UiAction::AnimGraph(changer, x0, y0, x1, y1) => UiAction::AnimGraph(changer, by(x0), y0, by(x1), y1),
+        UiAction::ZoneSlide(index, field, x0, x1) => {
+            UiAction::ZoneSlide(index, field, by(x0), by(x1))
+        }
+        UiAction::BibiteSlide(index, field, x0, x1) => {
+            UiAction::BibiteSlide(index, field, by(x0), by(x1))
+        }
+        UiAction::MaterialSlide(kind, field, x0, x1) => {
+            UiAction::MaterialSlide(kind, field, by(x0), by(x1))
+        }
+        UiAction::AnimGraph(changer, x0, y0, x1, y1) => {
+            UiAction::AnimGraph(changer, by(x0), y0, by(x1), y1)
+        }
         other => other,
     }
 }
@@ -2573,9 +2785,11 @@ impl FieldRef {
             Self::Material(kind, field) => UiAction::MaterialSlide(kind, field, x0, x1),
             Self::Bibite(index, field) => UiAction::BibiteSlide(index, field, x0, x1),
             Self::Gene(gene) => UiAction::Editor(EditorAction::GeneSlide(gene, x0, x1)),
-            Self::BrainBias => {
-                UiAction::Editor(EditorAction::Brain(BrainAction::Slide(Slider::Bias, x0, x1)))
-            }
+            Self::BrainBias => UiAction::Editor(EditorAction::Brain(BrainAction::Slide(
+                Slider::Bias,
+                x0,
+                x1,
+            ))),
             Self::BrainAct => {
                 UiAction::Editor(EditorAction::Brain(BrainAction::Slide(Slider::Act, x0, x1)))
             }
@@ -2620,9 +2834,11 @@ impl FieldRef {
             Self::Gene(gene) => {
                 UiAction::Editor(crate::template_editor_ui::EditorAction::GeneReset(gene))
             }
-            Self::BrainBias | Self::BrainAct | Self::BrainWeight | Self::Expanded(_) | Self::TimeSpeed => {
-                UiAction::Consume
-            }
+            Self::BrainBias
+            | Self::BrainAct
+            | Self::BrainWeight
+            | Self::Expanded(_)
+            | Self::TimeSpeed => UiAction::Consume,
         }
     }
 }
@@ -2719,7 +2935,9 @@ fn emit_toggle(
     }
     // An animated setting's toggle is not interactable: its background (the target graphic) takes the disabled tint.
     if is_animated_field(ctx, field)
-        && let Some(background) = find_mut(&mut node, &|n: &Node| n.path.ends_with("/Toggle/Background"))
+        && let Some(background) = find_mut(&mut node, &|n: &Node| {
+            n.path.ends_with("/Toggle/Background")
+        })
     {
         tint_disabled(background);
     }
@@ -2745,7 +2963,12 @@ fn is_animated_field(ctx: &Ctx<'_>, field: FieldRef) -> bool {
     let (Some(lists), Some(row)) = (ctx.input.lists, SETTING_UI.get(usize::from(index))) else {
         return false;
     };
-    lists.changers.iter().any(|changer| changer.settings_bases.iter().any(|base| base.key == row.field))
+    lists.changers.iter().any(|changer| {
+        changer
+            .settings_bases
+            .iter()
+            .any(|base| base.key == row.field)
+    })
 }
 
 /// The ColorBlock's disabled tint (0.784 grey, half alpha) on the images of a control's target graphic.
@@ -2954,13 +3177,20 @@ fn edit_row(ctx: &mut Ctx<'_>, node: &mut Node, edit: &ValueEdit) {
     let text_x = area[0];
     let line = 23.0;
     let line_top = middle + 0.5 - line * 0.5;
-    let before = |chars: usize| value_edit::text_width(&edit.text.chars().take(chars).collect::<String>(), 20.0);
+    let before = |chars: usize| {
+        value_edit::text_width(&edit.text.chars().take(chars).collect::<String>(), 20.0)
+    };
     let width = before(edit.caret.pos);
     if let Some((from, to)) = edit.caret.selection() {
         added.push(field_image(
             &format!("{path}/Text Area/Selection"),
             None,
-            [text_x + before(from), line_top, text_x + before(to), line_top + line],
+            [
+                text_x + before(from),
+                line_top,
+                text_x + before(to),
+                line_top + line,
+            ],
             [0.658_823_5, 0.807_843_2, 1.0, 0.752_941_2],
         ));
     }
@@ -3136,7 +3366,12 @@ fn widen_slider_row(node: &mut Node, extra: f32) {
             shift_x(node, extra * 0.5, extra * 0.75);
         } else if matches!(
             name.as_str(),
-            "NormalSecton" | "SliderPanel" | "Slider" | "Background" | "Fill Area" | "Handle Slide Area"
+            "NormalSecton"
+                | "SliderPanel"
+                | "Slider"
+                | "Background"
+                | "Fill Area"
+                | "Handle Slide Area"
         ) && path.contains("/NormalSecton")
             || name == "NormalSecton"
         {
@@ -3628,7 +3863,9 @@ pub fn build_with_extras(
         && input.state.tab == 4
         && let Some(panel) = find_mut(&mut root, &|n: &Node| n.name == "SimulationSettings")
     {
-        panel.path = panel.path.replace("/SimulationSettings", "/AnimationsPanel");
+        panel.path = panel
+            .path
+            .replace("/SimulationSettings", "/AnimationsPanel");
     }
     let (view_top, view_bottom) = (geometry.viewport[1], geometry.viewport[3]);
     let cut = |rect: [f32; 4]| -> Option<[f32; 4]> {
@@ -3670,7 +3907,8 @@ pub fn build_with_extras(
     // The animator creator (`SettingsChangerCreator`) hangs over the tab, outside the scroll view.
     if input.state.tab == 4
         && let Some(lists) = input.lists.as_ref()
-        && let Some((nodes, popup_hits, popup_tips)) = animator_cards_ui::creator_panel(lists, input.edit, animator_cards_ui::WORLD_CREATOR)
+        && let Some((nodes, popup_hits, popup_tips)) =
+            animator_cards_ui::creator_panel(lists, input.edit, animator_cards_ui::WORLD_CREATOR)
     {
         for mut node in nodes {
             node.sibling_index = root.children.len() as i32;
@@ -3685,7 +3923,9 @@ pub fn build_with_extras(
 /// The animator creator of the scenario editor's Animation tab (`SettingsChangerCreator`, hanging from the tab's header): its nodes, click regions
 /// and tooltips, when it is open. The editor adds them last, so that they are on top of the tab.
 #[must_use]
-pub fn editor_creator_panel(lists: &ListsInput<'_>, edit: Option<&ValueEdit>) -> Option<(Vec<Node>, Vec<DynHit>, Vec<DynTip>)> {
+pub fn editor_creator_panel(
+    lists: &ListsInput<'_>,
+    edit: Option<&ValueEdit>,
+) -> Option<(Vec<Node>, Vec<DynHit>, Vec<DynTip>)> {
     animator_cards_ui::creator_panel(lists, edit, animator_cards_ui::EDITOR_CREATOR)
 }
-

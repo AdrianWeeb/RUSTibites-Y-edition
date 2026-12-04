@@ -413,12 +413,17 @@ mod tests {
     fn diagram_texts(app: &mut App, cursor: Vec2, scale: f32) -> Vec<(String, f32, f32, f32)> {
         app.cursor = cursor;
         let mut frame = UiFrame::new(scale);
-        assert!(draw(&mut frame, app, &UiAssets::empty(), None, scale), "the tab draws its diagram");
+        assert!(
+            draw(&mut frame, app, &UiAssets::empty(), None, scale),
+            "the tab draws its diagram"
+        );
         frame
             .draws
             .iter()
             .filter_map(|draw| match draw {
-                crate::ui::UiDraw::Text { text, pos, px, .. } => Some((text.clone(), pos.x, pos.y, *px)),
+                crate::ui::UiDraw::Text { text, pos, px, .. } => {
+                    Some((text.clone(), pos.x, pos.y, *px))
+                }
                 _ => None,
             })
             .collect()
@@ -431,7 +436,10 @@ mod tests {
         let (shown, middle) = {
             let state = app.inspector_brain.as_ref().expect("the tab was filled");
             let holder = Geometry::of(&state.diagram).holder();
-            let view = app.target_brain(state.target).expect("the brain").graph_view();
+            let view = app
+                .target_brain(state.target)
+                .expect("the brain")
+                .graph_view();
             // The used neuron with the largest value, so that the text is not the "0" of a neuron at rest.
             let (index, value) = state
                 .diagram
@@ -451,14 +459,28 @@ mod tests {
         // Names are not on by default, so a value is the only text a hovered neuron has.
         assert!(!app.prefs.show_node_names);
         let away = diagram_texts(&mut app, Vec2::new(-50.0, -50.0), scale);
-        assert!(away.iter().all(|text| text.0 != shown), "no value while the pointer is elsewhere: {away:?}");
+        assert!(
+            away.iter().all(|text| text.0 != shown),
+            "no value while the pointer is elsewhere: {away:?}"
+        );
         let near = diagram_texts(&mut app, middle, scale);
-        let (text, x, y, px) = near.iter().find(|text| text.0 == shown).cloned().expect("the value of the neuron under the pointer");
+        let (text, x, y, px) = near
+            .iter()
+            .find(|text| text.0 == shown)
+            .cloned()
+            .expect("the value of the neuron under the pointer");
         // 16 pt in the neuron's scale (1.28571), centred over it, its box (17.88 high) standing on the neuron's top edge.
         assert!((px - 16.0 * 1.285_71 * scale).abs() < 1e-3, "{px}");
         let width = text.chars().count() as f32 * px * 0.56;
-        assert!((x + width * 0.5 - middle.x).abs() < 0.6, "centred: {x} + {width} / 2 vs {}", middle.x);
-        assert!((y + 17.88 * 1.285_71 * scale - top).abs() < 0.6, "on the top edge: {y} vs {top}");
+        assert!(
+            (x + width * 0.5 - middle.x).abs() < 0.6,
+            "centred: {x} + {width} / 2 vs {}",
+            middle.x
+        );
+        assert!(
+            (y + 17.88 * 1.285_71 * scale - top).abs() < 0.6,
+            "on the top edge: {y} vs {top}"
+        );
         // With the names on, the name and the value share the holder: side by side, 5 apart, centred together, the name standing a
         // little higher than it does alone (the holder is as high as the taller text and the shorter one is centred in it).
         app.prefs.show_node_names = true;
@@ -475,13 +497,30 @@ mod tests {
             .0
             .clone();
         let both = diagram_texts(&mut app, middle, scale);
-        let (name_width, value_width) = (estimate(&name, name_px), estimate(&shown, 16.0 * 1.285_71 * scale));
+        let (name_width, value_width) = (
+            estimate(&name, name_px),
+            estimate(&shown, 16.0 * 1.285_71 * scale),
+        );
         let gap = 5.0 * 1.285_71 * scale;
         let left = middle.x - (name_width + gap + value_width) * 0.5;
-        let at = |wanted: &str, x: f32, y: f32| both.iter().any(|text| text.0 == wanted && (text.1 - x).abs() < 0.6 && (text.2 - y).abs() < 0.6);
+        let at = |wanted: &str, x: f32, y: f32| {
+            both.iter().any(|text| {
+                text.0 == wanted && (text.1 - x).abs() < 0.6 && (text.2 - y).abs() < 0.6
+            })
+        };
         let holder_top = top - 17.88 * 1.285_71 * scale;
-        assert!(at(&name, left, holder_top + (17.88 - 15.65) * 0.5 * 1.285_71 * scale), "the name moved left and up: {both:?}");
-        assert!(at(&shown, left + name_width + gap, holder_top), "the value right of it: {both:?}");
+        assert!(
+            at(
+                &name,
+                left,
+                holder_top + (17.88 - 15.65) * 0.5 * 1.285_71 * scale
+            ),
+            "the name moved left and up: {both:?}"
+        );
+        assert!(
+            at(&shown, left + name_width + gap, holder_top),
+            "the value right of it: {both:?}"
+        );
     }
 
     #[test]
