@@ -15,9 +15,9 @@ Cerrar CORE-P0-5 (guardado/carga: parámetros de reto, regeneración de `data.bi
 **Fuera de alcance:** versiones `< 0.4` (el juego también las rechaza); `Here/` solo lectura; cambios de formato de `.bb8` más allá de lo que el juego escribe; capturas de pantalla del zip.
 
 ## 2. Contratos
-- **D1 (propuesta):** el suelo de carga del puerto pasa de `0.5` a `0.4.0.0`, igual que `CanUpdateFromVersion`. Las migraciones de `migrate.rs` (cerebro `0.4.0.3`, genes, etc.) se aplican por umbral como hoy; lo que no se pueda migrar con fidelidad se rechaza con el mismo mensaje del juego, nunca se carga a medias. **Decisión abierta (1):** si la etapa 1 muestra que reproducir `0.4.x` exige datos que el puerto no puede verificar sin capturas de ese formato, el suelo se mantiene en `0.5` y se documenta como desviación en `DEVIATIONS.md` en lugar de cambiarlo.
-- **D2 (propuesta):** `World` exporta los parámetros de reto tal como se cargaron (bit a bit en JSON canónico) y, si el usuario los edita en el editor de escenario, los reescribe con el esquema de `ChallengeParameters.SaveState`.
-- **D3 (propuesta):** la exportación regenera `data.bin` completo desde el estado vivo (`DataLogger`, tracker, especies, zonas y flujo de genes) en el orden y con las versiones de la pila de `SaveSystem.cs`; solo se copian como se cargaron los bloques desconocidos de saves antiguos (D11). Con `data.bin` ausente o vacío se escribe uno nuevo válido, no se omite. **Decisión abierta (2):** alcance del flujo de genes (regenerar vs. mantener copia) según el hallazgo de etapa 1.
+- **D1:** el suelo de carga baja de `0.5` a `0.4.0.0` (el de `VersionTracker.CanUpdateFromVersion`) en `bundle.rs:565` y `lib.rs:1126`, y `ensure_supported` deja de rechazar `0.4.x`. Se implementan las migraciones que el juego aplica por debajo de `0.5` y que el puerto no tiene (ver registro, etapa 1): `pelletSpawner` → zonas (`< 0.5a4`) y `plantGrowth` → `pelletGrowth` (`< 0.5.0.6`). La migración del cerebro `0.4.0.3` ya existe. Una `0.4.x` cuyo JSON no traiga los campos esperados falla con error explícito, nunca se carga a medias. Sin capturas `0.4.x`, la verificación es sintética a partir de las fórmulas del C#; si la etapa 4 descubre que el formato de bibites/huevos `0.4` exige datos no derivables de `Here/`, el suelo se queda en `0.5` y se documenta en `DEVIATIONS.md`.
+- **D2:** los parámetros de reto ya se leen y escriben (`settings.rs` 1047-1141, esquema de `ChallengeParameters.SaveState`) y viajan en `settings_file` del bundle base; `WorldContents` no los lleva, así que un mundo sin bundle base los pierde. Se verifica el viaje `World` → exportación → recarga y se arregla solo lo que falle (p. ej. llevar `challenge` en `WorldContents` si el test 2 lo exige).
+- **D3:** el flujo de genes ya se regenera (`DataLogger.save_state_bin` lo escribe; `spawner.rs:944` lo alimenta), por lo que la decisión abierta (2) se resuelve: no hay trabajo de genes. El hueco real es el de saves anteriores a `0.6.0.9` / `0.6.0.15` / `0.6.0.10`: `data_bin_for_save` reemplaza bloques por posición (`replace_block` devuelve `None` si faltan) y deja el resto en su formato antiguo, mientras el juego escribe siempre la pila completa en formato actual. Se escribe `data.bin` completo (`data_bin::assemble`) desde el estado vivo para cualquier save cargado, y solo los bloques desconocidos de una pila ya actual se conservan.
 - **D4:** `data.bin` no afecta a la simulación: ninguna etapa cambia el fingerprint dorado ni el determinismo serial/multihilo.
 
 ## 3. Pruebas
@@ -26,15 +26,15 @@ Sintéticos (sin `testdata/`), en `crates/bibites-io/tests/synthetic_ci.rs` y `s
 2. **Reto:** `.bb8settings` sintético con `challenge` completo (`exit`, métrica con argumento, `scoringHigh`, 3 estrellas, `champion`) → carga → exporta → recarga: igualdad estructural sin pérdida.
 3. **`data.bin`:** mundo sintético con N ticks → exporta → recarga → exporta: bytes iguales (idempotencia); y `data.bin` regenerado ≠ copia cuando el estado vivo cambió (la historia crece, `nMinutes` y `progress` avanzan).
 4. **Compat:** `data.bin` de un save con bloque desconocido se conserva sin pérdida (regresión de D11).
-5. Migración `0.4.x` → actual sin pérdida de datos (solo si D1 se mantiene).
+5. Migración `0.4.x` → actual sin pérdida de datos (incluye `pelletSpawner` con 1 y varios centros, y `plantGrowth`).
 
 ## 4. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Auditoría: suelo `0.4` vs `0.5` (cargador, `migrate.rs`, `BrainUpdater`), viaje de `ChallengeParameters` y qué bloques de `data.bin` se regeneran frente a se copian; resolver decisiones abiertas 1 y 2 y reescribir D1-D3 | — |
+| 1 | Auditoría: suelo `0.4` vs `0.5`, viaje de `ChallengeParameters` y bloques de `data.bin` regenerados frente a copiados; decisiones resueltas y D1-D3 reescritas | (este commit) |
 | 2 | Parámetros de reto: cierre de huecos del viaje carga/exportación + test 2 | — |
-| 3 | Regeneración de `data.bin` (flujo de genes si procede) + tests 3-4 | — |
-| 4 | Suelo de versión `0.4.x` y migraciones asociadas + tests 1 y 5 (o desviación documentada) | — |
+| 3 | Regeneración de `data.bin` para saves anteriores a `0.6.0.15` + tests 3-4 | — |
+| 4 | Suelo `0.4.0.0`, migraciones `pelletSpawner` y `plantGrowth` + tests 1 y 5 (o desviación documentada) | — |
 
 ## 5. Criterio de cierre
 - [ ] Tests sintéticos de la sección 3 en verde
@@ -45,3 +45,17 @@ Sintéticos (sin `testdata/`), en `crates/bibites-io/tests/synthetic_ci.rs` y `s
 
 ## 6. Registro
 Hashes de etapa y notas de auditoría.
+### Etapa 1 — auditoría (sin cambios de código)
+| Tema | En C# (`Here/`) | En Rust | Hallazgo / acción |
+|---|---|---|---|
+| Suelo | `VersionTracker.CanUpdateFromVersion`: solo rechaza `< 0.4` (`0.4.0.0` y `0.3.0.0` con `canUpdateFromOlderVersion = false`); `BrainUpdater.CanUpdateFromVersion` | `version::save_compat` ya igual; cargador con suelo propio `0.5` (`bundle.rs:565`, `lib.rs:1126`, comentario "tier T2") | hueco `0.4.x`; baja el suelo (D1) |
+| `pelletSpawner` → zonas | `SaveSystem.cs` l. 750-770 (`< 0.5a4`): radio y centros (`/ SimulationSize`) → zonas `Zone n`, más zona "global" si hay > 1 centro (`radiusRelative = 1`, `fertility = -1.5`) | no existe (sin coincidencias de `pelletSpawner` en `crates/`) | migración nueva (etapa 4) |
+| `plantGrowth` | `SerializationHelper.cs` l. 323 (`< 0.5.0.6`): `pelletGrowth = plantGrowth.Value` | no existe | migración nueva (etapa 4) |
+| Cerebro `0.4.0.3` | `BrainUpdater.cs` l. 442 | `migrate.rs` l. 125 (+28/+4 entradas) | ya cubierto |
+| Marcadores `0.4.2.1`, `0.5.0.1`, `0.5.0.4` | solo aparecen en `saveFilesChanges` (aviso "changes were made"), sin código asociado | `save_compat` devuelve `Updated` | sin trabajo |
+| Reto | `ChallengeParameters.SaveState/LoadState` | `settings.rs` 1047-1141; `settings_i2.rs` cubre la carga; el JSON de guardado se reescribe desde `settings_file` del bundle base | `WorldContents` no lleva `challenge` (D2) |
+| `data.bin`: Graphs, tracker, especies, zonas | pila de `SaveSystem.Start` | regeneradas (`data_bin_for_save`, `step.rs` 1170) | cubierto (D11) |
+| `data.bin`: genes | `DataLogger.genesStreamGroup` | `datalog.rs` 660-700 lo guarda y `spawner.rs:944` lo alimenta | cubierto; `PARITY_REMAINING.md` y D11 desfasados |
+| `data.bin` de saves antiguos | el juego escribe siempre la pila actual | bloques reemplazados por posición; el resto queda en formato antiguo | hueco (D3, etapa 3) |
+
+`PARITY_REMAINING.md` (CORE-P0-5) y `DEVIATIONS.md` D11 se corrigen al cerrar la spec.
