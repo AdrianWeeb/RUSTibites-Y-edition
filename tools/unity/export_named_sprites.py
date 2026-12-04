@@ -19,7 +19,7 @@ import sys
 import UnityPy
 
 args = sys.argv[1:]
-data_dir = r'C:\Users\Storme\TheBibites\The Bibites_Data'
+data_dir = os.environ.get("BIBITES_DATA_DIR", "The Bibites_Data")
 if '--data' in args:
     i = args.index('--data')
     data_dir = args[i + 1]

@@ -1,6 +1,7 @@
 """Disassemble the DXBC programs of a game shader (read-only; the game install is untouched):
 python shader_asm.py <asset file> <path_id> <out prefix>
 Literals are printed as hex bits (D3D_DISASM_PRINT_HEX_LITERALS), which `dxbc_to_rust.py` needs. Needs lz4 (a UnityPy dependency) and d3dcompiler_47.dll (Windows)."""
+import os
 import ctypes
 import struct
 import sys
@@ -9,7 +10,7 @@ import lz4.block
 import UnityPy
 
 asset, path_id, out_prefix = sys.argv[1], int(sys.argv[2]), sys.argv[3]
-env = UnityPy.load('C:/Users/Storme/TheBibites/The Bibites_Data/' + asset)
+env = UnityPy.load(os.path.join(os.environ.get("BIBITES_DATA_DIR", "The Bibites_Data"), asset))
 shader = next(o.read() for o in env.objects if o.path_id == path_id and o.type.name == 'Shader')
 platforms = shader.platforms
 blobs = []

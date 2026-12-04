@@ -41,7 +41,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parent.parent
-DEFAULT_API_HOME = Path(r"C:\Users\Storme\Desktop\Projects\BibitesInfo\BibitesAPI")
+DEFAULT_API_HOME = Path(os.environ.get("BIBITES_API_HOME", str(Path.home() / "BibitesAPI")))
 # HISTORICAL fixture: canonical world is testdata/real/Default.zip; a deterministic Default base save
 # does not exist yet, so behaviour experiments keep the old Ring base and must label it as historical.
 DEFAULT_BASE = PROJECT / "testdata" / "parity" / "bases" / "ring_parity.zip"

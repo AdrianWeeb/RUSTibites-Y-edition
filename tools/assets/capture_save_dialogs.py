@@ -2,6 +2,7 @@
 """capture_save_dialogs.py - Load/Save browser slot + overwrite/delete dialogs after creating a user save."""
 from __future__ import annotations
 
+import os
 import json
 import sys
 import time
@@ -12,7 +13,7 @@ sys.path.insert(0, str(ROOT / "tools" / "parity"))
 import capture as cap  # noqa: E402
 
 OUT = ROOT / "assets/game/reference/functional_ui"
-SAVEFILE = Path(r"C:\Users\Storme\AppData\LocalLow\The Bibites\The Bibites\Savefiles\parity_ui_test.zip")
+SAVEFILE = Path(os.environ.get("BIBITES_DATA_DIR", str(Path.home() / "AppData" / "LocalLow" / "The Bibites" / "The Bibites"))) / "Savefiles" / "parity_ui_test.zip"
 
 
 def build_args(ns):
@@ -64,7 +65,7 @@ def controls(plugin):
 
 def main():
     global s
-    B, _, Lo, La = cap.import_api(Path(r"C:\Users\Storme\Desktop\Projects\BibitesInfo\BibitesAPI"))
+    B, _, Lo, La = cap.import_api(Path(os.environ.get("BIBITES_API_HOME", str(Path.home() / "BibitesAPI"))))
     s = cap.WorldSession(build_args(__import__("argparse").Namespace()), B, Lo, La)
     out = {"schema": "rustibites.assets.functional_ui.save_dialogs.v1", "savefile": str(SAVEFILE), "steps": []}
     try:

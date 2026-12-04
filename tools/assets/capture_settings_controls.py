@@ -8,6 +8,7 @@ control_behavior.json/manifest. Hidden-only.
 """
 from __future__ import annotations
 
+import os
 import base64
 import gzip
 import io
@@ -105,7 +106,7 @@ sessions = {}
 def main():
     global s
     OUT.mkdir(parents=True, exist_ok=True)
-    B, _, Lo, La = cap.import_api(Path(r"C:\Users\Storme\Desktop\Projects\BibitesInfo\BibitesAPI"))
+    B, _, Lo, La = cap.import_api(Path(os.environ.get("BIBITES_API_HOME", str(Path.home() / "BibitesAPI"))))
     s = cap.WorldSession(build_args(__import__("argparse").Namespace()), B, Lo, La)
     data = {"schema": "rustibites.assets.functional_ui.settings_controls.v1", "pages": {}}
     try:

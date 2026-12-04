@@ -50,7 +50,7 @@ autosaves so the player's `Autosaves/` folder is never written.
 ## Requirements
 
 * Python 3.11 with the BibitesAPI package (`BIBITES_API_HOME` overrides the default
-  `C:\Users\Storme\Desktop\Projects\BibitesInfo\BibitesAPI`).
+  `$BIBITES_API_HOME`).
 * The installed game with BepInEx + BibitesBridge 0.7.0.
 * The parity plugin for deterministic captures and the prefab dump (built/deployed by
   `dump_prefabs.py`; `capture.py` auto-detects it on port 17801 and records `plugin.*` in the manifest).

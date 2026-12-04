@@ -10,6 +10,7 @@ node paths. Publishes sessions into ui_runtime.json.gz and writes assets/game/re
 """
 from __future__ import annotations
 
+import os
 import base64
 import gzip
 import json
@@ -67,7 +68,7 @@ def screenshot_b64(plugin):
 
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
-    B, _, Lo, La = cap.import_api(Path(r"C:\Users\Storme\Desktop\Projects\BibitesInfo\BibitesAPI"))
+    B, _, Lo, La = cap.import_api(Path(os.environ.get("BIBITES_API_HOME", str(Path.home() / "BibitesAPI"))))
     s = cap.WorldSession(build_args(__import__("argparse").Namespace()), B, Lo, La)
     try:
         s.open()
