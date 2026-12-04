@@ -516,7 +516,7 @@ impl BibiteStore {
             .lap(crate::sim::Stage::BodyDeaths, &mut lap);
         ctx.scratch.clear();
         let bs = BodySettings::from_sim_settings(ctx.settings);
-        let dt = 1.0 / ctx.settings.sim_tps.max(1) as f32;
+        let dt = ctx.settings.step_dt();
         let plant_material = organ_material(&ctx.settings.materials.plant);
         let meat_material = organ_material(&ctx.settings.materials.meat);
         let fat_material = organ_material(&ctx.settings.materials.fat);
@@ -1120,7 +1120,7 @@ impl BibiteStore {
         record: &mut BibiteRecord,
         settings: &SimSettings,
     ) -> (bool, Option<PendingDeath>) {
-        let dt = 1.0 / settings.sim_tps.max(1) as f32;
+        let dt = settings.step_dt();
         if record.body.dead || !record.born || !record.is_ready {
             return (false, None);
         }

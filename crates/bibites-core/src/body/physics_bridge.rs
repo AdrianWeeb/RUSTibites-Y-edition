@@ -865,7 +865,7 @@ impl BibiteStore {
     ) {
         let mut lap = std::time::Instant::now();
         let bs = BodySettings::from_sim_settings(settings);
-        let dt = 1.0 / settings.sim_tps.max(1) as f32;
+        let dt = settings.step_dt();
         let epoch = self.epoch;
         let config = phys::PhysicsConfig {
             held_drag_off: settings.scenario.disable_drag_on_held_pellet,

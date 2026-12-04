@@ -852,6 +852,8 @@ impl World {
         } else {
             // `Time.fixedDeltaTime = base * timeScale`: each step is that long, and the tick runs the steps that fit in it.
             let dt_step = base * self.speed;
+            // The bodies read the step's length from the settings (`step_dt`): `(1 / sim_tps) * speed`, the same `dt_step` bit for bit.
+            self.settings.step_scale = self.speed;
             let speed = accumulator_speed(self.speed);
             let mut steps = 0;
             self.slow_step_acc += 1.0;
@@ -861,6 +863,7 @@ impl World {
                 steps += 1;
             }
             self.steps_last_tick = steps;
+            self.settings.step_scale = 1.0;
         }
         self.phase_timings.tick_complete();
     }

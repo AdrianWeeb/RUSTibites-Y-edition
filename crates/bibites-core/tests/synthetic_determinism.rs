@@ -342,3 +342,69 @@ fn a_speed_within_1e_3_of_an_inverse_runs_that_many_steps_every_tick() {
         .collect();
     assert_eq!(steps, [3, 3, 4]);
 }
+
+/// One adult bibite alone in an empty world (no pellets, no spawner). Its brain never gets a turn (`brain_tps` far above the ticks
+/// run), so it only spends what the per-step terms charge: the metabolism and the brain upkeep, `(metabolism + upkeep) * dt`.
+fn lone_idle_bibite_world() -> World {
+    let mut settings = SimSettings::game_defaults();
+    settings.independents.virgin_spawn_rate = 0.0;
+    settings.independents.brain_tps = 1_000_000;
+    settings.sync_rates_from_independents();
+    let mut world = World::new(settings, ScenarioData::empty(), 7).expect("empty world");
+    let spawn = BibiteSpawn {
+        pos: Vec2::new(0.0, 0.0),
+        rot: 0.0,
+        vel: Vec2::new(0.0, 0.0),
+        ang_vel: 0.0,
+        genome: Genome::starter(),
+        meta: Default::default(),
+        brain: Brain::starter(),
+        vitals: SpawnVitals::Adult,
+        energy: None,
+        health: None,
+    };
+    let id = world.bibites.spawn(spawn).expect("spawn bibite");
+    world.register_bibite(id);
+    world
+}
+
+/// Energy, position and velocity of the lone bibite, as bits.
+fn idle_bibite_state(world: &World) -> [u32; 4] {
+    let (_, record) = world.bibites.iter().next().expect("the bibite lives");
+    [
+        record.body.energy.energy().to_bits(),
+        record.pos.x.to_bits(),
+        record.pos.y.to_bits(),
+        record.vel.y.to_bits(),
+    ]
+}
+
+#[test]
+fn slow_motion_steps_charge_the_bodies_and_the_physics_the_step_length() {
+    // One tick at 30 TPS and speed 0.5 is two steps of 1/60 s, exactly what two ticks at 60 TPS and speed 1 are: the bodies' per-step
+    // terms (energy, health, bites) and the physics step must see the same `dt`, so the bibite ends up bit for bit the same.
+    // (Before SPEC-001 stage 3 they used `1 / sim_tps` whatever the step, so the slow run spent and moved twice as much.)
+    for ticks in [1_u32, 5, 20] {
+        let mut slow = lone_idle_bibite_world();
+        slow.set_speed(0.5).expect("valid speed");
+        for _ in 0..ticks {
+            slow.tick();
+            assert_eq!(slow.steps_last_tick(), 2);
+        }
+        let mut fast = lone_idle_bibite_world();
+        fast.set_sim_tps(60).expect("valid tps");
+        for _ in 0..2 * ticks {
+            fast.tick();
+        }
+        assert_eq!(
+            idle_bibite_state(&slow),
+            idle_bibite_state(&fast),
+            "{ticks} ticks at 0.5x must equal {} ticks at 60 TPS",
+            2 * ticks
+        );
+        assert_eq!(
+            slow.settings.step_scale, 1.0,
+            "the scale is a per-tick loan"
+        );
+    }
+}

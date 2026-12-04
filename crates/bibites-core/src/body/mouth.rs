@@ -110,7 +110,7 @@ pub(super) fn tick_mouth(
             chunk_area: chunk,
             ongoing,
             bite_period,
-            dt: 1.0 / settings.sim_tps.max(1) as f32,
+            dt: settings.step_dt(),
             damage_factor: settings.scenario.biting_damage_factor,
         });
         if damage.armor_blocked {

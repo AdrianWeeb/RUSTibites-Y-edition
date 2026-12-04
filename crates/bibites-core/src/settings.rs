@@ -424,6 +424,9 @@ macro_rules! setting_scope {
 /// [`SimSettings::from_parts`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct SimSettings {
+    /// Length of one `FixedUpdate` as a fraction of the tick (`Time.fixedDeltaTime / base`): 1 except inside a slow-motion step, where
+    /// the world sets it to its speed (SPEC-001). Runtime only, never serialized; read through [`SimSettings::step_dt`].
+    pub step_scale: f32,
     /// Simulation ticks per second (default 30; `1 / sim_tps` is the fixed
     /// timestep). Mirrors `independents.sim_tps`.
     pub sim_tps: u32,
@@ -482,6 +485,7 @@ impl SimSettings {
     ) -> Self {
         let pellet_energy_min = scenario_pellet_energy_min();
         let mut settings = Self {
+            step_scale: 1.0,
             sim_tps: 0,
             brain_tps: 0,
             decay_tps: 0,
@@ -536,6 +540,14 @@ impl SimSettings {
     pub fn fixed_dt(&self) -> f32 {
         debug_assert!(self.sim_tps > 0, "sim_tps must be positive");
         1.0 / self.sim_tps as f32
+    }
+
+    /// Length of the `FixedUpdate` being run, in seconds: `1 / sim_tps` times [`SimSettings::step_scale`] (the same value as
+    /// `fixed_dt()` outside slow motion). What the bodies' per-step energy, health, bite and physics terms are made from; the brain
+    /// period stays `brain_tps / sim_tps` (the game's `brainPeriod` does not follow `timeScale`).
+    #[must_use]
+    pub fn step_dt(&self) -> f32 {
+        (1.0 / self.sim_tps.max(1) as f32) * self.step_scale
     }
 
     /// The number of simulation ticks between two brain updates.
