@@ -547,6 +547,13 @@ impl PreviewCache {
     pub fn len(&self) -> usize {
         self.pictures.lock().map_or(0, |pictures| pictures.len())
     }
+
+    /// Whether no pictures are cached.
+    #[cfg(test)]
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
 }
 
 #[cfg(test)]

@@ -1203,7 +1203,7 @@ fn name_of(app: &App, id: SpeciesId) -> String {
 }
 
 /// What the drawing needs: the scale, the sprites, the text metrics and the pointer.
-pub(crate) struct Drawer<'a> {
+pub struct Drawer<'a> {
     /// The canvas the panel is drawn on, in reference px (`window / scale`; 1920 x 1080 unless the window has another shape).
     pub(crate) canvas: [f32; 2],
     pub(crate) s: f32,
