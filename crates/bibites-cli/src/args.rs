@@ -148,6 +148,8 @@ pub struct RunArgs {
     pub no_state: bool,
     /// Suppress progress output.
     pub quiet: bool,
+    /// Opt-in fast `f32` math for brain activations and vision (trades bit-exact Mono parity for higher TPS).
+    pub fast_math: bool,
 }
 
 /// Arguments for `bench`.
@@ -165,6 +167,8 @@ pub struct BenchArgs {
     pub repeat: u32,
     /// Emit JSON instead of human-readable output.
     pub json: bool,
+    /// Opt-in fast `f32` math for brain activations and vision.
+    pub fast_math: bool,
 }
 
 /// A command-line parse failure.
@@ -246,6 +250,7 @@ where
         templates: None,
         no_state: false,
         quiet: false,
+        fast_math: false,
     };
 
     while let Some(raw) = it.next() {
@@ -261,6 +266,7 @@ where
             "--templates" => args.templates = Some(PathBuf::from(take_value(it, flag, inline)?)),
             "--no-state" => args.no_state = true,
             "--quiet" => args.quiet = true,
+            "--fast-math" => args.fast_math = true,
             other if other.starts_with("--") => {
                 return Err(ParseError(format!("unknown option '{other}' for 'run'")));
             }
@@ -308,7 +314,12 @@ fn parse_calibrate<I>(it: &mut ArgIter<I>) -> Result<Command, ParseError>
 where
     I: Iterator<Item = String>,
 {
-    let mut args = CalibrateArgs { quick: false, threads: 0, save: false, out: None };
+    let mut args = CalibrateArgs {
+        quick: false,
+        threads: 0,
+        save: false,
+        out: None,
+    };
     while let Some(raw) = it.next() {
         let (flag, inline) = split_flag(&raw);
         match flag {
@@ -317,7 +328,9 @@ where
             "--save" => args.save = true,
             "--out" => args.out = Some(PathBuf::from(take_value(it, flag, inline)?)),
             other => {
-                return Err(ParseError(format!("unknown option '{other}' for 'calibrate'")));
+                return Err(ParseError(format!(
+                    "unknown option '{other}' for 'calibrate'"
+                )));
             }
         }
     }
@@ -335,6 +348,7 @@ where
         threads: 0,
         repeat: 3,
         json: false,
+        fast_math: false,
     };
     while let Some(raw) = it.next() {
         let (flag, inline) = split_flag(&raw);
@@ -353,6 +367,7 @@ where
                 args.repeat = repeat as u32;
             }
             "--json" => args.json = true,
+            "--fast-math" => args.fast_math = true,
             other => {
                 return Err(ParseError(format!("unknown option '{other}' for 'bench'")));
             }
@@ -560,11 +575,29 @@ mod tests {
         assert!(parse_str(&["run"]).is_err());
         assert_eq!(
             parse_str(&["calibrate"]).unwrap(),
-            Command::Calibrate(CalibrateArgs { quick: false, threads: 0, save: false, out: None })
+            Command::Calibrate(CalibrateArgs {
+                quick: false,
+                threads: 0,
+                save: false,
+                out: None
+            })
         );
         assert_eq!(
-            parse_str(&["calibrate", "--quick", "--threads=4", "--save", "--out", "c.txt"]).unwrap(),
-            Command::Calibrate(CalibrateArgs { quick: true, threads: 4, save: true, out: Some(PathBuf::from("c.txt")) })
+            parse_str(&[
+                "calibrate",
+                "--quick",
+                "--threads=4",
+                "--save",
+                "--out",
+                "c.txt"
+            ])
+            .unwrap(),
+            Command::Calibrate(CalibrateArgs {
+                quick: true,
+                threads: 4,
+                save: true,
+                out: Some(PathBuf::from("c.txt"))
+            })
         );
         assert!(parse_str(&["calibrate", "--ticks", "5"]).is_err());
         assert!(parse_str(&["run", "a.zip", "b.zip"]).is_err());

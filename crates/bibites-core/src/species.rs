@@ -1400,7 +1400,11 @@ impl SpeciesRegistry {
     pub fn current_used_span(&self, s: &SimSettings) -> f32 {
         let base = s.independents.species_genetic_span;
         let scaling = s.independents.species_span_scaling_factor;
-        let count = if self.cached_span_active_count == usize::MAX { self.active.len() } else { self.cached_span_active_count };
+        let count = if self.cached_span_active_count == usize::MAX {
+            self.active.len()
+        } else {
+            self.cached_span_active_count
+        };
         base + (count.saturating_sub(SPECIES_SPAN_FREE_COUNT)) as f32 * scaling
     }
 
@@ -1544,7 +1548,12 @@ impl SpeciesRegistry {
 
     /// `GlobalLineageManager.CheckSpeciesOfEgg` (an egg that resumes hatching after a load): the first active species whose distance to the egg is
     /// within the used span, else the nearest one (`None` when no species is active).
-    pub fn check_species_of_egg(&mut self, genome: &Genome, brain: &Brain, s: &SimSettings) -> Option<SpeciesId> {
+    pub fn check_species_of_egg(
+        &mut self,
+        genome: &Genome,
+        brain: &Brain,
+        s: &SimSettings,
+    ) -> Option<SpeciesId> {
         let span = self.used_span(s);
         let mut best: Option<(f32, SpeciesId)> = None;
         for id in self.active.clone() {
@@ -1569,15 +1578,34 @@ impl SpeciesRegistry {
         brain: &Brain,
         only_look_up: bool,
     ) -> SpeciesId {
-        let found = if name.is_empty() { None } else { self.records.iter().find(|record| record.name() == name).map(|record| record.id) };
+        let found = if name.is_empty() {
+            None
+        } else {
+            self.records
+                .iter()
+                .find(|record| record.name() == name)
+                .map(|record| record.id)
+        };
         let Some(id) = found else {
-            return self.add_template_species(if name.is_empty() { "Zz zzspecies" } else { name }, description, genome, brain);
+            return self.add_template_species(
+                if name.is_empty() {
+                    "Zz zzspecies"
+                } else {
+                    name
+                },
+                description,
+                genome,
+                brain,
+            );
         };
         if only_look_up || self.active.contains(&id) {
             return id;
         }
         let recorded = self.index_of(id).unwrap_or(usize::MAX);
-        let place = self.active.iter().position(|other| self.index_of(*other).is_some_and(|index| index > recorded));
+        let place = self
+            .active
+            .iter()
+            .position(|other| self.index_of(*other).is_some_and(|index| index > recorded));
         match place {
             Some(at) => self.active.insert(at, id),
             None => self.active.push(id),
@@ -1762,6 +1790,17 @@ impl SpeciesRegistry {
             if let Some(record) = self.get_mut(species) {
                 record.stats.count = record.stats.count.saturating_add(1);
             }
+        }
+    }
+
+    /// Sets each species' member count in a single O(records) pass using a direct lookup closure
+    /// (eliminating the O(active × records) linear scan of `reconcile_counts_by_species`).
+    pub fn reconcile_counts_with<F>(&mut self, mut count_of: F)
+    where
+        F: FnMut(SpeciesId) -> u32,
+    {
+        for record in &mut self.records {
+            record.stats.count = count_of(record.id);
         }
     }
 
@@ -2555,7 +2594,10 @@ mod tests {
         let mut far = genome.clone();
         outlier(&mut far);
         let other = registry.add_template_species("Zzb zztwo", "", &far, &brain);
-        assert_eq!(registry.check_species_of_egg(&genome, &brain, &s), Some(near));
+        assert_eq!(
+            registry.check_species_of_egg(&genome, &brain, &s),
+            Some(near)
+        );
         assert_eq!(registry.check_species_of_egg(&far, &brain, &s), Some(other));
     }
 
@@ -2565,11 +2607,20 @@ mod tests {
         let mut registry = SpeciesRegistry::new();
         let (genome, brain) = pair();
         let first = registry.find_species_from_template("Zza zzone", "", &genome, &brain, false);
-        assert_eq!(registry.find_species_from_template("Zza zzone", "", &genome, &brain, false), first);
+        assert_eq!(
+            registry.find_species_from_template("Zza zzone", "", &genome, &brain, false),
+            first
+        );
         registry.active.clear();
-        assert_eq!(registry.find_species_from_template("Zza zzone", "", &genome, &brain, true), first);
+        assert_eq!(
+            registry.find_species_from_template("Zza zzone", "", &genome, &brain, true),
+            first
+        );
         assert!(registry.active.is_empty());
-        assert_eq!(registry.find_species_from_template("Zza zzone", "", &genome, &brain, false), first);
+        assert_eq!(
+            registry.find_species_from_template("Zza zzone", "", &genome, &brain, false),
+            first
+        );
         assert_eq!(registry.active, vec![first]);
         let _ = s;
     }
@@ -2964,7 +3015,14 @@ mod tests {
         let s = settings();
         let (genome, brain) = pair();
         let ids: Vec<SpeciesId> = (0..25)
-            .map(|n| registry.add_template_species(&format!("Zz{} zzspecies", "a".repeat(n + 1)), "", &genome, &brain))
+            .map(|n| {
+                registry.add_template_species(
+                    &format!("Zz{} zzspecies", "a".repeat(n + 1)),
+                    "",
+                    &genome,
+                    &brain,
+                )
+            })
             .collect();
         let base = s.independents.species_genetic_span;
         let scaling = s.independents.species_span_scaling_factor;
@@ -2998,9 +3056,18 @@ mod tests {
             let parent = *line.last().expect("the line");
             line.push(registry.create_species(&genome, &brain, &meta, Some(parent)));
         }
-        let genus: Vec<String> = line.iter().map(|id| registry.get(*id).expect("record").generic_name.clone()).collect();
-        assert!(genus[..5].iter().all(|name| *name == genus[0]), "the root and its four descendants share a genus: {genus:?}");
-        assert_ne!(genus[5], genus[4], "the sixth species of the line takes a new genus: {genus:?}");
+        let genus: Vec<String> = line
+            .iter()
+            .map(|id| registry.get(*id).expect("record").generic_name.clone())
+            .collect();
+        assert!(
+            genus[..5].iter().all(|name| *name == genus[0]),
+            "the root and its four descendants share a genus: {genus:?}"
+        );
+        assert_ne!(
+            genus[5], genus[4],
+            "the sixth species of the line takes a new genus: {genus:?}"
+        );
         // The new genus starts a count of its own: the species that follow keep it.
         assert!(genus[5..].iter().all(|name| *name == genus[5]), "{genus:?}");
     }
@@ -3024,24 +3091,40 @@ mod tests {
         // `SpeciesNameGenerator.latinNames`: the words of the game's `patreon_supporters` asset (the four the source names, then the
         // supporters', the biggest pledges first), exactly as the game has them: some end in a space.
         assert!(LATIN_NAMES.len() > 800, "{}", LATIN_NAMES.len());
-        assert_eq!(LATIN_NAMES[0], "leo", "the creator's pledge is `int.MaxValue`");
+        assert_eq!(
+            LATIN_NAMES[0], "leo",
+            "the creator's pledge is `int.MaxValue`"
+        );
         for built_in in ["borgpolisi", "aentekus", "mayzi"] {
             assert!(LATIN_NAMES.contains(&built_in), "{built_in}");
         }
-        assert!(LATIN_NAMES.iter().any(|word| word.ends_with(' ')), "the trailing spaces of the game's data are kept");
+        assert!(
+            LATIN_NAMES.iter().any(|word| word.ends_with(' ')),
+            "the trailing spaces of the game's data are kept"
+        );
         let mut registry = SpeciesRegistry::with_seed(7);
         let mut last_half = 0;
         for _ in 0..2_000 {
             let generic = registry.random_unused_genus();
             let specific = registry.random_unused_specific(Some(&generic));
             // The genus is a word with its first letter raised, the epithet a word as it is.
-            assert!(LATIN_NAMES.iter().any(|word| capitalize(word) == generic), "{generic:?}");
+            assert!(
+                LATIN_NAMES.iter().any(|word| capitalize(word) == generic),
+                "{generic:?}"
+            );
             assert!(LATIN_NAMES.contains(&specific.as_str()), "{specific:?}");
-            last_half += usize::from(LATIN_NAMES[LATIN_NAMES.len() / 2..].iter().any(|word| capitalize(word) == generic));
+            last_half += usize::from(
+                LATIN_NAMES[LATIN_NAMES.len() / 2..]
+                    .iter()
+                    .any(|word| capitalize(word) == generic),
+            );
         }
         // `1 - U^4` is near 1 for most draws: a genus comes from the end of the list far more often than from its start
         // (P(second half) = 0.5^(1/4) = 0.84).
-        assert!((1_500..=1_850).contains(&last_half), "{last_half} of 2000 genera from the second half of the list");
+        assert!(
+            (1_500..=1_850).contains(&last_half),
+            "{last_half} of 2000 genera from the second half of the list"
+        );
     }
 
     /// Test-only helper to create a child species directly (assignment cannot be
@@ -3726,7 +3809,11 @@ mod checkpoint_tests {
         registry.max_energy = 0.0;
         // The sample species' log has points of 12.5, 12.5, 6.25, 0, 0, 18.75 (newest first in `at`): the most together is 18.75.
         registry.raise_max_energy_from_history();
-        assert!((registry.max_energy() - 18.75).abs() < 1e-3, "{}", registry.max_energy());
+        assert!(
+            (registry.max_energy() - 18.75).abs() < 1e-3,
+            "{}",
+            registry.max_energy()
+        );
         // A stored value above what the logs give stays (a game save).
         registry.max_energy = 500.0;
         registry.raise_max_energy_from_history();

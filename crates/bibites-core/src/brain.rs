@@ -22,6 +22,8 @@ use crate::error::{Error, Result};
 use crate::genome::{self, Genome, GenomeSettings, MutationFactor};
 use crate::math::{clamp, exp, gaussian, relu, sigmoid, sin, tanh};
 use crate::rng::Rng;
+use std::collections::HashMap;
+use std::sync::{Arc, OnceLock, Weak};
 
 /// Number of input nodes (`NEATBrain.NInputs`, `NEATBrain.cs:243`).
 pub const N_INPUTS: usize = 33;
@@ -565,7 +567,7 @@ pub trait InternalSenseSource {
 }
 
 /// One brain update's input vector.
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct BrainInputs {
     values: [f32; N_INPUTS],
 }
@@ -1022,7 +1024,11 @@ pub(crate) fn activation(
         raw_input + bias
     };
     (
-        clamp(activation_function(kind, bias, x, prev_out, prev_in, period), -OUTPUT_CLAMP, OUTPUT_CLAMP),
+        clamp(
+            activation_function(kind, bias, x, prev_out, prev_in, period),
+            -OUTPUT_CLAMP,
+            OUTPUT_CLAMP,
+        ),
         x,
     )
 }
@@ -1036,7 +1042,14 @@ pub(crate) fn activation(
 /// with `f32` steps 3,841, 1,768, 649, 1,281 and 631 of them were). A single operation is the same either way (`double` holds the exact result of one
 /// `f32` operation, and rounding that once is the `f32` operation).
 #[inline]
-fn activation_function(kind: NodeType, bias: f32, x: f32, prev_out: f32, prev_in: f32, period: f32) -> f32 {
+fn activation_function(
+    kind: NodeType,
+    bias: f32,
+    x: f32,
+    prev_out: f32,
+    prev_in: f32,
+    period: f32,
+) -> f32 {
     match kind {
         NodeType::Input | NodeType::Linear | NodeType::Mult => x,
         NodeType::Sigmoid => sigmoid(x),
@@ -1060,7 +1073,8 @@ fn activation_function(kind: NodeType, bias: f32, x: f32, prev_out: f32, prev_in
         NodeType::Integrator => (f64::from(prev_out) + f64::from(x) * f64::from(period)) as f32,
         // `input - node.LastInput + node.LastOutput * Mathf.Exp((0f - node.baseActivation) * period)`: the `Exp` takes and returns a float.
         NodeType::Inhibitory => {
-            ((f64::from(x) - f64::from(prev_in)) + f64::from(prev_out) * f64::from(exp(-bias * period))) as f32
+            ((f64::from(x) - f64::from(prev_in))
+                + f64::from(prev_out) * f64::from(exp(-bias * period))) as f32
         }
         NodeType::SoftLatch => soft_latch(bias, x, prev_out, prev_in),
     }
@@ -1079,7 +1093,11 @@ pub fn execute_neuron_from_activation(
     period: f32,
 ) -> (f32, f32) {
     (
-        clamp(activation_function(kind, bias, x, prev_out, prev_in, period), -OUTPUT_CLAMP, OUTPUT_CLAMP),
+        clamp(
+            activation_function(kind, bias, x, prev_out, prev_in, period),
+            -OUTPUT_CLAMP,
+            OUTPUT_CLAMP,
+        ),
         x,
     )
 }
@@ -1129,10 +1147,83 @@ pub(crate) fn soft_latch(bias: f32, x: f32, last_output: f32, last_input: f32) -
     (f64::from(num3) + (1.0 - f64::from(num3)) * e2) as f32
 }
 
+/// Extracts 4 disjoint mutable references at strictly increasing indices in 100% safe Rust.
+#[inline]
+fn take_4_mut<T>(slice: &mut [T], idx: [usize; 4]) -> [&mut T; 4] {
+    let (a, r) = slice
+        .split_at_mut(idx[0])
+        .1
+        .split_first_mut()
+        .expect("idx[0]");
+    let (b, r) = r
+        .split_at_mut(idx[1] - idx[0] - 1)
+        .1
+        .split_first_mut()
+        .expect("idx[1]");
+    let (c, r) = r
+        .split_at_mut(idx[2] - idx[1] - 1)
+        .1
+        .split_first_mut()
+        .expect("idx[2]");
+    let (d, _) = r
+        .split_at_mut(idx[3] - idx[2] - 1)
+        .1
+        .split_first_mut()
+        .expect("idx[3]");
+    [a, b, c, d]
+}
+
+/// Extracts 8 disjoint mutable references at strictly increasing indices in 100% safe Rust.
+#[inline]
+fn take_8_mut<T>(slice: &mut [T], idx: [usize; 8]) -> [&mut T; 8] {
+    let (a, r) = slice
+        .split_at_mut(idx[0])
+        .1
+        .split_first_mut()
+        .expect("idx[0]");
+    let (b, r) = r
+        .split_at_mut(idx[1] - idx[0] - 1)
+        .1
+        .split_first_mut()
+        .expect("idx[1]");
+    let (c, r) = r
+        .split_at_mut(idx[2] - idx[1] - 1)
+        .1
+        .split_first_mut()
+        .expect("idx[2]");
+    let (d, r) = r
+        .split_at_mut(idx[3] - idx[2] - 1)
+        .1
+        .split_first_mut()
+        .expect("idx[3]");
+    let (e, r) = r
+        .split_at_mut(idx[4] - idx[3] - 1)
+        .1
+        .split_first_mut()
+        .expect("idx[4]");
+    let (f, r) = r
+        .split_at_mut(idx[5] - idx[4] - 1)
+        .1
+        .split_first_mut()
+        .expect("idx[5]");
+    let (g, r) = r
+        .split_at_mut(idx[6] - idx[5] - 1)
+        .1
+        .split_first_mut()
+        .expect("idx[6]");
+    let (h, _) = r
+        .split_at_mut(idx[7] - idx[6] - 1)
+        .1
+        .split_first_mut()
+        .expect("idx[7]");
+    [a, b, c, d, e, f, g, h]
+}
+
 /// One node of the compiled plan that has incoming synapses: its edges are `plan_edges[begin..end]`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct PlanGroup {
-    target: u32,
+    /// Precomputed offset in `Brain::runtime` for `(value, last_out, last_in)`.
+    dst_off: u32,
     begin: u32,
     end: u32,
     bias: f32,
@@ -1142,9 +1233,18 @@ struct PlanGroup {
 /// One enabled synapse of the compiled plan.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct PlanEdge {
-    source: u32,
+    /// Precomputed offset in `Brain::runtime` for the source node's `last_out`.
+    src_off: u32,
     weight: f32,
 }
+
+/// Offset in `Brain::runtime` where non-input node `(value, last_out, last_in)` triples begin.
+/// Layout of `runtime` (length `node_count * 3`, one contiguous heap allocation):
+/// - `[0 .. N_INPUTS]`: input bank 0
+/// - `[N_INPUTS .. 2 * N_INPUTS]`: input bank 1 (banks alternate on `step` with zero copy)
+/// - `[2 * N_INPUTS .. 3 * N_INPUTS]`: input `last_in` (cold, kept for exact save/checkpoint round-trip)
+/// - `[3 * N_INPUTS ..]`: for each non-input node `i >= N_INPUTS`, `[value, last_out, last_in]`
+const RUNTIME_NON_INPUT_BASE: usize = N_INPUTS * 3;
 
 /// A NEAT brain: node/synapse SoA plus a CSR execution plan.
 ///
@@ -1153,26 +1253,14 @@ struct PlanEdge {
 /// (template semantics: state zeroed and bias-initialised like the game's
 /// `FinalizeEditing`).
 #[derive(Clone, Debug, PartialEq)]
-#[repr(C)]
-pub struct Brain {
-    /// `Node.Value`: current output.
-    value: Vec<f32>,
-    /// `Node.LastOutput`: value readable by the network this tick.
-    last_out: Vec<f32>,
-    /// `Node.LastInput`: previous full activation `x`.
-    last_in: Vec<f32>,
-    /// The compiled execution plan: one record for each node that has incoming synapses, in the order of `targets` (what
-    /// `step` reads instead of `targets`, `kind`, `bias`, `offsets`, `target_syns`, `syn_weight` and `syn_in`: two small
-    /// arrays instead of seven scattered ones). Rebuilt with the CSR plan; an edit of a kind, a bias or a weight marks
-    /// `plan_dirty`.
+pub(crate) struct BrainTopology {
+    /// Compiled execution plan: one record per node with enabled incoming synapses, in CSR target order.
     plan_groups: Vec<PlanGroup>,
-    /// The edges of the compiled plan: source node and weight of each enabled synapse, grouped by target, in CSR order.
+    /// Compiled enabled synapse edges grouped by target.
     plan_edges: Vec<PlanEdge>,
-    /// Cached bitmask of inputs with at least one outgoing synapse (enabled or
-    /// not ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â the game's `Node.NOut > 0`, `NEATBrain.cs:467-507`).
+    /// Cached bitmask of inputs with at least one outgoing synapse (enabled or not).
     used_input_mask: u64,
-    /// Set when topology changed and the CSR plan/masks need a rebuild before
-    /// the next step (`Brain::ensure_plan`).
+    /// Set when topology changed and the CSR plan/masks need a rebuild before the next step.
     plan_dirty: bool,
     /// Cached bitmask of outputs with at least one incoming synapse.
     used_output_mask: u16,
@@ -1187,22 +1275,272 @@ pub struct Brain {
     syn_weight: Vec<f32>,
     syn_enabled: Vec<bool>,
     syn_innovation: Vec<i64>,
-    targets: Vec<u32>,
-    offsets: Vec<u32>,
-    target_syns: Vec<u32>,
     in_degree: Vec<u16>,
     out_degree: Vec<u16>,
     node_max_innovation: i64,
     connection_max_innovation: i64,
-    /// Innovation numbers of synapses disabled by an `AddNeuron` split during
-    /// the current mutation pass. The game's `disabledSynapses` candidate list
-    /// is only built at copy time / rebuilt after removals and toggled, so
-    /// these are not removal candidates until then (`NEATBrain.cs:391-398,
-    /// 758-763, 996-1003`). Always empty outside [`Brain::mutate`].
-    split_disabled: Vec<i64>,
+}
+
+impl BrainTopology {
+    fn recompute_degrees(&mut self) {
+        let n = self.kind.len();
+        self.in_degree.clear();
+        self.in_degree.resize(n, 0);
+        self.out_degree.clear();
+        self.out_degree.resize(n, 0);
+        self.used_input_mask = 0;
+        self.used_output_mask = 0;
+        for s in 0..self.syn_in.len() {
+            let a = self.syn_in[s] as usize;
+            let b = self.syn_out[s] as usize;
+            if a != b {
+                self.out_degree[a] += 1;
+                self.in_degree[b] += 1;
+                if a < N_INPUTS {
+                    self.used_input_mask |= 1_u64 << (a as u64);
+                }
+                if (FIRST_OUTPUT..FIRST_HIDDEN).contains(&b) {
+                    self.used_output_mask |= 1_u16 << ((b - FIRST_OUTPUT) as u16);
+                }
+            }
+        }
+    }
+
+    fn rebuild_csr(&mut self) {
+        self.compile_plan();
+    }
+
+    fn compile_plan(&mut self) {
+        let (groups, edges) = self.compiled_plan();
+        self.plan_groups = groups;
+        self.plan_edges = edges;
+    }
+
+    fn compiled_plan(&self) -> (Vec<PlanGroup>, Vec<PlanEdge>) {
+        let n = self.kind.len();
+        let mut targets = Vec::new();
+        let mut scratch = vec![0_u32; n * 3];
+        let (slot, rest) = scratch.split_at_mut(n);
+        slot.fill(u32::MAX);
+        let (counts, cursor) = rest.split_at_mut(n);
+        for s in 0..self.syn_in.len() {
+            if !self.syn_enabled[s] {
+                continue;
+            }
+            let out = self.syn_out[s] as usize;
+            if !self.herding_enabled && out == HERDING_SKIPPED_NODE {
+                continue;
+            }
+            if slot[out] == u32::MAX {
+                slot[out] = targets.len() as u32;
+                targets.push(out as u32);
+            }
+            counts[out] += 1;
+        }
+        let mut groups = Vec::with_capacity(targets.len());
+        let mut acc = 0_u32;
+        for (g, &target) in targets.iter().enumerate() {
+            let begin = acc;
+            acc += counts[target as usize];
+            cursor[g] = begin;
+            groups.push(PlanGroup {
+                dst_off: (RUNTIME_NON_INPUT_BASE + (target as usize - N_INPUTS) * 3) as u32,
+                begin,
+                end: acc,
+                bias: self.bias[target as usize],
+                kind: self.kind[target as usize],
+            });
+        }
+        let mut edges = vec![
+            PlanEdge {
+                src_off: 0,
+                weight: 0.0
+            };
+            acc as usize
+        ];
+        for s in 0..self.syn_in.len() {
+            if !self.syn_enabled[s] {
+                continue;
+            }
+            let out = self.syn_out[s] as usize;
+            if !self.herding_enabled && out == HERDING_SKIPPED_NODE {
+                continue;
+            }
+            let g = slot[out] as usize;
+            let src = self.syn_in[s] as usize;
+            let src_off = if src < N_INPUTS {
+                (N_INPUTS + src) as u32
+            } else {
+                (RUNTIME_NON_INPUT_BASE + (src - N_INPUTS) * 3 + 1) as u32
+            };
+            edges[cursor[g] as usize] = PlanEdge {
+                src_off,
+                weight: self.syn_weight[s],
+            };
+            cursor[g] += 1;
+        }
+        (groups, edges)
+    }
+
+    fn find_synapse(&self, node_in: u32, node_out: u32) -> Option<usize> {
+        self.syn_in
+            .iter()
+            .zip(self.syn_out.iter())
+            .position(|(a, b)| *a == node_in && *b == node_out)
+    }
+
+    fn push_synapse(&mut self, node_in: u32, node_out: u32, weight: f32, enabled: bool) -> usize {
+        mutation_counters::add_synapse_added(1);
+        let index = self.syn_in.len();
+        self.syn_in.push(node_in);
+        self.syn_out.push(node_out);
+        self.syn_weight.push(weight);
+        self.syn_enabled.push(enabled);
+        let inov = self.connection_max_innovation;
+        self.connection_max_innovation += 1;
+        self.syn_innovation.push(inov);
+        if node_in != node_out {
+            self.out_degree[node_in as usize] += 1;
+            self.in_degree[node_out as usize] += 1;
+            if (node_in as usize) < N_INPUTS {
+                self.used_input_mask |= 1_u64 << (node_in as u64);
+            }
+            if (FIRST_OUTPUT..FIRST_HIDDEN).contains(&(node_out as usize)) {
+                self.used_output_mask |= 1_u16 << ((node_out - FIRST_OUTPUT as u32) as u16);
+            }
+        }
+        self.plan_dirty = true;
+        index
+    }
+
+    fn compact_synapses_where(&mut self, mut remove: impl FnMut(usize, u32, u32) -> bool) {
+        let len = self.syn_in.len();
+        let mut write = 0_usize;
+        for read in 0..len {
+            let a = self.syn_in[read];
+            let b = self.syn_out[read];
+            if remove(read, a, b) {
+                continue;
+            }
+            if write != read {
+                self.syn_in[write] = a;
+                self.syn_out[write] = b;
+                self.syn_weight[write] = self.syn_weight[read];
+                self.syn_enabled[write] = self.syn_enabled[read];
+                self.syn_innovation[write] = self.syn_innovation[read];
+            }
+            write += 1;
+        }
+        mutation_counters::add_synapse_removed((len - write) as u64);
+        self.syn_in.truncate(write);
+        self.syn_out.truncate(write);
+        self.syn_weight.truncate(write);
+        self.syn_enabled.truncate(write);
+        self.syn_innovation.truncate(write);
+    }
+}
+
+/// Lightweight weak-reference interning table used during save loading so loaded clones of
+/// the same species share one [`Arc<BrainTopology>`] without leaking memory once they die.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct BrainTopologyInterner {
+    entries: HashMap<u64, Vec<Weak<BrainTopology>>>,
+}
+
+impl BrainTopologyInterner {
+    pub(crate) fn intern(&mut self, brain: &mut Brain) {
+        let key = brain.topology_hash();
+        let bucket = self.entries.entry(key).or_default();
+        bucket.retain(|weak| weak.strong_count() > 0);
+        for weak in bucket.iter() {
+            if let Some(existing) = weak.upgrade()
+                && *existing == *brain.topo
+            {
+                brain.topo = existing;
+                return;
+            }
+        }
+        if bucket.len() < 8 {
+            bucket.push(Arc::downgrade(&brain.topo));
+        }
+        if self.entries.len() > 2048 {
+            self.entries.retain(|_, list| {
+                list.retain(|weak| weak.strong_count() > 0);
+                !list.is_empty()
+            });
+        }
+    }
+}
+
+/// A NEAT brain: compact hot runtime state plus copy-on-write shared topology.
+///
+/// Hot state (`runtime`, `topo` handle, `cur_input_bank`) occupies 40 bytes inline so
+/// `BibiteRecord` shrinks by 320 bytes and unmutated clones share a single compiled
+/// topology allocation across the population.
+#[derive(Clone, Debug)]
+#[repr(C)]
+pub struct Brain {
+    /// Unified runtime node state (`node_count * 3` floats; see [`RUNTIME_NON_INPUT_BASE`]).
+    runtime: Vec<f32>,
+    /// Copy-on-write shared topology and compiled CSR execution plan (`Arc::make_mut` on edit/mutation).
+    topo: Arc<BrainTopology>,
+    /// Active input bank (`0` or `1`) in `runtime[0..2*N_INPUTS]`; flipped on every `step`.
+    cur_input_bank: u8,
+}
+
+impl PartialEq for Brain {
+    fn eq(&self, other: &Self) -> bool {
+        if !Arc::ptr_eq(&self.topo, &other.topo) && *self.topo != *other.topo {
+            return false;
+        }
+        // Compare logical input banks and non-input triples independent of `cur_input_bank`.
+        let sc = self.cur_input_base();
+        let oc = other.cur_input_base();
+        let sp = self.prev_input_base();
+        let op = other.prev_input_base();
+        self.runtime[sc..sc + N_INPUTS] == other.runtime[oc..oc + N_INPUTS]
+            && self.runtime[sp..sp + N_INPUTS] == other.runtime[op..op + N_INPUTS]
+            && self.runtime[N_INPUTS * 2..] == other.runtime[N_INPUTS * 2..]
+    }
 }
 
 impl Brain {
+    #[inline]
+    fn cur_input_base(&self) -> usize {
+        usize::from(self.cur_input_bank) * N_INPUTS
+    }
+
+    #[inline]
+    fn prev_input_base(&self) -> usize {
+        usize::from(self.cur_input_bank ^ 1) * N_INPUTS
+    }
+
+    #[inline]
+    fn val_idx(&self, index: usize) -> usize {
+        if index < N_INPUTS {
+            self.cur_input_base() + index
+        } else {
+            RUNTIME_NON_INPUT_BASE + (index - N_INPUTS) * 3
+        }
+    }
+
+    #[inline]
+    fn last_out_idx(&self, index: usize) -> usize {
+        if index < N_INPUTS {
+            self.prev_input_base() + index
+        } else {
+            RUNTIME_NON_INPUT_BASE + (index - N_INPUTS) * 3 + 1
+        }
+    }
+
+    #[inline]
+    fn last_in_idx(&self, index: usize) -> usize {
+        if index < N_INPUTS {
+            N_INPUTS * 2 + index
+        } else {
+            RUNTIME_NON_INPUT_BASE + (index - N_INPUTS) * 3 + 2
+        }
+    }
     /// The official "Basic bibite" starter brain: 48 nodes, 3 enabled synapses,
     /// captured from `testdata/real/templates_current/Basic_bibite_0.6.3.1.bb8template`.
     ///
@@ -1217,76 +1555,88 @@ impl Brain {
 
     /// [`Brain::starter`] with an explicit period for the initial activation.
     pub fn starter_with_period(period: f32) -> Self {
-        let mut nodes = Vec::with_capacity(FIRST_HIDDEN);
-        for (i, input) in ALL_INPUTS.iter().enumerate() {
-            nodes.push(NodeRecord {
-                node_type: NodeType::Input,
-                index: i as u32,
-                innovation: i as i64 + 1,
-                desc: Some(input.name().to_string()),
-                base_activation: 0.0,
-                value: 0.0,
-                last_input: 0.0,
-                last_output: 0.0,
-            });
-        }
-        let biases = [
-            0.453_592_9_f32, // Accelerate
-            0.0,             // Rotate
-            0.0,             // Herding
-            0.2,             // EggProduction
-            0.0,             // Want2Lay
-            1.228,           // Want2Eat
-            -2.066_895_5,    // Digestion
-            0.0,             // Grab
-            0.0,             // ClkReset
-            0.0,             // PhereOut1
-            0.0,             // PhereOut2
-            0.0,             // PhereOut3
-            0.0,             // Want2Grow
-            0.0,             // Want2Heal
-            0.0,             // Want2Attack
-        ];
-        for (i, output) in ALL_OUTPUTS.iter().enumerate() {
-            let index = FIRST_OUTPUT + i;
-            nodes.push(NodeRecord {
-                node_type: output.node_type(),
-                index: index as u32,
-                innovation: index as i64 + 1,
-                desc: Some(output.name().to_string()),
-                base_activation: biases[i],
-                value: 0.0,
-                last_input: 0.0,
-                last_output: 0.0,
-            });
-        }
-        let synapses = [
-            SynapseRecord {
-                innovation: 1,
-                node_in: Input::Fullness.index() as u32,
-                node_out: FIRST_OUTPUT as u32 + Output::Digestion.index() as u32,
-                weight: 4.072_957_5,
-                enabled: true,
-            },
-            SynapseRecord {
-                innovation: 2,
-                node_in: Input::PlantAngle.index() as u32,
-                node_out: FIRST_OUTPUT as u32 + Output::Rotate.index() as u32,
-                weight: 1.159_251_3,
-                enabled: true,
-            },
-            SynapseRecord {
-                innovation: 3,
-                node_in: Input::PlantCloseness.index() as u32,
-                node_out: FIRST_OUTPUT as u32 + Output::Accelerate.index() as u32,
-                weight: -0.401_356,
-                enabled: true,
-            },
-        ];
-        let mut brain = Self::from_template_records(&nodes, &synapses, period)
-            .expect("starter brain records are valid");
-        brain.node_max_innovation = FIRST_HIDDEN as i64 + 1; // 49; next hidden gets 50
-        brain.connection_max_innovation = 4; // next new synapse gets Inov 4
+        static STARTER_TOPO: OnceLock<Arc<BrainTopology>> = OnceLock::new();
+        let topo = Arc::clone(STARTER_TOPO.get_or_init(|| {
+            let mut nodes = Vec::with_capacity(FIRST_HIDDEN);
+            for (i, input) in ALL_INPUTS.iter().enumerate() {
+                nodes.push(NodeRecord {
+                    node_type: NodeType::Input,
+                    index: i as u32,
+                    innovation: i as i64 + 1,
+                    desc: Some(input.name().to_string()),
+                    base_activation: 0.0,
+                    value: 0.0,
+                    last_input: 0.0,
+                    last_output: 0.0,
+                });
+            }
+            let biases = [
+                0.453_592_9_f32, // Accelerate
+                0.0,             // Rotate
+                0.0,             // Herding
+                0.2,             // EggProduction
+                0.0,             // Want2Lay
+                1.228,           // Want2Eat
+                -2.066_895_5,    // Digestion
+                0.0,             // Grab
+                0.0,             // ClkReset
+                0.0,             // PhereOut1
+                0.0,             // PhereOut2
+                0.0,             // PhereOut3
+                0.0,             // Want2Grow
+                0.0,             // Want2Heal
+                0.0,             // Want2Attack
+            ];
+            for (i, output) in ALL_OUTPUTS.iter().enumerate() {
+                let index = FIRST_OUTPUT + i;
+                nodes.push(NodeRecord {
+                    node_type: output.node_type(),
+                    index: index as u32,
+                    innovation: index as i64 + 1,
+                    desc: Some(output.name().to_string()),
+                    base_activation: biases[i],
+                    value: 0.0,
+                    last_input: 0.0,
+                    last_output: 0.0,
+                });
+            }
+            let synapses = [
+                SynapseRecord {
+                    innovation: 1,
+                    node_in: Input::Fullness.index() as u32,
+                    node_out: FIRST_OUTPUT as u32 + Output::Digestion.index() as u32,
+                    weight: 4.072_957_5,
+                    enabled: true,
+                },
+                SynapseRecord {
+                    innovation: 2,
+                    node_in: Input::PlantAngle.index() as u32,
+                    node_out: FIRST_OUTPUT as u32 + Output::Rotate.index() as u32,
+                    weight: 1.159_251_3,
+                    enabled: true,
+                },
+                SynapseRecord {
+                    innovation: 3,
+                    node_in: Input::PlantCloseness.index() as u32,
+                    node_out: FIRST_OUTPUT as u32 + Output::Accelerate.index() as u32,
+                    weight: -0.401_356,
+                    enabled: true,
+                },
+            ];
+            let mut brain =
+                Self::build(&nodes, &synapses, true).expect("starter brain records are valid");
+            brain.repair_floating_hidden();
+            let t = Arc::make_mut(&mut brain.topo);
+            t.node_max_innovation = FIRST_HIDDEN as i64 + 1; // 49; next hidden gets 50
+            t.connection_max_innovation = 4; // next new synapse gets Inov 4
+            brain.topo
+        }));
+        let mut brain = Self {
+            runtime: vec![0.0_f32; topo.kind.len() * 3],
+            topo,
+            cur_input_bank: 0,
+        };
+        brain.initialize_states(period);
         brain
     }
 
@@ -1309,23 +1659,26 @@ impl Brain {
     /// The world calls this when it loads a bibite from a save; [`Brain::from_records`] itself keeps the records' node state exactly (the replay of the game's brain ticks and the
     /// editor depend on that).
     pub fn heal_unfed_nodes(&mut self) {
-        let mut fed = vec![false; self.kind.len()];
-        for (index, &enabled) in self.syn_enabled.iter().enumerate() {
-            if enabled && let Some(slot) = fed.get_mut(self.syn_out[index] as usize) {
+        let mut fed = vec![false; self.topo.kind.len()];
+        for (index, &enabled) in self.topo.syn_enabled.iter().enumerate() {
+            if enabled && let Some(slot) = fed.get_mut(self.topo.syn_out[index] as usize) {
                 *slot = true;
             }
         }
-        for i in FIRST_OUTPUT..self.kind.len() {
+        for i in FIRST_OUTPUT..self.topo.kind.len() {
             if fed[i] {
                 continue;
             }
-            let (fresh, last_in) = activation(self.kind[i], self.bias[i], 0.0, 0.0, 0.0, 1.0);
+            let (fresh, last_in) =
+                activation(self.topo.kind[i], self.topo.bias[i], 0.0, 0.0, 0.0, 1.0);
             let tolerance = 1e-4 * fresh.abs().max(1.0);
-            let close = |held: f32| (held - fresh).abs() <= tolerance || held.to_bits() == fresh.to_bits();
-            if !close(self.value[i]) || !close(self.last_out[i]) {
-                self.value[i] = fresh;
-                self.last_out[i] = fresh;
-                self.last_in[i] = last_in;
+            let close =
+                |held: f32| (held - fresh).abs() <= tolerance || held.to_bits() == fresh.to_bits();
+            let off = RUNTIME_NON_INPUT_BASE + (i - N_INPUTS) * 3;
+            if !close(self.runtime[off]) || !close(self.runtime[off + 1]) {
+                self.runtime[off] = fresh;
+                self.runtime[off + 1] = fresh;
+                self.runtime[off + 2] = last_in;
             }
         }
     }
@@ -1377,10 +1730,8 @@ impl Brain {
         let mut kind = Vec::with_capacity(n);
         let mut bias = Vec::with_capacity(n);
         let mut innovation = Vec::with_capacity(n);
-        let mut custom_desc: Vec<Option<Box<str>>> = Vec::with_capacity(n);
-        let mut value = vec![0.0_f32; n];
-        let mut last_out = vec![0.0_f32; n];
-        let mut last_in = vec![0.0_f32; n];
+        let mut custom_desc: Vec<Option<Box<str>>> = Vec::with_capacity(n - FIRST_HIDDEN);
+        let mut runtime = vec![0.0_f32; n * 3];
         let mut node_max = FIRST_HIDDEN as i64 + 1;
         for (i, node) in nodes.iter().enumerate() {
             if i < N_INPUTS && node.node_type != NodeType::Input {
@@ -1397,15 +1748,20 @@ impl Brain {
             kind.push(node.node_type);
             bias.push(node.base_activation);
             innovation.push(node.innovation);
-            custom_desc.push(if i < FIRST_HIDDEN {
-                None
-            } else {
-                node.desc.as_deref().map(Box::from)
-            });
+            if i >= FIRST_HIDDEN {
+                custom_desc.push(node.desc.as_deref().map(Box::from));
+            }
             if !zero_state {
-                value[i] = node.value;
-                last_out[i] = node.last_output;
-                last_in[i] = node.last_input;
+                if i < N_INPUTS {
+                    runtime[i] = node.value;
+                    runtime[N_INPUTS + i] = node.last_output;
+                    runtime[N_INPUTS * 2 + i] = node.last_input;
+                } else {
+                    let off = RUNTIME_NON_INPUT_BASE + (i - N_INPUTS) * 3;
+                    runtime[off] = node.value;
+                    runtime[off + 1] = node.last_output;
+                    runtime[off + 2] = node.last_input;
+                }
             }
             node_max = node_max.max(node.innovation);
         }
@@ -1430,22 +1786,16 @@ impl Brain {
             syn_innovation.push(syn.innovation);
             conn_max = conn_max.max(syn.innovation + 1);
         }
-        let mut brain = Self {
+        let mut topo = BrainTopology {
             kind,
             bias,
             innovation,
             custom_desc,
-            value,
-            last_out,
-            last_in,
             syn_in,
             syn_out,
             syn_weight,
             syn_enabled,
             syn_innovation,
-            targets: Vec::new(),
-            offsets: Vec::new(),
-            target_syns: Vec::new(),
             plan_groups: Vec::new(),
             plan_edges: Vec::new(),
             in_degree: vec![0; n],
@@ -1456,29 +1806,32 @@ impl Brain {
             used_input_mask: 0,
             used_output_mask: 0,
             plan_dirty: false,
-            split_disabled: Vec::new(),
         };
-        brain.recompute_degrees();
-        brain.rebuild_csr();
-        Ok(brain)
+        topo.recompute_degrees();
+        topo.rebuild_csr();
+        Ok(Self {
+            runtime,
+            topo: Arc::new(topo),
+            cur_input_bank: 0,
+        })
     }
 
     /// Number of nodes.
     #[inline]
     pub fn node_count(&self) -> usize {
-        self.kind.len()
+        self.topo.kind.len()
     }
 
     /// Number of synapses (enabled or not).
     #[inline]
     pub fn synapse_count(&self) -> usize {
-        self.syn_in.len()
+        self.topo.syn_in.len()
     }
 
     /// Number of hidden nodes.
     #[inline]
     pub fn hidden_count(&self) -> usize {
-        self.kind.len() - FIRST_HIDDEN
+        self.topo.kind.len() - FIRST_HIDDEN
     }
 
     /// Upkeep counters for the body.
@@ -1493,33 +1846,41 @@ impl Brain {
     /// Next hidden-node innovation number (game `nodeMaxInov`).
     #[inline]
     pub fn node_max_innovation(&self) -> i64 {
-        self.node_max_innovation
+        self.topo.node_max_innovation
     }
 
     /// Next connection innovation number (game `connectionMaxInov`).
     #[inline]
     pub fn connection_max_innovation(&self) -> i64 {
-        self.connection_max_innovation
+        self.topo.connection_max_innovation
     }
 
     /// Seeds the innovation counters from world/lineage state (io load).
     pub fn set_innovations(&mut self, node_max: i64, connection_max: i64) {
-        self.node_max_innovation = node_max.max(FIRST_HIDDEN as i64 + 1);
-        self.connection_max_innovation = connection_max.max(1);
+        let node_max = node_max.max(FIRST_HIDDEN as i64 + 1);
+        let connection_max = connection_max.max(1);
+        if self.topo.node_max_innovation != node_max
+            || self.topo.connection_max_innovation != connection_max
+        {
+            let topo = Arc::make_mut(&mut self.topo);
+            topo.node_max_innovation = node_max;
+            topo.connection_max_innovation = connection_max;
+        }
     }
 
     /// Enables/disables herding for CSR construction (game `herdingEnabled`).
     pub fn set_herding_enabled(&mut self, enabled: bool) {
-        if self.herding_enabled != enabled {
-            self.herding_enabled = enabled;
-            self.plan_dirty = true;
+        if self.topo.herding_enabled != enabled {
+            let topo = Arc::make_mut(&mut self.topo);
+            topo.herding_enabled = enabled;
+            topo.plan_dirty = true;
         }
     }
 
     /// Whether herding synapses are included in execution.
     #[inline]
     pub fn herding_enabled(&self) -> bool {
-        self.herding_enabled
+        self.topo.herding_enabled
     }
 
     /// Whether the CSR execution plan needs rebuilding before the next
@@ -1531,19 +1892,20 @@ impl Brain {
     /// allocation-free.
     #[inline]
     pub fn plan_dirty(&self) -> bool {
-        self.plan_dirty
+        self.topo.plan_dirty
     }
 
     /// Rebuilds the CSR execution plan (and usage masks) after topology or
     /// herding changes.
     pub fn rebuild(&mut self) {
-        self.recompute_degrees();
-        self.rebuild_csr();
-        self.plan_dirty = false;
+        let topo = Arc::make_mut(&mut self.topo);
+        topo.recompute_degrees();
+        topo.rebuild_csr();
+        topo.plan_dirty = false;
     }
 
     fn ensure_plan(&mut self) {
-        if self.plan_dirty {
+        if self.topo.plan_dirty {
             self.rebuild();
         }
     }
@@ -1561,55 +1923,55 @@ impl Brain {
     /// helpers in tests.
     #[inline]
     pub fn used_input_mask(&self) -> u64 {
-        self.used_input_mask
+        self.topo.used_input_mask
     }
 
     /// Whether an input has at least one outgoing synapse (`Node.NOut > 0`).
     #[inline]
     pub fn uses_input(&self, input: Input) -> bool {
-        self.used_input_mask & input_bit(input) != 0
+        self.topo.used_input_mask & input_bit(input) != 0
     }
 
     /// Bitmask of outputs with at least one incoming synapse (enabled or not).
     #[inline]
     pub fn used_output_mask(&self) -> u16 {
-        self.used_output_mask
+        self.topo.used_output_mask
     }
 
     /// Whether an output has at least one incoming synapse (`Node.NIn > 0`).
     #[inline]
     pub fn uses_output(&self, output: Output) -> bool {
-        self.used_output_mask & output_bit(output) != 0
+        self.topo.used_output_mask & output_bit(output) != 0
     }
 
     /// `StartUsedSystems` bibite-vision rule: the bibite category is computed if
     /// any bibite input is wired **or** the Herding output is wired/biased while
     /// herding is enabled (`NEATBrain.cs:542`).
     pub fn needs_bibite_vision(&self) -> bool {
-        let herding_used = self.herding_enabled
-            && (self.uses_output(Output::Herding) || self.bias[HERDING_OUTPUT_NODE] != 0.0);
-        herding_used || self.used_input_mask & VISION_BIBITE_INPUT_MASK != 0
+        let herding_used = self.topo.herding_enabled
+            && (self.uses_output(Output::Herding) || self.topo.bias[HERDING_OUTPUT_NODE] != 0.0);
+        herding_used || self.topo.used_input_mask & VISION_BIBITE_INPUT_MASK != 0
     }
 
     /// Plant-vision category is needed if any plant input is wired
     /// (`NEATBrain.cs:543`).
     #[inline]
     pub fn needs_plant_vision(&self) -> bool {
-        self.used_input_mask & VISION_PLANT_INPUT_MASK != 0
+        self.topo.used_input_mask & VISION_PLANT_INPUT_MASK != 0
     }
 
     /// Meat-vision category is needed if any meat input is wired
     /// (`NEATBrain.cs:544`).
     #[inline]
     pub fn needs_meat_vision(&self) -> bool {
-        self.used_input_mask & VISION_MEAT_INPUT_MASK != 0
+        self.topo.used_input_mask & VISION_MEAT_INPUT_MASK != 0
     }
 
     /// Pheromone sensing is needed if any pheromone input is wired
     /// (`StartPherosensing`, `NEATBrain.cs:535-538`).
     #[inline]
     pub fn needs_pheromone_sensing(&self) -> bool {
-        self.used_input_mask & PHEROMONE_INPUT_MASK != 0
+        self.topo.used_input_mask & PHEROMONE_INPUT_MASK != 0
     }
 
     // -----------------------------------------------------------------------
@@ -1631,13 +1993,13 @@ impl Brain {
     /// Reads a node's runtime state (`Value`/`LastInput`/`LastOutput`).
     #[inline]
     pub fn node_state(&self, index: usize) -> Option<NodeRuntimeState> {
-        if index >= self.kind.len() {
+        if index >= self.topo.kind.len() {
             return None;
         }
         Some(NodeRuntimeState {
-            value: self.value[index],
-            last_input: self.last_in[index],
-            last_output: self.last_out[index],
+            value: self.runtime[self.val_idx(index)],
+            last_input: self.runtime[self.last_in_idx(index)],
+            last_output: self.runtime[self.last_out_idx(index)],
         })
     }
 
@@ -1645,19 +2007,25 @@ impl Brain {
     /// false if the index is out of range.
     #[inline]
     pub fn set_node_state(&mut self, index: usize, state: NodeRuntimeState) -> bool {
-        if index >= self.kind.len() {
+        if index >= self.topo.kind.len() {
             return false;
         }
-        self.value[index] = state.value;
-        self.last_in[index] = state.last_input;
-        self.last_out[index] = state.last_output;
+        let vi = self.val_idx(index);
+        let li = self.last_in_idx(index);
+        let lo = self.last_out_idx(index);
+        self.runtime[vi] = state.value;
+        self.runtime[li] = state.last_input;
+        self.runtime[lo] = state.last_output;
         true
     }
 
     /// Current `Node.Value` of a node, or `None` if out of range.
     #[inline]
     pub fn node_value(&self, index: usize) -> Option<f32> {
-        self.value.get(index).copied()
+        if index >= self.topo.kind.len() {
+            return None;
+        }
+        Some(self.runtime[self.val_idx(index)])
     }
 
     /// Copies all output node values in [`Output`] order (bulk read for the
@@ -1665,40 +2033,43 @@ impl Brain {
     #[inline]
     pub fn output_values_copy(&self) -> [f32; N_OUTPUTS] {
         let mut values = [0.0f32; N_OUTPUTS];
-        values.copy_from_slice(&self.value[FIRST_OUTPUT..FIRST_OUTPUT + N_OUTPUTS]);
+        for (o, dst) in values.iter_mut().enumerate() {
+            *dst = self.runtime[RUNTIME_NON_INPUT_BASE + o * 3];
+        }
         values
     }
 
     /// Current value of an output node (parity `output_digest`).
     #[inline]
     pub fn output_value(&self, output: Output) -> f32 {
-        self.value[FIRST_OUTPUT + output.index()]
+        self.runtime[RUNTIME_NON_INPUT_BASE + output.index() * 3]
     }
 
     /// Sets an output node's `Value` (parity replay/debug). Note this does not
     /// update `LastOutput`; use [`Brain::set_node_state`] for exact restoration.
     #[inline]
     pub fn set_output_value(&mut self, output: Output, value: f32) {
-        self.value[FIRST_OUTPUT + output.index()] = value;
+        self.runtime[RUNTIME_NON_INPUT_BASE + output.index() * 3] = value;
     }
 
     /// Current value of an input node (parity `sense_digest`).
     #[inline]
     pub fn input_value(&self, input: Input) -> f32 {
-        self.value[input.index()]
+        self.runtime[self.cur_input_base() + input.index()]
     }
 
     /// Bias (`baseActivation`) of an output node.
     #[inline]
     pub fn output_bias(&self, output: Output) -> f32 {
-        self.bias[FIRST_OUTPUT + output.index()]
+        self.topo.bias[FIRST_OUTPUT + output.index()]
     }
 
     /// Sets an output node's bias (debug/editor).
     #[inline]
     pub fn set_output_bias(&mut self, output: Output, bias: f32) {
-        self.bias[FIRST_OUTPUT + output.index()] = bias;
-        self.plan_dirty = true;
+        let topo = Arc::make_mut(&mut self.topo);
+        topo.bias[FIRST_OUTPUT + output.index()] = bias;
+        topo.plan_dirty = true;
     }
 
     /// Adds an empty hidden node for the brain editor.
@@ -1709,10 +2080,11 @@ impl Brain {
     /// `NEATBrain.DefaultBaseActivationOfType`). Returns the new array index, or
     /// `None` for an input type or when the node cap is reached.
     pub fn add_hidden_node(&mut self, node_type: NodeType, label: Option<&str>) -> Option<usize> {
-        if node_type == NodeType::Input || self.kind.len() >= MAX_NODES {
+        if node_type == NodeType::Input || self.topo.kind.len() >= MAX_NODES {
             return None;
         }
-        let index = self.kind.len();
+        let topo = Arc::make_mut(&mut self.topo);
+        let index = topo.kind.len();
         let bias = match node_type {
             NodeType::Mult | NodeType::Inhibitory => 1.0,
             NodeType::SoftLatch => 5.0,
@@ -1720,19 +2092,18 @@ impl Brain {
         };
         let desc = label
             .map(str::to_owned)
-            .unwrap_or_else(|| format!("Hidden{}", self.hidden_count()));
-        self.kind.push(node_type);
-        self.bias.push(bias);
-        self.innovation.push(self.node_max_innovation);
-        self.node_max_innovation += 1;
-        self.custom_desc.push(Some(desc.into_boxed_str()));
-        self.value.push(0.0);
-        self.last_out.push(0.0);
-        self.last_in.push(0.0);
-        self.in_degree.push(0);
-        self.out_degree.push(0);
-        self.plan_dirty = true;
-        self.rebuild();
+            .unwrap_or_else(|| format!("Hidden{}", topo.kind.len() - FIRST_HIDDEN));
+        topo.kind.push(node_type);
+        topo.bias.push(bias);
+        topo.innovation.push(topo.node_max_innovation);
+        topo.node_max_innovation += 1;
+        topo.custom_desc.push(Some(desc.into_boxed_str()));
+        self.runtime.extend_from_slice(&[0.0, 0.0, 0.0]);
+        topo.in_degree.push(0);
+        topo.out_degree.push(0);
+        topo.recompute_degrees();
+        topo.rebuild_csr();
+        topo.plan_dirty = false;
         Some(index)
     }
 
@@ -1740,7 +2111,7 @@ impl Brain {
     /// nodes and synapse endpoints. Inputs/outputs cannot be removed. Returns
     /// false for a base/out-of-range index.
     pub fn remove_hidden_node(&mut self, index: usize) -> bool {
-        if index < FIRST_HIDDEN || index >= self.kind.len() {
+        if index < FIRST_HIDDEN || index >= self.topo.kind.len() {
             return false;
         }
         self.remove_node_compact(index);
@@ -1760,17 +2131,25 @@ impl Brain {
         weight: f32,
         enabled: bool,
     ) -> Option<usize> {
-        if node_in >= self.kind.len()
-            || node_out >= self.kind.len()
+        if node_in >= self.topo.kind.len()
+            || node_out >= self.topo.kind.len()
             || node_out < FIRST_OUTPUT
             || node_in == node_out
             || (FIRST_OUTPUT..FIRST_HIDDEN).contains(&node_in)
-            || self.find_synapse(node_in as u32, node_out as u32).is_some()
+            || self
+                .topo
+                .find_synapse(node_in as u32, node_out as u32)
+                .is_some()
             || self.synapse_count() >= MAX_SYNAPSES
         {
             return None;
         }
-        Some(self.push_synapse(node_in as u32, node_out as u32, weight, enabled))
+        Some(Arc::make_mut(&mut self.topo).push_synapse(
+            node_in as u32,
+            node_out as u32,
+            weight,
+            enabled,
+        ))
     }
 
     /// Removes one explicit editor connection without the game's mutation
@@ -1779,42 +2158,46 @@ impl Brain {
         if index >= self.synapse_count() {
             return false;
         }
-        self.compact_synapses_where(|s, _, _| s == index);
-        self.recompute_degrees();
-        self.rebuild_csr();
-        self.plan_dirty = false;
+        let topo = Arc::make_mut(&mut self.topo);
+        topo.compact_synapses_where(|s, _, _| s == index);
+        topo.recompute_degrees();
+        topo.rebuild_csr();
+        topo.plan_dirty = false;
         true
     }
 
     /// Sets one synapse weight for the editor. Returns false if out of range.
     pub fn set_synapse_weight(&mut self, index: usize, weight: f32) -> bool {
-        let Some(slot) = self.syn_weight.get_mut(index) else {
+        if index >= self.topo.syn_weight.len() {
             return false;
-        };
-        *slot = weight;
-        self.plan_dirty = true;
+        }
+        let topo = Arc::make_mut(&mut self.topo);
+        topo.syn_weight[index] = weight;
+        topo.plan_dirty = true;
         true
     }
 
     /// Sets one synapse enabled flag for the editor and refreshes the execution
     /// plan on the next step.
     pub fn set_synapse_enabled(&mut self, index: usize, enabled: bool) -> bool {
-        let Some(slot) = self.syn_enabled.get_mut(index) else {
+        if index >= self.topo.syn_enabled.len() {
             return false;
-        };
-        *slot = enabled;
-        self.plan_dirty = true;
+        }
+        let topo = Arc::make_mut(&mut self.topo);
+        topo.syn_enabled[index] = enabled;
+        topo.plan_dirty = true;
         true
     }
 
     /// Sets any node bias for the editor (base outputs included; use
     /// [`Brain::set_output_bias`] for the typed output accessor).
     pub fn set_node_bias_at(&mut self, index: usize, bias: f32) -> bool {
-        let Some(slot) = self.bias.get_mut(index) else {
+        if index >= self.topo.bias.len() {
             return false;
-        };
-        *slot = bias;
-        self.plan_dirty = true;
+        }
+        let topo = Arc::make_mut(&mut self.topo);
+        topo.bias[index] = bias;
+        topo.plan_dirty = true;
         true
     }
 
@@ -1822,34 +2205,36 @@ impl Brain {
     /// types, mirroring the node editor. Returns false for a base/out-of-range
     /// index or [`NodeType::Input`].
     pub fn set_hidden_node_type(&mut self, index: usize, node_type: NodeType) -> bool {
-        if index < FIRST_HIDDEN || index >= self.kind.len() || node_type == NodeType::Input {
+        if index < FIRST_HIDDEN || index >= self.topo.kind.len() || node_type == NodeType::Input {
             return false;
         }
-        self.kind[index] = node_type;
-        self.plan_dirty = true;
+        let topo = Arc::make_mut(&mut self.topo);
+        topo.kind[index] = node_type;
+        topo.plan_dirty = true;
         true
     }
 
     /// Sets a hidden node's display description. Returns false for a
     /// base/out-of-range index.
     pub fn set_hidden_node_label(&mut self, index: usize, label: &str) -> bool {
-        if index < FIRST_HIDDEN || index >= self.kind.len() {
+        if index < FIRST_HIDDEN || index >= self.topo.kind.len() {
             return false;
         }
-        self.custom_desc[index] = Some(label.to_owned().into_boxed_str());
+        let topo = Arc::make_mut(&mut self.topo);
+        topo.custom_desc[index - FIRST_HIDDEN] = Some(label.to_owned().into_boxed_str());
         true
     }
 
     /// Node type at an index.
     #[inline]
     pub fn node_type(&self, index: usize) -> Option<NodeType> {
-        self.kind.get(index).copied()
+        self.topo.kind.get(index).copied()
     }
 
     /// Innovation number of a node.
     #[inline]
     pub fn node_innovation(&self, index: usize) -> Option<i64> {
-        self.innovation.get(index).copied()
+        self.topo.innovation.get(index).copied()
     }
 
     /// Read-only brain digest input: `(node_count, synapse_count,
@@ -1859,7 +2244,11 @@ impl Brain {
         (
             self.node_count(),
             self.synapse_count(),
-            self.syn_enabled.iter().filter(|enabled| **enabled).count(),
+            self.topo
+                .syn_enabled
+                .iter()
+                .filter(|enabled| **enabled)
+                .count(),
             self.hidden_count(),
         )
     }
@@ -1868,14 +2257,14 @@ impl Brain {
     pub fn to_node_records(&self) -> Vec<NodeRecord> {
         (0..self.node_count())
             .map(|i| NodeRecord {
-                node_type: self.kind[i],
+                node_type: self.topo.kind[i],
                 index: i as u32,
-                innovation: self.innovation[i],
+                innovation: self.topo.innovation[i],
                 desc: self.node_desc(i).map(str::to_string),
-                base_activation: self.bias[i],
-                value: self.value[i],
-                last_input: self.last_in[i],
-                last_output: self.last_out[i],
+                base_activation: self.topo.bias[i],
+                value: self.runtime[self.val_idx(i)],
+                last_input: self.runtime[self.last_in_idx(i)],
+                last_output: self.runtime[self.last_out_idx(i)],
             })
             .collect()
     }
@@ -1884,11 +2273,11 @@ impl Brain {
     pub fn to_synapse_records(&self) -> Vec<SynapseRecord> {
         (0..self.synapse_count())
             .map(|i| SynapseRecord {
-                innovation: self.syn_innovation[i],
-                node_in: self.syn_in[i],
-                node_out: self.syn_out[i],
-                weight: self.syn_weight[i],
-                enabled: self.syn_enabled[i],
+                innovation: self.topo.syn_innovation[i],
+                node_in: self.topo.syn_in[i],
+                node_out: self.topo.syn_out[i],
+                weight: self.topo.syn_weight[i],
+                enabled: self.topo.syn_enabled[i],
             })
             .collect()
     }
@@ -1902,23 +2291,23 @@ impl Brain {
         let nodes = (0..self.node_count())
             .map(|i| BrainNodeView {
                 index: i,
-                node_type: self.kind[i],
-                innovation: self.innovation[i],
+                node_type: self.topo.kind[i],
+                innovation: self.topo.innovation[i],
                 label: self.node_desc(i).unwrap_or("").to_string(),
-                base_activation: self.bias[i],
-                value: self.value[i],
-                last_input: self.last_in[i],
-                last_output: self.last_out[i],
+                base_activation: self.topo.bias[i],
+                value: self.runtime[self.val_idx(i)],
+                last_input: self.runtime[self.last_in_idx(i)],
+                last_output: self.runtime[self.last_out_idx(i)],
             })
             .collect();
         let synapses = (0..self.synapse_count())
             .map(|i| BrainSynapseView {
                 index: i,
-                innovation: self.syn_innovation[i],
-                node_in: self.syn_in[i] as usize,
-                node_out: self.syn_out[i] as usize,
-                weight: self.syn_weight[i],
-                enabled: self.syn_enabled[i],
+                innovation: self.topo.syn_innovation[i],
+                node_in: self.topo.syn_in[i] as usize,
+                node_out: self.topo.syn_out[i] as usize,
+                weight: self.topo.syn_weight[i],
+                enabled: self.topo.syn_enabled[i],
             })
             .collect();
         BrainGraphView {
@@ -1936,50 +2325,359 @@ impl Brain {
         } else if index < FIRST_HIDDEN {
             Some(Output::from_index(index - FIRST_OUTPUT)?.name())
         } else {
-            self.custom_desc[index].as_deref()
+            self.topo
+                .custom_desc
+                .get(index - FIRST_HIDDEN)
+                .and_then(|desc| desc.as_deref())
+        }
+    }
+
+    /// Runs one brain tick and writes the 15 output values directly into `out_values`.
+    /// `period` is `brain_tps / sim_tps` seconds.
+    pub fn step_into(
+        &mut self,
+        inputs: &BrainInputs,
+        period: f32,
+        out_values: &mut [f32; N_OUTPUTS],
+    ) {
+        self.ensure_plan();
+        // `UpdateSenses`: fixed input layout (`[0..N_INPUTS]` = current, `[N_INPUTS..2*N_INPUTS]` = previous)
+        // so `PlanEdge::src_off` is a constant direct index into `runtime` with zero per-edge branching.
+        self.cur_input_bank = 0;
+        self.runtime.copy_within(0..N_INPUTS, N_INPUTS);
+        self.runtime[0..N_INPUTS].copy_from_slice(inputs.values());
+
+        #[cfg(test)]
+        self.assert_plan_is_current();
+        let topo = &*self.topo;
+        let runtime = &mut self.runtime;
+        for group in &topo.plan_groups {
+            let kind = group.kind;
+            let edges = &topo.plan_edges[group.begin as usize..group.end as usize];
+            let acc = if kind == NodeType::Mult {
+                let mut prod = 1.0_f32;
+                for edge in edges {
+                    prod *= edge.weight * runtime[edge.src_off as usize];
+                }
+                prod
+            } else {
+                let mut sum = 0.0_f32;
+                for edge in edges {
+                    sum += edge.weight * runtime[edge.src_off as usize];
+                }
+                sum
+            };
+            let off = group.dst_off as usize;
+            let (out, last_in) = activation(
+                kind,
+                group.bias,
+                acc,
+                runtime[off + 1],
+                runtime[off + 2],
+                period,
+            );
+            runtime[off] = out;
+            runtime[off + 1] = out;
+            runtime[off + 2] = last_in;
+        }
+
+        for (o, dst) in out_values.iter_mut().enumerate() {
+            *dst = runtime[RUNTIME_NON_INPUT_BASE + o * 3];
         }
     }
 
     /// Runs one brain tick. `period` is `brain_tps / sim_tps` seconds.
     pub fn step(&mut self, inputs: &BrainInputs, period: f32) -> BrainOutputs {
-        self.ensure_plan();
-        // `UpdateSenses`: previous input values become readable by the network,
-        // then are replaced by the fresh samples.
-        for i in 0..N_INPUTS {
-            self.last_out[i] = self.value[i];
-        }
-        self.value[..N_INPUTS].copy_from_slice(inputs.values());
+        let mut values = [0.0_f32; N_OUTPUTS];
+        self.step_into(inputs, period, &mut values);
+        BrainOutputs { values }
+    }
 
-        #[cfg(test)]
-        self.assert_plan_is_current();
-        for group in &self.plan_groups {
-            let target = group.target as usize;
-            let kind = group.kind;
-            let mut acc = if kind == NodeType::Mult { 1.0_f32 } else { 0.0 };
-            for edge in &self.plan_edges[group.begin as usize..group.end as usize] {
-                let term = edge.weight * self.last_out[edge.source as usize];
-                if kind == NodeType::Mult {
-                    acc *= term;
-                } else {
-                    acc += term;
+    /// Branchless auto-vectorizable pure-`f32` activation across `K` lanes (`--fast-math` only).
+    #[inline]
+    fn activation_fast_k<const K: usize>(
+        kind: NodeType,
+        bias: f32,
+        raw_input: [f32; K],
+        prev_out: [f32; K],
+        prev_in: [f32; K],
+        period: f32,
+    ) -> ([f32; K], [f32; K]) {
+        let mut xs = [0.0_f32; K];
+        if kind.uses_bias_differently() {
+            if kind == NodeType::Mult {
+                for l in 0..K {
+                    xs[l] = raw_input[l] * bias;
+                }
+            } else {
+                xs = raw_input;
+            }
+        } else {
+            for l in 0..K {
+                xs[l] = raw_input[l] + bias;
+            }
+        }
+        let mut outs = [0.0_f32; K];
+        match kind {
+            NodeType::Input | NodeType::Linear | NodeType::Mult => {
+                outs = xs;
+            }
+            NodeType::TanH => {
+                for l in 0..K {
+                    let x = xs[l];
+                    let x2 = x * x;
+                    let a = x * (135_135.0 + x2 * (17_325.0 + x2 * (378.0 + x2)));
+                    let b = 135_135.0 + x2 * (62_370.0 + x2 * (3_150.0 + x2 * 28.0));
+                    let t = a / b;
+                    outs[l] = if x >= 4.97 {
+                        1.0
+                    } else if x <= -4.97 {
+                        -1.0
+                    } else {
+                        t
+                    };
                 }
             }
-            let (out, last_in) = activation(
-                kind,
-                group.bias,
-                acc,
-                self.last_out[target],
-                self.last_in[target],
-                period,
-            );
-            self.value[target] = out;
-            self.last_out[target] = out;
-            self.last_in[target] = last_in;
+            NodeType::Sigmoid => {
+                for l in 0..K {
+                    let x = 0.5 * xs[l];
+                    let x2 = x * x;
+                    let a = x * (135_135.0 + x2 * (17_325.0 + x2 * (378.0 + x2)));
+                    let b = 135_135.0 + x2 * (62_370.0 + x2 * (3_150.0 + x2 * 28.0));
+                    let t = if x >= 4.97 {
+                        1.0
+                    } else if x <= -4.97 {
+                        -1.0
+                    } else {
+                        a / b
+                    };
+                    outs[l] = 0.5 + 0.5 * t;
+                }
+            }
+            NodeType::Gaussian => {
+                for l in 0..K {
+                    let x = xs[l];
+                    outs[l] = 1.0 / (1.0 + x * x);
+                }
+            }
+            NodeType::ReLu => {
+                for l in 0..K {
+                    let x = xs[l];
+                    outs[l] = if x > 0.0 { x } else { 0.0 };
+                }
+            }
+            NodeType::Abs => {
+                for l in 0..K {
+                    outs[l] = xs[l].abs();
+                }
+            }
+            NodeType::Latch => {
+                for l in 0..K {
+                    let x = xs[l];
+                    outs[l] = if x >= 1.0 {
+                        1.0
+                    } else if x <= 0.0 {
+                        0.0
+                    } else {
+                        prev_out[l]
+                    };
+                }
+            }
+            NodeType::Differential => {
+                let inv_period = 1.0 / period;
+                for l in 0..K {
+                    outs[l] = (xs[l] - prev_in[l]) * inv_period;
+                }
+            }
+            NodeType::Integrator => {
+                for l in 0..K {
+                    outs[l] = prev_out[l] + xs[l] * period;
+                }
+            }
+            NodeType::Inhibitory => {
+                let decay = (-bias * period).exp();
+                for l in 0..K {
+                    outs[l] = (xs[l] - prev_in[l]) + prev_out[l] * decay;
+                }
+            }
+            NodeType::Sine => {
+                for l in 0..K {
+                    outs[l] = xs[l].sin();
+                }
+            }
+            NodeType::SoftLatch => {
+                for l in 0..K {
+                    outs[l] = soft_latch(bias, xs[l], prev_out[l], prev_in[l]);
+                }
+            }
         }
+        for out in &mut outs {
+            *out = clamp(*out, -OUTPUT_CLAMP, OUTPUT_CLAMP);
+        }
+        (outs, xs)
+    }
 
-        let mut values = [0.0_f32; N_OUTPUTS];
-        values.copy_from_slice(&self.value[FIRST_OUTPUT..FIRST_HIDDEN]);
-        BrainOutputs { values }
+    /// Evaluates `K` brains that share the exact same [`BrainTopology`] simultaneously.
+    ///
+    /// - Loads `plan_groups` and `plan_edges` once across all `K` lanes (8× plan-load amortization).
+    /// - In default mode (`!fast_math_enabled()`): **100% bit-identical** to `K` calls to [`Brain::step_into`].
+    /// - In `--fast-math` mode: evaluates [`Brain::activation_fast_k`] with branchless auto-vectorizable SIMD.
+    fn step_same_topo_k<const K: usize>(
+        topo: &BrainTopology,
+        runtimes: [&mut [f32]; K],
+        inputs: [&BrainInputs; K],
+        period: f32,
+        out_values: [&mut [f32; N_OUTPUTS]; K],
+    ) {
+        let fast = crate::math::fast_math_enabled();
+        for lane in 0..K {
+            runtimes[lane].copy_within(0..N_INPUTS, N_INPUTS);
+            runtimes[lane][0..N_INPUTS].copy_from_slice(inputs[lane].values());
+        }
+        for group in &topo.plan_groups {
+            let kind = group.kind;
+            let edges = &topo.plan_edges[group.begin as usize..group.end as usize];
+            let mut acc = if kind == NodeType::Mult {
+                [1.0_f32; K]
+            } else {
+                [0.0_f32; K]
+            };
+            if kind == NodeType::Mult {
+                for edge in edges {
+                    let src = edge.src_off as usize;
+                    let w = edge.weight;
+                    for lane in 0..K {
+                        acc[lane] *= w * runtimes[lane][src];
+                    }
+                }
+            } else {
+                for edge in edges {
+                    let src = edge.src_off as usize;
+                    let w = edge.weight;
+                    for lane in 0..K {
+                        acc[lane] += w * runtimes[lane][src];
+                    }
+                }
+            }
+            let off = group.dst_off as usize;
+            let bias = group.bias;
+            if fast {
+                let mut prev_out = [0.0_f32; K];
+                let mut prev_in = [0.0_f32; K];
+                for lane in 0..K {
+                    prev_out[lane] = runtimes[lane][off + 1];
+                    prev_in[lane] = runtimes[lane][off + 2];
+                }
+                let (outs, last_ins) =
+                    Self::activation_fast_k::<K>(kind, bias, acc, prev_out, prev_in, period);
+                for lane in 0..K {
+                    runtimes[lane][off] = outs[lane];
+                    runtimes[lane][off + 1] = outs[lane];
+                    runtimes[lane][off + 2] = last_ins[lane];
+                }
+            } else {
+                for lane in 0..K {
+                    let (out, last_in) = activation(
+                        kind,
+                        bias,
+                        acc[lane],
+                        runtimes[lane][off + 1],
+                        runtimes[lane][off + 2],
+                        period,
+                    );
+                    runtimes[lane][off] = out;
+                    runtimes[lane][off + 1] = out;
+                    runtimes[lane][off + 2] = last_in;
+                }
+            }
+        }
+        for lane in 0..K {
+            for (o, dst) in out_values[lane].iter_mut().enumerate() {
+                *dst = runtimes[lane][RUNTIME_NON_INPUT_BASE + o * 3];
+            }
+        }
+    }
+
+    /// Steps a batch of independent brains writing outputs directly into `&mut [f32; N_OUTPUTS]`,
+    /// grouping brains that share `Arc::ptr_eq(&topo)` into 8-wide and 4-wide SIMD batches.
+    pub(crate) fn step_batch_into(
+        brains: &mut [&mut Brain],
+        inputs: &[BrainInputs],
+        period: f32,
+        outputs: &mut [&mut [f32; N_OUTPUTS]],
+    ) {
+        let count = brains.len();
+        debug_assert_eq!(count, inputs.len());
+        debug_assert_eq!(count, outputs.len());
+        if count < 4 {
+            for i in 0..count {
+                brains[i].step_into(&inputs[i], period, outputs[i]);
+            }
+            return;
+        }
+        for b in brains.iter_mut() {
+            b.ensure_plan();
+            b.cur_input_bank = 0;
+            #[cfg(test)]
+            b.assert_plan_is_current();
+        }
+        // Group indices by `Arc<BrainTopology>` pointer (up to 8 per batch) with small stack storage
+        // for common sweep/chunk sizes and automatic fallback for larger slices.
+        let mut visited_stack = [false; 64];
+        let mut visited_heap: Vec<bool>;
+        let visited: &mut [bool] = if count <= 64 {
+            &mut visited_stack[..count]
+        } else {
+            visited_heap = vec![false; count];
+            &mut visited_heap
+        };
+        let mut i = 0;
+        while i < count {
+            if visited[i] {
+                i += 1;
+                continue;
+            }
+            visited[i] = true;
+            let ptr = Arc::as_ptr(&brains[i].topo);
+            let mut lanes = [0usize; 8];
+            lanes[0] = i;
+            let mut n_lanes = 1usize;
+            let mut j = i + 1;
+            while j < count && n_lanes < 8 {
+                if !visited[j] && std::ptr::eq(Arc::as_ptr(&brains[j].topo), ptr) {
+                    visited[j] = true;
+                    lanes[n_lanes] = j;
+                    n_lanes += 1;
+                }
+                j += 1;
+            }
+            if n_lanes == 8 {
+                let topo = Arc::clone(&brains[lanes[0]].topo);
+                let picked_brains = take_8_mut(brains, lanes);
+                let runtimes: [&mut [f32]; 8] = picked_brains.map(|b| b.runtime.as_mut_slice());
+                let ins: [&BrainInputs; 8] = lanes.map(|idx| &inputs[idx]);
+                let picked_outs = take_8_mut(outputs, lanes);
+                let outs: [&mut [f32; N_OUTPUTS]; 8] = picked_outs.map(|o| &mut **o);
+                Self::step_same_topo_k::<8>(&topo, runtimes, ins, period, outs);
+            } else if n_lanes >= 4 {
+                let lanes4 = [lanes[0], lanes[1], lanes[2], lanes[3]];
+                let topo = Arc::clone(&brains[lanes4[0]].topo);
+                let picked_brains = take_4_mut(brains, lanes4);
+                let runtimes: [&mut [f32]; 4] = picked_brains.map(|b| b.runtime.as_mut_slice());
+                let ins: [&BrainInputs; 4] = lanes4.map(|idx| &inputs[idx]);
+                let picked_outs = take_4_mut(outputs, lanes4);
+                let outs: [&mut [f32; N_OUTPUTS]; 4] = picked_outs.map(|o| &mut **o);
+                Self::step_same_topo_k::<4>(&topo, runtimes, ins, period, outs);
+                for &idx in &lanes[4..n_lanes] {
+                    brains[idx].step_into(&inputs[idx], period, outputs[idx]);
+                }
+            } else {
+                for &idx in &lanes[..n_lanes] {
+                    brains[idx].step_into(&inputs[idx], period, outputs[idx]);
+                }
+            }
+            i += 1;
+        }
     }
 
     /// Steps a batch of **independent** brains with pre-assembled inputs, in
@@ -2023,19 +2721,27 @@ impl Brain {
             outputs.len(),
             "step_batch: brains/outputs length mismatch"
         );
-        for (index, brain) in brains.iter_mut().enumerate() {
-            outputs[index] = brain.step(&inputs[index], period);
+        if brains.len() < 4 {
+            for (index, brain) in brains.iter_mut().enumerate() {
+                brain.step_into(&inputs[index], period, &mut outputs[index].values);
+            }
+            return;
         }
+        let mut out_refs: Vec<&mut [f32; N_OUTPUTS]> =
+            outputs.iter_mut().map(|o| &mut o.values).collect();
+        Self::step_batch_into(brains, inputs, period, &mut out_refs);
     }
 
     /// Executes every non-input node once with `input = 0` (game
     /// `FinalizeEditing`, `NEATBrain.cs:453-460`).
     fn initialize_states(&mut self, period: f32) {
-        for i in FIRST_OUTPUT..self.kind.len() {
-            let (out, last_in) = activation(self.kind[i], self.bias[i], 0.0, 0.0, 0.0, period);
-            self.value[i] = out;
-            self.last_out[i] = out;
-            self.last_in[i] = last_in;
+        let topo = &*self.topo;
+        for i in FIRST_OUTPUT..topo.kind.len() {
+            let (out, last_in) = activation(topo.kind[i], topo.bias[i], 0.0, 0.0, 0.0, period);
+            let off = RUNTIME_NON_INPUT_BASE + (i - N_INPUTS) * 3;
+            self.runtime[off] = out;
+            self.runtime[off + 1] = out;
+            self.runtime[off + 2] = last_in;
         }
     }
 
@@ -2047,11 +2753,9 @@ impl Brain {
     /// running brain) held the parent's last output in such a node for its whole life, for example a constant pheromone or herding output with the synapse disabled
     /// and no bias. Call this on every brain copied from a parent, an egg or a template; not on a brain loaded from a save (a save keeps its node values).
     pub fn reset_runtime_state(&mut self, period: f32) {
-        for i in 0..FIRST_OUTPUT.min(self.kind.len()) {
-            self.value[i] = 0.0;
-            self.last_in[i] = 0.0;
-            self.last_out[i] = 0.0;
-        }
+        let input_len = RUNTIME_NON_INPUT_BASE.min(self.runtime.len());
+        self.runtime[..input_len].fill(0.0);
+        self.cur_input_bank = 0;
         self.initialize_states(period);
     }
 
@@ -2081,17 +2785,26 @@ impl Brain {
 
     /// `ComputeActiveNeurons` SoftLatch bias repair (`NEATBrain.cs:475-478`).
     fn clamp_soft_latch_biases(&mut self) {
-        let mut changed = false;
-        for (kind, bias) in self.kind.iter().zip(self.bias.iter_mut()) {
+        let needs_clamp = self
+            .topo
+            .kind
+            .iter()
+            .zip(self.topo.bias.iter())
+            .any(|(&kind, &bias)| {
+                kind == NodeType::SoftLatch && bias.clamp(0.1, 100.0).to_bits() != bias.to_bits()
+            });
+        if !needs_clamp {
+            return;
+        }
+        let topo = Arc::make_mut(&mut self.topo);
+        for (kind, bias) in topo.kind.iter().zip(topo.bias.iter_mut()) {
             if *kind == NodeType::SoftLatch {
                 // Unity `Mathf.Clamp`: NaN passes through (as `f32::clamp` does).
-                let clamped = (*bias).clamp(0.1, 100.0);
-                changed |= clamped.to_bits() != bias.to_bits();
-                *bias = clamped;
+                *bias = (*bias).clamp(0.1, 100.0);
             }
         }
-        if changed && !self.plan_dirty {
-            self.compile_plan();
+        if !topo.plan_dirty {
+            topo.compile_plan();
         }
     }
 
@@ -2100,8 +2813,8 @@ impl Brain {
     fn repair_floating_hidden_impl(&mut self) -> bool {
         let mut removed = false;
         loop {
-            let floating = (FIRST_HIDDEN..self.kind.len())
-                .find(|i| self.in_degree[*i] < 1 || self.out_degree[*i] < 1);
+            let floating = (FIRST_HIDDEN..self.topo.kind.len())
+                .find(|i| self.topo.in_degree[*i] < 1 || self.topo.out_degree[*i] < 1);
             let Some(index) = floating else { break };
             self.remove_node_compact(index);
             removed = true;
@@ -2112,146 +2825,42 @@ impl Brain {
     /// Removes one hidden node and every synapse touching it, renumbering.
     fn remove_node_compact(&mut self, index: usize) {
         debug_assert!(index >= FIRST_HIDDEN);
-        self.kind.remove(index);
-        self.bias.remove(index);
-        self.innovation.remove(index);
-        self.custom_desc.remove(index);
-        self.value.remove(index);
-        self.last_out.remove(index);
-        self.last_in.remove(index);
-        self.in_degree.remove(index);
-        self.out_degree.remove(index);
+        let topo = Arc::make_mut(&mut self.topo);
+        topo.kind.remove(index);
+        topo.bias.remove(index);
+        topo.innovation.remove(index);
+        topo.custom_desc.remove(index - FIRST_HIDDEN);
+        let base = RUNTIME_NON_INPUT_BASE + (index - N_INPUTS) * 3;
+        self.runtime.drain(base..base + 3);
+        topo.in_degree.remove(index);
+        topo.out_degree.remove(index);
         mutation_counters::add_node_removed(1);
 
-        self.compact_synapses_where(|_, a, b| a as usize == index || b as usize == index);
-        for s in 0..self.syn_in.len() {
-            if self.syn_in[s] as usize > index {
-                self.syn_in[s] -= 1;
+        topo.compact_synapses_where(|_, a, b| a as usize == index || b as usize == index);
+        for s in 0..topo.syn_in.len() {
+            if topo.syn_in[s] as usize > index {
+                topo.syn_in[s] -= 1;
             }
-            if self.syn_out[s] as usize > index {
-                self.syn_out[s] -= 1;
-            }
-        }
-        self.recompute_degrees();
-        self.rebuild_csr();
-        self.plan_dirty = false;
-    }
-
-    fn recompute_degrees(&mut self) {
-        let n = self.kind.len();
-        self.in_degree.clear();
-        self.in_degree.resize(n, 0);
-        self.out_degree.clear();
-        self.out_degree.resize(n, 0);
-        self.used_input_mask = 0;
-        self.used_output_mask = 0;
-        for s in 0..self.syn_in.len() {
-            let a = self.syn_in[s] as usize;
-            let b = self.syn_out[s] as usize;
-            if a != b {
-                self.out_degree[a] += 1;
-                self.in_degree[b] += 1;
-                if a < N_INPUTS {
-                    self.used_input_mask |= 1_u64 << (a as u64);
-                }
-                if (FIRST_OUTPUT..FIRST_HIDDEN).contains(&b) {
-                    self.used_output_mask |= 1_u16 << ((b - FIRST_OUTPUT) as u16);
-                }
+            if topo.syn_out[s] as usize > index {
+                topo.syn_out[s] -= 1;
             }
         }
-    }
-
-    fn rebuild_csr(&mut self) {
-        let n = self.kind.len();
-        self.targets.clear();
-        self.offsets.clear();
-        self.target_syns.clear();
-        // One scratch allocation instead of three (`slot`, `counts`, `cursor`);
-        // these are hot on the birth path (every structural mutation).
-        let mut scratch = vec![0_u32; n * 3];
-        let (slot, rest) = scratch.split_at_mut(n);
-        slot.fill(u32::MAX);
-        let (counts, cursor) = rest.split_at_mut(n);
-        for s in 0..self.syn_in.len() {
-            if !self.syn_enabled[s] {
-                continue;
-            }
-            let out = self.syn_out[s] as usize;
-            if !self.herding_enabled && out == HERDING_SKIPPED_NODE {
-                continue;
-            }
-            if slot[out] == u32::MAX {
-                slot[out] = self.targets.len() as u32;
-                self.targets.push(out as u32);
-            }
-            counts[out] += 1;
-        }
-        self.offsets.reserve(self.targets.len() + 1);
-        self.offsets.push(0);
-        let mut acc = 0_u32;
-        for t in &self.targets {
-            acc += counts[*t as usize];
-            self.offsets.push(acc);
-        }
-        self.target_syns.resize(acc as usize, 0);
-        cursor[..self.targets.len()].copy_from_slice(&self.offsets[..self.targets.len()]);
-        for s in 0..self.syn_in.len() {
-            if !self.syn_enabled[s] {
-                continue;
-            }
-            let out = self.syn_out[s] as usize;
-            if !self.herding_enabled && out == HERDING_SKIPPED_NODE {
-                continue;
-            }
-            let g = slot[out] as usize;
-            self.target_syns[cursor[g] as usize] = s as u32;
-            cursor[g] += 1;
-        }
-        self.compile_plan();
-    }
-
-    /// Compiles `plan_groups` and `plan_edges` from the CSR plan and the current kinds, biases and weights.
-    fn compile_plan(&mut self) {
-        let (groups, edges) = self.compiled_plan();
-        self.plan_groups = groups;
-        self.plan_edges = edges;
-    }
-
-    /// The compiled plan as the CSR plan and the current kinds, biases and weights give it.
-    fn compiled_plan(&self) -> (Vec<PlanGroup>, Vec<PlanEdge>) {
-        let mut groups = Vec::with_capacity(self.targets.len());
-        let mut edges = Vec::with_capacity(self.target_syns.len());
-        for (g, &target) in self.targets.iter().enumerate() {
-            let begin = edges.len() as u32;
-            for k in self.offsets[g] as usize..self.offsets[g + 1] as usize {
-                let s = self.target_syns[k] as usize;
-                edges.push(PlanEdge {
-                    source: self.syn_in[s],
-                    weight: self.syn_weight[s],
-                });
-            }
-            groups.push(PlanGroup {
-                target,
-                begin,
-                end: edges.len() as u32,
-                bias: self.bias[target as usize],
-                kind: self.kind[target as usize],
-            });
-        }
-        (groups, edges)
+        topo.recompute_degrees();
+        topo.rebuild_csr();
+        topo.plan_dirty = false;
     }
 
     /// Tests: the compiled plan a step runs is the one the masters give (it was kept current by every edit).
     #[cfg(test)]
     fn assert_plan_is_current(&self) {
-        if self.plan_dirty {
+        if self.topo.plan_dirty {
             return;
         }
-        let (groups, edges) = self.compiled_plan();
-        let same = groups.len() == self.plan_groups.len()
-            && edges.len() == self.plan_edges.len()
-            && groups.iter().zip(&self.plan_groups).all(|(a, b)| {
-                a.target == b.target
+        let (groups, edges) = self.topo.compiled_plan();
+        let same = groups.len() == self.topo.plan_groups.len()
+            && edges.len() == self.topo.plan_edges.len()
+            && groups.iter().zip(&self.topo.plan_groups).all(|(a, b)| {
+                a.dst_off == b.dst_off
                     && a.begin == b.begin
                     && a.end == b.end
                     && a.kind == b.kind
@@ -2259,8 +2868,8 @@ impl Brain {
             })
             && edges
                 .iter()
-                .zip(&self.plan_edges)
-                .all(|(a, b)| a.source == b.source && a.weight.to_bits() == b.weight.to_bits());
+                .zip(&self.topo.plan_edges)
+                .all(|(a, b)| a.src_off == b.src_off && a.weight.to_bits() == b.weight.to_bits());
         assert!(
             same,
             "the compiled plan of a brain is stale: an edit of a bias, a kind or a weight did not mark it"
@@ -2275,35 +2884,42 @@ impl Brain {
     /// rather than an error so the viewer can show inline warnings.
     #[must_use]
     pub fn validate_editor(&self) -> BrainEditorValidation {
+        let topo = &*self.topo;
         let mut errors = Vec::new();
-        if self.kind.len() < FIRST_HIDDEN {
+        if topo.kind.len() < FIRST_HIDDEN {
             errors.push(format!(
                 "brain has {} nodes; at least {FIRST_HIDDEN} base nodes are required",
-                self.kind.len()
+                topo.kind.len()
             ));
         }
-        for index in 0..self.kind.len().min(N_INPUTS) {
-            if self.kind[index] != NodeType::Input {
+        for (index, &kind) in topo.kind.iter().enumerate().take(N_INPUTS) {
+            if kind != NodeType::Input {
                 errors.push(format!("input node {index} must have type Input"));
             }
         }
-        for index in FIRST_OUTPUT..self.kind.len().min(FIRST_HIDDEN) {
-            if self.kind[index] == NodeType::Input {
+        for (index, &kind) in topo
+            .kind
+            .iter()
+            .enumerate()
+            .take(FIRST_HIDDEN)
+            .skip(FIRST_OUTPUT)
+        {
+            if kind == NodeType::Input {
                 errors.push(format!("output node {index} cannot have type Input"));
             }
         }
-        for index in FIRST_HIDDEN..self.kind.len() {
-            if self.kind[index] == NodeType::Input {
+        for (index, &kind) in topo.kind.iter().enumerate().skip(FIRST_HIDDEN) {
+            if kind == NodeType::Input {
                 errors.push(format!("hidden node {index} cannot have type Input"));
             }
         }
 
-        let mut in_degree = vec![0_u32; self.kind.len()];
-        let mut out_degree = vec![0_u32; self.kind.len()];
+        let mut in_degree = vec![0_u32; topo.kind.len()];
+        let mut out_degree = vec![0_u32; topo.kind.len()];
         for s in 0..self.synapse_count() {
-            let node_in = self.syn_in[s] as usize;
-            let node_out = self.syn_out[s] as usize;
-            if node_in >= self.kind.len() || node_out >= self.kind.len() {
+            let node_in = topo.syn_in[s] as usize;
+            let node_out = topo.syn_out[s] as usize;
+            if node_in >= topo.kind.len() || node_out >= topo.kind.len() {
                 errors.push(format!("synapse {s} endpoints are out of range"));
                 continue;
             }
@@ -2317,8 +2933,8 @@ impl Brain {
                 errors.push(format!("synapse {s} starts at output node {node_in}"));
             }
             for earlier in 0..s {
-                if self.syn_in[earlier] == self.syn_in[s]
-                    && self.syn_out[earlier] == self.syn_out[s]
+                if topo.syn_in[earlier] == topo.syn_in[s]
+                    && topo.syn_out[earlier] == topo.syn_out[s]
                 {
                     errors.push(format!(
                         "synapse {s} duplicates endpoints of synapse {earlier}"
@@ -2331,7 +2947,7 @@ impl Brain {
                 out_degree[node_in] += 1;
             }
         }
-        let floating_hidden = (FIRST_HIDDEN..self.kind.len())
+        let floating_hidden = (FIRST_HIDDEN..topo.kind.len())
             .filter(|index| in_degree[*index] == 0 || out_degree[*index] == 0)
             .collect();
         BrainEditorValidation {
@@ -2348,30 +2964,33 @@ impl Brain {
 
     /// Sanity-checks structural invariants (io boundary and tests).
     pub fn validate(&self) -> Result<()> {
-        if self.kind.len() < FIRST_HIDDEN {
+        let topo = &*self.topo;
+        if topo.kind.len() < FIRST_HIDDEN {
             return Err(Error::invalid_data("brain has fewer than 48 nodes"));
         }
-        if self.kind.len() != 48 + self.hidden_count() {
+        if topo.kind.len() != 48 + self.hidden_count() {
             return Err(Error::invalid_data("node count/hidden count mismatch"));
         }
         for s in 0..self.synapse_count() {
-            if self.syn_in[s] as usize >= self.kind.len()
-                || self.syn_out[s] as usize >= self.kind.len()
+            if topo.syn_in[s] as usize >= topo.kind.len()
+                || topo.syn_out[s] as usize >= topo.kind.len()
             {
                 return Err(Error::invalid_data(format!(
                     "synapse {s} endpoints out of range"
                 )));
             }
         }
-        for i in FIRST_HIDDEN..self.kind.len() {
-            if self.in_degree[i] < 1 || self.out_degree[i] < 1 {
+        for i in FIRST_HIDDEN..topo.kind.len() {
+            if topo.in_degree[i] < 1 || topo.out_degree[i] < 1 {
                 return Err(Error::invalid_data(format!("hidden node {i} is floating")));
             }
         }
-        if !self.offsets.is_empty()
-            && self.offsets.last().copied().unwrap_or(0) as usize != self.target_syns.len()
+        if let Some(last) = topo.plan_groups.last()
+            && last.end as usize != topo.plan_edges.len()
         {
-            return Err(Error::internal("CSR offsets do not cover target synapses"));
+            return Err(Error::internal(
+                "compiled plan groups do not cover plan edges",
+            ));
         }
         Ok(())
     }
@@ -2387,13 +3006,15 @@ impl Brain {
     where
         S: BrainSettings + GenomeSettings,
     {
-        let herding_changed = self.herding_enabled != !s.disable_herding();
-        self.herding_enabled = !s.disable_herding();
+        let herding_enabled = !s.disable_herding();
+        let herding_changed = self.topo.herding_enabled != herding_enabled;
         if s.prevent_mutations() {
             // A settings animator may have flipped `disableHerding`; keep the
             // lazy plan contract (`step` rebuilds) instead of leaving it stale.
             if herding_changed {
-                self.plan_dirty = true;
+                let topo = Arc::make_mut(&mut self.topo);
+                topo.herding_enabled = herding_enabled;
+                topo.plan_dirty = true;
             }
             return;
         }
@@ -2404,19 +3025,31 @@ impl Brain {
             + s.background_mutation_variance()
             + factor.intensity_increase;
         let count = genome::poisson(rng, f64::from(lambda.max(0.0)));
+        // Fast path (~82% of births): zero mutations, unchanged herding, clean plan, no floating hidden nodes ->
+        // keep sharing the parent's `Arc<BrainTopology>` with zero allocations!
+        if count == 0
+            && !herding_changed
+            && !self.topo.plan_dirty
+            && !(FIRST_HIDDEN..self.topo.kind.len())
+                .any(|i| self.topo.in_degree[i] < 1 || self.topo.out_degree[i] < 1)
+        {
+            return;
+        }
+        if herding_changed {
+            Arc::make_mut(&mut self.topo).herding_enabled = herding_enabled;
+        }
         let relative_share = s.relative_mutation_share();
         let nodes_before = self.node_count();
         let synapses_before = self.synapse_count();
-        self.split_disabled.clear();
+        let mut split_disabled: Vec<i64> = Vec::new();
         for _ in 0..count {
             mutation_counters::add_brain_event(1);
             if rng.f32() < s.synapse_mutation_chance() {
-                self.mutate_synapses(rng, s, sigma, relative_share);
+                self.mutate_synapses(rng, s, sigma, relative_share, &mut split_disabled);
             } else {
-                self.mutate_neurons(rng, s, sigma, relative_share);
+                self.mutate_neurons(rng, s, sigma, relative_share, &mut split_disabled);
             }
         }
-        self.split_disabled.clear();
         // The repair scan only looks at hidden-node degrees (cheap), while the
         // full rebuild re-derives degrees/masks and reallocates the CSR. Most
         // mutations (weight/bias/type) leave topology untouched, so skip the
@@ -2427,17 +3060,24 @@ impl Brain {
             || self.synapse_count() != synapses_before;
         if topology_changed {
             self.rebuild();
-        } else if herding_changed || self.plan_dirty {
-            self.rebuild_csr();
-            self.plan_dirty = false;
+        } else if herding_changed || self.topo.plan_dirty {
+            let topo = Arc::make_mut(&mut self.topo);
+            topo.rebuild_csr();
+            topo.plan_dirty = false;
         } else if count > 0 {
             // A weight, a bias or a kind may have changed: the plan copies them, the CSR plan does not care.
-            self.compile_plan();
+            Arc::make_mut(&mut self.topo).compile_plan();
         }
     }
 
-    fn mutate_synapses<S>(&mut self, rng: &mut Rng, s: &S, sigma: f32, relative_share: f32)
-    where
+    fn mutate_synapses<S>(
+        &mut self,
+        rng: &mut Rng,
+        s: &S,
+        sigma: f32,
+        relative_share: f32,
+        split_disabled: &mut Vec<i64>,
+    ) where
         S: BrainSettings,
     {
         let mut u = rng.f32();
@@ -2457,17 +3097,23 @@ impl Brain {
         }
         u -= s.synapse_flip_chance();
         if u < s.synapse_toggle_chance() {
-            self.toggle_synapse(rng);
+            self.toggle_synapse(rng, split_disabled);
             return;
         }
         u -= s.synapse_toggle_chance();
         if u < s.synapse_remove_chance() {
-            self.remove_disabled_synapse(rng);
+            self.remove_disabled_synapse(rng, split_disabled);
         }
     }
 
-    fn mutate_neurons<S>(&mut self, rng: &mut Rng, s: &S, sigma: f32, relative_share: f32)
-    where
+    fn mutate_neurons<S>(
+        &mut self,
+        rng: &mut Rng,
+        s: &S,
+        sigma: f32,
+        relative_share: f32,
+        split_disabled: &mut Vec<i64>,
+    ) where
         S: BrainSettings,
     {
         let mut u = rng.f32();
@@ -2477,12 +3123,12 @@ impl Brain {
         }
         u -= s.neuron_default_chance();
         if u < s.neuron_change_chance() {
-            self.change_neuron_type(rng);
+            self.change_neuron_type(rng, split_disabled);
             return;
         }
         u -= s.neuron_change_chance();
         if u < s.neuron_add_chance() {
-            self.add_neuron(rng);
+            self.add_neuron(rng, split_disabled);
             return;
         }
         // Decompiled quirk (`NEATBrain.cs:835-843`, spec ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â§8.6 / Q9): the removal
@@ -2499,7 +3145,7 @@ impl Brain {
     /// 32 is never chosen, Q10); with herding disabled the destination is
     /// re-rolled until it is not the `Herding` output.
     fn add_synapse(&mut self, rng: &mut Rng) {
-        if self.synapse_count() >= MAX_SYNAPSES || self.kind.len() >= MAX_NODES {
+        if self.synapse_count() >= MAX_SYNAPSES || self.topo.kind.len() >= MAX_NODES {
             return;
         }
         let n_hidden = self.hidden_count();
@@ -2510,7 +3156,7 @@ impl Brain {
             (FIRST_HIDDEN + rng.usize_below(n_hidden)) as u32
         };
         let mut node_out = (FIRST_OUTPUT + rng.usize_below(N_OUTPUTS + n_hidden)) as u32;
-        if !self.herding_enabled {
+        if !self.topo.herding_enabled {
             let mut guard = 0;
             while node_out as usize == HERDING_OUTPUT_NODE && guard < 64 {
                 node_out = (FIRST_OUTPUT + rng.usize_below(N_OUTPUTS + n_hidden)) as u32;
@@ -2521,42 +3167,12 @@ impl Brain {
             }
         }
         let strength = rng.normal_with(0.0, 0.5);
-        if let Some(existing) = self.find_synapse(node_in, node_out) {
-            self.syn_weight[existing] += strength;
+        let topo = Arc::make_mut(&mut self.topo);
+        if let Some(existing) = topo.find_synapse(node_in, node_out) {
+            topo.syn_weight[existing] += strength;
             return;
         }
-        self.push_synapse(node_in, node_out, strength, true);
-    }
-
-    fn find_synapse(&self, node_in: u32, node_out: u32) -> Option<usize> {
-        self.syn_in
-            .iter()
-            .zip(self.syn_out.iter())
-            .position(|(a, b)| *a == node_in && *b == node_out)
-    }
-
-    fn push_synapse(&mut self, node_in: u32, node_out: u32, weight: f32, enabled: bool) -> usize {
-        mutation_counters::add_synapse_added(1);
-        let index = self.syn_in.len();
-        self.syn_in.push(node_in);
-        self.syn_out.push(node_out);
-        self.syn_weight.push(weight);
-        self.syn_enabled.push(enabled);
-        let inov = self.connection_max_innovation;
-        self.connection_max_innovation += 1;
-        self.syn_innovation.push(inov);
-        if node_in != node_out {
-            self.out_degree[node_in as usize] += 1;
-            self.in_degree[node_out as usize] += 1;
-            if (node_in as usize) < N_INPUTS {
-                self.used_input_mask |= 1_u64 << (node_in as u64);
-            }
-            if (FIRST_OUTPUT..FIRST_HIDDEN).contains(&(node_out as usize)) {
-                self.used_output_mask |= 1_u16 << ((node_out - FIRST_OUTPUT as u32) as u16);
-            }
-        }
-        self.plan_dirty = true;
-        index
+        topo.push_synapse(node_in, node_out, strength, true);
     }
 
     /// `NEATBrain.ChangeSynapseStrength` (`:721-732`).
@@ -2568,15 +3184,16 @@ impl Brain {
             }
         }
         let index = rng.usize_below(self.synapse_count());
+        let topo = Arc::make_mut(&mut self.topo);
         let delta = genome::next_mutation_value(
             rng,
-            self.syn_weight[index],
+            topo.syn_weight[index],
             sigma,
             1.0,
             false,
             relative_share,
         );
-        self.syn_weight[index] += delta;
+        topo.syn_weight[index] += delta;
     }
 
     /// `NEATBrain.FlipSynapse` (`:734-745`).
@@ -2588,11 +3205,11 @@ impl Brain {
             }
         }
         let index = rng.usize_below(self.synapse_count());
-        self.syn_weight[index] *= -1.0;
+        Arc::make_mut(&mut self.topo).syn_weight[index] *= -1.0;
     }
 
     /// `NEATBrain.ToggleSynapseEnabled` (`:747-767`).
-    fn toggle_synapse(&mut self, rng: &mut Rng) {
+    fn toggle_synapse(&mut self, rng: &mut Rng, split_disabled: &mut Vec<i64>) {
         if self.synapse_count() == 0 {
             self.add_synapse(rng);
             if self.synapse_count() == 0 {
@@ -2600,87 +3217,90 @@ impl Brain {
             }
         }
         let index = rng.usize_below(self.synapse_count());
-        self.syn_enabled[index] = !self.syn_enabled[index];
+        let topo = Arc::make_mut(&mut self.topo);
+        topo.syn_enabled[index] = !topo.syn_enabled[index];
         // A toggled synapse follows the list's add/remove rule (cs:758-763).
-        let innovation = self.syn_innovation[index];
-        self.split_disabled.retain(|split| *split != innovation);
+        let innovation = topo.syn_innovation[index];
+        split_disabled.retain(|split| *split != innovation);
         mutation_counters::add_synapse_toggled(1);
         // Enabling state changes the CSR plan (masks count all synapses either
         // way, matching the game's Node.NIn/NOut).
-        self.plan_dirty = true;
+        topo.plan_dirty = true;
     }
 
     /// `NEATBrain.RemoveDisabledSynapse` (`:769-780`): remove a random disabled
     /// synapse, or toggle a random synapse when none are disabled.
-    fn remove_disabled_synapse(&mut self, rng: &mut Rng) {
-        let is_candidate = |brain: &Self, index: usize| {
-            !brain.syn_enabled[index]
-                && !brain.split_disabled.contains(&brain.syn_innovation[index])
+    fn remove_disabled_synapse(&mut self, rng: &mut Rng, split_disabled: &mut Vec<i64>) {
+        let is_candidate = |topo: &BrainTopology, index: usize| {
+            !topo.syn_enabled[index] && !split_disabled.contains(&topo.syn_innovation[index])
         };
         let disabled_count = (0..self.synapse_count())
-            .filter(|index| is_candidate(self, *index))
+            .filter(|index| is_candidate(&self.topo, *index))
             .count();
         if disabled_count == 0 {
-            self.toggle_synapse(rng);
+            self.toggle_synapse(rng, split_disabled);
             return;
         }
         // Same RNG draw as the game's `disabledSynapses` list pick, without
         // materialising the list.
         let pick = rng.usize_below(disabled_count);
         let victim = (0..self.synapse_count())
-            .filter(|index| is_candidate(self, *index))
+            .filter(|index| is_candidate(&self.topo, *index))
             .nth(pick)
             .expect("pick is below the disabled count");
-        self.remove_synapse(victim);
+        self.remove_synapse(victim, split_disabled);
     }
 
     /// `NEATBrain.ChangeDefaultAct` (`:916-935`): mutate a bias of a random
     /// non-input node (outputs included); Integrator targets are re-rolled.
     fn change_default_act(&mut self, rng: &mut Rng, sigma: f32, relative_share: f32) {
-        let mut target = FIRST_OUTPUT + rng.usize_below(N_OUTPUTS + self.hidden_count());
+        let n_hidden = self.hidden_count();
+        let mut target = FIRST_OUTPUT + rng.usize_below(N_OUTPUTS + n_hidden);
         let mut guard = 0;
-        while self.kind[target] == NodeType::Integrator && guard < 1024 {
-            target = FIRST_OUTPUT + rng.usize_below(N_OUTPUTS + self.hidden_count());
+        while self.topo.kind[target] == NodeType::Integrator && guard < 1024 {
+            target = FIRST_OUTPUT + rng.usize_below(N_OUTPUTS + n_hidden);
             guard += 1;
         }
-        if self.kind[target] == NodeType::Integrator {
+        if self.topo.kind[target] == NodeType::Integrator {
             return;
         }
-        let kind = self.kind[target];
+        let topo = Arc::make_mut(&mut self.topo);
+        let kind = topo.kind[target];
         let delta = genome::next_mutation_value(
             rng,
-            self.bias[target],
+            topo.bias[target],
             sigma,
             1.0,
             kind == NodeType::Inhibitory,
             relative_share,
         );
-        let mut value = self.bias[target] + delta;
+        let mut value = topo.bias[target] + delta;
         match kind {
             NodeType::Inhibitory => value = clamp(value, 0.0001, 10.0),
             NodeType::SoftLatch => value = clamp(value, 0.1, 100.0),
             _ => {}
         }
-        self.bias[target] = value;
+        topo.bias[target] = value;
     }
 
     /// `NEATBrain.ChangeNeuronType` (`:937-961`): retype a random hidden node.
-    fn change_neuron_type(&mut self, rng: &mut Rng) {
+    fn change_neuron_type(&mut self, rng: &mut Rng, split_disabled: &mut Vec<i64>) {
         if self.hidden_count() == 0 {
-            self.add_neuron(rng);
+            self.add_neuron(rng, split_disabled);
             return;
         }
         let index = FIRST_HIDDEN + rng.usize_below(self.hidden_count());
         let kind = NodeType::from_u8((1 + rng.usize_below(NodeType::COUNT - 1)) as u8)
             .expect("node type in 1..=13");
-        self.kind[index] = kind;
+        let topo = Arc::make_mut(&mut self.topo);
+        topo.kind[index] = kind;
         match kind {
             NodeType::Inhibitory | NodeType::Mult => {
-                self.bias[index] = clamp(self.bias[index].abs(), 0.1, 1.0);
+                topo.bias[index] = clamp(topo.bias[index].abs(), 0.1, 1.0);
             }
-            NodeType::Integrator => self.bias[index] = 0.0,
+            NodeType::Integrator => topo.bias[index] = 0.0,
             NodeType::SoftLatch => {
-                self.bias[index] = clamp(self.bias[index], 0.1, 100.0);
+                topo.bias[index] = clamp(topo.bias[index], 0.1, 100.0);
             }
             _ => {}
         }
@@ -2688,14 +3308,14 @@ impl Brain {
 
     /// `NEATBrain.AddNeuron` (`:877-914`): split a random synapse, insert a new
     /// hidden node of a random type, disable the split and add two synapses.
-    fn add_neuron(&mut self, rng: &mut Rng) {
+    fn add_neuron(&mut self, rng: &mut Rng, split_disabled: &mut Vec<i64>) {
         if self.synapse_count() == 0 {
             self.add_synapse(rng);
             if self.synapse_count() == 0 {
                 return;
             }
         }
-        if self.kind.len() >= MAX_NODES || self.synapse_count() + 2 > MAX_SYNAPSES {
+        if self.topo.kind.len() >= MAX_NODES || self.synapse_count() + 2 > MAX_SYNAPSES {
             return;
         }
         let split = rng.usize_below(self.synapse_count());
@@ -2708,26 +3328,25 @@ impl Brain {
             NodeType::SoftLatch => 10.0_f32.powf(rng.f32_range(-1.0, 1.0)),
             _ => 0.0,
         };
-        let node_index = self.kind.len();
-        let inov = self.node_max_innovation;
-        self.node_max_innovation += 1;
+        let topo = Arc::make_mut(&mut self.topo);
+        let node_index = topo.kind.len();
+        let inov = topo.node_max_innovation;
+        topo.node_max_innovation += 1;
         mutation_counters::add_node_added(1);
-        let desc = format!("Hidden{}", self.hidden_count());
-        self.kind.push(kind);
-        self.bias.push(default_bias);
-        self.innovation.push(inov);
-        self.custom_desc.push(Some(desc.into_boxed_str()));
-        self.value.push(0.0);
-        self.last_out.push(0.0);
-        self.last_in.push(0.0);
-        self.in_degree.push(0);
-        self.out_degree.push(0);
+        let desc = format!("Hidden{}", topo.kind.len() - FIRST_HIDDEN);
+        topo.kind.push(kind);
+        topo.bias.push(default_bias);
+        topo.innovation.push(inov);
+        topo.custom_desc.push(Some(desc.into_boxed_str()));
+        self.runtime.extend_from_slice(&[0.0, 0.0, 0.0]);
+        topo.in_degree.push(0);
+        topo.out_degree.push(0);
 
-        let split_in = self.syn_in[split];
-        let split_out = self.syn_out[split];
-        let split_weight = self.syn_weight[split];
-        self.syn_enabled[split] = false;
-        self.split_disabled.push(self.syn_innovation[split]);
+        let split_in = topo.syn_in[split];
+        let split_out = topo.syn_out[split];
+        let split_weight = topo.syn_weight[split];
+        topo.syn_enabled[split] = false;
+        split_disabled.push(topo.syn_innovation[split]);
 
         let flag = rng.f32() >= 0.5;
         let (in_weight, out_weight) = if flag {
@@ -2735,8 +3354,8 @@ impl Brain {
         } else {
             (1.0, split_weight)
         };
-        self.push_synapse(split_in, node_index as u32, in_weight, true);
-        self.push_synapse(node_index as u32, split_out, out_weight, true);
+        topo.push_synapse(split_in, node_index as u32, in_weight, true);
+        topo.push_synapse(node_index as u32, split_out, out_weight, true);
     }
 
     /// `NEATBrain.RemoveNeuron` (`:846-875`) + `FinishRemovalProcess`
@@ -2754,15 +3373,16 @@ impl Brain {
     /// Reproduces the game's cascade: a hidden endpoint left without incoming or
     /// outgoing synapses is removed too (with the `> NInputs+NOutputs` strict
     /// comparison quirk that exempts node index 48).
-    fn remove_synapse(&mut self, victim: usize) {
+    fn remove_synapse(&mut self, victim: usize, split_disabled: &mut Vec<i64>) {
         if self.synapse_count() == 0 || victim >= self.synapse_count() {
             return;
         }
         // `FinishRemovalProcess` rebuilds `disabledSynapses` from every
         // disabled synapse, split ones included (cs:996-1003).
-        self.split_disabled.clear();
-        let node_in = self.syn_in[victim] as usize;
-        let node_out = self.syn_out[victim] as usize;
+        split_disabled.clear();
+        let topo = Arc::make_mut(&mut self.topo);
+        let node_in = topo.syn_in[victim] as usize;
+        let node_out = topo.syn_out[victim] as usize;
         let self_loop = node_in == node_out;
         // Floating endpoints under the game's `> FIRST_HIDDEN` quirk, computed
         // from the maintained degree counters minus the victim's contribution
@@ -2774,56 +3394,26 @@ impl Brain {
                 let contributes_out = !self_loop && node_in == endpoint;
                 let contributes_in = !self_loop && node_out == endpoint;
                 let deg_out =
-                    self.out_degree[endpoint].saturating_sub(if contributes_out { 1 } else { 0 });
+                    topo.out_degree[endpoint].saturating_sub(if contributes_out { 1 } else { 0 });
                 let deg_in =
-                    self.in_degree[endpoint].saturating_sub(if contributes_in { 1 } else { 0 });
+                    topo.in_degree[endpoint].saturating_sub(if contributes_in { 1 } else { 0 });
                 if (deg_in < 1 || deg_out < 1) && !floating[..n_floating].contains(&endpoint) {
                     floating[n_floating] = endpoint;
                     n_floating += 1;
                 }
             }
         }
-        self.compact_synapses_where(|s, a, b| {
+        topo.compact_synapses_where(|s, a, b| {
             if s == victim {
                 return true;
             }
             let (a, b) = (a as usize, b as usize);
             floating[..n_floating].contains(&a) || floating[..n_floating].contains(&b)
         });
-        self.recompute_degrees();
-        self.rebuild_csr();
-        self.plan_dirty = false;
+        topo.recompute_degrees();
+        topo.rebuild_csr();
+        topo.plan_dirty = false;
         self.repair_floating_hidden_impl();
-    }
-
-    /// Removes every synapse selected by `remove(read_index, node_in, node_out)`
-    /// by compacting the five synapse arrays in place (no temporary `Vec`s).
-    /// Leaves degrees/CSR stale: the caller must finish with
-    /// `recompute_degrees()` + `rebuild_csr()` (or `rebuild()`).
-    fn compact_synapses_where(&mut self, mut remove: impl FnMut(usize, u32, u32) -> bool) {
-        let len = self.syn_in.len();
-        let mut write = 0_usize;
-        for read in 0..len {
-            let a = self.syn_in[read];
-            let b = self.syn_out[read];
-            if remove(read, a, b) {
-                continue;
-            }
-            if write != read {
-                self.syn_in[write] = a;
-                self.syn_out[write] = b;
-                self.syn_weight[write] = self.syn_weight[read];
-                self.syn_enabled[write] = self.syn_enabled[read];
-                self.syn_innovation[write] = self.syn_innovation[read];
-            }
-            write += 1;
-        }
-        mutation_counters::add_synapse_removed((len - write) as u64);
-        self.syn_in.truncate(write);
-        self.syn_out.truncate(write);
-        self.syn_weight.truncate(write);
-        self.syn_enabled.truncate(write);
-        self.syn_innovation.truncate(write);
     }
 
     /// Genetic distance between two brains, as used for speciation
@@ -2834,8 +3424,13 @@ impl Brain {
     /// denominator uses the template's weight). Arrays must be sorted by
     /// innovation number (the game's serialization invariant).
     pub fn distance<S>(&self, other: &Brain, _settings: &S) -> f32 {
-        debug_assert!(self.syn_innovation.windows(2).all(|w| w[0] <= w[1]));
-        debug_assert!(other.syn_innovation.windows(2).all(|w| w[0] <= w[1]));
+        let a = &*self.topo;
+        let b = &*other.topo;
+        debug_assert!(a.syn_innovation.windows(2).all(|w| w[0] <= w[1]));
+        debug_assert!(b.syn_innovation.windows(2).all(|w| w[0] <= w[1]));
+        if Arc::ptr_eq(&self.topo, &other.topo) {
+            return 0.0;
+        }
 
         let n_max = self.synapse_count().max(other.synapse_count());
         let mut common = 0_u32;
@@ -2844,18 +3439,18 @@ impl Brain {
         let mut connection_distance = 0_f32;
         let (mut i, mut j) = (0_usize, 0_usize);
         while i < self.synapse_count() && j < other.synapse_count() {
-            if self.syn_innovation[i] == other.syn_innovation[j] {
+            if a.syn_innovation[i] == b.syn_innovation[j] {
                 common += 1;
-                let delta = self.syn_weight[i] - other.syn_weight[j];
+                let delta = a.syn_weight[i] - b.syn_weight[j];
                 if delta != 0.0 {
-                    connection_distance += (delta / (self.syn_weight[i].abs() + 1.0)).abs();
+                    connection_distance += (delta / (a.syn_weight[i].abs() + 1.0)).abs();
                 }
-                if self.syn_enabled[i] != other.syn_enabled[j] {
+                if a.syn_enabled[i] != b.syn_enabled[j] {
                     toggled += 1.0;
                 }
                 i += 1;
                 j += 1;
-            } else if self.syn_innovation[i] > other.syn_innovation[j] {
+            } else if a.syn_innovation[i] > b.syn_innovation[j] {
                 disjoint += 1;
                 j += 1;
             } else {
@@ -2868,18 +3463,18 @@ impl Brain {
         let mut biased_common = 0_u32;
         let mut activation_distance = 0_f32;
         let (mut i, mut j) = (0_usize, 0_usize);
-        while i < self.kind.len() && j < other.kind.len() {
-            if self.innovation[i] == other.innovation[j] {
-                if self.bias[i].abs() > 0.0 || other.bias[j].abs() > 0.0 {
+        while i < a.kind.len() && j < b.kind.len() {
+            if a.innovation[i] == b.innovation[j] {
+                if a.bias[i].abs() > 0.0 || b.bias[j].abs() > 0.0 {
                     biased_common += 1;
-                    let delta = self.bias[i] - other.bias[j];
+                    let delta = a.bias[i] - b.bias[j];
                     if delta != 0.0 {
                         activation_distance += delta.abs();
                     }
                 }
                 i += 1;
                 j += 1;
-            } else if self.innovation[i] > other.innovation[j] {
+            } else if a.innovation[i] > b.innovation[j] {
                 j += 1;
             } else {
                 i += 1;
@@ -2897,6 +3492,8 @@ impl Brain {
     /// `other` the individual; the returned indices refer to the template's
     /// node/synapse arrays and are safe for UI highlighting.
     pub fn differences(&self, other: &Brain) -> BrainDiff {
+        let a = &*self.topo;
+        let b = &*other.topo;
         let n_max = self.synapse_count().max(other.synapse_count());
         let mut common = 0_u32;
         let mut disjoint = 0_u32;
@@ -2907,45 +3504,45 @@ impl Brain {
         let mut toggled = Vec::new();
         let (mut i, mut j) = (0_usize, 0_usize);
         while i < self.synapse_count() && j < other.synapse_count() {
-            if self.syn_innovation[i] == other.syn_innovation[j] {
+            if a.syn_innovation[i] == b.syn_innovation[j] {
                 common += 1;
-                let delta = self.syn_weight[i] - other.syn_weight[j];
-                let distance = (delta / (self.syn_weight[i].abs() + 1.0)).abs();
+                let delta = a.syn_weight[i] - b.syn_weight[j];
+                let distance = (delta / (a.syn_weight[i].abs() + 1.0)).abs();
                 if delta != 0.0 {
                     connection_deltas.push(BrainConnectionDelta {
                         template_index: i,
-                        innovation: self.syn_innovation[i],
+                        innovation: a.syn_innovation[i],
                         delta,
                         distance,
                     });
                 }
-                if self.syn_enabled[i] != other.syn_enabled[j] {
+                if a.syn_enabled[i] != b.syn_enabled[j] {
                     toggled_count += 1.0;
-                    toggled.push(self.syn_innovation[i]);
+                    toggled.push(a.syn_innovation[i]);
                 }
                 i += 1;
                 j += 1;
-            } else if self.syn_innovation[i] > other.syn_innovation[j] {
+            } else if a.syn_innovation[i] > b.syn_innovation[j] {
                 disjoint += 1;
-                if !disjoint_individual.contains(&other.syn_innovation[j]) {
-                    disjoint_individual.push(other.syn_innovation[j]);
+                if !disjoint_individual.contains(&b.syn_innovation[j]) {
+                    disjoint_individual.push(b.syn_innovation[j]);
                 }
                 j += 1;
             } else {
                 disjoint += 1;
-                if !disjoint_template.contains(&self.syn_innovation[i]) {
-                    disjoint_template.push(self.syn_innovation[i]);
+                if !disjoint_template.contains(&a.syn_innovation[i]) {
+                    disjoint_template.push(a.syn_innovation[i]);
                 }
                 i += 1;
             }
         }
-        for innovation in &self.syn_innovation[i..] {
+        for innovation in &a.syn_innovation[i..] {
             disjoint += 1;
             if !disjoint_template.contains(innovation) {
                 disjoint_template.push(*innovation);
             }
         }
-        for innovation in &other.syn_innovation[j..] {
+        for innovation in &b.syn_innovation[j..] {
             disjoint += 1;
             if !disjoint_individual.contains(innovation) {
                 disjoint_individual.push(*innovation);
@@ -2955,15 +3552,15 @@ impl Brain {
         let mut biased_common = 0_u32;
         let mut activation_deltas = Vec::new();
         let (mut i, mut j) = (0_usize, 0_usize);
-        while i < self.kind.len() && j < other.kind.len() {
-            if self.innovation[i] == other.innovation[j] {
-                if self.bias[i].abs() > 0.0 || other.bias[j].abs() > 0.0 {
+        while i < a.kind.len() && j < b.kind.len() {
+            if a.innovation[i] == b.innovation[j] {
+                if a.bias[i].abs() > 0.0 || b.bias[j].abs() > 0.0 {
                     biased_common += 1;
-                    let delta = self.bias[i] - other.bias[j];
+                    let delta = a.bias[i] - b.bias[j];
                     if delta != 0.0 {
                         activation_deltas.push(BrainActivationDelta {
                             template_index: i,
-                            innovation: self.innovation[i],
+                            innovation: a.innovation[i],
                             delta,
                             distance: 0.0,
                         });
@@ -2971,7 +3568,7 @@ impl Brain {
                 }
                 i += 1;
                 j += 1;
-            } else if self.innovation[i] > other.innovation[j] {
+            } else if a.innovation[i] > b.innovation[j] {
                 j += 1;
             } else {
                 i += 1;
@@ -3297,8 +3894,17 @@ mod tests {
         let base = Brain::starter();
         let nodes = base.to_node_records();
         let synapses = base.to_synapse_records();
-        let unfed: Vec<usize> = (FIRST_OUTPUT..FIRST_HIDDEN).filter(|&i| !synapses.iter().any(|s| s.enabled && s.node_out as usize == i)).collect();
-        assert!(unfed.len() >= 3, "the starter brain leaves outputs unfed: {unfed:?}");
+        let unfed: Vec<usize> = (FIRST_OUTPUT..FIRST_HIDDEN)
+            .filter(|&i| {
+                !synapses
+                    .iter()
+                    .any(|s| s.enabled && s.node_out as usize == i)
+            })
+            .collect();
+        assert!(
+            unfed.len() >= 3,
+            "the starter brain leaves outputs unfed: {unfed:?}"
+        );
         let (a, b, c) = (unfed[0], unfed[1], unfed[2]);
         let mut stale = nodes.clone();
         for index in [a, b] {
@@ -3306,14 +3912,33 @@ mod tests {
             stale[index].last_output = 5.0;
         }
         let mut loaded = Brain::from_records(&stale, &synapses).expect("brain");
-        assert_eq!(loaded.node_value(a), Some(5.0), "from_records keeps the records' state exactly");
+        assert_eq!(
+            loaded.node_value(a),
+            Some(5.0),
+            "from_records keeps the records' state exactly"
+        );
         loaded.heal_unfed_nodes();
         for index in [a, b] {
-            assert_eq!(loaded.node_value(index).map(f32::to_bits), Some(nodes[index].value.to_bits()), "node {index} is back to f(bias)");
+            assert_eq!(
+                loaded.node_value(index).map(f32::to_bits),
+                Some(nodes[index].value.to_bits()),
+                "node {index} is back to f(bias)"
+            );
         }
-        assert_eq!(loaded.node_value(c).map(f32::to_bits), Some(nodes[c].value.to_bits()), "a value that already is f(bias) is left alone");
+        assert_eq!(
+            loaded.node_value(c).map(f32::to_bits),
+            Some(nodes[c].value.to_bits()),
+            "a value that already is f(bias) is left alone"
+        );
         // a fed node keeps whatever it holds
-        let fed = (0..nodes.len()).filter(|&i| i >= FIRST_OUTPUT).find(|&i| synapses.iter().any(|s| s.enabled && s.node_out as usize == i)).expect("a fed node");
+        let fed = (0..nodes.len())
+            .filter(|&i| i >= FIRST_OUTPUT)
+            .find(|&i| {
+                synapses
+                    .iter()
+                    .any(|s| s.enabled && s.node_out as usize == i)
+            })
+            .expect("a fed node");
         let mut running = nodes.clone();
         running[fed].value = 0.3;
         running[fed].last_output = 0.3;
@@ -3352,23 +3977,50 @@ mod tests {
         for _ in 0..3 {
             let _ = child.step(&inputs, 0.1);
         }
-        assert_eq!(child.output_value(Output::PhereOut1), running, "the stale value is kept (what the reset is for)");
+        assert_eq!(
+            child.output_value(Output::PhereOut1),
+            running,
+            "the stale value is kept (what the reset is for)"
+        );
         // The reset: every node is what a freshly built brain holds.
         child.reset_runtime_state(0.1);
         let fresh = Brain::from_template_records(&nodes, &synapses, 0.1).expect("brain");
         assert_eq!(child.output_value(Output::PhereOut1), 0.0);
         for i in 0..child.node_count() {
-            let (a, b) = (child.node_state(i).expect("node"), fresh.node_state(i).expect("node"));
+            let (a, b) = (
+                child.node_state(i).expect("node"),
+                fresh.node_state(i).expect("node"),
+            );
             if i < FIRST_OUTPUT {
-                assert_eq!((a.value, a.last_input, a.last_output), (0.0, 0.0, 0.0), "input node {i}");
+                assert_eq!(
+                    (a.value, a.last_input, a.last_output),
+                    (0.0, 0.0, 0.0),
+                    "input node {i}"
+                );
             } else if i != phere {
-                assert_eq!((a.value.to_bits(), a.last_input.to_bits(), a.last_output.to_bits()), (b.value.to_bits(), b.last_input.to_bits(), b.last_output.to_bits()), "node {i}");
+                assert_eq!(
+                    (
+                        a.value.to_bits(),
+                        a.last_input.to_bits(),
+                        a.last_output.to_bits()
+                    ),
+                    (
+                        b.value.to_bits(),
+                        b.last_input.to_bits(),
+                        b.last_output.to_bits()
+                    ),
+                    "node {i}"
+                );
             }
         }
         for _ in 0..3 {
             let _ = child.step(&inputs, 0.1);
         }
-        assert_eq!(child.output_value(Output::PhereOut1), 0.0, "nothing feeds it, no bias: it stays at 0");
+        assert_eq!(
+            child.output_value(Output::PhereOut1),
+            0.0,
+            "nothing feeds it, no bias: it stays at 0"
+        );
     }
 
     #[test]
@@ -3378,11 +4030,27 @@ mod tests {
         assert_eq!(sigmoid(f32::from_bits(0x3bc6_2ba7)).to_bits(), 0x3f00_6316);
         assert_eq!(sigmoid(f32::from_bits(0x4043_407b)).to_bits(), 0x3f74_6eec);
         // Gaussian at x = -1.1747949 / 0.44233978 / -2.8215325 / -0.06625184: the game 0x3ed71cf6 / 0x3f561b5d / 0x3de48b75 / 0x3f7ee199.
-        for (x, game) in [(0xbf96_5fae_u32, 0x3ed7_1cf6_u32), (0x3ee2_7a5c, 0x3f56_1b5d), (0xc034_93fd, 0x3de4_8b75), (0xbd87_af0b, 0x3f7e_e199)] {
-            assert_eq!(gaussian(f32::from_bits(x)).to_bits(), game, "gaussian({x:08x})");
+        for (x, game) in [
+            (0xbf96_5fae_u32, 0x3ed7_1cf6_u32),
+            (0x3ee2_7a5c, 0x3f56_1b5d),
+            (0xc034_93fd, 0x3de4_8b75),
+            (0xbd87_af0b, 0x3f7e_e199),
+        ] {
+            assert_eq!(
+                gaussian(f32::from_bits(x)).to_bits(),
+                game,
+                "gaussian({x:08x})"
+            );
         }
         // Inhibitory (bias 0.10207629, period 0.13333334, x 0.11302659, last input 0.082166806, last output -0.016380552): the game 0x3c70db0d, float steps 0x3c70db0c.
-        let out = activation_function(NodeType::Inhibitory, 0.102_076_29, 0.113_026_59, -0.016_380_552, 0.082_166_806, 0.133_333_34);
+        let out = activation_function(
+            NodeType::Inhibitory,
+            0.102_076_29,
+            0.113_026_59,
+            -0.016_380_552,
+            0.082_166_806,
+            0.133_333_34,
+        );
         assert_eq!(out.to_bits(), 0x3c70_db0d, "inhibitory gave {out:e}");
     }
 
@@ -4036,19 +4704,24 @@ mod tests {
         inputs: &BrainInputs,
         period: f32,
     ) -> (BrainOutputs, Vec<NodeRuntimeState>) {
-        let mut value = brain.value.clone();
-        let mut last_out = brain.last_out.clone();
-        let mut last_in = brain.last_in.clone();
+        let n = brain.node_count();
+        let mut value: Vec<f32> = (0..n).map(|i| brain.runtime[brain.val_idx(i)]).collect();
+        let mut last_out: Vec<f32> = (0..n)
+            .map(|i| brain.runtime[brain.last_out_idx(i)])
+            .collect();
+        let mut last_in: Vec<f32> = (0..n)
+            .map(|i| brain.runtime[brain.last_in_idx(i)])
+            .collect();
         last_out[..N_INPUTS].copy_from_slice(&value[..N_INPUTS]);
         value[..N_INPUTS].copy_from_slice(&inputs.values()[..]);
         let mut targets: Vec<usize> = Vec::new();
         let mut groups: Vec<Vec<usize>> = Vec::new();
         for s in 0..brain.synapse_count() {
-            if !brain.syn_enabled[s] {
+            if !brain.topo.syn_enabled[s] {
                 continue;
             }
-            let out = brain.syn_out[s] as usize;
-            if !brain.herding_enabled && out == HERDING_SKIPPED_NODE {
+            let out = brain.topo.syn_out[s] as usize;
+            if !brain.topo.herding_enabled && out == HERDING_SKIPPED_NODE {
                 continue;
             }
             match targets.iter().position(|target| *target == out) {
@@ -4061,10 +4734,10 @@ mod tests {
         }
         for (group, target) in targets.iter().enumerate() {
             let target = *target;
-            let kind = brain.kind[target];
+            let kind = brain.topo.kind[target];
             let mut acc = if kind == NodeType::Mult { 1.0_f32 } else { 0.0 };
             for s in &groups[group] {
-                let term = brain.syn_weight[*s] * last_out[brain.syn_in[*s] as usize];
+                let term = brain.topo.syn_weight[*s] * last_out[brain.topo.syn_in[*s] as usize];
                 if kind == NodeType::Mult {
                     acc *= term;
                 } else {
@@ -4073,7 +4746,7 @@ mod tests {
             }
             let (out, last_input) = activation(
                 kind,
-                brain.bias[target],
+                brain.topo.bias[target],
                 acc,
                 last_out[target],
                 last_in[target],
@@ -4207,7 +4880,7 @@ mod tests {
     fn step_plan_rebuilds_after_topology_change() {
         let mut brain = Brain::starter();
         assert!(!brain.plan_dirty());
-        brain.plan_dirty = true; // simulate an un-rebuilt topology edit
+        Arc::make_mut(&mut brain.topo).plan_dirty = true; // simulate an un-rebuilt topology edit
         assert!(brain.plan_dirty());
         let outputs = brain.step(&BrainInputs::new(), 2.0 / 30.0);
         assert!(!brain.plan_dirty(), "step must rebuild a dirty plan");
@@ -4215,6 +4888,64 @@ mod tests {
         let before = outputs.get(Output::Digestion);
         let outputs = brain.step(&BrainInputs::new(), 2.0 / 30.0);
         approx(outputs.get(Output::Digestion), before);
+    }
+
+    #[test]
+    fn step_batch_same_topo_is_bit_exact_to_scalar() {
+        let mut rng = Rng::from_seed(42);
+        let genome = Genome::starter();
+        let settings = TestSettings::new();
+        let mut base = Brain::starter();
+        for _ in 0..8 {
+            base.mutate(&mut rng, &settings, &genome, &MutationFactor::default());
+        }
+        // 13 clones sharing the exact same Arc<BrainTopology> (triggers 8-wide + 4-wide + 1 scalar)
+        // plus 2 distinct mutated brains interleaved.
+        let mut other = base.clone();
+        other.mutate(
+            &mut rng,
+            &settings,
+            &genome,
+            &MutationFactor {
+                probability_increase: 3.0,
+                intensity_increase: 0.5,
+            },
+        );
+        let mut batched: Vec<Brain> = Vec::new();
+        for i in 0..15 {
+            batched.push(if i == 3 || i == 11 {
+                other.clone()
+            } else {
+                base.clone()
+            });
+        }
+        let mut scalar = batched.clone();
+        let period = DEFAULT_BRAIN_PERIOD;
+        for step in 0..10 {
+            let mut inputs = Vec::with_capacity(15);
+            for i in 0..15 {
+                let mut inp = BrainInputs::new();
+                for (k, &node) in ALL_INPUTS.iter().enumerate() {
+                    inp.set(node, ((i * 31 + k * 7 + step * 13) as f32 * 0.17).sin());
+                }
+                inputs.push(inp);
+            }
+            let mut refs: Vec<&mut Brain> = batched.iter_mut().collect();
+            let mut batch_out = vec![BrainOutputs::default(); 15];
+            Brain::step_batch(&mut refs, &inputs, period, &mut batch_out);
+            for i in 0..15 {
+                let scalar_out = scalar[i].step(&inputs[i], period);
+                assert_eq!(
+                    batch_out[i].values().map(f32::to_bits),
+                    scalar_out.values().map(f32::to_bits),
+                    "step {step} lane {i} outputs differ"
+                );
+                assert_eq!(
+                    batched[i], scalar[i],
+                    "step {step} lane {i} runtime differs"
+                );
+            }
+        }
     }
 
     #[test]
@@ -4476,9 +5207,38 @@ mod eval_order_tests {
 
         // Targets: 50 (synapse 0), 34 (synapse 1), 49 (synapse 2). Node 48 has
         // only a disabled incoming synapse, so it is never a target (game rule).
-        assert_eq!(brain.targets, vec![50, 34, 49]);
-        assert_eq!(brain.offsets, vec![0, 2, 4, 5]);
-        assert_eq!(brain.target_syns, vec![0, 4, 1, 3, 2]);
+        let targets: Vec<u32> = brain
+            .topo
+            .plan_groups
+            .iter()
+            .map(|g| ((g.dst_off as usize - RUNTIME_NON_INPUT_BASE) / 3 + N_INPUTS) as u32)
+            .collect();
+        let ranges: Vec<(u32, u32)> = brain
+            .topo
+            .plan_groups
+            .iter()
+            .map(|g| (g.begin, g.end))
+            .collect();
+        let edge_sources: Vec<u32> = brain
+            .topo
+            .plan_edges
+            .iter()
+            .map(|e| {
+                let off = e.src_off as usize;
+                if off < RUNTIME_NON_INPUT_BASE {
+                    (off - N_INPUTS) as u32
+                } else {
+                    ((off - RUNTIME_NON_INPUT_BASE - 1) / 3 + N_INPUTS) as u32
+                }
+            })
+            .collect();
+        let expected_sources: Vec<u32> = [0, 4, 1, 3, 2]
+            .iter()
+            .map(|&s| brain.topo.syn_in[s])
+            .collect();
+        assert_eq!(targets, vec![50, 34, 49]);
+        assert_eq!(ranges, vec![(0, 2), (2, 4), (4, 5)]);
+        assert_eq!(edge_sources, expected_sources);
 
         // Saved order, not innovation/index order, is what the plan follows.
         let synapse_innovations: Vec<i64> = brain
@@ -4782,17 +5542,27 @@ pub struct BrainCheckpoint {
 impl Brain {
     /// Captures the runtime checkpoint state for this brain (task-108).
     pub fn capture_checkpoint(&self) -> BrainCheckpoint {
+        let topo = &*self.topo;
+        let n = topo.kind.len();
+        let mut value = Vec::with_capacity(n);
+        let mut last_output = Vec::with_capacity(n);
+        let mut last_input = Vec::with_capacity(n);
+        for i in 0..n {
+            value.push(self.runtime[self.val_idx(i)]);
+            last_output.push(self.runtime[self.last_out_idx(i)]);
+            last_input.push(self.runtime[self.last_in_idx(i)]);
+        }
         BrainCheckpoint {
-            node_count: self.kind.len() as u32,
-            synapse_count: self.syn_in.len() as u32,
+            node_count: n as u32,
+            synapse_count: topo.syn_in.len() as u32,
             topology_hash: self.topology_hash(),
-            value: self.value.clone(),
-            last_output: self.last_out.clone(),
-            last_input: self.last_in.clone(),
-            node_max_innovation: self.node_max_innovation,
-            connection_max_innovation: self.connection_max_innovation,
-            herding_enabled: self.herding_enabled,
-            plan_dirty: self.plan_dirty,
+            value,
+            last_output,
+            last_input,
+            node_max_innovation: topo.node_max_innovation,
+            connection_max_innovation: topo.connection_max_innovation,
+            herding_enabled: topo.herding_enabled,
+            plan_dirty: topo.plan_dirty,
         }
     }
 
@@ -4802,18 +5572,18 @@ impl Brain {
     /// mutating, then rebuilds the derived CSR plan. Returns `Err` on a mismatch
     /// (wrong brain, corrupt checkpoint); the brain is untouched in that case.
     pub fn restore_checkpoint(&mut self, checkpoint: BrainCheckpoint) -> crate::error::Result<()> {
-        if checkpoint.node_count as usize != self.kind.len() {
+        if checkpoint.node_count as usize != self.topo.kind.len() {
             return Err(Error::invalid_data(format!(
                 "brain checkpoint has {} nodes, brain has {}",
                 checkpoint.node_count,
-                self.kind.len()
+                self.topo.kind.len()
             )));
         }
-        if checkpoint.synapse_count as usize != self.syn_in.len() {
+        if checkpoint.synapse_count as usize != self.topo.syn_in.len() {
             return Err(Error::invalid_data(format!(
                 "brain checkpoint has {} synapses, brain has {}",
                 checkpoint.synapse_count,
-                self.syn_in.len()
+                self.topo.syn_in.len()
             )));
         }
         if checkpoint.topology_hash != self.topology_hash() {
@@ -4821,7 +5591,7 @@ impl Brain {
                 "brain checkpoint topology does not match this brain",
             ));
         }
-        let n = self.kind.len();
+        let n = self.topo.kind.len();
         if checkpoint.value.len() != n
             || checkpoint.last_output.len() != n
             || checkpoint.last_input.len() != n
@@ -4830,40 +5600,52 @@ impl Brain {
                 "brain checkpoint runtime-vector length mismatch",
             ));
         }
-        self.value = checkpoint.value;
-        self.last_out = checkpoint.last_output;
-        self.last_in = checkpoint.last_input;
-        self.node_max_innovation = checkpoint.node_max_innovation;
-        self.connection_max_innovation = checkpoint.connection_max_innovation;
-        self.herding_enabled = checkpoint.herding_enabled;
+        self.runtime.resize(n * 3, 0.0);
+        self.cur_input_bank = 0;
+        for i in 0..N_INPUTS.min(n) {
+            self.runtime[i] = checkpoint.value[i];
+            self.runtime[N_INPUTS + i] = checkpoint.last_output[i];
+            self.runtime[N_INPUTS * 2 + i] = checkpoint.last_input[i];
+        }
+        for i in N_INPUTS..n {
+            let off = RUNTIME_NON_INPUT_BASE + (i - N_INPUTS) * 3;
+            self.runtime[off] = checkpoint.value[i];
+            self.runtime[off + 1] = checkpoint.last_output[i];
+            self.runtime[off + 2] = checkpoint.last_input[i];
+        }
+        let topo = Arc::make_mut(&mut self.topo);
+        topo.node_max_innovation = checkpoint.node_max_innovation;
+        topo.connection_max_innovation = checkpoint.connection_max_innovation;
+        topo.herding_enabled = checkpoint.herding_enabled;
         // Cached degrees/usage masks are derived from the (restored) topology;
         // recompute them before building the CSR so sensing/plan decisions are
         // identical to the captured brain.
-        self.recompute_degrees();
-        self.rebuild_csr();
-        self.plan_dirty = checkpoint.plan_dirty;
+        topo.recompute_degrees();
+        topo.rebuild_csr();
+        topo.plan_dirty = checkpoint.plan_dirty;
         Ok(())
     }
 
     fn topology_hash(&self) -> u64 {
+        let topo = &*self.topo;
         let mut hash = 0xcbf2_9ce4_8422_2325_u64;
         let mut mix = |value: u64| {
             hash ^= value;
             hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
         };
-        mix(self.kind.len() as u64);
-        mix(self.syn_in.len() as u64);
-        for i in 0..self.kind.len() {
-            mix(self.kind[i] as u64);
-            mix(self.innovation[i] as u64);
-            mix(u64::from(self.bias[i].to_bits()));
+        mix(topo.kind.len() as u64);
+        mix(topo.syn_in.len() as u64);
+        for i in 0..topo.kind.len() {
+            mix(topo.kind[i] as u64);
+            mix(topo.innovation[i] as u64);
+            mix(u64::from(topo.bias[i].to_bits()));
         }
-        for s in 0..self.syn_in.len() {
-            mix(self.syn_innovation[s] as u64);
-            mix(u64::from(self.syn_in[s]));
-            mix(u64::from(self.syn_out[s]));
-            mix(u64::from(self.syn_weight[s].to_bits()));
-            mix(u64::from(self.syn_enabled[s]));
+        for s in 0..topo.syn_in.len() {
+            mix(topo.syn_innovation[s] as u64);
+            mix(u64::from(topo.syn_in[s]));
+            mix(u64::from(topo.syn_out[s]));
+            mix(u64::from(topo.syn_weight[s].to_bits()));
+            mix(u64::from(topo.syn_enabled[s]));
         }
         hash
     }
@@ -5067,14 +5849,18 @@ mod brain_checkpoint_tests {
     fn capture_encode_decode_restore_roundtrip_and_step_equality() {
         let mut original = Brain::starter();
         // Seed plausible runtime state and exercise all three arrays.
-        for i in 0..original.value.len() {
-            original.value[i] = i as f32 * 0.125;
-            original.last_out[i] = i as f32 * 0.25;
-            original.last_in[i] = i as f32 * -0.5;
+        for i in 0..original.node_count() {
+            original.set_node_state(
+                i,
+                NodeRuntimeState {
+                    value: i as f32 * 0.125,
+                    last_output: i as f32 * 0.25,
+                    last_input: i as f32 * -0.5,
+                },
+            );
         }
-        original.node_max_innovation = 1234;
-        original.connection_max_innovation = 5678;
-        original.plan_dirty = false;
+        original.set_innovations(1234, 5678);
+        Arc::make_mut(&mut original.topo).plan_dirty = false;
         let checkpoint = original.capture_checkpoint();
         let bytes = checkpoint.encode();
         let decoded = BrainCheckpoint::decode(&bytes).expect("decode");
@@ -5082,9 +5868,7 @@ mod brain_checkpoint_tests {
         assert_eq!(decoded.encode(), bytes);
 
         let mut restored = original.clone();
-        restored.value.fill(9.0);
-        restored.last_out.fill(9.0);
-        restored.last_in.fill(9.0);
+        restored.runtime.fill(9.0);
         restored.restore_checkpoint(decoded).expect("restore");
         assert_eq!(restored, original);
 
@@ -5119,8 +5903,9 @@ mod brain_checkpoint_tests {
     #[test]
     fn plan_dirty_flag_is_preserved_and_step_still_rebuilds() {
         let mut original = Brain::starter();
-        original.plan_dirty = true;
-        original.herding_enabled = false;
+        let topo = Arc::make_mut(&mut original.topo);
+        topo.plan_dirty = true;
+        topo.herding_enabled = false;
         let checkpoint = original.capture_checkpoint();
         let decoded = BrainCheckpoint::decode(&checkpoint.encode()).expect("decode");
         assert!(decoded.plan_dirty);
@@ -5212,13 +5997,17 @@ mod brain_checkpoint_grown_tests {
             enabled: true,
         });
         let mut brain = Brain::from_records(&nodes, &synapses).expect("grown brain");
-        for i in 0..brain.value.len() {
-            brain.value[i] = (i as f32).sin();
-            brain.last_out[i] = (i as f32).cos();
-            brain.last_in[i] = (i as f32) * 0.01;
+        for i in 0..brain.node_count() {
+            brain.set_node_state(
+                i,
+                NodeRuntimeState {
+                    value: (i as f32).sin(),
+                    last_output: (i as f32).cos(),
+                    last_input: (i as f32) * 0.01,
+                },
+            );
         }
-        brain.node_max_innovation = 555;
-        brain.connection_max_innovation = 777;
+        brain.set_innovations(555, 777);
         brain
     }
 
@@ -5230,9 +6019,7 @@ mod brain_checkpoint_grown_tests {
         let decoded = BrainCheckpoint::decode(&checkpoint.encode()).expect("decode");
         assert_eq!(decoded, checkpoint);
         let mut restored = grown_brain();
-        restored.value.fill(123.0);
-        restored.last_out.fill(123.0);
-        restored.last_in.fill(123.0);
+        restored.runtime.fill(123.0);
         restored.restore_checkpoint(decoded).expect("restore");
         assert_eq!(restored, original);
 

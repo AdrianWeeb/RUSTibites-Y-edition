@@ -782,6 +782,58 @@ impl PelletStore {
             .map(move |&slot| self.id_at_slot(slot as usize))
     }
 
+    /// Fast dense-order render iteration over pellets whose bounding circle overlaps
+    /// `[view_min, view_max]`. Avoids generation checks, `velocity`/`held`/`owner` loads,
+    /// and `sqrt` for off-screen pellets, and returns `(PelletView, rotation)` directly.
+    pub fn for_each_visible_render(
+        &self,
+        view_min: Vec2,
+        view_max: Vec2,
+        mut f: impl FnMut(PelletView, f32),
+    ) {
+        for &slot_u32 in &self.dense {
+            let slot = slot_u32 as usize;
+            let pos = self.pos[slot];
+            let amount = self.amount[slot];
+            // Quick reject using an upper-bound radius before computing `sqrt`.
+            // Most pellets have `amount <= 400` (`r <= 11.3`), so check a conservative
+            // margin first and only compute `sqrt` when near/inside the viewport.
+            let dx = if pos.x < view_min.x {
+                view_min.x - pos.x
+            } else if pos.x > view_max.x {
+                pos.x - view_max.x
+            } else {
+                0.0
+            };
+            let dy = if pos.y < view_min.y {
+                view_min.y - pos.y
+            } else if pos.y > view_max.y {
+                pos.y - view_max.y
+            } else {
+                0.0
+            };
+            let r_sq = amount.max(0.0) * (1.0 / PI);
+            if dx * dx > r_sq || dy * dy > r_sq {
+                continue;
+            }
+            let radius = r_sq.sqrt();
+            let id = self.id_at_slot(slot);
+            f(
+                PelletView {
+                    id,
+                    amount,
+                    material: self.material[slot],
+                    pos,
+                    velocity: self.velocity[slot],
+                    radius,
+                    held: self.held.get(slot),
+                    zone: self.owner[slot],
+                },
+                self.rotation[slot],
+            );
+        }
+    }
+
     /// Cheap copy of the pellet fields body/world need
     /// (`docs/INTERFACES.md` §6: `get(id)`).
     #[inline]
@@ -797,6 +849,31 @@ impl PelletStore {
             held: self.held.get(slot),
             zone: self.owner[slot],
         })
+    }
+
+    /// Lightweight FOV candidate lookup: rejects `amount < 0.01` and unwanted materials
+    /// before touching `pos` or computing `sqrt(amount / PI)`, and skips `velocity`/`held`/`owner`.
+    #[inline]
+    pub fn fov_candidate(
+        &self,
+        id: PelletId,
+        want_plant: bool,
+        want_meat: bool,
+    ) -> Option<(MaterialKind, Vec2, f32, f32)> {
+        let slot = self.slot_of(id)?;
+        let amount = self.amount[slot];
+        if amount < 0.01 {
+            return None;
+        }
+        let material = self.material[slot];
+        match material {
+            MaterialKind::Plant if want_plant => {}
+            MaterialKind::Meat if want_meat => {}
+            _ => return None,
+        }
+        let pos = self.pos[slot];
+        let radius = (amount / PI).sqrt();
+        Some((material, pos, radius, amount))
     }
 
     /// Pellet amount in `u²`.
@@ -2742,9 +2819,19 @@ mod tests {
     fn the_decay_pass_is_skipped_while_no_pellet_decays() {
         let mut store = PelletStore::new();
         let plants: Vec<PelletId> = (0..50)
-            .map(|index| store.spawn(PelletSpawn::new(MaterialKind::Plant, 20.0, Vec2::new(index as f32 * 10.0, 0.0))))
+            .map(|index| {
+                store.spawn(PelletSpawn::new(
+                    MaterialKind::Plant,
+                    20.0,
+                    Vec2::new(index as f32 * 10.0, 0.0),
+                ))
+            })
             .collect();
-        assert_eq!(store.decaying.ones(), 0, "plants do not decay with the default materials");
+        assert_eq!(
+            store.decaying.ones(),
+            0,
+            "plants do not decay with the default materials"
+        );
         assert_eq!(store.process_decay(1000.0), DecayReport::default());
         // One rotting pellet is enough for the pass to run, and it is counted once however it comes and goes.
         let meat = store.spawn(PelletSpawn::new(MaterialKind::Meat, 1000.0, Vec2::ZERO));
@@ -2752,7 +2839,10 @@ mod tests {
         assert!(store.register_decay(plants[3]) && store.register_decay(plants[3]));
         assert_eq!(store.decaying.ones(), 2);
         store.process_decay(3000.0);
-        assert!(store.amount(meat).unwrap() < 1000.0, "the pass ran: 3000 s past the 2000 s of freshness chops 60 u2 (6 %) off the meat");
+        assert!(
+            store.amount(meat).unwrap() < 1000.0,
+            "the pass ran: 3000 s past the 2000 s of freshness chops 60 u2 (6 %) off the meat"
+        );
         assert!(store.unregister_decay(plants[3]));
         assert!(store.unregister_decay(plants[3]));
         assert_eq!(store.decaying.ones(), 1);
@@ -2832,7 +2922,11 @@ mod tests {
             assert_eq!(a, b, "round {round}");
             destroyed += a.removed_pellets;
             chopped += u32::from(a.plant_amount > 0.0 || a.meat_amount > 0.0);
-            assert_eq!(walked.capture_checkpoint(), reference.capture_checkpoint(), "round {round}");
+            assert_eq!(
+                walked.capture_checkpoint(),
+                reference.capture_checkpoint(),
+                "round {round}"
+            );
             for store in [&mut walked, &mut reference] {
                 store.spawn(PelletSpawn::new(
                     MaterialKind::Meat,
@@ -2841,7 +2935,10 @@ mod tests {
                 ));
             }
         }
-        assert!(destroyed > 20 && chopped > 20, "the test chopped and destroyed pellets ({chopped} passes with chops, {destroyed} destroyed)");
+        assert!(
+            destroyed > 20 && chopped > 20,
+            "the test chopped and destroyed pellets ({chopped} passes with chops, {destroyed} destroyed)"
+        );
     }
 
     /// The decay pass on the worker pool is the serial one: the whole store byte for byte after every pass, with new pellets taking
@@ -2877,7 +2974,10 @@ mod tests {
                 pooled.capture_checkpoint(),
                 "round {round}: the store"
             );
-            assert!(serial.ids().eq(pooled.ids()), "round {round}: the dense order");
+            assert!(
+                serial.ids().eq(pooled.ids()),
+                "round {round}: the dense order"
+            );
         }
         assert!(destroyed > 100, "only {destroyed} pellets were destroyed");
     }

@@ -67,7 +67,7 @@ use crate::settings::{
     SplinePoint, Tagging,
 };
 use crate::sim::{
-    FeedingInterval, Phase, PhaseTimings, PoolJob, SimSnapshot, SimStats, StatsSample, ThreadPool,
+    FeedingInterval, Phase, PhaseTimings, SimSnapshot, SimStats, StatsSample, ThreadPool,
 };
 use crate::species::{LineageRecordIo, SPECIES_LOG_PERIOD_SECONDS, SpeciesRegistry};
 use crate::tools::{
@@ -75,7 +75,6 @@ use crate::tools::{
     ToolStore,
 };
 use crate::zone::{SeedingReport, ZoneGlobals, ZoneStore, ZoneUpdateReport};
-use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Instant;
 
@@ -363,6 +362,17 @@ fn pheromone_spot_radius(tower: bool) -> f32 {
     if tower { 0.1 } else { 0.001 }
 }
 
+/// Inline compact entry stored directly inside each spatial hash cell (`32 B` aligned,
+/// eliminating random `self.entries[entry_index]` indirection during queries with zero per-tick rebuild).
+#[derive(Clone, Copy, PartialEq)]
+struct CellEntry {
+    pos: Vec2,
+    radius: f32,
+    entry_index: u32,
+    handle: Handle,
+    class: SpatialClass,
+}
+
 /// A uniform-grid spatial hash over a rectangular world region.
 ///
 /// Entities are inserted per class with a bounding radius; queries use the
@@ -376,13 +386,18 @@ pub struct SpatialHash {
     cell_size: f32,
     nx: u32,
     ny: u32,
-    cells: Vec<Vec<u32>>,
+    cells: Vec<Vec<CellEntry>>,
+    /// Per-cell 4-bit class presence mask (`ClassMask::bits`) maintained incrementally in O(1),
+    /// skipping empty or non-matching cells in a single L1 byte load.
+    cell_class_mask: Vec<u8>,
     entries: Vec<Entry>,
     free_entries: Vec<u32>,
     /// Per-class maps from handle slot to entry index (`u32::MAX` = absent).
     slot_maps: [Vec<u32>; SpatialClass::COUNT],
     len: usize,
     max_radius: f32,
+    /// Per-class maximum radius so pheromone/pellet queries do not expand cell AABBs by the largest bibite's radius.
+    max_radius_by_class: [f32; SpatialClass::COUNT],
     /// Reusable scratch for [`SpatialHash::retain`] (no allocation after warm-up).
     retain_scratch: Vec<u32>,
 }
@@ -413,13 +428,24 @@ impl SpatialHash {
             nx,
             ny,
             cells: vec![Vec::new(); cell_count],
+            cell_class_mask: vec![0; cell_count],
             entries: Vec::new(),
             free_entries: Vec::new(),
             slot_maps: [Vec::new(), Vec::new(), Vec::new(), Vec::new()],
             len: 0,
             max_radius: 0.0,
+            max_radius_by_class: [0.0; SpatialClass::COUNT],
             retain_scratch: Vec::new(),
         }
+    }
+
+    #[inline]
+    fn recompute_cell_mask(&mut self, cell: usize) {
+        let mut mask = 0u8;
+        for ce in &self.cells[cell] {
+            mask |= ce.class.mask().bits();
+        }
+        self.cell_class_mask[cell] = mask;
     }
 
     /// Creates a grid and reserves `entries` slots.
@@ -491,7 +517,14 @@ impl SpatialHash {
             (self.entries.len() - 1) as u32
         };
         let cell_slot = self.cells[cell as usize].len() as u32;
-        self.cells[cell as usize].push(entry_index);
+        self.cells[cell as usize].push(CellEntry {
+            pos,
+            radius,
+            entry_index,
+            handle,
+            class,
+        });
+        self.cell_class_mask[cell as usize] |= class.mask().bits();
         {
             let entry = &mut self.entries[entry_index as usize];
             entry.handle = handle;
@@ -511,6 +544,8 @@ impl SpatialHash {
 
         self.len += 1;
         self.max_radius = self.max_radius.max(radius);
+        self.max_radius_by_class[class.index()] =
+            self.max_radius_by_class[class.index()].max(radius);
         true
     }
 
@@ -520,6 +555,39 @@ impl SpatialHash {
             return false;
         };
         self.remove_entry(entry_index);
+        true
+    }
+
+    /// Fast-path in-place update when an existing entity remains in the same spatial cell.
+    /// Returns `true` if updated in place (order-independent); returns `false` if the entity is
+    /// absent, invalid, or crossed into a different cell (caller must run the ordered `update`).
+    #[inline]
+    pub(crate) fn update_if_same_cell(
+        &mut self,
+        handle: Handle,
+        class: SpatialClass,
+        pos: Vec2,
+        radius: f32,
+    ) -> bool {
+        if !pos.is_finite() || !radius.is_finite() || radius < 0.0 {
+            return false;
+        }
+        let Some(entry_index) = self.entry_index(handle, class) else {
+            return false;
+        };
+        let new_cell = self.cell_of(pos);
+        let entry = &mut self.entries[entry_index as usize];
+        if entry.cell != new_cell {
+            return false;
+        }
+        entry.pos = pos;
+        entry.radius = radius;
+        let ce = &mut self.cells[new_cell as usize][entry.cell_slot as usize];
+        ce.pos = pos;
+        ce.radius = radius;
+        self.max_radius = self.max_radius.max(radius);
+        self.max_radius_by_class[class.index()] =
+            self.max_radius_by_class[class.index()].max(radius);
         true
     }
 
@@ -534,12 +602,17 @@ impl SpatialHash {
             return self.insert(handle, class, pos, radius);
         };
         self.max_radius = self.max_radius.max(radius);
+        self.max_radius_by_class[class.index()] =
+            self.max_radius_by_class[class.index()].max(radius);
         let new_cell = self.cell_of(pos);
         let (old_cell, old_slot) = {
             let entry = &mut self.entries[entry_index as usize];
             entry.pos = pos;
             entry.radius = radius;
             if entry.cell == new_cell {
+                let ce = &mut self.cells[new_cell as usize][entry.cell_slot as usize];
+                ce.pos = pos;
+                ce.radius = radius;
                 return true;
             }
             (entry.cell, entry.cell_slot)
@@ -549,13 +622,21 @@ impl SpatialHash {
         let last = self.cells[old_cell as usize].len() - 1;
         self.cells[old_cell as usize].swap_remove(old_slot as usize);
         if (old_slot as usize) < last {
-            let moved_entry = self.cells[old_cell as usize][old_slot as usize];
+            let moved_entry = self.cells[old_cell as usize][old_slot as usize].entry_index;
             self.entries[moved_entry as usize].cell_slot = old_slot;
         }
+        self.recompute_cell_mask(old_cell as usize);
 
         // Attach to the new cell.
         let new_slot = self.cells[new_cell as usize].len() as u32;
-        self.cells[new_cell as usize].push(entry_index);
+        self.cells[new_cell as usize].push(CellEntry {
+            pos,
+            radius,
+            entry_index,
+            handle,
+            class,
+        });
+        self.cell_class_mask[new_cell as usize] |= class.mask().bits();
         let entry = &mut self.entries[entry_index as usize];
         entry.cell = new_cell;
         entry.cell_slot = new_slot;
@@ -567,6 +648,7 @@ impl SpatialHash {
         for cell in &mut self.cells {
             cell.clear();
         }
+        self.cell_class_mask.fill(0);
         self.entries.clear();
         self.free_entries.clear();
         for map in &mut self.slot_maps {
@@ -574,10 +656,12 @@ impl SpatialHash {
         }
         self.len = 0;
         self.max_radius = 0.0;
+        self.max_radius_by_class = [0.0; SpatialClass::COUNT];
     }
 
     /// Moves this hash out (for the parallel sensing snapshot) and leaves an
     /// empty hash with the same grid layout in place.
+    #[cfg(test)]
     pub(crate) fn take_same_layout(&mut self) -> Self {
         let min = self.min;
         let cell_size = self.cell_size;
@@ -681,25 +765,39 @@ impl SpatialHash {
         if !center.is_finite() || !radius.is_finite() || radius < 0.0 {
             return scratch.finish();
         }
-        let expand = radius + self.max_radius;
+        let expand = radius + self.max_radius_for(mask);
         let (min, max) = (
             Vec2::new(center.x - expand, center.y - expand),
             Vec2::new(center.x + expand, center.y + expand),
         );
-        self.for_cells_in_aabb(min, max, &mut |entry_index| {
-            let entry = &self.entries[entry_index as usize];
+        self.for_cells_in_aabb(min, max, mask, &mut |entry| {
             if !mask.contains(entry.class) {
                 return true;
             }
             let reach = radius + entry.radius;
-            if entry.pos.distance_sq(center) <= reach * reach
-                && !scratch.push(QueryHit::new(entry.handle, entry.class))
-            {
-                return false;
-            }
-            true
+            !(entry.pos.distance_sq(center) <= reach * reach
+                && !scratch.push(QueryHit::new(entry.handle, entry.class)))
         });
         scratch.finish()
+    }
+
+    /// Conservative maximum radius among classes present in `mask`.
+    #[inline]
+    fn max_radius_for(&self, mask: ClassMask) -> f32 {
+        let mut r = 0.0_f32;
+        if mask.contains(SpatialClass::Bibite) {
+            r = r.max(self.max_radius_by_class[SpatialClass::Bibite.index()]);
+        }
+        if mask.contains(SpatialClass::Pellet) {
+            r = r.max(self.max_radius_by_class[SpatialClass::Pellet.index()]);
+        }
+        if mask.contains(SpatialClass::Pheromone) {
+            r = r.max(self.max_radius_by_class[SpatialClass::Pheromone.index()]);
+        }
+        if mask.contains(SpatialClass::Egg) {
+            r = r.max(self.max_radius_by_class[SpatialClass::Egg.index()]);
+        }
+        r
     }
 
     /// Circle query without the deterministic slot sort.
@@ -721,23 +819,18 @@ impl SpatialHash {
         if !center.is_finite() || !radius.is_finite() || radius < 0.0 {
             return scratch.finish_unsorted();
         }
-        let expand = radius + self.max_radius;
+        let expand = radius + self.max_radius_for(mask);
         let (min, max) = (
             Vec2::new(center.x - expand, center.y - expand),
             Vec2::new(center.x + expand, center.y + expand),
         );
-        self.for_cells_in_aabb(min, max, &mut |entry_index| {
-            let entry = &self.entries[entry_index as usize];
+        self.for_cells_in_aabb(min, max, mask, &mut |entry| {
             if !mask.contains(entry.class) {
                 return true;
             }
             let reach = radius + entry.radius;
-            if entry.pos.distance_sq(center) <= reach * reach
-                && !scratch.push(QueryHit::new(entry.handle, entry.class))
-            {
-                return false;
-            }
-            true
+            !(entry.pos.distance_sq(center) <= reach * reach
+                && !scratch.push(QueryHit::new(entry.handle, entry.class)))
         });
         scratch.finish_unsorted()
     }
@@ -754,11 +847,10 @@ impl SpatialHash {
         if !min.is_finite() || !max.is_finite() || max.x < min.x || max.y < min.y {
             return scratch.finish();
         }
-        let expand = self.max_radius;
+        let expand = self.max_radius_for(mask);
         let cell_min = Vec2::new(min.x - expand, min.y - expand);
         let cell_max = Vec2::new(max.x + expand, max.y + expand);
-        self.for_cells_in_aabb(cell_min, cell_max, &mut |entry_index| {
-            let entry = &self.entries[entry_index as usize];
+        self.for_cells_in_aabb(cell_min, cell_max, mask, &mut |entry| {
             if !mask.contains(entry.class) {
                 return true;
             }
@@ -802,39 +894,50 @@ impl SpatialHash {
             half_extents.x * cos.abs() + half_extents.y * sin.abs(),
             half_extents.x * sin.abs() + half_extents.y * cos.abs(),
         );
-        let expand = Vec2::new(extent.x + self.max_radius, extent.y + self.max_radius);
+        let r_max = self.max_radius_for(mask);
+        let expand = Vec2::new(extent.x + r_max, extent.y + r_max);
         let cell_min = Vec2::new(center.x - expand.x, center.y - expand.y);
         let cell_max = Vec2::new(center.x + expand.x, center.y + expand.y);
-        self.for_cells_in_aabb(cell_min, cell_max, &mut |entry_index| {
-            let entry = &self.entries[entry_index as usize];
+        self.for_cells_in_aabb(cell_min, cell_max, mask, &mut |entry| {
             if !mask.contains(entry.class) {
                 return true;
             }
             let local = entry.pos - center;
             let local_x = local.x * cos + local.y * sin;
             let local_y = -local.x * sin + local.y * cos;
-            if local_x.abs() <= half_extents.x + entry.radius
+            !(local_x.abs() <= half_extents.x + entry.radius
                 && local_y.abs() <= half_extents.y + entry.radius
-                && !scratch.push(QueryHit::new(entry.handle, entry.class))
-            {
-                return false;
-            }
-            true
+                && !scratch.push(QueryHit::new(entry.handle, entry.class)))
         });
         scratch.finish()
     }
 
-    /// Iterates the cells covering `min..max` in deterministic (row-major) order
-    /// and calls `visit(entry_index)` for each entry. `visit` returns `false` to
+    /// Iterates the cells covering `min..max` in deterministic (row-major) order,
+    /// skipping cells whose `cell_class_mask` has no overlap with `mask`,
+    /// and calls `visit(entry)` for each inline cell entry. `visit` returns `false` to
     /// stop iteration (used for query caps).
-    fn for_cells_in_aabb(&self, min: Vec2, max: Vec2, visit: &mut impl FnMut(u32) -> bool) {
+    fn for_cells_in_aabb(
+        &self,
+        min: Vec2,
+        max: Vec2,
+        mask: ClassMask,
+        visit: &mut impl FnMut(&CellEntry) -> bool,
+    ) {
+        let mask_bits = mask.bits();
+        if mask_bits == 0 {
+            return;
+        }
         let (x0, y0) = self.cell_coords(min);
         let (x1, y1) = self.cell_coords(max);
         for y in y0..=y1 {
+            let row = (y * self.nx) as usize;
             for x in x0..=x1 {
-                let cell = (y * self.nx + x) as usize;
-                for &entry_index in &self.cells[cell] {
-                    if !visit(entry_index) {
+                let cell = row + x as usize;
+                if (self.cell_class_mask[cell] & mask_bits) == 0 {
+                    continue;
+                }
+                for entry in &self.cells[cell] {
+                    if !visit(entry) {
                         return;
                     }
                 }
@@ -881,9 +984,10 @@ impl SpatialHash {
         let last = self.cells[cell].len() - 1;
         self.cells[cell].swap_remove(cell_slot);
         if cell_slot < last {
-            let moved = self.cells[cell][cell_slot];
+            let moved = self.cells[cell][cell_slot].entry_index;
             self.entries[moved as usize].cell_slot = cell_slot as u32;
         }
+        self.recompute_cell_mask(cell);
         // Clear the class slot map.
         let map = &mut self.slot_maps[entry.class.index()];
         let slot = entry.handle.slot() as usize;
@@ -1067,7 +1171,12 @@ impl TemplateSource {
         match self.species_name.as_deref().filter(|name| !name.is_empty()) {
             Some(name) => name.to_owned(),
             None => crate::species::to_species_format(
-                self.name.rsplit(['/', '\\']).next().unwrap_or(&self.name).trim_end_matches(".bb8template").trim_end_matches(".bb8"),
+                self.name
+                    .rsplit(['/', '\\'])
+                    .next()
+                    .unwrap_or(&self.name)
+                    .trim_end_matches(".bb8template")
+                    .trim_end_matches(".bb8"),
             ),
         }
     }
@@ -1160,10 +1269,9 @@ pub struct WorldScene {
 
 /// Serialized pellet state for [`WorldContents`] (`pellets.bb8scene`).
 ///
-/// Mirrors the game's save/load quirks: only position + amount + material +
-/// owner bucket + decay state survive; velocity/rotation are not restored (the
-/// pellet respawns at rest with identity rotation), so they are not modelled
-/// here. `owner_zone` is the zone **list index** (`None` = free pellets); io
+/// Preserves position, velocity, rotation (radians), angular velocity (rad/s),
+/// amount, material, owner bucket, and decay state across save/load.
+/// `owner_zone` is the zone **list index** (`None` = free pellets); io
 /// resolves the bucket name to this index.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PelletRecord {
@@ -1173,6 +1281,12 @@ pub struct PelletRecord {
     pub amount: f32,
     /// Position.
     pub pos: Vec2,
+    /// Linear velocity (`u/s`).
+    pub velocity: Vec2,
+    /// Z rotation in radians.
+    pub rotation: f32,
+    /// Angular velocity in `rad/s`.
+    pub angular_velocity: f32,
     /// Owning zone list index (`None` = free pellet).
     pub owner_zone: Option<u32>,
     /// Held by a mouth at save time.
@@ -1448,11 +1562,18 @@ fn material_kind_from_settings(kind: settings::MaterialKind) -> crate::pellet::M
 
 /// The tag a template spawn gets (`BibiteGenes.StartGenesFromTemplate`, cs:272-278): the species name, `Bibite` and a random number below
 /// `int.MaxValue` (`Random.Range(0, int.MaxValue)`), the custom text, or none.
-fn template_tag(tagging: settings::Tagging, custom: &str, species_name: Option<String>, rng: &mut Rng) -> Option<String> {
+fn template_tag(
+    tagging: settings::Tagging,
+    custom: &str,
+    species_name: Option<String>,
+    rng: &mut Rng,
+) -> Option<String> {
     match tagging {
         settings::Tagging::NoTagging => None,
         settings::Tagging::SpeciesTagging => species_name,
-        settings::Tagging::RandomTagging => Some(format!("Bibite{}", rng.next_u64() % i32::MAX as u64)),
+        settings::Tagging::RandomTagging => {
+            Some(format!("Bibite{}", rng.next_u64() % i32::MAX as u64))
+        }
         settings::Tagging::CustomTagging => Some(custom.to_owned()),
     }
 }
@@ -1618,7 +1739,11 @@ pub fn find_value_at_x(points: &[SplinePoint], x: f32, repeat: bool) -> f32 {
     if span <= 0.0 {
         return points[index].y;
     }
-    interpolate_segment(&points[index], &points[index + 1], (x - points[index].x) / span)
+    interpolate_segment(
+        &points[index],
+        &points[index + 1],
+        (x - points[index].x) / span,
+    )
 }
 
 /// `SettingsChanger.FactorAtTime` + `SplineHelper.Interpolate` y component.
@@ -1746,19 +1871,13 @@ fn senses_due_from(
     (brain_tick && (cadence.lookup_due || cadence.sense_due)) || needs_pheromones
 }
 
-/// Immutable snapshot of the stores the sensing pass reads.
-///
-/// The stores are moved out of [`crate::world::World`] for the duration of [`World::step_sensing`]
-/// so the parallel sensing jobs can own an `Arc` snapshot without any `unsafe`
-/// or lifetime tricks, then moved back and the buffered results applied in dense
-/// slot order on the main thread. This also guarantees no store mutation can
-/// race with the workers by construction.
-pub(crate) struct SensingData {
-    pub(crate) bibites: BibiteStore,
-    pub(crate) pellets: PelletStore,
-    pub(crate) pheromones: PheromoneStore,
-    pub(crate) hash: SpatialHash,
-    pub(crate) settings: SimSettings,
+/// Borrowed immutable view of the stores the sensing pass reads (zero store moves, zero `Arc`).
+pub(crate) struct SensingData<'a> {
+    pub(crate) bibites: &'a BibiteStore,
+    pub(crate) pellets: &'a PelletStore,
+    pub(crate) pheromones: &'a PheromoneStore,
+    pub(crate) hash: &'a SpatialHash,
+    pub(crate) settings: &'a SimSettings,
     pub(crate) red_death: RedDeathBloom,
 }
 
@@ -1771,7 +1890,7 @@ pub(crate) type SensingResult = Option<(
 /// Computes one bibite's world senses (serial and parallel paths use exactly
 /// this function, so both produce bit-identical results).
 pub(crate) fn compute_senses(
-    data: &SensingData,
+    data: &SensingData<'_>,
     id: BibiteId,
     scratch: &mut QueryScratch,
 ) -> SensingResult {
@@ -1805,7 +1924,7 @@ pub(crate) fn compute_senses(
 
     let mut result = None;
     if cadence.sense_due || phero_needed {
-        let mut senses = bibites.senses(id).copied().unwrap_or_default();
+        let mut senses = record.senses;
         let mut steering = None;
         if cadence.sense_due {
             let cache = cache_update.as_ref().unwrap_or(&record.fov_seen);
@@ -1814,11 +1933,19 @@ pub(crate) fn compute_senses(
             steering = fov_steering;
         }
         if phero_needed {
-            let up = crate::math::unity::transform_up(record.rot);
-            let phero_radius = record.genome.gene(Gene::PheroSense).max(0.0);
-            if data.pheromones.is_empty() && !data.red_death.enabled {
+            // `delayed_phero` applies `pending_phero` on `brain_tick` and overwrites `pending_phero` every tick.
+            // When `brain_tps > 1`, any tick where `brain_counter + 2 != brain_tps` will have its `pending_phero`
+            // overwritten before the next `brain_tick` ever reads it, so skip the spatial query on those ticks.
+            let phero_query_due = brain_tps == 1 || throttle.brain_counter + 2 == brain_tps;
+            if !phero_query_due {
+                if brain_tick {
+                    senses.apply_pending_phero();
+                }
+            } else if data.pheromones.is_empty() && !data.red_death.enabled {
                 delayed_phero(&mut senses, &senses::PheroSenses::default(), brain_tick);
             } else {
+                let up = crate::math::unity::transform_up(record.rot);
+                let phero_radius = record.genome.gene(Gene::PheroSense).max(0.0);
                 let mut accumulator = senses::PheroAccumulator::new(record.pos);
                 if !data.pheromones.is_empty() {
                     let spot_hits = data.hash.query_circle_unsorted(
@@ -1860,7 +1987,7 @@ fn delayed_phero(senses: &mut SenseOutputs, phero: &senses::PheroSenses, brain_t
 /// `FieldOfView.FindSeenEntities`: overlap-query candidates only (the FOV cone
 /// filter and per-object weights are applied later by `ComputeSenses`).
 fn fov_lookup_cache(
-    data: &SensingData,
+    data: &SensingData<'_>,
     record: &crate::body::BibiteRecord,
     scratch: &mut QueryScratch,
 ) -> FovSeenCache {
@@ -1933,11 +2060,11 @@ fn fov_lookup_cache(
 /// `FieldOfView.ComputeSenses` from the cached lookup list; live stores are
 /// resolved here (game object refs), so positions/radii/health are current.
 fn fov_senses_from_cache(
-    data: &SensingData,
+    data: &SensingData<'_>,
     record: &crate::body::BibiteRecord,
     cache: &FovSeenCache,
 ) -> (SenseOutputs, Option<SteeringInputs>) {
-    let mut senses = data.bibites.senses(record.id).copied().unwrap_or_default();
+    let mut senses = record.senses;
     let up = crate::math::unity::transform_up(record.rot);
     let mut steering = None;
     let params = FovParams {
@@ -1954,22 +2081,17 @@ fn fov_senses_from_cache(
         let mut sensor = senses::FovSensor::new(record.pos, up, params, mask);
         if mask.plant || mask.meat {
             for pellet in &cache.pellets {
-                let Some(view) = data.pellets.get(*pellet) else {
+                let Some((material, pos, radius, amount)) =
+                    data.pellets.fov_candidate(*pellet, mask.plant, mask.meat)
+                else {
                     continue;
                 };
                 // `FieldOfView.PelletIsHeld` compares the pellet with `held[i] = mouth.links[i].attachedRigidbody.transform`: a joint's `attachedRigidbody` is the body the
                 // joint is ON (the holder), not the one it is connected to, so no pellet ever matches and a held pellet stays in the holder's view (measured 2026-11-18: a
                 // shrek holding a plant pellet in front of its mouth reads PlantCloseness 1.0 in the game and 0.0 with the pellet left out).
-                if view.amount < 0.01 {
-                    continue;
-                }
-                match view.material {
-                    MaterialKind::Plant if mask.plant => {
-                        sensor.add_plant(view.pos, view.radius, view.amount);
-                    }
-                    MaterialKind::Meat if mask.meat => {
-                        sensor.add_meat(view.pos, view.radius, view.amount);
-                    }
+                match material {
+                    MaterialKind::Plant => sensor.add_plant(pos, radius, amount),
+                    MaterialKind::Meat => sensor.add_meat(pos, radius, amount),
                     _ => {}
                 }
             }
@@ -1979,25 +2101,23 @@ fn fov_senses_from_cache(
                 if *other == record.id {
                     continue;
                 }
-                let Some(view) = data.bibites.view(*other) else {
+                let Some(other_rec) = data.bibites.get(*other) else {
                     continue;
                 };
-                if view.dead {
-                    sensor.add_corpse(
-                        view.pos,
-                        view.side_radius(),
-                        view.base_body_area,
-                        view.health_ratio,
-                    );
-                }
-                sensor.add_bibite(
-                    view.pos,
-                    view.side_radius(),
-                    view.up(),
-                    view.max_health,
-                    view.color,
-                    view.is_ready,
-                );
+                // Read only Line 0 (`pos` and `derived.d1_size`) before the cone test;
+                // cold fields (`body`, `color`, `is_ready`, `sin/cos(rot)`) are only fetched on visible hits.
+                let side_radius = 4.5 * other_rec.derived.d1_size;
+                sensor.add_bibite_lazy(other_rec.pos, side_radius, || {
+                    (
+                        other_rec.body.dead,
+                        other_rec.body.geometry.base_body_area,
+                        other_rec.body.health_ratio(),
+                        crate::math::unity::transform_up(other_rec.rot),
+                        other_rec.body.geometry.max_health,
+                        other_rec.color,
+                        other_rec.is_ready,
+                    )
+                });
             }
         }
         let fov = sensor.finish();
@@ -2027,7 +2147,7 @@ impl World {
             alignment_weight: record.genome.gene(Gene::HerdAlignmentWeight),
         };
         let mask = FovMask::from_brain(&record.brain);
-        if record.body.dead || !params.is_enabled() || !mask.any() {
+        if record.body.dead || record.is_corpse || !params.is_enabled() || !mask.any() {
             return Some(targets);
         }
         let up = crate::math::unity::transform_up(record.rot);
@@ -2054,7 +2174,9 @@ impl World {
                     _ => continue,
                 };
                 let size_term = senses::pellet_size_term(view.amount);
-                if let Some(weight) = weight_of(view.pos, view.radius, senses::WeightOf::Pellet(size_term)) {
+                if let Some(weight) =
+                    weight_of(view.pos, view.radius, senses::WeightOf::Pellet(size_term))
+                {
                     list.push(SeenTarget {
                         key: crate::body::pellet_tag(*pellet),
                         pos: view.pos,
@@ -2741,20 +2863,22 @@ pub struct World {
     pool_tuner: PoolTuner,
     /// Reused per-worker query scratch for parallel sensing.
     sensing_worker_scratch: Vec<QueryScratch>,
+    /// Reused per-stretch due-id partitions for parallel sensing.
+    sensing_stretch_ids: Vec<Vec<BibiteId>>,
     /// Reused per-chunk result buffers.
     sensing_chunks: Vec<Vec<SensingOutcome>>,
     /// Reused list of bibites whose senses are due this tick.
     sensing_due_ids: Vec<BibiteId>,
     /// Reused list of the bibites the store removed since the last hash sync.
     bibite_removed_scratch: Vec<BibiteId>,
-    /// Reused list of every bibite's place and radius for [`World::refresh_bibite_hash`].
-    bibite_place_scratch: Vec<(BibiteId, Vec2, f32)>,
     /// `true` once any live/spawned bibite has `meta.is_source`; lets the
     /// pellet-producer phase skip its full population scan in source-free
     /// worlds (the synthetic benchmarks).
     has_sources: bool,
     /// Persistent result channel for parallel sensing jobs.
+    #[allow(dead_code)]
     sensing_result_tx: Sender<(usize, QueryScratch, Vec<SensingOutcome>)>,
+    #[allow(dead_code)]
     sensing_result_rx: Receiver<(usize, QueryScratch, Vec<SensingOutcome>)>,
     decay: DecayThrottle,
     // ---- W4 per-tick scratch (allocation-free after warm-up) ----
@@ -2839,10 +2963,10 @@ impl World {
             active_gates: crate::sim::ParallelGates::calibrated(),
             pool_tuner: PoolTuner::new(crate::sim::ParallelGates::calibrated().pool_prior()),
             sensing_worker_scratch: Vec::new(),
+            sensing_stretch_ids: Vec::new(),
             sensing_chunks: Vec::new(),
             sensing_due_ids: Vec::new(),
             bibite_removed_scratch: Vec::new(),
-            bibite_place_scratch: Vec::new(),
             has_sources: false,
             sensing_result_tx,
             sensing_result_rx,
@@ -2936,8 +3060,14 @@ impl World {
         // not smelled and drew nothing until some setting was touched.
         world.tools.red_death.base_damage = settings.scenario.red_death_base_damages;
         world.tools.red_death.damage_velocity = settings.scenario.red_death_damage_velocity;
-        world.tools.red_death.set_enabled(settings.scenario.enable_red_death);
-        world.tools.red_death.set_fill(settings.scenario.red_death_fill);
+        world
+            .tools
+            .red_death
+            .set_enabled(settings.scenario.enable_red_death);
+        world
+            .tools
+            .red_death
+            .set_fill(settings.scenario.red_death_fill);
 
         // Material table from settings (spec §7: settings overrides defaults).
         let mut materials = MaterialTable::default();
@@ -3206,10 +3336,14 @@ impl World {
             } else {
                 None
             };
+            let pose = self.pellets.pose(id).unwrap_or_default();
             pellets.push(PelletRecord {
                 material: view.material,
                 amount: view.amount,
                 pos: view.pos,
+                velocity: pose.velocity,
+                rotation: pose.rotation,
+                angular_velocity: pose.angular_velocity,
                 owner_zone,
                 held: view.held,
                 fresh_time_remaining,
@@ -3401,9 +3535,9 @@ impl World {
                 material: pellet.material,
                 amount: pellet.amount,
                 pos: pellet.pos,
-                velocity: Vec2::ZERO,
-                rotation: 0.0,
-                angular_velocity: 0.0,
+                velocity: pellet.velocity,
+                rotation: pellet.rotation,
+                angular_velocity: pellet.angular_velocity,
                 owner_zone,
                 held: pellet.held,
             };
@@ -3468,7 +3602,10 @@ impl World {
                     continue;
                 };
                 let (genome, brain) = (egg.genome.clone(), egg.brain.clone());
-                if let Some(species) = world.species.check_species_of_egg(&genome, &brain, &world.settings)
+                if let Some(species) =
+                    world
+                        .species
+                        .check_species_of_egg(&genome, &brain, &world.settings)
                     && let Some(egg) = world.eggs.get_mut(*id)
                 {
                     egg.meta.species = Some(species);
@@ -3573,13 +3710,21 @@ impl World {
         spawn.pos = pos;
         spawn.rot = self.rng.f32() * TAU;
         // The size a growth mode asks for comes from the TEMPLATE's genes (cs:182-188), however the spawned genes were randomised.
-        let id = self.bibites.spawn_with_growth_basis(spawn, &template.genome)?;
+        let id = self
+            .bibites
+            .spawn_with_growth_basis(spawn, &template.genome)?;
         if let Some(record) = self.bibites.get_mut(id) {
             let genome = record.genome.clone();
             let brain = record.brain.clone();
             let mut meta = record.meta.clone();
             // `BibiteGenes.StartGenesFromTemplate`: `FindSpeciesFromTemplate` - the species the template names (every template names one), founded by the first bibite.
-            let species = self.species.find_species_from_template(&template.game_species_name(), "", &genome, &brain, false);
+            let species = self.species.find_species_from_template(
+                &template.game_species_name(),
+                "",
+                &genome,
+                &brain,
+                false,
+            );
             meta.species = Some(species);
             // The same call sets the tag (`speciesTag = tagStyle switch ...`). The game's AllGenes branch of a live spawn never calls it (cs:163-167: it only copies
             // the generation), so there the original leaves the bibite untagged; the player asked for Random Tag with Random (All) Genes to tag, so this port tags it.
@@ -3617,7 +3762,15 @@ impl World {
         tagging: Tagging,
         tag: &str,
     ) -> Result<TemplateSpawn> {
-        self.spawn_template_at_randomized(template, pos, angle_radians, growth_at_spawn, tagging, tag, RandomizeGenes::NormalMutations)
+        self.spawn_template_at_randomized(
+            template,
+            pos,
+            angle_radians,
+            growth_at_spawn,
+            tagging,
+            tag,
+            RandomizeGenes::NormalMutations,
+        )
     }
 
     /// [`Self::spawn_template_at`] with the spawn row's `randomizeGenes` choice for an EGG (`WorldObjectsSpawner.SpawnEggFromTemplate`,
@@ -3650,13 +3803,21 @@ impl World {
             spawn.vitals = SpawnVitals::from_growth_at_spawn(growth_at_spawn);
             spawn.pos = pos;
             spawn.rot = angle_radians.unwrap_or_else(|| self.rng.f32() * TAU);
-            let id = self.bibites.spawn_with_growth_basis(spawn, &template.genome)?;
+            let id = self
+                .bibites
+                .spawn_with_growth_basis(spawn, &template.genome)?;
             if let Some(record) = self.bibites.get_mut(id) {
                 let genome = record.genome.clone();
                 let brain = record.brain.clone();
                 let mut meta = record.meta.clone();
                 // `StartGenesFromTemplate`: the species the template names (the placer's bibites join it, the first founds it, named for the template).
-                let species = self.species.find_species_from_template(&template.game_species_name(), "", &genome, &brain, false);
+                let species = self.species.find_species_from_template(
+                    &template.game_species_name(),
+                    "",
+                    &genome,
+                    &brain,
+                    false,
+                );
                 meta.species = Some(species);
                 let species_name = self.species.get(species).map(|found| found.name());
                 meta.species_tag = template_tag(tagging, tag, species_name, &mut self.rng);
@@ -3682,13 +3843,23 @@ impl World {
             genome.randomize_in_place(&mut self.rng);
         } else if !self.settings.scenario.prevent_mutations {
             let count = genome.gene(crate::genome::Gene::AverageMutationNumber) as usize;
-            genome.mutate_times(count, &mut self.rng, &self.settings, &MutationFactor::default());
+            genome.mutate_times(
+                count,
+                &mut self.rng,
+                &self.settings,
+                &MutationFactor::default(),
+            );
         }
         if randomize == RandomizeGenes::Color {
             genome.randomize_color(&mut self.rng);
         }
         if !self.settings.scenario.prevent_mutations {
-            brain.mutate(&mut self.rng, &self.settings, &genome, &MutationFactor::default());
+            brain.mutate(
+                &mut self.rng,
+                &self.settings,
+                &genome,
+                &MutationFactor::default(),
+            );
         }
         brain.reset_runtime_state(self.settings.brain_period());
         let upkeep_counts = brain.upkeep();
@@ -3704,7 +3875,13 @@ impl World {
         let size_ratio = genome.gene(crate::genome::Gene::SizeRatio);
         let _ = size_ratio;
         // The egg's genes come from `StartGenesFromTemplate` too: it is of the template's species.
-        let species = self.species.find_species_from_template(&template.game_species_name(), "", &genome, &brain, false);
+        let species = self.species.find_species_from_template(
+            &template.game_species_name(),
+            "",
+            &genome,
+            &brain,
+            false,
+        );
         meta.species = Some(species);
         let species_name = self.species.get(species).map(|found| found.name());
         meta.species_tag = template_tag(tagging, tag, species_name, &mut self.rng);
@@ -4308,7 +4485,7 @@ impl World {
         let started = choice.timed.then(Instant::now);
         if self.pool_wanted {
             self.ensure_sensing_pool();
-            rayon::scope(|_| self.tick_stages());
+            self.tick_stages();
         } else {
             self.sensing_pool = None;
             self.tick_stages();
@@ -4617,7 +4794,9 @@ impl World {
             // Automatic: the workers the machine's calibration found the best ([`crate::calibration`]), or every thread the machine has.
             crate::sim::machine_profile()
                 .map(|profile| profile.workers)
-                .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get))
+                .unwrap_or_else(|| {
+                    std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)
+                })
         } else {
             threads
         }
@@ -4728,6 +4907,16 @@ impl World {
     #[inline]
     pub fn stats(&self) -> &SimStats {
         &self.stats
+    }
+
+    /// Cached bibite counts and population means for the HUD.
+    ///
+    /// Refreshes only slots that changed since the last world phase, then
+    /// returns the maintained totals in constant time with respect to the
+    /// population.
+    pub fn hud_population_stats(&mut self) -> (u32, u32, f32, f32) {
+        self.bibites.refresh_summaries();
+        self.bibites.hud_population_stats()
     }
 
     /// Collects a statistics sample (parity `ticks.jsonl` record groups).
@@ -5170,6 +5359,8 @@ impl World {
     }
 
     fn apply_settings_animators(&mut self) {
+        let mut settings_dirty = false;
+        let mut zones_dirty = false;
         for index in 0..self.settings_changers.len() {
             if self.animator_ended.get(index).copied().unwrap_or(false) {
                 continue;
@@ -5187,12 +5378,21 @@ impl World {
                 .resize(self.settings_changers.len(), false);
             if let Some(factor) = factor {
                 for base in &changer.settings_bases {
-                    self.apply_animated_setting(&base.key, base.base * factor);
+                    let (wrote_settings, wrote_zone) =
+                        self.apply_animated_setting(&base.key, base.base * factor);
+                    settings_dirty |= wrote_settings;
+                    zones_dirty |= wrote_zone;
                 }
             }
             self.animator_started[index] = started;
             self.animator_ended[index] = ended;
             self.settings_changers[index] = changer;
+        }
+        if zones_dirty {
+            self.refresh_zone_circles();
+        }
+        if settings_dirty {
+            self.propagate_animated_settings();
         }
         // `SettingsChangerManager.FixedUpdate` (cs:55-75): finished non-repeating
         // animators are cleared and removed from the scenario.
@@ -5206,9 +5406,10 @@ impl World {
 
     /// Applies one animated setting: `Zone(<id>).<field>`, then a scenario
     /// setting key, then an independent setting key (spec 04 §7.1 key order).
-    fn apply_animated_setting(&mut self, key: &str, value: f32) {
+    /// Returns `(wrote_settings, wrote_zone)` so propagation runs once per step.
+    fn apply_animated_setting(&mut self, key: &str, value: f32) -> (bool, bool) {
         if !value.is_finite() {
-            return;
+            return (false, false);
         }
         if let Some((zone_id, field)) = parse_zone_setting_key(key) {
             let bounds = &self.bounds;
@@ -5235,8 +5436,7 @@ impl World {
                     }
                 }
             }
-            self.refresh_zone_circles();
-            return;
+            return (false, true);
         }
         let int_value = value as i32;
         if let Some(meta) = settings::ScenarioSettings::SETTINGS
@@ -5249,9 +5449,9 @@ impl World {
                     _ => SettingValue::Float(value),
                 };
                 self.settings.scenario.set_raw(key, setting);
-                self.propagate_animated_settings();
+                return (true, false);
             }
-            return;
+            return (false, false);
         }
         if let Some(meta) = settings::IndependentSettings::SETTINGS
             .iter()
@@ -5263,9 +5463,10 @@ impl World {
                     _ => SettingValue::Float(value),
                 };
                 self.settings.independents.set_raw(key, setting);
-                self.propagate_animated_settings();
+                return (true, false);
             }
         }
+        (false, false)
     }
 
     /// `SettingsChanger` writes through `SetFromFloat`, which fires the
@@ -5328,21 +5529,10 @@ impl World {
         self.bibites.refresh_summaries();
         {
             let settings = &self.settings;
-            self.bibites.filter_map_dense_summaries_into(
+            self.bibites.collect_due_senses_into(
                 self.executor(),
                 &mut ids,
-                |id, summary, records, slot| {
-                    if summary.bits & SlotSummary::SENSIBLE == 0 {
-                        return None;
-                    }
-                    let record = records[slot].as_ref()?;
-                    senses_due_from(
-                        &record.throttle,
-                        summary.bits & SlotSummary::PHERO != 0,
-                        settings,
-                    )
-                    .then_some(id)
-                },
+                |throttle, has_phero| senses_due_from(throttle, has_phero, settings),
             );
         }
         #[cfg(test)]
@@ -5362,17 +5552,6 @@ impl World {
         // The vision lookups ask the spatial hash where the bibites are *now* (`Physics2D.Overlap*` reads the colliders' current places): a
         // bibite's entry moves with it. (Without this, an entry stayed where its bibite was spawned or loaded and the others stopped seeing it.)
         self.refresh_bibite_hash();
-        let data = SensingData {
-            bibites: core::mem::take(&mut self.bibites),
-            pellets: core::mem::take(&mut self.pellets),
-            pheromones: core::mem::take(&mut self.pheromones),
-            hash: self.hash.take_same_layout(),
-            // Moved (not cloned): the sensing snapshot owns the settings for the
-            // duration of the phase, avoiding a per-tick deep clone.
-            settings: core::mem::take(&mut self.settings),
-            red_death: self.tools.red_death,
-        };
-        let mut scratch = core::mem::take(&mut self.query_scratch);
         // The prefilter above tells us how many bibites are due: from `ParallelGates::sensing` of them (in a world that is on the
         // pool at all) a worker for every quarter of that, at most the pool. Below it the serial path (bit-identical to --threads 1) runs.
         let sensing_workers = crate::sim::ParallelGates::workers_for(
@@ -5380,94 +5559,95 @@ impl World {
             self.active_gates.sensing,
             self.pool_threads(),
         );
-        // (More than one worker means the pool is there: `pool_threads` is 1 without it.)
         let use_parallel = sensing_workers > 1 && self.sensing_pool.is_some();
-        let data = if use_parallel {
-            let data_arc = Arc::new(data);
-            let ids_arc = Arc::new(ids);
-            let len = ids_arc.len();
-            // A few chunks a worker, taken by whichever worker is free: the bibites of a crowded stretch cost more to sense, and with one chunk a
-            // worker the others waited for the slowest at the end (12 chunks of 14,700 due bibites in the Ringworld save: the slowest took 17 %
-            // longer than the mean). Each bibite's senses are its own and the chunks are applied in their order, so the cut changes nothing.
-            let chunk_count = (sensing_workers * SENSING_CHUNKS_PER_WORKER).min(len).max(1);
-            let result_tx = self.sensing_result_tx.clone();
-            let mut jobs: Vec<PoolJob> = Vec::with_capacity(chunk_count);
-            // The jobs' result buffers are kept from tick to tick (empty, with their capacity): a fresh buffer every tick was
-            // 24 MB of new pages at 100,000 bibites.
-            let mut chunk_results = core::mem::take(&mut self.sensing_chunks);
-            chunk_results.truncate(chunk_count);
-            chunk_results.resize_with(chunk_count, Vec::new);
-            for (chunk, buffer) in chunk_results.iter_mut().enumerate() {
-                let start = chunk * len / chunk_count;
-                let end = (chunk + 1) * len / chunk_count;
-                let chunk_data = Arc::clone(&data_arc);
-                let chunk_ids = Arc::clone(&ids_arc);
-                let tx = result_tx.clone();
-                // Reuse a preallocated scratch buffer (no per-tick allocation).
-                let scratch = self.sensing_worker_scratch.pop().unwrap_or_default();
-                let mut results = core::mem::take(buffer);
-                results.clear();
-                results.reserve(end - start);
-                jobs.push(Box::new(move || {
-                    let mut scratch = scratch;
-                    for index in start..end {
-                        let id = chunk_ids[index];
-                        if let Some((senses, steering)) =
-                            compute_senses(&chunk_data, id, &mut scratch)
-                        {
-                            results.push((id, senses, steering));
-                        }
-                    }
-                    let _ = tx.send((chunk, scratch, results));
-                }));
-            }
-            if let Some(pool) = self.sensing_pool.as_ref() {
-                pool.execute(jobs);
-            }
-            for _ in 0..chunk_count {
-                match self.sensing_result_rx.recv() {
-                    Ok((chunk, scratch, results)) => {
-                        self.sensing_worker_scratch.push(scratch);
-                        if let Some(slot) = chunk_results.get_mut(chunk) {
-                            *slot = results;
-                        }
-                    }
-                    Err(_) => break,
-                }
-            }
-            // The results stay in the jobs' buffers: they are applied from there.
-            self.sensing_chunks = chunk_results;
-            ids = match Arc::try_unwrap(ids_arc) {
-                Ok(ids) => ids,
-                Err(_) => panic!("sensing id list still shared after worker join"),
-            };
-            match Arc::try_unwrap(data_arc) {
-                Ok(data) => data,
-                Err(_) => panic!("sensing snapshot still shared after worker join"),
-            }
-        } else {
-            for &id in &ids {
-                if let Some((senses, cache)) = compute_senses(&data, id, &mut scratch) {
-                    self.senses_scratch.push((id, senses, cache));
-                }
-            }
-            data
-        };
-        self.bibites = data.bibites;
-        self.pellets = data.pellets;
-        self.pheromones = data.pheromones;
-        self.hash = data.hash;
-        self.settings = data.settings;
-        self.query_scratch = scratch;
-        self.sensing_due_ids = ids;
-        let executor = crate::sim::ParallelExecutor::new(self.sensing_pool.as_ref());
         if use_parallel {
-            let mut chunks = core::mem::take(&mut self.sensing_chunks);
-            self.bibites.apply_senses_chunks(&mut chunks, executor);
-            self.sensing_chunks = chunks;
+            use rayon::prelude::*;
+            let record_slots = self.bibites.record_slots_len().max(1);
+            let chunk_count = (sensing_workers * SENSING_CHUNKS_PER_WORKER)
+                .min(record_slots)
+                .max(1);
+            let stretch_len = record_slots.div_ceil(chunk_count).max(1);
+            let stretches = record_slots.div_ceil(stretch_len);
+            // Partition due `ids` directly by record stretch using persistent per-stretch buffers
+            // and persistent per-stretch `QueryScratch`, avoiding per-tick heap allocations.
+            let mut stretch_ids = core::mem::take(&mut self.sensing_stretch_ids);
+            if stretch_ids.len() < stretches {
+                stretch_ids.resize_with(stretches, Vec::new);
+            }
+            for buf in &mut stretch_ids[..stretches] {
+                buf.clear();
+            }
+            let due_count = ids.len();
+            for &id in &ids {
+                stretch_ids[id.handle().slot() as usize / stretch_len].push(id);
+            }
+            let mut chunk_results = core::mem::take(&mut self.sensing_chunks);
+            if chunk_results.len() < stretches {
+                chunk_results.resize_with(stretches, Vec::new);
+            }
+            let mut worker_scratch = core::mem::take(&mut self.sensing_worker_scratch);
+            if worker_scratch.len() < stretches {
+                worker_scratch.resize_with(stretches, QueryScratch::default);
+            }
+            {
+                let data = SensingData {
+                    bibites: &self.bibites,
+                    pellets: &self.pellets,
+                    pheromones: &self.pheromones,
+                    hash: &self.hash,
+                    settings: &self.settings,
+                    red_death: self.tools.red_death,
+                };
+                stretch_ids[..stretches]
+                    .par_iter()
+                    .zip(chunk_results[..stretches].par_iter_mut())
+                    .zip(worker_scratch[..stretches].par_iter_mut())
+                    .for_each(|((s_ids, results), scratch)| {
+                        results.clear();
+                        if results.capacity() < s_ids.len() {
+                            results.reserve(s_ids.len() - results.capacity());
+                        }
+                        for &id in s_ids {
+                            if let Some((senses, steering)) = compute_senses(&data, id, scratch) {
+                                results.push((id, senses, steering));
+                            }
+                        }
+                    });
+            }
+            self.sensing_due_ids = ids;
+            self.sensing_stretch_ids = stretch_ids;
+            self.sensing_worker_scratch = worker_scratch;
+            let write_parallel = due_count >= self.active_gates.records.max(1);
+            self.bibites.apply_senses_by_stretch(
+                stretch_len,
+                &mut chunk_results[..stretches],
+                write_parallel,
+            );
+            self.sensing_chunks = chunk_results;
         } else {
-            let results = core::mem::take(&mut self.senses_scratch);
+            let mut scratch = core::mem::take(&mut self.query_scratch);
+            let mut results = core::mem::take(&mut self.senses_scratch);
+            results.clear();
+            {
+                let data = SensingData {
+                    bibites: &self.bibites,
+                    pellets: &self.pellets,
+                    pheromones: &self.pheromones,
+                    hash: &self.hash,
+                    settings: &self.settings,
+                    red_death: self.tools.red_death,
+                };
+                for &id in &ids {
+                    if let Some((senses, cache)) = compute_senses(&data, id, &mut scratch) {
+                        results.push((id, senses, cache));
+                    }
+                }
+            }
+            self.query_scratch = scratch;
+            self.sensing_due_ids = ids;
+            let executor = crate::sim::ParallelExecutor::new(self.sensing_pool.as_ref());
             self.bibites.apply_senses(&results, executor);
+            results.clear();
             self.senses_scratch = results;
         }
     }
@@ -5536,7 +5716,9 @@ impl World {
                 continue;
             };
             // `newBornBrain.CopyBrain(eggBrain.Nodes, eggBrain.Synapses, mutate: false)`: the newborn's nodes start fresh.
-            payload.brain.reset_runtime_state(self.settings.brain_period());
+            payload
+                .brain
+                .reset_runtime_state(self.settings.brain_period());
             self.eggs.remove(id);
             self.hash.remove(id.handle(), SpatialClass::Egg);
             let mut meta = payload.meta.clone();
@@ -5857,7 +6039,11 @@ impl World {
                     continue;
                 }
                 // `OverlapCircleNonAlloc` finds colliders, not centres: the circle must touch the bibite's own colliders.
-                if !self.bibites.get(id).is_some_and(|record| record.touches_circle(killer.base.pos, killer.radius)) {
+                if !self
+                    .bibites
+                    .get(id)
+                    .is_some_and(|record| record.touches_circle(killer.base.pos, killer.radius))
+                {
                     continue;
                 }
                 // `component.GetBodyColor()` is `GenesToColor(genes[5..=7])`, not the raw pigment
@@ -5911,8 +6097,7 @@ impl World {
                 let pellet_size = record.body.geometry.base_body_area * 0.1;
                 let energy = pellet_size * plant_density;
                 let pos = record.pos
-                    - crate::math::unity::transform_up(record.rot)
-                        * (8.0 * record.derived.d1_size);
+                    - crate::math::unity::transform_up(record.rot) * (8.0 * record.derived.d1_size);
                 Some((id, period, energy, pos))
             });
         let any = !sources.is_empty();
@@ -6037,16 +6222,14 @@ impl World {
                 *wild.entry(species.value()).or_default() += 1;
             }
         }
-        let counts = by_id
-            .iter()
-            .enumerate()
-            .filter(|(_, members)| **members > 0)
-            .map(|(at, members)| (crate::ids::SpeciesId::new(at as u32), *members))
-            .chain(
-                wild.into_iter()
-                    .map(|(id, members)| (crate::ids::SpeciesId::new(id), members)),
-            );
-        self.species.reconcile_counts_by_species(counts);
+        self.species.reconcile_counts_with(|species| {
+            let at = species.value() as usize;
+            if at < by_id.len() {
+                by_id[at]
+            } else {
+                wild.get(&species.value()).copied().unwrap_or(0)
+            }
+        });
         #[cfg(test)]
         assert_eq!(
             self.species
@@ -6397,24 +6580,43 @@ impl World {
             full_pellet_hash_sync(&mut hash, &self.pellets);
             hash
         });
-        // What `retain` removes: the entries of pellets that are gone, in slot order.
-        dirty.sort_unstable();
-        for &slot in &dirty {
-            if let Some(handle) = self
-                .hash
-                .handle_at_slot(SpatialClass::Pellet, slot as usize)
-                && self.pellets.get(PelletId::from_handle(handle)).is_none()
+        // Fast-path: live pellets that stayed in the same spatial cell can be updated in place
+        // (order-independent, zero sorting). Only removed, newly inserted, or cell-crossing pellets
+        // need the deterministic two-sort path below.
+        let mut remaining = 0usize;
+        for i in 0..dirty.len() {
+            let slot = dirty[i];
+            if let Some((id, pos, radius)) = self.pellets.hash_entry(slot as usize)
+                && self
+                    .hash
+                    .update_if_same_cell(id.handle(), SpatialClass::Pellet, pos, radius)
             {
-                self.hash.remove(handle, SpatialClass::Pellet);
+                continue;
             }
+            dirty[remaining] = slot;
+            remaining += 1;
         }
-        // What the full pass does to the others: the live ones, in dense order.
-        dirty.retain(|&slot| self.pellets.dense_position(slot as usize).is_some());
-        dirty.sort_unstable_by_key(|&slot| self.pellets.dense_position(slot as usize));
-        for &slot in &dirty {
-            if let Some((id, pos, radius)) = self.pellets.hash_entry(slot as usize) {
-                self.hash
-                    .update(id.handle(), SpatialClass::Pellet, pos, radius);
+        dirty.truncate(remaining);
+        if !dirty.is_empty() {
+            // What `retain` removes: the entries of pellets that are gone, in slot order.
+            dirty.sort_unstable();
+            for &slot in &dirty {
+                if let Some(handle) = self
+                    .hash
+                    .handle_at_slot(SpatialClass::Pellet, slot as usize)
+                    && self.pellets.get(PelletId::from_handle(handle)).is_none()
+                {
+                    self.hash.remove(handle, SpatialClass::Pellet);
+                }
+            }
+            // What the full pass does to the others: the live ones, in dense order.
+            dirty.retain(|&slot| self.pellets.dense_position(slot as usize).is_some());
+            dirty.sort_unstable_by_key(|&slot| self.pellets.dense_position(slot as usize));
+            for &slot in &dirty {
+                if let Some((id, pos, radius)) = self.pellets.hash_entry(slot as usize) {
+                    self.hash
+                        .update(id.handle(), SpatialClass::Pellet, pos, radius);
+                }
             }
         }
         dirty.clear();
@@ -7171,7 +7373,10 @@ impl World {
         let mut progress = Vec::with_capacity(rows.len());
         let mut species = Vec::with_capacity(rows.len());
         for row in &rows {
-            let same = old_rows.iter().enumerate().position(|(index, old)| !taken[index] && old == row);
+            let same = old_rows
+                .iter()
+                .enumerate()
+                .position(|(index, old)| !taken[index] && old == row);
             match same {
                 Some(index) => {
                     taken[index] = true;
@@ -7179,7 +7384,11 @@ impl World {
                     species.push(old_species[index]);
                 }
                 None => {
-                    progress.push(if row.spawn_type == settings::SpawnType::OneTime { row.minimum as f32 + 0.1 } else { 0.0 });
+                    progress.push(if row.spawn_type == settings::SpawnType::OneTime {
+                        row.minimum as f32 + 0.1
+                    } else {
+                        0.0
+                    });
                     species.push(self.look_up_row_species(row));
                 }
             }
@@ -7202,7 +7411,13 @@ impl World {
     /// name is recorded). `None` for a row without a template the world knows.
     fn look_up_row_species(&mut self, row: &SpawnRow) -> Option<crate::ids::SpeciesId> {
         let template = self.template_for_path(&row.path).cloned()?;
-        Some(self.species.find_species_from_template(&template.game_species_name(), "", &template.genome, &template.brain, true))
+        Some(self.species.find_species_from_template(
+            &template.game_species_name(),
+            "",
+            &template.genome,
+            &template.brain,
+            true,
+        ))
     }
 
     /// `SaveSystem.LoadWorld` -> `SimulationManager.ResumeSpawners` -> `BibiteSpawner.StartSpawner`: a loaded world runs its spawner too (a save whose scenario has a default
@@ -7213,8 +7428,20 @@ impl World {
             return 0;
         }
         let rows = self.bibite_spawns.clone();
-        self.spawn_progress = rows.iter().map(|row| if row.spawn_type == settings::SpawnType::OneTime { row.minimum as f32 + 0.1 } else { 0.0 }).collect();
-        self.spawn_row_species = rows.iter().map(|row| self.look_up_row_species(row)).collect();
+        self.spawn_progress = rows
+            .iter()
+            .map(|row| {
+                if row.spawn_type == settings::SpawnType::OneTime {
+                    row.minimum as f32 + 0.1
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        self.spawn_row_species = rows
+            .iter()
+            .map(|row| self.look_up_row_species(row))
+            .collect();
         self.spawner_accumulator = 0.0;
         self.spawner_iteration(1.0)
     }
@@ -7529,18 +7756,12 @@ impl World {
 
     /// Moves every bibite's spatial-hash entry to where the bibite is now (its pose changes every physics step).
     pub fn refresh_bibite_hash(&mut self) {
-        // Where each bibite is and how big (`BibiteView::side_radius`), read from the records on the pool in dense order (a cache miss on each
-        // 2 KB record: 2 ms a tick on one thread for the 32,765 of the Ringworld save), then put into the hash in that order here, as before.
-        let mut places = std::mem::take(&mut self.bibite_place_scratch);
-        places.clear();
-        self.bibites.filter_map_dense_into(self.executor(), &mut places, |id, record| {
-            Some((id, record.pos, 4.5 * record.derived.d1_size))
-        });
+        // Read `(id, pos, 4.5 * d1_size)` from the compact 64-byte `BibitePose` SoA slice directly
+        // into the spatial hash (no 2.3 KB `BibiteRecord` cache misses, no scratch buffer copy).
         let hash = &mut self.hash;
-        for &(id, pos, radius) in &places {
+        self.bibites.for_each_hash_place(|id, pos, radius| {
             hash.update(id.handle(), SpatialClass::Bibite, pos, radius);
-        }
-        self.bibite_place_scratch = places;
+        });
     }
 
     /// Removes spatial-hash bibite entries whose bibites are no longer live.
@@ -7601,11 +7822,9 @@ impl World {
         }
         let period = self.decay.period() as f32;
         let executor = crate::sim::ParallelExecutor::new(self.sensing_pool.as_ref());
-        let report = self.pellets.process_decay_with(
-            dt * period,
-            executor,
-            self.active_gates.scans,
-        );
+        let report =
+            self.pellets
+                .process_decay_with(dt * period, executor, self.active_gates.scans);
         self.accounting.decayed_plant_energy +=
             report.plant_amount * f64::from(self.settings.materials.plant.energy_density);
         self.accounting.decayed_meat_energy +=
@@ -7839,7 +8058,7 @@ impl SpatialHash {
         for cell in &self.cells {
             out.extend_from_slice(&(cell.len() as u32).to_le_bytes());
             for entry in cell {
-                out.extend_from_slice(&entry.to_le_bytes());
+                out.extend_from_slice(&entry.entry_index.to_le_bytes());
             }
         }
         out.extend_from_slice(&(self.entries.len() as u32).to_le_bytes());
@@ -7891,6 +8110,7 @@ impl SpatialHash {
             ));
         }
         self.max_radius = reader.f32()?;
+        self.max_radius_by_class = [self.max_radius; SpatialClass::COUNT];
         self.len = reader.u32()? as usize;
         let cell_count = reader.u32()? as usize;
         if cell_count != self.cells.len() {
@@ -7898,14 +8118,14 @@ impl SpatialHash {
                 "checkpoint spatial-hash cell count mismatch",
             ));
         }
-        self.cells = Vec::with_capacity(cell_count);
+        let mut raw_cells = Vec::with_capacity(cell_count);
         for _ in 0..cell_count {
             let n = reader.u32()? as usize;
             let mut cell = Vec::with_capacity(n);
             for _ in 0..n {
                 cell.push(reader.u32()?);
             }
-            self.cells.push(cell);
+            raw_cells.push(cell);
         }
         let entry_count = reader.u32()? as usize;
         self.entries = Vec::with_capacity(entry_count);
@@ -7931,6 +8151,29 @@ impl SpatialHash {
                 cell: reader.u32()?,
                 cell_slot: reader.u32()?,
             });
+        }
+        self.cells = Vec::with_capacity(cell_count);
+        self.cell_class_mask = vec![0; cell_count];
+        for (cell_idx, raw) in raw_cells.into_iter().enumerate() {
+            let mut cell = Vec::with_capacity(raw.len());
+            let mut mask = 0u8;
+            for entry_index in raw {
+                let entry = self.entries.get(entry_index as usize).ok_or_else(|| {
+                    crate::error::Error::invalid_data(
+                        "checkpoint spatial-hash entry index out of range",
+                    )
+                })?;
+                mask |= entry.class.mask().bits();
+                cell.push(CellEntry {
+                    pos: entry.pos,
+                    radius: entry.radius,
+                    entry_index,
+                    handle: entry.handle,
+                    class: entry.class,
+                });
+            }
+            self.cell_class_mask[cell_idx] = mask;
+            self.cells.push(cell);
         }
         let free_count = reader.u32()? as usize;
         self.free_entries = Vec::with_capacity(free_count);
@@ -9070,7 +9313,10 @@ mod tests {
         let bloom = world.red_death();
         assert!(bloom.enabled);
         assert!((bloom.fill - 0.75).abs() < 1e-6 && (bloom.base_damage - 2.0).abs() < 1e-6);
-        assert!(bloom.safe_radius.is_finite() && (bloom.safe_radius - bloom.shade_end * 0.5).abs() < 1e-3);
+        assert!(
+            bloom.safe_radius.is_finite()
+                && (bloom.safe_radius - bloom.shade_end * 0.5).abs() < 1e-3
+        );
         // Switched off in the settings, it stays off.
         let off = World::new(default_settings(), ScenarioData::default(), 1).expect("world");
         assert!(!off.red_death().enabled && off.red_death().safe_radius == f32::INFINITY);
@@ -9147,13 +9393,21 @@ mod tests {
 
     #[test]
     fn plants_rot_in_a_world_that_starts_with_plant_decay_on() {
-        let mut world = World::new(plant_decay_settings(true), ScenarioData::default(), 1).expect("world");
+        let mut world =
+            World::new(plant_decay_settings(true), ScenarioData::default(), 1).expect("world");
         let id = world
-            .spawn_pellet_with_amount(crate::pellet::MaterialKind::Plant, Vec2::new(10.0, 10.0), 20.0)
+            .spawn_pellet_with_amount(
+                crate::pellet::MaterialKind::Plant,
+                Vec2::new(10.0, 10.0),
+                20.0,
+            )
             .expect("pellet");
         assert!(world.pellets.is_decaying(id));
         tick_for(&mut world, 30.0);
-        assert!(!world.pellets.contains(id), "20 u2 at 5 u2/s after 1 s are gone in 30 s");
+        assert!(
+            !world.pellets.contains(id),
+            "20 u2 at 5 u2/s after 1 s are gone in 30 s"
+        );
         assert!(world.accounting.decayed_plant_energy > 0.0);
     }
 
@@ -9161,35 +9415,64 @@ mod tests {
     fn switching_plant_decay_on_while_the_world_runs_makes_the_plants_already_there_rot() {
         // `SettingsUpdater.UpdateDecay`: the toggle registers EVERY pellet of the material with the decay processor, fresh timer from the
         // material (not only the ones spawned afterwards).
-        let mut world = World::new(plant_decay_settings(false), ScenarioData::default(), 1).expect("world");
+        let mut world =
+            World::new(plant_decay_settings(false), ScenarioData::default(), 1).expect("world");
         let id = world
-            .spawn_pellet_with_amount(crate::pellet::MaterialKind::Plant, Vec2::new(10.0, 10.0), 20.0)
+            .spawn_pellet_with_amount(
+                crate::pellet::MaterialKind::Plant,
+                Vec2::new(10.0, 10.0),
+                20.0,
+            )
             .expect("pellet");
         assert!(!world.pellets.is_decaying(id));
         tick_for(&mut world, 30.0);
-        assert!(world.pellets.contains(id), "no decay yet: the plant is still there");
-        world.apply_settings(plant_decay_settings(true)).expect("settings");
-        assert!(world.pellets.is_decaying(id), "the toggle registered the existing plant");
+        assert!(
+            world.pellets.contains(id),
+            "no decay yet: the plant is still there"
+        );
+        world
+            .apply_settings(plant_decay_settings(true))
+            .expect("settings");
+        assert!(
+            world.pellets.is_decaying(id),
+            "the toggle registered the existing plant"
+        );
         assert!((world.pellets.fresh_time_remaining(id).expect("pellet") - 1.0).abs() < 1e-4);
         assert_eq!(world.pellets.rot_amount(id), Some(0.0));
         tick_for(&mut world, 30.0);
-        assert!(!world.pellets.contains(id), "the plant that was there before the toggle rotted away");
+        assert!(
+            !world.pellets.contains(id),
+            "the plant that was there before the toggle rotted away"
+        );
     }
 
     #[test]
     fn switching_plant_decay_off_stops_the_rot_of_the_plants_already_there() {
-        let mut world = World::new(plant_decay_settings(true), ScenarioData::default(), 1).expect("world");
+        let mut world =
+            World::new(plant_decay_settings(true), ScenarioData::default(), 1).expect("world");
         let id = world
-            .spawn_pellet_with_amount(crate::pellet::MaterialKind::Plant, Vec2::new(10.0, 10.0), 20.0)
+            .spawn_pellet_with_amount(
+                crate::pellet::MaterialKind::Plant,
+                Vec2::new(10.0, 10.0),
+                20.0,
+            )
             .expect("pellet");
         tick_for(&mut world, 2.0);
-        world.apply_settings(plant_decay_settings(false)).expect("settings");
+        world
+            .apply_settings(plant_decay_settings(false))
+            .expect("settings");
         assert!(!world.pellets.is_decaying(id));
         let amount = world.pellets.amount(id).expect("pellet");
         tick_for(&mut world, 30.0);
-        assert_eq!(world.pellets.amount(id), Some(amount), "a plant that does not decay keeps its amount");
+        assert_eq!(
+            world.pellets.amount(id),
+            Some(amount),
+            "a plant that does not decay keeps its amount"
+        );
         // Switching it on again starts the fresh timer over (`TryAddUnique`).
-        world.apply_settings(plant_decay_settings(true)).expect("settings");
+        world
+            .apply_settings(plant_decay_settings(true))
+            .expect("settings");
         assert!((world.pellets.fresh_time_remaining(id).expect("pellet") - 1.0).abs() < 1e-4);
     }
 
@@ -9199,17 +9482,29 @@ mod tests {
         settings.materials.plant.fresh_time = 1000.0;
         let mut world = World::new(settings.clone(), ScenarioData::default(), 1).expect("world");
         let id = world
-            .spawn_pellet_with_amount(crate::pellet::MaterialKind::Plant, Vec2::new(10.0, 10.0), 20.0)
+            .spawn_pellet_with_amount(
+                crate::pellet::MaterialKind::Plant,
+                Vec2::new(10.0, 10.0),
+                20.0,
+            )
             .expect("pellet");
         let meat = world
-            .spawn_pellet_with_amount(crate::pellet::MaterialKind::Meat, Vec2::new(-10.0, 10.0), 20.0)
+            .spawn_pellet_with_amount(
+                crate::pellet::MaterialKind::Meat,
+                Vec2::new(-10.0, 10.0),
+                20.0,
+            )
             .expect("pellet");
         let meat_fresh = world.pellets.fresh_time_remaining(meat).expect("pellet");
         // `UpdateFreshValueDifference` (new - old) then `UpdateDecayParameters`: every decaying pellet of the material gets the difference.
         settings.materials.plant.fresh_time = 400.0;
         world.apply_settings(settings.clone()).expect("settings");
         assert!((world.pellets.fresh_time_remaining(id).expect("pellet") - 400.0).abs() < 1e-3);
-        assert_eq!(world.pellets.fresh_time_remaining(meat), Some(meat_fresh), "the other material is not touched");
+        assert_eq!(
+            world.pellets.fresh_time_remaining(meat),
+            Some(meat_fresh),
+            "the other material is not touched"
+        );
         // The decay rate's own handler runs `UpdateDecayParameters` with the LAST difference again (the game's quirk: `freshValueDifference`
         // is a field that stays): -600 once more.
         settings.materials.plant.decay_rate = 6.0;
@@ -9219,16 +9514,30 @@ mod tests {
 
     #[test]
     fn an_edit_that_leaves_the_decay_settings_alone_does_not_touch_the_pellets() {
-        let mut world = World::new(plant_decay_settings(true), ScenarioData::default(), 1).expect("world");
+        let mut world =
+            World::new(plant_decay_settings(true), ScenarioData::default(), 1).expect("world");
         let id = world
-            .spawn_pellet_with_amount(crate::pellet::MaterialKind::Plant, Vec2::new(10.0, 10.0), 20.0)
+            .spawn_pellet_with_amount(
+                crate::pellet::MaterialKind::Plant,
+                Vec2::new(10.0, 10.0),
+                20.0,
+            )
             .expect("pellet");
         tick_for(&mut world, 2.0);
-        let (fresh, rot) = (world.pellets.fresh_time_remaining(id), world.pellets.rot_amount(id));
+        let (fresh, rot) = (
+            world.pellets.fresh_time_remaining(id),
+            world.pellets.rot_amount(id),
+        );
         let mut settings = plant_decay_settings(true);
         settings.materials.plant.energy_density = 6.0;
         world.apply_settings(settings).expect("settings");
-        assert_eq!((world.pellets.fresh_time_remaining(id), world.pellets.rot_amount(id)), (fresh, rot));
+        assert_eq!(
+            (
+                world.pellets.fresh_time_remaining(id),
+                world.pellets.rot_amount(id)
+            ),
+            (fresh, rot)
+        );
         assert!(world.pellets.is_decaying(id));
     }
 
@@ -9557,7 +9866,10 @@ mod tests {
             spawn_test_bibite(&mut world, Vec2::new(100.0, 100.0)),
             spawn_test_bibite(&mut world, Vec2::new(-100.0, 50.0)),
         ];
-        let start: Vec<Vec2> = ids.iter().map(|id| world.bibites.get(*id).expect("bibite").pos).collect();
+        let start: Vec<Vec2> = ids
+            .iter()
+            .map(|id| world.bibites.get(*id).expect("bibite").pos)
+            .collect();
         world.run(400);
         let mut moved = 0.0_f32;
         for (id, from) in ids.iter().zip(&start) {
@@ -9565,7 +9877,10 @@ mod tests {
                 continue;
             };
             moved = moved.max((record.pos - *from).length());
-            let entry = world.hash.pos_of(id.handle(), SpatialClass::Bibite).expect("an entry");
+            let entry = world
+                .hash
+                .pos_of(id.handle(), SpatialClass::Bibite)
+                .expect("an entry");
             // (The entries are refreshed when the senses are due, a few ticks apart.)
             assert!(
                 (entry - record.pos).length() < 60.0,
@@ -10194,7 +10509,11 @@ mod tests {
             false
         };
         assert!(hatch(&mut world, None), "an egg hatches");
-        assert_eq!(world.take_einstein_births(), 0, "an ordinary brain is not counted");
+        assert_eq!(
+            world.take_einstein_births(),
+            0,
+            "an ordinary brain is not counted"
+        );
         let mut big = crate::brain::Brain::starter();
         while big.hidden_count() < 100 {
             big.add_hidden_node(crate::brain::NodeType::Linear, None)
@@ -10251,13 +10570,23 @@ mod tests {
     #[test]
     fn editing_a_span_setting_recounts_the_active_species() {
         let stale_world = || {
-            let mut world = World::new(default_settings(), ScenarioData::default(), 21).expect("world");
+            let mut world =
+                World::new(default_settings(), ScenarioData::default(), 21).expect("world");
             let (genome, brain) = (Genome::starter(), Brain::starter());
             let species: Vec<_> = (0..25)
-                .map(|n| world.species.add_template_species(&format!("Zz{} zzspecies", "a".repeat(n + 1)), "", &genome, &brain))
+                .map(|n| {
+                    world.species.add_template_species(
+                        &format!("Zz{} zzspecies", "a".repeat(n + 1)),
+                        "",
+                        &genome,
+                        &brain,
+                    )
+                })
                 .collect();
             // 22 of the 25 have a member; the log (five of them) drops the three that have none, and does not recount.
-            world.species.reconcile_counts_by_species(species.iter().take(22).map(|id| (*id, 1_u32)));
+            world
+                .species
+                .reconcile_counts_by_species(species.iter().take(22).map(|id| (*id, 1_u32)));
             for _ in 0..5 {
                 world.species.log_stats_with(&[]);
             }
@@ -10266,26 +10595,55 @@ mod tests {
         };
         let span = |world: &World| world.species.current_used_span(&world.settings);
         let expected = |world: &World, species: f32| {
-            world.settings.independents.species_genetic_span + species * world.settings.independents.species_span_scaling_factor
+            world.settings.independents.species_genetic_span
+                + species * world.settings.independents.species_span_scaling_factor
         };
         let mut world = stale_world();
-        assert!((span(&world) - expected(&world, 5.0)).abs() < 1e-6, "still counting the 25 it was last computed with");
+        assert!(
+            (span(&world) - expected(&world, 5.0)).abs() < 1e-6,
+            "still counting the 25 it was last computed with"
+        );
         let mut other = world.settings.clone();
-        assert!(other.independents.set_raw("biomassDensity", SettingValue::Float(0.02)).is_some());
+        assert!(
+            other
+                .independents
+                .set_raw("biomassDensity", SettingValue::Float(0.02))
+                .is_some()
+        );
         world.apply_settings(other).expect("another setting");
-        assert!((span(&world) - expected(&world, 5.0)).abs() < 1e-6, "an edit of another setting does not recount");
-        for (key, value) in [("speciesGeneticSpan", 2.0_f32), ("speciesSpanScalingFactor", 0.1)] {
+        assert!(
+            (span(&world) - expected(&world, 5.0)).abs() < 1e-6,
+            "an edit of another setting does not recount"
+        );
+        for (key, value) in [
+            ("speciesGeneticSpan", 2.0_f32),
+            ("speciesSpanScalingFactor", 0.1),
+        ] {
             let mut world = stale_world();
             let mut edited = world.settings.clone();
-            assert!(edited.independents.set_raw(key, SettingValue::Float(value)).is_some(), "{key}");
-            world.apply_settings(edited).expect("the span setting applies");
-            assert!((span(&world) - expected(&world, 2.0)).abs() < 1e-6, "{key}: an edit recounts the 22 active species");
+            assert!(
+                edited
+                    .independents
+                    .set_raw(key, SettingValue::Float(value))
+                    .is_some(),
+                "{key}"
+            );
+            world
+                .apply_settings(edited)
+                .expect("the span setting applies");
+            assert!(
+                (span(&world) - expected(&world, 2.0)).abs() < 1e-6,
+                "{key}: an edit recounts the 22 active species"
+            );
         }
         // The same value written again is no edit: the count it holds stays.
         let mut world = stale_world();
         let same = world.settings.clone();
         world.apply_settings(same).expect("the same settings");
-        assert!((span(&world) - expected(&world, 5.0)).abs() < 1e-6, "no setting changed: no recount");
+        assert!(
+            (span(&world) - expected(&world, 5.0)).abs() < 1e-6,
+            "no setting changed: no recount"
+        );
     }
 
     #[test]
@@ -10300,7 +10658,14 @@ mod tests {
         assert_eq!(world.clock.tps(), 30);
         // 60 ticks a second from here: the in-game panel's "Ticks Per Second", edited in the middle of a simulation.
         world.set_sim_tps(60).expect("rate change");
-        assert_eq!((world.clock.tps(), world.settings.sim_tps, world.settings.independents.sim_tps), (60, 60, 60));
+        assert_eq!(
+            (
+                world.clock.tps(),
+                world.settings.sim_tps,
+                world.settings.independents.sim_tps
+            ),
+            (60, 60, 60)
+        );
         assert_eq!(world.clock.dt(), 1.0 / 60.0);
         assert_eq!(world.settings.fixed_dt(), 1.0 / 60.0);
         // The change itself moves nothing: the tick count and the time are where they were.
@@ -10310,10 +10675,17 @@ mod tests {
         }
         // 60 ticks of 1/60 s are one more second, for the world's time, the clock's and the bibite's age alike.
         assert_eq!(world.clock.tick(), tick + 60);
-        assert!((world.simulated_time() - (time + 1.0)).abs() < 1e-4, "{} after {time}", world.simulated_time());
+        assert!(
+            (world.simulated_time() - (time + 1.0)).abs() < 1e-4,
+            "{} after {time}",
+            world.simulated_time()
+        );
         assert!((world.clock.time_secs() - world.simulated_time()).abs() < 1e-4);
         let aged = world.bibites.get(id).expect("record").clock.time_alive - age;
-        assert!((aged - 1.0).abs() < 1e-3, "the bibite aged {aged} s in a simulated second");
+        assert!(
+            (aged - 1.0).abs() < 1e-3,
+            "the bibite aged {aged} s in a simulated second"
+        );
         // And back to 15: 15 ticks make the next second.
         world.set_sim_tps(15).expect("rate change back");
         let time = world.simulated_time();
@@ -10331,7 +10703,11 @@ mod tests {
         assert_eq!(world.clock.tps(), 30, "nothing has ticked yet");
         world.tick();
         assert_eq!(world.clock.tps(), 45);
-        assert!((world.simulated_time() - 1.0 / 45.0).abs() < 1e-6, "{}", world.simulated_time());
+        assert!(
+            (world.simulated_time() - 1.0 / 45.0).abs() < 1e-6,
+            "{}",
+            world.simulated_time()
+        );
     }
 
     #[test]
@@ -10342,12 +10718,30 @@ mod tests {
             world.tick();
         }
         let mut settings = world.settings.clone();
-        for (key, value) in [("simTPS", 40), ("brainTPS", 5), ("decayTPS", 3), ("visionLookupUpdateFactor", 4), ("visionSenseUpdateFactor", 3)] {
-            assert!(settings.independents.set_raw(key, SettingValue::Int(value)).is_some(), "{key}");
+        for (key, value) in [
+            ("simTPS", 40),
+            ("brainTPS", 5),
+            ("decayTPS", 3),
+            ("visionLookupUpdateFactor", 4),
+            ("visionSenseUpdateFactor", 3),
+        ] {
+            assert!(
+                settings
+                    .independents
+                    .set_raw(key, SettingValue::Int(value))
+                    .is_some(),
+                "{key}"
+            );
         }
         world.apply_settings(settings).expect("the factors apply");
         assert_eq!(
-            (world.clock.tps(), world.settings.brain_tps, world.decay_tps, world.settings.vision_lookup_updates, world.settings.vision_sense_updates),
+            (
+                world.clock.tps(),
+                world.settings.brain_tps,
+                world.decay_tps,
+                world.settings.vision_lookup_updates,
+                world.settings.vision_sense_updates
+            ),
             (40, 5, 3, 4, 3)
         );
         // The brains' period is `brain_tps / sim_tps` seconds: 5 ticks of 1/40 s.
@@ -11236,7 +11630,10 @@ mod tests {
                 crate::brain::Brain::starter(),
             )
         };
-        let scenario = ScenarioData { zone_groups: vec![ZoneGroupSettings::game_defaults()], ..ScenarioData::default() };
+        let scenario = ScenarioData {
+            zone_groups: vec![ZoneGroupSettings::game_defaults()],
+            ..ScenarioData::default()
+        };
         let mut world = World::new(default_settings(), scenario, 41).expect("world");
         world.set_templates(vec![template("Basic bibite.bb8template")]);
         assert!(world.bibites.is_empty());
@@ -11248,7 +11645,11 @@ mod tests {
         };
         world.set_bibite_spawns(vec![row]).expect("row");
         world.run(30 * 12);
-        assert_eq!(world.bibites.len(), 5, "the spawner brings the lineage to the row's minimum");
+        assert_eq!(
+            world.bibites.len(),
+            5,
+            "the spawner brings the lineage to the row's minimum"
+        );
     }
 
     /// The game resumes the spawner after a load (`SaveSystem` -> `SimulationManager.ResumeSpawners` -> `BibiteSpawner.StartSpawner`): a save whose scenario has a
@@ -11262,7 +11663,11 @@ mod tests {
             spawn_type: SpawnType::Continuous,
             ..BibiteSpawn::game_defaults()
         };
-        let scenario = ScenarioData { zone_groups: vec![ZoneGroupSettings::game_defaults()], bibite_spawns: vec![row], ..ScenarioData::default() };
+        let scenario = ScenarioData {
+            zone_groups: vec![ZoneGroupSettings::game_defaults()],
+            bibite_spawns: vec![row],
+            ..ScenarioData::default()
+        };
         let template = TemplateSource::new(
             "starter",
             crate::genome::Genome::starter(),
@@ -11275,7 +11680,11 @@ mod tests {
         world.resume_spawner_after_load();
         assert!(world.fresh_scenario_spawner_started());
         world.run(30 * 10);
-        assert_eq!(world.bibites.len(), 4, "a loaded world's spawner brings the lineage to the minimum");
+        assert_eq!(
+            world.bibites.len(),
+            4,
+            "a loaded world's spawner brings the lineage to the minimum"
+        );
     }
 
     #[test]
@@ -12203,7 +12612,11 @@ mod tests {
     #[test]
     fn the_grid_broadphase_gives_the_sweeps_worlds() {
         let build = |packed: bool, threads: usize, sweep_only: bool| {
-            let mut world = if packed { packed_world(400, 300.0) } else { audit_world(700) };
+            let mut world = if packed {
+                packed_world(400, 300.0)
+            } else {
+                audit_world(700)
+            };
             let mut gates = crate::sim::ParallelGates::EAGER;
             if sweep_only {
                 gates.grid_bodies = usize::MAX;
@@ -12730,7 +13143,8 @@ mod tests {
                         let hash = (index as u64 + 1)
                             .wrapping_mul(0x9E37_79B9_7F4A_7C15)
                             .wrapping_add(
-                                (salt as u64 + shift as u64 * 31) * 0xBF58_476D_1CE4_E5B9,
+                                (salt as u64 + shift as u64 * 31)
+                                    .wrapping_mul(0xBF58_476D_1CE4_E5B9),
                             );
                         *value = ((hash >> 40) % 2001) as f32 / 1000.0 - 1.0;
                     }
@@ -12879,7 +13293,8 @@ mod tests {
                 } else if record.body.dead && index % 2 == 1 {
                     // Corpses with little left: their decay bursts them within the first ticks, a few at a time.
                     record.body.energy.amount = 0.0;
-                    record.body.health.amount = record.body.health.max_amount * 0.002 * (index % 5) as f32;
+                    record.body.health.amount =
+                        record.body.health.max_amount * 0.002 * (index % 5) as f32;
                 }
             }
             world
@@ -12889,7 +13304,12 @@ mod tests {
             ("4 threads".to_owned(), build(4)),
             ("8 threads".to_owned(), build(8)),
         ];
-        let corpses_at_start = worlds[0].1.bibites.iter().filter(|(_, record)| record.body.dead).count();
+        let corpses_at_start = worlds[0]
+            .1
+            .bibites
+            .iter()
+            .filter(|(_, record)| record.body.dead)
+            .count();
         let encode = |world: &World| {
             world
                 .capture_checkpoint_state()
@@ -12924,9 +13344,20 @@ mod tests {
             }
         }
         // Corpses burst (they are gone) and the dying bodies laid eggs.
-        let corpses_now = worlds[0].1.bibites.iter().filter(|(_, record)| record.body.dead).count();
-        assert!(corpses_at_start >= 60 && corpses_now + 10 < corpses_at_start, "corpses {corpses_at_start} -> {corpses_now}: too few burst");
-        assert!(!worlds[0].1.eggs.is_empty(), "no body laid its eggs as it died");
+        let corpses_now = worlds[0]
+            .1
+            .bibites
+            .iter()
+            .filter(|(_, record)| record.body.dead)
+            .count();
+        assert!(
+            corpses_at_start >= 60 && corpses_now + 10 < corpses_at_start,
+            "corpses {corpses_at_start} -> {corpses_now}: too few burst"
+        );
+        assert!(
+            !worlds[0].1.eggs.is_empty(),
+            "no body laid its eggs as it died"
+        );
         for (name, world) in &worlds[1..] {
             let lanes = world.pass_b_lanes();
             assert!(
@@ -13190,7 +13621,10 @@ mod tests {
             settle_rotation: true,
             ..eager
         };
-        assert_eq!(relaxed, eager, "the gates of the pool all have the relaxed layer");
+        assert_eq!(
+            relaxed, eager,
+            "the gates of the pool all have the relaxed layer"
+        );
         let mut worlds = vec![
             ("no sleeping".to_owned(), build(1, eager.without_sleep())),
             ("relaxed".to_owned(), build(1, relaxed)),
@@ -13281,7 +13715,10 @@ mod tests {
         };
         let fixed = crate::sim::ParallelGates::FIXED;
         assert_eq!(fixed.sleep_pellets, 64, "the layer's default start");
-        assert!(fixed.settle_rotation, "the default layer is the relaxed one");
+        assert!(
+            fixed.settle_rotation,
+            "the default layer is the relaxed one"
+        );
         let mut worlds = vec![
             ("no sleeping".to_owned(), build(fixed.without_sleep())),
             ("default gates".to_owned(), build(fixed)),
@@ -13310,7 +13747,10 @@ mod tests {
             );
         }
         let pellets = worlds[1].1.pellets.len();
-        assert!(pellets >= 64, "{pellets} pellets: the world is too small to start the layer");
+        assert!(
+            pellets >= 64,
+            "{pellets} pellets: the world is too small to start the layer"
+        );
         assert_eq!(
             worlds[0].1.pellet_sleep_stats(),
             crate::pellet_sleep::SleepStats::default()
@@ -13327,25 +13767,56 @@ mod tests {
         for (path, name, matches) in [
             ("Basic bibite.bb8template", "Basic bibite.bb8template", true),
             ("Basic bibite", "Basic bibite.bb8template", true),
-            ("C:\\Users\\x\\Templates\\Basic bibite.bb8template", "Basic bibite.bb8template", true),
+            (
+                "C:\\Users\\x\\Templates\\Basic bibite.bb8template",
+                "Basic bibite.bb8template",
+                true,
+            ),
             ("/home/x/Basic bibite.bb8", "Basic bibite.bb8template", true),
-            ("Basic bibite.bb8template", "Basic bibite 2.bb8template", false),
+            (
+                "Basic bibite.bb8template",
+                "Basic bibite 2.bb8template",
+                false,
+            ),
             ("Basic", "Basic bibite.bb8template", false),
             ("", "Basic bibite.bb8template", false),
             ("", "", false),
         ] {
-            assert_eq!(World::template_name_matches(path, name), matches, "{path:?} / {name:?}");
+            assert_eq!(
+                World::template_name_matches(path, name),
+                matches,
+                "{path:?} / {name:?}"
+            );
         }
         // The world's lookup is the same rule, first match in list order.
         let mut world = World::new(default_settings(), ScenarioData::default(), 5).expect("world");
         let template = |name: &str| {
             use crate::brain::Brain;
             use crate::genome::{Genome, GenomeMeta};
-            TemplateSource::new(name, Genome::starter(), GenomeMeta::default(), Brain::starter())
+            TemplateSource::new(
+                name,
+                Genome::starter(),
+                GenomeMeta::default(),
+                Brain::starter(),
+            )
         };
-        world.set_templates(vec![template("A.bb8template"), template("B.bb8template"), template("B.bb8")]);
-        assert_eq!(world.template_for_path("B").map(|found| found.name.as_str()), Some("B.bb8template"));
-        assert_eq!(world.template_for_path("C:/x/B.bb8").map(|found| found.name.as_str()), Some("B.bb8template"));
+        world.set_templates(vec![
+            template("A.bb8template"),
+            template("B.bb8template"),
+            template("B.bb8"),
+        ]);
+        assert_eq!(
+            world
+                .template_for_path("B")
+                .map(|found| found.name.as_str()),
+            Some("B.bb8template")
+        );
+        assert_eq!(
+            world
+                .template_for_path("C:/x/B.bb8")
+                .map(|found| found.name.as_str()),
+            Some("B.bb8template")
+        );
         assert!(world.template_for_path("").is_none() && world.template_for_path("Z").is_none());
     }
 
@@ -13746,7 +14217,7 @@ mod tests {
         if let Some(pool) = world.sensing_pool.as_ref() {
             let start = std::time::Instant::now();
             for _ in 0..1000 {
-                let mut jobs: Vec<PoolJob> = Vec::with_capacity(8);
+                let mut jobs: Vec<crate::sim::PoolJob> = Vec::with_capacity(8);
                 for _ in 0..8 {
                     jobs.push(Box::new(|| {}));
                 }
@@ -13973,22 +14444,46 @@ mod tests {
     fn an_all_genes_spawn_takes_its_size_from_the_templates_genes() {
         use crate::brain::Brain;
         let mut world = World::new(default_settings(), ScenarioData::default(), 5).expect("world");
-        let template = TemplateSource::new("all-genes", Genome::starter(), GenomeMeta::default(), Brain::starter());
+        let template = TemplateSource::new(
+            "all-genes",
+            Genome::starter(),
+            GenomeMeta::default(),
+            Brain::starter(),
+        );
         let wanted_adult = template.genome.growth_at_mature();
         let wanted_baby = template.genome.growth_at_birth();
         let mut own_growth_differed = false;
         for _ in 0..40 {
-            for (mode, wanted) in [(GrowthAtSpawn::Adult, wanted_adult), (GrowthAtSpawn::Baby, wanted_baby), (GrowthAtSpawn::Elder, 2.0 * wanted_adult)] {
+            for (mode, wanted) in [
+                (GrowthAtSpawn::Adult, wanted_adult),
+                (GrowthAtSpawn::Baby, wanted_baby),
+                (GrowthAtSpawn::Elder, 2.0 * wanted_adult),
+            ] {
                 let id = world
-                    .spawn_bibite_from_template(&template, mode, Tagging::NoTagging, "", Vec2::ZERO, RandomizeGenes::AllGenes)
+                    .spawn_bibite_from_template(
+                        &template,
+                        mode,
+                        Tagging::NoTagging,
+                        "",
+                        Vec2::ZERO,
+                        RandomizeGenes::AllGenes,
+                    )
                     .expect("spawn");
                 let record = world.bibites.get(id).expect("record");
-                assert!((record.growth.growth - wanted).abs() < 1e-3 * wanted.max(1.0), "{mode:?}: growth {} for the template's {wanted}", record.growth.growth);
-                own_growth_differed |= (record.genome.growth_at_mature() - wanted_adult).abs() > 1.0;
+                assert!(
+                    (record.growth.growth - wanted).abs() < 1e-3 * wanted.max(1.0),
+                    "{mode:?}: growth {} for the template's {wanted}",
+                    record.growth.growth
+                );
+                own_growth_differed |=
+                    (record.genome.growth_at_mature() - wanted_adult).abs() > 1.0;
             }
         }
         // The test would not notice the old behaviour if no random genome had a growth of its own to go wrong with.
-        assert!(own_growth_differed, "forty random genomes all had the template's growth at mature");
+        assert!(
+            own_growth_differed,
+            "forty random genomes all had the template's growth at mature"
+        );
     }
 
     /// `BibiteGenes.StartGenesFromTemplate` tags what it spawns (`speciesTag = tagStyle switch ...`): the species name, `Bibite` and a random number,
@@ -13998,40 +14493,97 @@ mod tests {
     fn a_template_spawn_is_tagged_the_way_start_genes_from_template_tags_it() {
         use crate::brain::Brain;
         let mut world = World::new(default_settings(), ScenarioData::default(), 9).expect("world");
-        let template = TemplateSource::new("tagged template", Genome::starter(), GenomeMeta::default(), Brain::starter());
-        let live_tag = |world: &mut World, tagging: Tagging, custom: &str, randomize: RandomizeGenes| {
-            let id = world
-                .spawn_bibite_from_template(&template, GrowthAtSpawn::Adult, tagging, custom, Vec2::ZERO, randomize)
-                .expect("spawn");
-            let record = world.bibites.get(id).expect("record");
-            (record.meta.species_tag.clone(), record.meta.species)
-        };
-        let egg_tag = |world: &mut World, tagging: Tagging, custom: &str, randomize: RandomizeGenes| {
-            let id = match world
-                .spawn_template_at_randomized(&template, Vec2::ZERO, None, GrowthAtSpawn::Egg, tagging, custom, randomize)
-                .expect("spawn egg")
-            {
-                TemplateSpawn::Egg(id) => id,
-                TemplateSpawn::Bibite(_) => panic!("an egg was asked for"),
+        let template = TemplateSource::new(
+            "tagged template",
+            Genome::starter(),
+            GenomeMeta::default(),
+            Brain::starter(),
+        );
+        let live_tag =
+            |world: &mut World, tagging: Tagging, custom: &str, randomize: RandomizeGenes| {
+                let id = world
+                    .spawn_bibite_from_template(
+                        &template,
+                        GrowthAtSpawn::Adult,
+                        tagging,
+                        custom,
+                        Vec2::ZERO,
+                        randomize,
+                    )
+                    .expect("spawn");
+                let record = world.bibites.get(id).expect("record");
+                (record.meta.species_tag.clone(), record.meta.species)
             };
-            let egg = world.eggs.get(id).expect("egg");
-            (egg.meta.species_tag.clone(), egg.meta.species)
-        };
+        let egg_tag =
+            |world: &mut World, tagging: Tagging, custom: &str, randomize: RandomizeGenes| {
+                let id = match world
+                    .spawn_template_at_randomized(
+                        &template,
+                        Vec2::ZERO,
+                        None,
+                        GrowthAtSpawn::Egg,
+                        tagging,
+                        custom,
+                        randomize,
+                    )
+                    .expect("spawn egg")
+                {
+                    TemplateSpawn::Egg(id) => id,
+                    TemplateSpawn::Bibite(_) => panic!("an egg was asked for"),
+                };
+                let egg = world.eggs.get(id).expect("egg");
+                (egg.meta.species_tag.clone(), egg.meta.species)
+            };
         // None and Custom.
-        assert_eq!(live_tag(&mut world, Tagging::NoTagging, "", RandomizeGenes::No).0, None);
-        assert_eq!(live_tag(&mut world, Tagging::CustomTagging, "mine", RandomizeGenes::No).0.as_deref(), Some("mine"));
-        assert_eq!(egg_tag(&mut world, Tagging::CustomTagging, "mine", RandomizeGenes::No).0.as_deref(), Some("mine"));
+        assert_eq!(
+            live_tag(&mut world, Tagging::NoTagging, "", RandomizeGenes::No).0,
+            None
+        );
+        assert_eq!(
+            live_tag(
+                &mut world,
+                Tagging::CustomTagging,
+                "mine",
+                RandomizeGenes::No
+            )
+            .0
+            .as_deref(),
+            Some("mine")
+        );
+        assert_eq!(
+            egg_tag(
+                &mut world,
+                Tagging::CustomTagging,
+                "mine",
+                RandomizeGenes::No
+            )
+            .0
+            .as_deref(),
+            Some("mine")
+        );
         // Random: `Bibite` and a number, a different one each time.
         let mut seen = Vec::new();
         for _ in 0..4 {
             for tag in [
                 live_tag(&mut world, Tagging::RandomTagging, "", RandomizeGenes::No).0,
-                egg_tag(&mut world, Tagging::RandomTagging, "", RandomizeGenes::NormalMutations).0,
+                egg_tag(
+                    &mut world,
+                    Tagging::RandomTagging,
+                    "",
+                    RandomizeGenes::NormalMutations,
+                )
+                .0,
             ] {
                 let tag = tag.expect("a random tag");
                 let number = tag.strip_prefix("Bibite").expect("starts with Bibite");
-                assert!(!number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()), "{tag}");
-                assert!(number.parse::<u64>().expect("a number") < i32::MAX as u64, "{tag}");
+                assert!(
+                    !number.is_empty() && number.bytes().all(|byte| byte.is_ascii_digit()),
+                    "{tag}"
+                );
+                assert!(
+                    number.parse::<u64>().expect("a number") < i32::MAX as u64,
+                    "{tag}"
+                );
                 seen.push(tag);
             }
         }
@@ -14040,17 +14592,54 @@ mod tests {
         assert_eq!(seen.len(), 8, "every random tag is its own: {seen:?}");
         // Species: the name of the species the spawn joined.
         let (tag, species) = live_tag(&mut world, Tagging::SpeciesTagging, "", RandomizeGenes::No);
-        let name = world.species.get(species.expect("a species")).expect("record").name();
+        let name = world
+            .species
+            .get(species.expect("a species"))
+            .expect("record")
+            .name();
         assert_eq!(tag.as_deref(), Some(name.as_str()));
         let (tag, species) = egg_tag(&mut world, Tagging::SpeciesTagging, "", RandomizeGenes::No);
-        let name = world.species.get(species.expect("a species")).expect("record").name();
+        let name = world
+            .species
+            .get(species.expect("a species"))
+            .expect("record")
+            .name();
         assert_eq!(tag.as_deref(), Some(name.as_str()));
         // All Genes plus a tag style tags too (the original leaves a live All Genes spawn untagged; the player wants it tagged), live and egg alike.
-        let all_genes_tag = live_tag(&mut world, Tagging::RandomTagging, "", RandomizeGenes::AllGenes).0.expect("a random tag on an All Genes spawn");
+        let all_genes_tag = live_tag(
+            &mut world,
+            Tagging::RandomTagging,
+            "",
+            RandomizeGenes::AllGenes,
+        )
+        .0
+        .expect("a random tag on an All Genes spawn");
         assert!(all_genes_tag.starts_with("Bibite"), "{all_genes_tag}");
-        assert_eq!(live_tag(&mut world, Tagging::CustomTagging, "mine", RandomizeGenes::AllGenes).0.as_deref(), Some("mine"));
-        assert_eq!(live_tag(&mut world, Tagging::NoTagging, "", RandomizeGenes::AllGenes).0, None);
-        assert!(egg_tag(&mut world, Tagging::RandomTagging, "", RandomizeGenes::AllGenes).0.is_some());
+        assert_eq!(
+            live_tag(
+                &mut world,
+                Tagging::CustomTagging,
+                "mine",
+                RandomizeGenes::AllGenes
+            )
+            .0
+            .as_deref(),
+            Some("mine")
+        );
+        assert_eq!(
+            live_tag(&mut world, Tagging::NoTagging, "", RandomizeGenes::AllGenes).0,
+            None
+        );
+        assert!(
+            egg_tag(
+                &mut world,
+                Tagging::RandomTagging,
+                "",
+                RandomizeGenes::AllGenes
+            )
+            .0
+            .is_some()
+        );
     }
 
     /// A placed egg takes the spawn row's "Mutate Genes" choice (`SpawnEggFromTemplate`): AllGenes replaces every gene, the others mutate as an egg always does.
@@ -14058,17 +14647,37 @@ mod tests {
     fn an_all_genes_egg_has_every_gene_redrawn() {
         use crate::brain::Brain;
         let mut world = World::new(default_settings(), ScenarioData::default(), 13).expect("world");
-        let template = TemplateSource::new("egg template", Genome::starter(), GenomeMeta::default(), Brain::starter());
+        let template = TemplateSource::new(
+            "egg template",
+            Genome::starter(),
+            GenomeMeta::default(),
+            Brain::starter(),
+        );
         let id = match world
-            .spawn_template_at_randomized(&template, Vec2::ZERO, None, GrowthAtSpawn::Egg, Tagging::NoTagging, "", RandomizeGenes::AllGenes)
+            .spawn_template_at_randomized(
+                &template,
+                Vec2::ZERO,
+                None,
+                GrowthAtSpawn::Egg,
+                Tagging::NoTagging,
+                "",
+                RandomizeGenes::AllGenes,
+            )
             .expect("egg")
         {
             TemplateSpawn::Egg(id) => id,
             TemplateSpawn::Bibite(_) => panic!("an egg was asked for"),
         };
         let genome = &world.eggs.get(id).expect("egg").genome;
-        let moved = crate::genome::ALL_GENES.iter().filter(|gene| (genome.gene(**gene) - template.genome.gene(**gene)).abs() > 1e-4).count();
-        assert!(moved >= 25, "{moved} of {} genes differ from the template's", crate::genome::N_GENES);
+        let moved = crate::genome::ALL_GENES
+            .iter()
+            .filter(|gene| (genome.gene(**gene) - template.genome.gene(**gene)).abs() > 1e-4)
+            .count();
+        assert!(
+            moved >= 25,
+            "{moved} of {} genes differ from the template's",
+            crate::genome::N_GENES
+        );
     }
 
     #[test]
@@ -14149,7 +14758,10 @@ mod tests {
         let record = world.bibites.get(id).expect("revived");
         assert!(!record.body.dead && !record.is_corpse && !record.body.dying);
         // The first step of `Revival` ran at once: health follows the decay it started from, the decay has begun to fall.
-        assert!((record.body.health.amount - record.body.health.max_amount * (1.0 - 0.5 / 1.1)).abs() < 1e-3);
+        assert!(
+            (record.body.health.amount - record.body.health.max_amount * (1.0 - 0.5 / 1.1)).abs()
+                < 1e-3
+        );
         assert_eq!(record.body.energy.amount, record.body.energy.max_amount);
         assert!((record.body.corpse_decay - (0.5 - 1.0 / 150.0)).abs() < 1e-6);
         assert!(
@@ -14183,7 +14795,17 @@ mod tests {
         let groups: Vec<Option<u32>> = world.zones.zones.iter().map(|zone| zone.group).collect();
         assert_eq!(
             groups,
-            vec![None, None, Some(0), Some(0), Some(0), Some(1), Some(1), Some(1), Some(1)]
+            vec![
+                None,
+                None,
+                Some(0),
+                Some(0),
+                Some(0),
+                Some(1),
+                Some(1),
+                Some(1),
+                Some(1)
+            ]
         );
         assert_eq!(world.zones.explicit_count(), 2);
         assert_eq!(world.zones.group_span(0), (2, 3));
@@ -14230,7 +14852,11 @@ mod tests {
         let mut zone = ZoneSettings::game_defaults();
         zone.name = "new".to_owned();
         let id = world.add_zone(zone).expect("added");
-        assert_eq!(world.zones.index_of(id), Some(1), "after the explicit zone, before the group's");
+        assert_eq!(
+            world.zones.index_of(id),
+            Some(1),
+            "after the explicit zone, before the group's"
+        );
         assert_eq!(world.zones.zones[1].config.name, "new");
         assert_eq!(world.zones.zones[1].group, None);
         assert_eq!(world.zones.explicit_count(), 2);
@@ -14238,7 +14864,10 @@ mod tests {
         assert_eq!(moved, last + 1);
         assert_eq!(world.zones.zones[moved].group, Some(0));
         // The pellet still belongs to the same zone (now one place later), the tower is attached to it, the row and the target follow.
-        assert_eq!(world.pellets.owner_zone(pellet), Some(Some(world.zones.zones[moved].id)));
+        assert_eq!(
+            world.pellets.owner_zone(pellet),
+            Some(Some(world.zones.zones[moved].id))
+        );
         assert_eq!(world.zones.zones[moved].owned_pellets, vec![pellet]);
         assert_eq!(
             world.tools.get(tool).expect("tool").base().attached_zone,
@@ -14266,7 +14895,11 @@ mod tests {
         assert_eq!(world.zone_groups.len(), 1);
         assert_eq!(world.zone_groups[0].name, "Pockets1");
         assert_eq!(world.zones.zones.len(), 1 + 4);
-        assert!(world.zones.zones[1..].iter().all(|zone| zone.group == Some(0)));
+        assert!(
+            world.zones.zones[1..]
+                .iter()
+                .all(|zone| zone.group == Some(0))
+        );
         assert_eq!(mapping[0], Some(0));
         assert_eq!(mapping[1], None);
         assert_eq!(mapping[before], Some(1));
@@ -14327,10 +14960,19 @@ mod tests {
         assert_eq!(world.zones.zones.len(), wanted);
         assert_eq!(world.zone_groups[0].zone_count as usize, wanted);
         // Rolling the group again keeps the number and moves the zones.
-        let first = (world.zones.zones[0].config.pos_x, world.zones.zones[0].config.pos_y);
+        let first = (
+            world.zones.zones[0].config.pos_x,
+            world.zones.zones[0].config.pos_y,
+        );
         world.generate_zone_group(0).expect("rerolled");
         assert_eq!(world.zones.zones.len(), wanted);
-        assert_ne!((world.zones.zones[0].config.pos_x, world.zones.zones[0].config.pos_y), first);
+        assert_ne!(
+            (
+                world.zones.zones[0].config.pos_x,
+                world.zones.zones[0].config.pos_y
+            ),
+            first
+        );
     }
 
     #[test]
@@ -14356,7 +14998,14 @@ mod tests {
         assert_eq!(world.pellets.owner_zone(pellet), Some(Some(now)));
         // So the save still knows whose it is: the position of the zone in the list.
         let contents = world.to_contents();
-        assert_eq!(contents.pellets.iter().filter(|record| record.owner_zone == Some(2)).count(), 1);
+        assert_eq!(
+            contents
+                .pellets
+                .iter()
+                .filter(|record| record.owner_zone == Some(2))
+                .count(),
+            1
+        );
     }
 
     #[test]
@@ -14378,7 +15027,10 @@ mod tests {
         for (a, b) in world.zones.zones.iter().zip(&loaded.zones.zones) {
             assert_eq!(a.group, b.group);
             assert_eq!(a.config.name, b.config.name);
-            assert_eq!((a.config.pos_x, a.config.pos_y), (b.config.pos_x, b.config.pos_y));
+            assert_eq!(
+                (a.config.pos_x, a.config.pos_y),
+                (b.config.pos_x, b.config.pos_y)
+            );
         }
         // A group saved without its zones has them generated on load.
         let mut bare = contents;
@@ -14435,9 +15087,11 @@ mod tests {
             .expect("valid");
         assert_eq!(world.settings_changers[first].name, "Slow");
         assert_eq!(world.settings_changers[first].points.len(), 3);
-        assert!(world
-            .edit_settings_changer(first, |changer| changer.points[2].x = 1_000.0)
-            .is_err());
+        assert!(
+            world
+                .edit_settings_changer(first, |changer| changer.points[2].x = 1_000.0)
+                .is_err()
+        );
         assert_eq!(world.settings_changers[first].points[2].x, 72_000.0);
         assert!(world.edit_settings_changer(9, |_| {}).is_err());
     }
@@ -14462,7 +15116,14 @@ mod spline_jump_tests {
         let points = jump_points();
         // `SettingsChanger.FactorAtTime` takes the first segment whose end is after the time: at the shared time the curve is already
         // at the later point's value, and the zero-width segment between them is never evaluated.
-        for (time, expected) in [(0.0, 1.0), (50.0, 1.0), (99.99, 1.0), (100.0, 3.0), (150.0, 3.0), (199.0, 3.0)] {
+        for (time, expected) in [
+            (0.0, 1.0),
+            (50.0, 1.0),
+            (99.99, 1.0),
+            (100.0, 3.0),
+            (150.0, 3.0),
+            (199.0, 3.0),
+        ] {
             let value = spline_factor(&points, time, false);
             assert!((value - expected).abs() < 1e-3, "at {time}: {value}");
             assert!(value.is_finite());
@@ -14502,15 +15163,31 @@ mod spline_jump_tests {
         let mut s = SenseOutputs::zeroed();
         // tick 1 is not a brain tick: the inputs stay as they were, the values wait
         delayed_phero(&mut s, &sense(0.1, 0.2, 0.3), false);
-        assert_eq!((s.phero_sense_1, s.phero_1_angle, s.phero_1_heading), (0.0, 0.0, 0.0));
-        assert_eq!(s.pending_phero, [0.1, 0.1, 0.1, 0.2, 0.2, 0.2, 0.3, 0.3, 0.3]);
+        assert_eq!(
+            (s.phero_sense_1, s.phero_1_angle, s.phero_1_heading),
+            (0.0, 0.0, 0.0)
+        );
+        assert_eq!(
+            s.pending_phero,
+            [0.1, 0.1, 0.1, 0.2, 0.2, 0.2, 0.3, 0.3, 0.3]
+        );
         // tick 2 is a brain tick: it reads tick 1's values, and its own wait
         delayed_phero(&mut s, &sense(0.4, 0.5, 0.6), true);
-        assert_eq!((s.phero_sense_2, s.phero_2_angle, s.phero_2_heading), (0.1, 0.2, 0.3));
+        assert_eq!(
+            (s.phero_sense_2, s.phero_2_angle, s.phero_2_heading),
+            (0.1, 0.2, 0.3)
+        );
         assert_eq!(s.pending_phero[0], 0.4);
         // a bibite that has not sensed before (just loaded) reads zeros on its first brain tick, as a freshly loaded game does
         let mut fresh = SenseOutputs::zeroed();
         delayed_phero(&mut fresh, &sense(0.7, 0.8, 0.9), true);
-        assert_eq!((fresh.phero_sense_3, fresh.phero_3_angle, fresh.phero_3_heading), (0.0, 0.0, 0.0));
+        assert_eq!(
+            (
+                fresh.phero_sense_3,
+                fresh.phero_3_angle,
+                fresh.phero_3_heading
+            ),
+            (0.0, 0.0, 0.0)
+        );
     }
 }

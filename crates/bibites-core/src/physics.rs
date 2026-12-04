@@ -304,6 +304,20 @@ pub(crate) fn ten_steps_for_this_test() -> TenStepsGuard {
 
 impl Default for PhysicsConfig {
     fn default() -> Self {
+        #[cfg(not(test))]
+        {
+            static CACHED: std::sync::OnceLock<PhysicsConfig> = std::sync::OnceLock::new();
+            *CACHED.get_or_init(Self::from_env)
+        }
+        #[cfg(test)]
+        {
+            Self::from_env()
+        }
+    }
+}
+
+impl PhysicsConfig {
+    fn from_env() -> Self {
         // The game at 1x speed (and faster) runs ONE physics step of `1 / simTPS` per tick (measured against the original on a 1200-bibite save: a
         // body's displacement is `dt * v_next`). `RUSTIBITES_PHYS="<fine_steps>,<substeps>"` overrides it (10,10 is the game slowed to 0.1x: ten
         // FixedUpdates of a tenth of the time each).
@@ -315,13 +329,29 @@ impl Default for PhysicsConfig {
             })
             .unwrap_or((1, 1));
         #[cfg(test)]
-        let (fine, subs) = if TEN_STEPS.with(std::cell::Cell::get) { (DAMPING_SLICES as u32, DAMPING_SLICES as u32) } else { (fine, subs) };
+        let (fine, subs) = if TEN_STEPS.with(std::cell::Cell::get) {
+            (DAMPING_SLICES as u32, DAMPING_SLICES as u32)
+        } else {
+            (fine, subs)
+        };
         Self {
             velocity_iterations: 5,
             position_iterations: 3,
             contact_offset: 0.01,
             // (Box2D 2.4 finds a contact within the shapes' skin, 0.01; the soft step looks 0.05 ahead.)
-            speculative_distance: match std::env::var("RUSTIBITES_SPEC").ok().and_then(|v| v.trim().parse::<f32>().ok()) { Some(value) => value, None => if fine == 1 && subs == 1 { 0.01 } else { 0.05 } },
+            speculative_distance: match std::env::var("RUSTIBITES_SPEC")
+                .ok()
+                .and_then(|v| v.trim().parse::<f32>().ok())
+            {
+                Some(value) => value,
+                None => {
+                    if fine == 1 && subs == 1 {
+                        0.01
+                    } else {
+                        0.05
+                    }
+                }
+            },
             bounce_threshold: 1.0,
             max_translation_speed: 400.0,
             max_rotation_speed: 360.0,
@@ -329,8 +359,16 @@ impl Default for PhysicsConfig {
             baumgarte: 0.2,
             max_linear_correction: 0.2,
             max_angular_correction: 8.0,
-            box2d_solver: match std::env::var("RUSTIBITES_BOX2D").ok().as_deref() { Some("1") => true, Some("0") => false, _ => fine == 1 && subs == 1 },
-            catch_fast_approach: match std::env::var("RUSTIBITES_CATCH").ok().as_deref() { Some("1") => true, Some("0") => false, _ => fine > 1 },
+            box2d_solver: match std::env::var("RUSTIBITES_BOX2D").ok().as_deref() {
+                Some("1") => true,
+                Some("0") => false,
+                _ => fine == 1 && subs == 1,
+            },
+            catch_fast_approach: match std::env::var("RUSTIBITES_CATCH").ok().as_deref() {
+                Some("1") => true,
+                Some("0") => false,
+                _ => fine > 1,
+            },
             substeps: subs,
             fine_steps: fine,
             contact_hertz: 1000.0,
@@ -557,12 +595,16 @@ impl Shape {
                 }
             }
             Self::Box { half_extents } => {
-                let corners = [
-                    pose.point(Vec2::new(-half_extents.x, -half_extents.y)),
-                    pose.point(Vec2::new(half_extents.x, -half_extents.y)),
-                    pose.point(Vec2::new(half_extents.x, half_extents.y)),
-                    pose.point(Vec2::new(-half_extents.x, half_extents.y)),
-                ];
+                let (sin, cos) = pose.rot.sin_cos();
+                let hx = half_extents.x;
+                let hy = half_extents.y;
+                let pt = |x: f32, y: f32| {
+                    Vec2::new(
+                        pose.pos.x + x * cos - y * sin,
+                        pose.pos.y + x * sin + y * cos,
+                    )
+                };
+                let corners = [pt(-hx, -hy), pt(hx, -hy), pt(hx, hy), pt(-hx, hy)];
                 let mut min = corners[0];
                 let mut max = corners[0];
                 for corner in &corners[1..] {
@@ -645,11 +687,32 @@ impl Collider {
         }
     }
 
+    /// World pose of this collider for a body pose with precomputed `(sin, cos)` of `body_pose.rot`.
+    #[inline]
+    pub fn world_pose_sc(&self, body_pose: Pose, sin: f32, cos: f32) -> Pose {
+        Pose {
+            pos: Vec2::new(
+                body_pose.pos.x + self.offset.x * cos - self.offset.y * sin,
+                body_pose.pos.y + self.offset.x * sin + self.offset.y * cos,
+            ),
+            rot: body_pose.rot + self.rotation,
+        }
+    }
+
+    /// World-space AABB from an already-computed world pose.
+    #[inline]
+    pub fn aabb_from_world_pose(&self, world_pose: Pose) -> Aabb {
+        let tight = self.shape.aabb(world_pose);
+        Aabb {
+            min: tight.min - Vec2::splat(AABB_MARGIN),
+            max: tight.max + Vec2::splat(AABB_MARGIN),
+        }
+    }
+
     /// World-space AABB.
     #[inline]
     pub fn aabb(&self, body_pose: Pose) -> Aabb {
-        let tight = self.shape.aabb(self.world_pose(body_pose));
-        Aabb { min: tight.min - Vec2::splat(AABB_MARGIN), max: tight.max + Vec2::splat(AABB_MARGIN) }
+        self.aabb_from_world_pose(self.world_pose(body_pose))
     }
 }
 
@@ -776,7 +839,10 @@ impl PhysicsBody {
         let aabb = self.aabb()?;
         if self.box_margin > 0.0 {
             let margin = Vec2::splat(self.box_margin);
-            Some(Aabb { min: aabb.min - margin, max: aabb.max + margin })
+            Some(Aabb {
+                min: aabb.min - margin,
+                max: aabb.max + margin,
+            })
         } else {
             Some(aabb)
         }
@@ -861,11 +927,39 @@ impl PhysicsBody {
             return None;
         }
         let (sin, cos) = self.rot.sin_cos();
+        Some(self.aabb_general_sc(colliders, sin, cos))
+    }
+
+    /// World AABB using a precomputed `(sin, cos) = self.rot.sin_cos()`, avoiding a second
+    /// trig call when the caller also builds a [`SolverBody`] with the same rotation.
+    #[inline]
+    pub(crate) fn swept_aabb_with_sc(&self, sin: f32, cos: f32) -> Option<Aabb> {
+        let colliders = self.colliders();
+        if colliders.is_empty() {
+            return None;
+        }
+        let aabb = self.aabb_general_sc(colliders, sin, cos);
+        if self.box_margin > 0.0 {
+            let margin = Vec2::splat(self.box_margin);
+            Some(Aabb {
+                min: aabb.min - margin,
+                max: aabb.max + margin,
+            })
+        } else {
+            Some(aabb)
+        }
+    }
+
+    #[inline]
+    fn aabb_general_sc(&self, colliders: &[Collider], sin: f32, cos: f32) -> Aabb {
         let mut min = Vec2::splat(f32::INFINITY);
         let mut max = Vec2::splat(f32::NEG_INFINITY);
         for collider in colliders {
             let (sin_c, cos_c) = if collider.rotation == 0.0 {
                 (0.0, 1.0)
+            } else if collider.rotation.to_bits() == prefab::PART_ROTATION.to_bits() {
+                static PART_SC: std::sync::OnceLock<(f32, f32)> = std::sync::OnceLock::new();
+                *PART_SC.get_or_init(|| prefab::PART_ROTATION.sin_cos())
             } else {
                 collider.rotation.sin_cos()
             };
@@ -894,7 +988,10 @@ impl PhysicsBody {
             min = min.min(offset - extent);
             max = max.max(offset + extent);
         }
-        Some(self.swept_by_speed(min - Vec2::splat(AABB_MARGIN), max + Vec2::splat(AABB_MARGIN)))
+        self.swept_by_speed(
+            min - Vec2::splat(AABB_MARGIN),
+            max + Vec2::splat(AABB_MARGIN),
+        )
     }
 
     /// The box `min`..`max` (the colliders' box with its margin), grown to cover where the step takes a fast body.
@@ -1113,7 +1210,10 @@ fn capsule_capsule(
     if half_a > 0.0 && half_b > 0.0 && up_a.cross(up_b).abs() < 0.12 {
         let b_top = pose_b.pos + axis_b;
         let b_bottom = pose_b.pos - axis_b;
-        let (t_top, t_bottom) = ((b_top - pose_a.pos).dot(up_a), (b_bottom - pose_a.pos).dot(up_a));
+        let (t_top, t_bottom) = (
+            (b_top - pose_a.pos).dot(up_a),
+            (b_bottom - pose_a.pos).dot(up_a),
+        );
         let low = (-half_a).max(t_top.min(t_bottom));
         let high = half_a.min(t_top.max(t_bottom));
         if high - low > 0.1 * half_a.min(half_b) {
@@ -1607,6 +1707,23 @@ impl BodyBox {
             None => Self::INVALID,
         }
     }
+
+    /// [`BodyBox::of`] using a precomputed `(sin, cos) = body.rot.sin_cos()` (bit-identical for multi-collider bodies).
+    #[inline]
+    pub(crate) fn of_with_sc(body: &PhysicsBody, sin: f32, cos: f32) -> Self {
+        if !body.active || body.collider_count() == 0 {
+            return Self::INVALID;
+        }
+        match body.swept_aabb_with_sc(sin, cos) {
+            Some(aabb) => Self {
+                aabb,
+                tag: body.tag,
+                layer: body.layer,
+                valid: true,
+            },
+            None => Self::INVALID,
+        }
+    }
 }
 
 /// Solver-side copy of a body's dynamic state.
@@ -1634,15 +1751,59 @@ pub(crate) struct SolverBody {
     is_static: bool,
 }
 
+impl SolverBody {
+    /// Builds a [`SolverBody`] using a cached `com` (centre of mass) and precomputed `(sin, cos) = body.rot.sin_cos()`.
+    #[inline(always)]
+    pub(crate) fn from_body_with_com_sc(body: &PhysicsBody, com: Vec2, sin: f32, cos: f32) -> Self {
+        let dynamic = body.active && !body.is_static;
+        let com = if dynamic { com } else { Vec2::ZERO };
+        let pos = if com == Vec2::ZERO {
+            body.pos
+        } else {
+            body.pos + Vec2::new(com.x * cos - com.y * sin, com.x * sin + com.y * cos)
+        };
+        Self {
+            pos,
+            rot: body.rot,
+            vel: body.vel,
+            ang_vel: body.ang_vel,
+            inv_mass: if dynamic { body.inv_mass } else { 0.0 },
+            inv_inertia: if dynamic { body.inv_inertia } else { 0.0 },
+            linear_damping: body.linear_damping,
+            angular_damping: body.angular_damping,
+            force: if dynamic { body.force } else { Vec2::ZERO },
+            torque: if dynamic { body.torque } else { 0.0 },
+            com,
+            pos0: pos,
+            rot0: body.rot,
+            rot_tick: body.rot,
+            touched: false,
+            is_static: !dynamic,
+        }
+    }
+
+    /// Restores the body's own origin from its solved centre-of-mass position (`pos - com.rotate(rot)`).
+    /// Used by callers that skipped write-back (`skip_write_back_of`) so `write-back` doesn't need a separate pass.
+    #[inline(always)]
+    pub(crate) fn own_position(&self) -> Vec2 {
+        if self.com != Vec2::ZERO {
+            self.pos - self.com.rotate(self.rot)
+        } else {
+            self.pos
+        }
+    }
+}
+
 /// The game's physics splits a step's force, damping and motion into this many slices: measured against the original (a body flying free with damping
 /// `c` keeps `(1 + h c / N)^-N` of its speed per step, N = 10, a body pushed from rest travels only the mean of its slices' speeds in the first
 /// step), where a single `1 / (1 + h c)` step would lose a few percent more speed per step.
+#[cfg(test)]
 const DAMPING_SLICES: i32 = 10;
 
 /// A body's centre of mass in its own frame: the average of its solid colliders' centres weighted by their area, as Unity computes it for a
 /// `Rigidbody2D` whose mass is set by hand (the bibite's body and tail capsules lie behind the pivot, so it turns about a point behind it).
 #[inline]
-fn centre_of_mass(body: &PhysicsBody) -> Vec2 {
+pub(crate) fn centre_of_mass(body: &PhysicsBody) -> Vec2 {
     let mut weight = 0.0f32;
     let mut sum = Vec2::ZERO;
     for collider in body.colliders() {
@@ -1651,13 +1812,20 @@ fn centre_of_mass(body: &PhysicsBody) -> Vec2 {
         }
         let area = match collider.shape {
             Shape::Circle { radius } => std::f32::consts::PI * radius * radius,
-            Shape::Capsule { half_height, radius } => 4.0 * half_height * radius + std::f32::consts::PI * radius * radius,
+            Shape::Capsule {
+                half_height,
+                radius,
+            } => 4.0 * half_height * radius + std::f32::consts::PI * radius * radius,
             Shape::Box { half_extents } => 4.0 * half_extents.x * half_extents.y,
         };
         weight += area;
         sum += collider.offset * area;
     }
-    if weight > 0.0 { sum * (1.0 / weight) } else { Vec2::ZERO }
+    if weight > 0.0 {
+        sum * (1.0 / weight)
+    } else {
+        Vec2::ZERO
+    }
 }
 
 /// Whether trigger colliders (the bibite's mouth) take part in the centre of mass.
@@ -1678,12 +1846,22 @@ fn slice_terms(damping: f32, dt: f32, slices: i32) -> SliceTerms {
     let n = f64::from(slices);
     let h = f64::from(dt) / n;
     if damping <= 0.0 {
-        return SliceTerms { h, keep: 1.0, s1: n, far: n * (n + 1.0) / 2.0 };
+        return SliceTerms {
+            h,
+            keep: 1.0,
+            s1: n,
+            far: n * (n + 1.0) / 2.0,
+        };
     }
     let q = 1.0 / (1.0 + h * f64::from(damping));
     let qn = q.powi(slices);
     let s1 = q * (1.0 - qn) / (1.0 - q);
-    SliceTerms { h, keep: qn, s1, far: q * (n - s1) / (1.0 - q) }
+    SliceTerms {
+        h,
+        keep: qn,
+        s1,
+        far: q * (n - s1) / (1.0 - q),
+    }
 }
 
 /// One axis through a step: the final velocity and the displacement (see `SliceTerms`).
@@ -1778,8 +1956,9 @@ pub struct WeldDef {
 struct WeldState {
     holder: u32,
     held: u32,
-    anchor: Vec2,
     angle: f32,
+    /// Precomputed `(-anchor).rotate(-angle)`: holder's origin in the held body's frame (constant for the tick).
+    holder_origin_in_held: Vec2,
     break_force: f32,
     linear: Vec2,
     angular: f32,
@@ -1791,6 +1970,21 @@ struct WeldState {
     holder_tag: u64,
 }
 
+/// Precomputed per-weld velocity-iteration cache (arms & 3×3 inverse mass cofactors, invariant during velocity iterations).
+#[derive(Clone, Copy)]
+struct WeldVelCache {
+    ra: Vec2,
+    rb: Vec2,
+    c11: f32,
+    c12: f32,
+    c13: f32,
+    c22: f32,
+    c23: f32,
+    c33: f32,
+    inv: f32,
+    valid: bool,
+}
+
 /// A mouth and a body it may grab, by index in the slice given to [`step`] (`sensor`: the index of the mouth's trigger collider). `welded`: the
 /// mouth holds it already (only its overlap is followed, for the mouth's list).
 #[derive(Clone, Copy, Debug)]
@@ -1799,6 +1993,8 @@ struct GrabPair {
     target: u32,
     sensor: u8,
     welded: bool,
+    /// When `fine_steps <= 1`, pre-checked `sensor_overlaps` at the tick's initial pose so non-overlapping grab candidates do not merge islands.
+    overlaps: bool,
 }
 
 /// A [`GrabPair`] inside an island (bodies by place); `inside`: the mouth's trigger overlapped the body at the start of the last step.
@@ -1866,9 +2062,15 @@ pub struct PhysicsScratch {
     sweep_columns: SweepColumns,
     /// How many of the first entries of `body_boxes` the caller already computed for the next step's first bodies.
     known_boxes: usize,
-    /// How many of the next step's first bodies the step does not write back (the caller reads them from `solver`).
+    /// How many of the first entries of `solver` the caller already computed for the next step's first bodies.
+    known_solver: usize,
+    /// Whether any of the first `known_solver` bodies has `grab_slots > 0` (avoids scanning all `bodies` in `step`).
+    known_any_grab: bool,
+    /// How many of the next step's first bodies the step does not write back (the caller reads them from `solver` via `own_position`).
     skip_write_back: usize,
     solver: Vec<SolverBody>,
+    /// Reusable global->local body index map for `fine_steps` (`u32::MAX` for bodies not held by any contact/weld/grab).
+    island_place: Vec<u32>,
     constraints: Vec<ContactConstraint>,
     /// The impulses of the last step's contacts, by contact (warm starting), and the buffer the next list is built in.
     carried: Vec<CarriedImpulse>,
@@ -1941,8 +2143,11 @@ impl PhysicsScratch {
             sort_keys: Vec::new(),
             sweep_columns: SweepColumns::default(),
             known_boxes: 0,
+            known_solver: 0,
+            known_any_grab: false,
             skip_write_back: 0,
             solver: Vec::with_capacity(bodies),
+            island_place: Vec::new(),
             constraints: Vec::with_capacity(pairs),
             carried: Vec::new(),
             carried_next: Vec::new(),
@@ -1964,16 +2169,26 @@ impl PhysicsScratch {
         }
     }
 
-    /// The vector the caller fills with the boxes of the next step's first bodies (see [`PhysicsScratch::boxes_ready`]).
-    pub(crate) fn boxes_for_next_step(&mut self) -> &mut Vec<BodyBox> {
-        &mut self.body_boxes
+    /// Disjoint mutable access to both `body_boxes` and `solver` so the caller can pre-fill
+    /// both in a single pass with one `(sin, cos)` and cached `centre_of_mass` per bibite.
+    pub(crate) fn boxes_and_solver_for_next_step(
+        &mut self,
+    ) -> (&mut Vec<BodyBox>, &mut Vec<SolverBody>) {
+        (&mut self.body_boxes, &mut self.solver)
     }
 
-    /// Says that the first `count` boxes of the vector from [`PhysicsScratch::boxes_for_next_step`] are those of the next
+    /// Says that the first `count` boxes of the vector from [`PhysicsScratch::boxes_and_solver_for_next_step`] are those of the next
     /// step's first `count` bodies, made by [`BodyBox::of`] from the bodies as they are when the step starts: the step
     /// computes the others only. It is used by one step, which resets it.
     pub(crate) fn boxes_ready(&mut self, count: usize) {
         self.known_boxes = count;
+    }
+
+    /// Says that the first `count` entries of `solver` are already populated for the next step's first `count` bodies
+    /// (and whether any of them has `grab_slots > 0`). Consumed and reset by the next `step`.
+    pub(crate) fn solver_ready(&mut self, count: usize, any_grab: bool) {
+        self.known_solver = count;
+        self.known_any_grab = any_grab;
     }
 
     /// Says that the next step need not write back the final state of its first `count` bodies into the bodies: the caller reads
@@ -2041,7 +2256,9 @@ impl PhysicsScratch {
         self.entries.clear();
         self.pairs.clear();
         self.pair_keys.clear();
-        self.solver.clear();
+        if self.known_solver == 0 {
+            self.solver.clear();
+        }
         self.constraints.clear();
         self.contacts.clear();
         self.triggers.clear();
@@ -2075,25 +2292,57 @@ fn integrate_free(body: &mut SolverBody, config: &PhysicsConfig, dt: f32, max_an
         // The body turns while its muscles push: the force follows the body's heading slice by slice (the game applies it before each of its ten
         // physics steps, along the transform's `up` of that moment), so the closed form does not hold.
         let n = config.substeps.max(1) as i32;
-        let h = dt / n as f32;
-        let (keep_linear, keep_angular) = (1.0 / (1.0 + h * body.linear_damping), 1.0 / (1.0 + h * body.angular_damping));
-        let (gain_torque, gain_force) = (h * body.torque * body.inv_inertia, h * body.inv_mass);
-        let (mut v, mut omega) = (body.vel, body.ang_vel);
-        let (mut moved, mut turned) = (Vec2::ZERO, 0.0f32);
-        for _ in 0..n {
-            let push = turned_by(body.force, turned);
-            v = (v + push * gain_force) * keep_linear;
-            omega = (omega + gain_torque) * keep_angular;
-            moved += v * h;
-            turned += omega * h;
+        if n == 1 {
+            // Default 1x speed (`substeps == 1`): single slice at `turned = 0.0` (exact same FP ops as the loop).
+            let h = dt;
+            let keep_linear = 1.0 / (1.0 + h * body.linear_damping);
+            let keep_angular = if body.angular_damping == body.linear_damping {
+                keep_linear
+            } else {
+                1.0 / (1.0 + h * body.angular_damping)
+            };
+            let (gain_torque, gain_force) = (h * body.torque * body.inv_inertia, h * body.inv_mass);
+            let push = Vec2::new(
+                body.force.x - body.force.y * 0.0,
+                body.force.x * 0.0 + body.force.y,
+            );
+            let v = (body.vel + push * gain_force) * keep_linear;
+            let omega = (body.ang_vel + gain_torque) * keep_angular;
+            let moved = v * h;
+            let turned = omega * h;
+            (vx, vy, dx, dy, w, dr) = (v.x, v.y, moved.x, moved.y, omega, turned);
+        } else {
+            let h = dt / n as f32;
+            let keep_linear = 1.0 / (1.0 + h * body.linear_damping);
+            let keep_angular = if body.angular_damping == body.linear_damping {
+                keep_linear
+            } else {
+                1.0 / (1.0 + h * body.angular_damping)
+            };
+            let (gain_torque, gain_force) = (h * body.torque * body.inv_inertia, h * body.inv_mass);
+            let (mut v, mut omega) = (body.vel, body.ang_vel);
+            let (mut moved, mut turned) = (Vec2::ZERO, 0.0f32);
+            for _ in 0..n {
+                let push = turned_by(body.force, turned);
+                v = (v + push * gain_force) * keep_linear;
+                omega = (omega + gain_torque) * keep_angular;
+                moved += v * h;
+                turned += omega * h;
+            }
+            (vx, vy, dx, dy, w, dr) = (v.x, v.y, moved.x, moved.y, omega, turned);
         }
-        (vx, vy, dx, dy, w, dr) = (v.x, v.y, moved.x, moved.y, omega, turned);
     } else {
+        let n = config.substeps.max(1) as i32;
         let accel = body.force * body.inv_mass;
-        let linear = slice_terms(body.linear_damping, dt, config.substeps.max(1) as i32);
+        let linear = slice_terms(body.linear_damping, dt, n);
+        let angular = if body.angular_damping == body.linear_damping {
+            linear
+        } else {
+            slice_terms(body.angular_damping, dt, n)
+        };
         let (a, b) = sliced_axis(linear, body.vel.x, accel.x);
         let (c, d) = sliced_axis(linear, body.vel.y, accel.y);
-        let (e, f) = sliced_axis(slice_terms(body.angular_damping, dt, config.substeps.max(1) as i32), body.ang_vel, body.torque * body.inv_inertia);
+        let (e, f) = sliced_axis(angular, body.ang_vel, body.torque * body.inv_inertia);
         (vx, dx, vy, dy, w, dr) = (a, b, c, d, e, f);
     }
     body.vel = Vec2::new(vx, vy).clamp_length(config.max_translation_speed);
@@ -2156,7 +2405,8 @@ const SENSOR_CANDIDATE_CAP: usize = 0;
 /// (the bodies sorted by where their boxes start, each body paired with the ones whose boxes start before its own ends, and a dense
 /// world handed to the capped grid). The stages are timed into `lap`.
 fn sweep_broadphase(scratch: &mut PhysicsScratch, pool: usize, min_sort: usize, lap: &mut Instant) {
-    let sort_workers = |items: usize, from: usize| crate::sim::ParallelGates::workers_for(items, from, pool);
+    let sort_workers =
+        |items: usize, from: usize| crate::sim::ParallelGates::workers_for(items, from, pool);
     let boxes = &scratch.body_boxes;
     // The x order: the bodies sorted by where their boxes start, bodies whose boxes start at exactly the same x by body index.
     // That is a total order, so the result is the same whichever way it is reached - sorted from scratch (on the pool or
@@ -2266,11 +2516,13 @@ fn sweep_broadphase(scratch: &mut PhysicsScratch, pool: usize, min_sort: usize, 
 /// [`GRID_MIN_THREADS`] workers or more: the pairs do not depend on it, only the time.
 fn grid_broadphase_from(min_grid: usize, threads: usize) -> usize {
     static MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
-    match *MODE.get_or_init(|| match std::env::var("RUSTIBITES_BROADPHASE").ok().as_deref() {
-        Some("sweep") => 1,
-        Some("grid") => 2,
-        _ => 0,
-    }) {
+    match *MODE.get_or_init(
+        || match std::env::var("RUSTIBITES_BROADPHASE").ok().as_deref() {
+            Some("sweep") => 1,
+            Some("grid") => 2,
+            _ => 0,
+        },
+    ) {
         1 => usize::MAX,
         2 => GRID_MIN_BODIES,
         // (A serial tick carries its x order from one step to the next, and has no pool to spread the grid over; a `min_grid` of 0 is a
@@ -2298,10 +2550,14 @@ struct GridMember {
     cell_x: i32,
     cell_y: i32,
     body: u32,
+    /// Bit 0: `cell_x == x0` (unclamped minimum X cell), Bit 1: `cell_y == y0` (minimum Y cell).
+    flags: u8,
+    layer: u8,
     min_x: f32,
     min_y: f32,
     max_x: f32,
     max_y: f32,
+    tag: u64,
 }
 
 /// The cell of the coordinate `value` on a grid whose first cell starts at `origin` (it never decreases as `value` grows).
@@ -2313,13 +2569,15 @@ fn grid_cell(value: f32, origin: f32, inverse: f32) -> i32 {
 /// The bucket of a cell in a table of `mask + 1` buckets (a different cell may share it: the members carry their cell).
 #[inline]
 fn grid_bucket(cell_x: i32, cell_y: i32, mask: u32) -> usize {
-    let hash = (cell_x as u32).wrapping_mul(0x9E37_79B1) ^ (cell_y as u32).wrapping_mul(0x85EB_CA77);
+    let hash =
+        (cell_x as u32).wrapping_mul(0x9E37_79B1) ^ (cell_y as u32).wrapping_mul(0x85EB_CA77);
     ((hash ^ (hash >> 15)) & mask) as usize
 }
 
 /// One stripe of the grid broadphase's world: the places of the bodies in its cells by bucket, where each bucket starts, and the pairs it found.
 #[derive(Clone, Debug, Default)]
 struct GridStripe {
+    raw: Vec<GridMember>,
     members: Vec<GridMember>,
     buckets: Vec<u32>,
     pairs: Vec<BodyPair>,
@@ -2355,7 +2613,8 @@ fn grid_broadphase(scratch: &mut PhysicsScratch, from: usize) -> bool {
     if count < from {
         return false;
     }
-    let workers = crate::sim::ParallelGates::workers_for(count, scratch.min_broadphase, scratch.threads);
+    let workers =
+        crate::sim::ParallelGates::workers_for(count, scratch.min_broadphase, scratch.threads);
     let chunk_len = if workers > 1 {
         crate::sim::ParallelGates::chunk_len(count, scratch.min_broadphase, workers, 2)
     } else {
@@ -2378,7 +2637,10 @@ fn grid_broadphase(scratch: &mut PhysicsScratch, from: usize) -> bool {
                 continue;
             }
             let aabb = entry.aabb;
-            if !(aabb.min.x.is_finite() && aabb.min.y.is_finite() && aabb.max.x.is_finite() && aabb.max.y.is_finite())
+            if !(aabb.min.x.is_finite()
+                && aabb.min.y.is_finite()
+                && aabb.max.x.is_finite()
+                && aabb.max.y.is_finite())
                 || aabb.max.x < aabb.min.x
                 || aabb.max.y < aabb.min.y
             {
@@ -2434,7 +2696,9 @@ fn grid_broadphase(scratch: &mut PhysicsScratch, from: usize) -> bool {
             grid_cell(aabb.max.y, low.y, inverse),
         )
     };
-    let spans_of = |(x0, x1, y0, y1): (i32, i32, i32, i32)| (i64::from(x1) - i64::from(x0) + 1) * (i64::from(y1) - i64::from(y0) + 1);
+    let spans_of = |(x0, x1, y0, y1): (i32, i32, i32, i32)| {
+        (i64::from(x1) - i64::from(x0) + 1) * (i64::from(y1) - i64::from(y0) + 1)
+    };
     // 2. The stripes: columns of cells, as many as will keep the workers busy (a few each), and the lists of the bodies each reaches, by
     // chunk of bodies (a chunk fills its own lists), with the bodies too big for the grid kept aside.
     let columns = i64::from(grid_cell(high.x, low.x, inverse)) + 1;
@@ -2491,7 +2755,9 @@ fn grid_broadphase(scratch: &mut PhysicsScratch, from: usize) -> bool {
         let key = |body: u32| total_order_key(boxes[body as usize].aabb.min.x, body);
         let (first, second) = if key(a) < key(b) { (a, b) } else { (b, a) };
         let (first_entry, second_entry) = (&boxes[first as usize], &boxes[second as usize]);
-        if first_entry.tag == second_entry.tag || !collision_allowed(first_entry.layer, second_entry.layer) {
+        if first_entry.tag == second_entry.tag
+            || !collision_allowed(first_entry.layer, second_entry.layer)
+        {
             return;
         }
         pairs.push(BodyPair {
@@ -2510,96 +2776,127 @@ fn grid_broadphase(scratch: &mut PhysicsScratch, from: usize) -> bool {
     let run_stripe = |index: usize, stripe: &mut GridStripe| {
         let first_column = index as i64 * stripe_columns;
         let last_column = first_column + stripe_columns - 1;
-        let in_stripe = |body: u32| {
-            let (x0, x1, y0, y1) = cells_of(&boxes[body as usize].aabb);
-            (
-                (i64::from(x0).max(first_column)) as i32,
-                (i64::from(x1).min(last_column)) as i32,
-                y0,
-                y1,
-            )
-        };
-        let mut places = 0usize;
-        for chunk in 0..chunks {
-            for &body in &lists[chunk * stripes + index] {
-                places += spans_of(in_stripe(body)) as usize;
-            }
-        }
-        let bucket_count = (places.max(8) * 2).next_power_of_two();
-        let mask = (bucket_count - 1) as u32;
+        stripe.raw.clear();
         stripe.pairs.clear();
-        stripe.buckets.clear();
-        stripe.buckets.resize(bucket_count + 1, 0);
+        // Pass 1: single pass over candidate bodies, computing `cells_of` and reading `boxes[body]` ONCE.
         for chunk in 0..chunks {
             for &body in &lists[chunk * stripes + index] {
-                let (x0, x1, y0, y1) = in_stripe(body);
+                let entry = &boxes[body as usize];
+                let aabb = entry.aabb;
+                let (x0_true, x1_true, y0, y1) = cells_of(&aabb);
+                let x0 = (i64::from(x0_true).max(first_column)) as i32;
+                let x1 = (i64::from(x1_true).min(last_column)) as i32;
+                let tag = entry.tag;
+                let layer = entry.layer;
                 for cell_y in y0..=y1 {
+                    let y_flag = u8::from(cell_y == y0) << 1;
                     for cell_x in x0..=x1 {
-                        stripe.buckets[grid_bucket(cell_x, cell_y, mask)] += 1;
+                        let flags = y_flag | u8::from(cell_x == x0_true);
+                        stripe.raw.push(GridMember {
+                            cell_x,
+                            cell_y,
+                            body,
+                            flags,
+                            layer,
+                            min_x: aabb.min.x,
+                            min_y: aabb.min.y,
+                            max_x: aabb.max.x,
+                            max_y: aabb.max.y,
+                            tag,
+                        });
                     }
                 }
             }
+        }
+        let places = stripe.raw.len();
+        if places < 2 {
+            return;
+        }
+        let bucket_count = (places.max(8) * 2).next_power_of_two();
+        let mask = (bucket_count - 1) as u32;
+        stripe.buckets.clear();
+        stripe.buckets.resize(bucket_count + 1, 0);
+        // Pass 2: sequential L1 scan over `stripe.raw` to count bucket sizes.
+        for m in &stripe.raw {
+            stripe.buckets[grid_bucket(m.cell_x, m.cell_y, mask)] += 1;
         }
         for at in 1..bucket_count {
             stripe.buckets[at] += stripe.buckets[at - 1];
         }
         stripe.buckets[bucket_count] = places as u32;
-        stripe.members.clear();
-        stripe.members.resize(places, GridMember::default());
-        for chunk in 0..chunks {
-            for &body in &lists[chunk * stripes + index] {
-                let aabb = boxes[body as usize].aabb;
-                let (x0, x1, y0, y1) = in_stripe(body);
-                for cell_y in y0..=y1 {
-                    for cell_x in x0..=x1 {
-                        let bucket = grid_bucket(cell_x, cell_y, mask);
-                        stripe.buckets[bucket] -= 1;
-                        stripe.members[stripe.buckets[bucket] as usize] = GridMember {
-                            cell_x,
-                            cell_y,
-                            body,
-                            min_x: aabb.min.x,
-                            min_y: aabb.min.y,
-                            max_x: aabb.max.x,
-                            max_y: aabb.max.y,
-                        };
-                    }
-                }
-            }
+        if stripe.members.len() < places {
+            stripe.members.resize(places, GridMember::default());
+        } else {
+            stripe.members.truncate(places);
         }
-        let GridStripe { members, buckets, pairs } = stripe;
+        // Pass 3: sequential scatter into buckets.
+        for &m in &stripe.raw {
+            let bucket = grid_bucket(m.cell_x, m.cell_y, mask);
+            stripe.buckets[bucket] -= 1;
+            stripe.members[stripe.buckets[bucket] as usize] = m;
+        }
+        let GridStripe {
+            members,
+            buckets,
+            pairs,
+            ..
+        } = stripe;
         for bucket in 0..bucket_count {
             let (start, end) = (buckets[bucket] as usize, buckets[bucket + 1] as usize);
+            if end - start < 2 {
+                continue;
+            }
             for first in start..end {
                 let a = &members[first];
                 for b in &members[first + 1..end] {
                     if a.cell_x != b.cell_x
                         || a.cell_y != b.cell_y
-                        || !(b.max_x >= a.min_x && a.max_x >= b.min_x && b.max_y >= a.min_y && a.max_y >= b.min_y)
+                        || !(b.max_x >= a.min_x
+                            && a.max_x >= b.min_x
+                            && b.max_y >= a.min_y
+                            && a.max_y >= b.min_y)
                     {
                         continue;
                     }
                     // Found in the cell that holds the corner of the common part of the two boxes, and nowhere else.
-                    if grid_cell(a.min_x.max(b.min_x), low.x, inverse) != a.cell_x
-                        || grid_cell(a.min_y.max(b.min_y), low.y, inverse) != a.cell_y
-                    {
+                    // Since both boxes cover `(cell_x, cell_y)`, `max(x0_a, x0_b) == cell_x` iff `x0_a == cell_x || x0_b == cell_x`
+                    // (bit 0) and `max(y0_a, y0_b) == cell_y` iff `y0_a == cell_y || y0_b == cell_y` (bit 1).
+                    if ((a.flags | b.flags) & 3) != 3 {
                         continue;
                     }
-                    push(pairs, a.body, b.body);
+                    if a.tag == b.tag || !collision_allowed(a.layer, b.layer) {
+                        continue;
+                    }
+                    let (body_a, body_b, tag_a, tag_b) =
+                        if total_order_key(a.min_x, a.body) < total_order_key(b.min_x, b.body) {
+                            (a.body, b.body, a.tag, b.tag)
+                        } else {
+                            (b.body, a.body, b.tag, a.tag)
+                        };
+                    pairs.push(BodyPair {
+                        body_a,
+                        body_b,
+                        tag_a,
+                        tag_b,
+                    });
                 }
             }
         }
     };
     if workers > 1 {
-        grid.par_iter_mut().enumerate().for_each(|(index, stripe)| run_stripe(index, stripe));
+        grid.par_iter_mut()
+            .enumerate()
+            .for_each(|(index, stripe)| run_stripe(index, stripe));
     } else {
         for (index, stripe) in grid.iter_mut().enumerate() {
             run_stripe(index, stripe);
         }
     }
-    let mut found: Vec<BodyPair> = Vec::with_capacity(grid.iter().map(|stripe| stripe.pairs.len()).sum());
+    let total_stripe_pairs: usize = grid.iter().map(|stripe| stripe.pairs.len()).sum();
+    scratch.pairs.clear();
+    scratch.pairs.reserve(total_stripe_pairs);
     for stripe in grid.iter() {
-        found.extend_from_slice(&stripe.pairs);
+        scratch.pairs.extend_from_slice(&stripe.pairs);
     }
     // 4. The large boxes against every body (a pair of two of them from the one that comes first in `large`).
     for &big in &large {
@@ -2619,15 +2916,14 @@ fn grid_broadphase(scratch: &mut PhysicsScratch, from: usize) -> bool {
             if (other as u32) < big && large.binary_search(&(other as u32)).is_ok() {
                 continue;
             }
-            push(&mut found, big, other as u32);
+            push(&mut scratch.pairs, big, other as u32);
         }
     }
     // More candidates than the sweep keeps is a dense world: the sweep (and then the capped grid) answers for it.
-    if found.len() > SWEEP_ABORT_PAIRS {
+    if scratch.pairs.len() > SWEEP_ABORT_PAIRS {
+        scratch.pairs.clear();
         return false;
     }
-    scratch.pairs.clear();
-    scratch.pairs = found;
     scratch.pair_keys.clear();
     scratch.body_order.clear();
     scratch.dense_cap_hit = false;
@@ -3154,11 +3450,22 @@ fn narrow_phase(
         constraints: Vec::with_capacity(pairs.len()),
         triggers: Vec::with_capacity(pairs.len() / 2),
     };
-    narrow_phase_into(pairs, bodies, solver, collider_aabbs, collider_poses, config, dt, false, &mut output);
+    narrow_phase_into(
+        pairs,
+        bodies,
+        solver,
+        collider_aabbs,
+        collider_poses,
+        config,
+        dt,
+        false,
+        &mut output,
+    );
     output
 }
 
 /// [`narrow_phase`] into buffers the caller keeps (they are cleared first).
+#[allow(clippy::too_many_arguments)]
 fn narrow_phase_into(
     pairs: &[BodyPair],
     bodies: &[PhysicsBody],
@@ -3189,7 +3496,11 @@ fn narrow_phase_into(
         // Two bodies that cover more than the speculative distance in a step find each other from further apart: a contact that the step's motion
         // will bring to touching (the game's contacts catch a body flying at another one, which a fixed margin would let through).
         let speed = (solver[pair.body_b as usize].vel - solver[pair.body_a as usize].vel).length();
-        let margin = if config.catch_fast_approach { (speed * dt).clamp(config.speculative_distance, 12.0) } else { config.speculative_distance };
+        let margin = if config.catch_fast_approach {
+            (speed * dt).clamp(config.speculative_distance, 12.0)
+        } else {
+            config.speculative_distance
+        };
         let fast = margin > config.speculative_distance;
         let (event_start, constraint_start) = (contacts.len(), constraints.len());
         for (collider_a_index, collider_a) in body_a.colliders().iter().enumerate() {
@@ -3200,22 +3511,39 @@ fn narrow_phase_into(
                     continue;
                 }
                 if !aabb_a.overlaps(&collider_aabbs[slot_b + collider_b_index])
-                    && !(fast && Aabb { min: aabb_a.min - Vec2::splat(margin), max: aabb_a.max + Vec2::splat(margin) }.overlaps(&collider_aabbs[slot_b + collider_b_index]))
+                    && !(fast
+                        && Aabb {
+                            min: aabb_a.min - Vec2::splat(margin),
+                            max: aabb_a.max + Vec2::splat(margin),
+                        }
+                        .overlaps(&collider_aabbs[slot_b + collider_b_index]))
                 {
                     continue;
                 }
                 let world_b = collider_poses[slot_b + collider_b_index];
                 // Two circles (pellets, eggs) make a contact only when they overlap: the game's pellets 0.0005 apart do not push each other, 0.0005 into
                 // each other they do (measured with piles of pellets spaced 4.998 ... 5.002 apart, radius 2.5); the other shapes keep the margin.
-                let both_circles = !(collider_a.is_sensor || collider_b.is_sensor) && matches!((collider_a.shape, collider_b.shape), (Shape::Circle { .. }, Shape::Circle { .. }));
+                let both_circles = !(collider_a.is_sensor || collider_b.is_sensor)
+                    && matches!(
+                        (collider_a.shape, collider_b.shape),
+                        (Shape::Circle { .. }, Shape::Circle { .. })
+                    );
                 let margin = if both_circles { 0.0 } else { margin };
-                let speculative = if both_circles { 0.0 } else { config.speculative_distance };
+                let speculative = if both_circles {
+                    0.0
+                } else {
+                    config.speculative_distance
+                };
                 let Some(manifold) = collide_with_skin(
                     &collider_a.shape,
                     world_a,
                     &collider_b.shape,
                     world_b,
-                    if collider_a.is_sensor || collider_b.is_sensor { config.contact_offset } else { 0.5 * margin },
+                    if collider_a.is_sensor || collider_b.is_sensor {
+                        config.contact_offset
+                    } else {
+                        0.5 * margin
+                    },
                 ) else {
                     continue;
                 };
@@ -3239,98 +3567,120 @@ fn narrow_phase_into(
                 }
                 let mut first_event = u32::MAX;
                 for point_index in 0..manifold.count as usize {
-                let point = manifold.points[point_index];
-                let solver_a = &solver[pair.body_a as usize];
-                let solver_b = &solver[pair.body_b as usize];
-                let ra = point.point - solver_a.pos;
-                let rb = point.point - solver_b.pos;
-                let va = solver_a.vel + ra.perp() * solver_a.ang_vel;
-                let vb = solver_b.vel + rb.perp() * solver_b.ang_vel;
-                let relative_velocity = vb - va;
-                let normal_speed = relative_velocity.dot(manifold.normal);
-                let friction = config
-                    .friction_combine
-                    .combine(collider_a.friction, collider_b.friction);
-                let restitution = config
-                    .restitution_combine
-                    .combine(collider_a.restitution, collider_b.restitution);
-                let tangent = manifold.normal.perp();
-                let rn_a = ra.cross(manifold.normal);
-                let rn_b = rb.cross(manifold.normal);
-                let k_normal = solver_a.inv_mass
-                    + solver_b.inv_mass
-                    + solver_a.inv_inertia * rn_a * rn_a
-                    + solver_b.inv_inertia * rn_b * rn_b;
-                let rt_a = ra.cross(tangent);
-                let rt_b = rb.cross(tangent);
-                let k_tangent = solver_a.inv_mass
-                    + solver_b.inv_mass
-                    + solver_a.inv_inertia * rt_a * rt_a
-                    + solver_b.inv_inertia * rt_b * rt_b;
-                // The shapes were grown by the contact offset to find the contact: the real separation is that of the shapes themselves, and
-                // a contact within the speculative distance may still be open.
-                let separation = point.separation + margin;
-                // The contact is reported (the game's `OnCollisionEnter2D`) when the shapes are within the speculative distance or the step's motion
-                // brings them to touching.
-                let near = separation <= speculative || (config.catch_fast_approach && separation <= -normal_speed * dt);
-                let reported = point_index == 0 && near;
-                let event_index = if point_index > 0 { first_event } else if reported { contacts.len() as u32 } else { u32::MAX };
-                first_event = event_index;
-                if reported {
-                contacts.push(ContactEvent {
-                    body_a: pair.body_a as usize,
-                    body_b: pair.body_b as usize,
-                    tag_a: body_a.tag,
-                    tag_b: body_b.tag,
-                    collider_a: collider_a_index as u8,
-                    collider_b: collider_b_index as u8,
-                    normal: manifold.normal,
-                    point: point.point,
-                    separation: point.separation,
-                    relative_velocity,
-                    friction,
-                    restitution,
-                    ..ContactEvent::default()
-                });
-                }
-                constraints.push(ContactConstraint {
-                    body_a: pair.body_a,
-                    body_b: pair.body_b,
-                    normal: manifold.normal,
-                    tangent,
-                    anchor_a: ra,
-                    anchor_b: rb,
-                    adjusted_separation: separation - (rb - ra).dot(manifold.normal),
-                    normal_mass: if k_normal > 0.0 { 1.0 / k_normal } else { 0.0 },
-                    tangent_mass: if k_tangent > 0.0 {
-                        1.0 / k_tangent
+                    let point = manifold.points[point_index];
+                    let solver_a = &solver[pair.body_a as usize];
+                    let solver_b = &solver[pair.body_b as usize];
+                    let ra = point.point - solver_a.pos;
+                    let rb = point.point - solver_b.pos;
+                    let va = solver_a.vel + ra.perp() * solver_a.ang_vel;
+                    let vb = solver_b.vel + rb.perp() * solver_b.ang_vel;
+                    let relative_velocity = vb - va;
+                    let normal_speed = relative_velocity.dot(manifold.normal);
+                    let friction = config
+                        .friction_combine
+                        .combine(collider_a.friction, collider_b.friction);
+                    let restitution = config
+                        .restitution_combine
+                        .combine(collider_a.restitution, collider_b.restitution);
+                    let tangent = manifold.normal.perp();
+                    let rn_a = ra.cross(manifold.normal);
+                    let rn_b = rb.cross(manifold.normal);
+                    let k_normal = solver_a.inv_mass
+                        + solver_b.inv_mass
+                        + solver_a.inv_inertia * rn_a * rn_a
+                        + solver_b.inv_inertia * rn_b * rn_b;
+                    let rt_a = ra.cross(tangent);
+                    let rt_b = rb.cross(tangent);
+                    let k_tangent = solver_a.inv_mass
+                        + solver_b.inv_mass
+                        + solver_a.inv_inertia * rt_a * rt_a
+                        + solver_b.inv_inertia * rt_b * rt_b;
+                    // The shapes were grown by the contact offset to find the contact: the real separation is that of the shapes themselves, and
+                    // a contact within the speculative distance may still be open.
+                    let separation = point.separation + margin;
+                    // The contact is reported (the game's `OnCollisionEnter2D`) when the shapes are within the speculative distance or the step's motion
+                    // brings them to touching.
+                    let near = separation <= speculative
+                        || (config.catch_fast_approach && separation <= -normal_speed * dt);
+                    let reported = point_index == 0 && near;
+                    let event_index = if point_index > 0 {
+                        first_event
+                    } else if reported {
+                        contacts.len() as u32
                     } else {
-                        0.0
-                    },
-                    relative_velocity: normal_speed,
-                    restitution,
-                    normal_impulse: 0.0,
-                    tangent_impulse: 0.0,
-                    total_normal_impulse: 0.0,
-                    max_normal_impulse: 0.0,
-                    friction,
-                    event: event_index,
-                    near,
-                    key: if body_a.tag <= body_b.tag {
-                        ContactKey { tag_a: body_a.tag, tag_b: body_b.tag, collider_a: collider_a_index as u8, collider_b: collider_b_index as u8, point: point_index as u8 }
-                    } else {
-                        ContactKey { tag_a: body_b.tag, tag_b: body_a.tag, collider_a: collider_b_index as u8, collider_b: collider_a_index as u8, point: point_index as u8 }
-                    },
-                    flipped: body_a.tag > body_b.tag,
-                    welded: false,
-                });
+                        u32::MAX
+                    };
+                    first_event = event_index;
+                    if reported {
+                        contacts.push(ContactEvent {
+                            body_a: pair.body_a as usize,
+                            body_b: pair.body_b as usize,
+                            tag_a: body_a.tag,
+                            tag_b: body_b.tag,
+                            collider_a: collider_a_index as u8,
+                            collider_b: collider_b_index as u8,
+                            normal: manifold.normal,
+                            point: point.point,
+                            separation: point.separation,
+                            relative_velocity,
+                            friction,
+                            restitution,
+                            ..ContactEvent::default()
+                        });
+                    }
+                    constraints.push(ContactConstraint {
+                        body_a: pair.body_a,
+                        body_b: pair.body_b,
+                        normal: manifold.normal,
+                        tangent,
+                        anchor_a: ra,
+                        anchor_b: rb,
+                        adjusted_separation: separation - (rb - ra).dot(manifold.normal),
+                        normal_mass: if k_normal > 0.0 { 1.0 / k_normal } else { 0.0 },
+                        tangent_mass: if k_tangent > 0.0 {
+                            1.0 / k_tangent
+                        } else {
+                            0.0
+                        },
+                        relative_velocity: normal_speed,
+                        restitution,
+                        normal_impulse: 0.0,
+                        tangent_impulse: 0.0,
+                        total_normal_impulse: 0.0,
+                        max_normal_impulse: 0.0,
+                        friction,
+                        event: event_index,
+                        near,
+                        key: if body_a.tag <= body_b.tag {
+                            ContactKey {
+                                tag_a: body_a.tag,
+                                tag_b: body_b.tag,
+                                collider_a: collider_a_index as u8,
+                                collider_b: collider_b_index as u8,
+                                point: point_index as u8,
+                            }
+                        } else {
+                            ContactKey {
+                                tag_a: body_b.tag,
+                                tag_b: body_a.tag,
+                                collider_a: collider_b_index as u8,
+                                collider_b: collider_a_index as u8,
+                                point: point_index as u8,
+                            }
+                        },
+                        flipped: body_a.tag > body_b.tag,
+                        welded: false,
+                    });
                 }
             }
         }
         // Of the parts of two bodies that a fast approach will bring together, the first to touch is the collision (the others touch only if the
         // bodies pass through each other): one report, as the game's one callback for the contact that stops them.
         if fast && contacts.len() > event_start + 1 {
-            let nearest = contacts[event_start..].iter().map(|event| event.separation).fold(f32::INFINITY, f32::min);
+            let nearest = contacts[event_start..]
+                .iter()
+                .map(|event| event.separation)
+                .fold(f32::INFINITY, f32::min);
             // (Bodies already overlapping have no first contact to pick: every part that touches is a collision.)
             if nearest + margin <= 0.0 {
                 continue;
@@ -3432,19 +3782,22 @@ pub fn step(
     scratch: &mut PhysicsScratch,
 ) {
     scratch.clear();
-    // The boxes the caller announced are for this step only, and so is what it does not want written back.
+    // The boxes and solver entries the caller announced are for this step only, and so is what it does not want written back.
     let welds = std::mem::take(&mut scratch.welds_in);
     scratch.broken_welds.clear();
     scratch.new_welds.clear();
     let known = std::mem::take(&mut scratch.known_boxes);
+    let known_solver = std::mem::take(&mut scratch.known_solver);
+    let known_any_grab = std::mem::take(&mut scratch.known_any_grab);
     let skip_write_back = std::mem::take(&mut scratch.skip_write_back);
     if dt <= 0.0 || bodies.is_empty() {
+        scratch.solver.clear();
         return;
     }
     let mut lap = Instant::now();
 
-    // 1. Copy dynamic state into the solver mirror and integrate each body's velocity as it goes in (parallel over
-    // contiguous body ranges; every body is its own and there are no reductions, so the result is bit-identical).
+    // 1. Copy dynamic state into the solver mirror (skipping `0..known_solver` already populated by `build-bibites`
+    // in a single pass with cached `centre_of_mass` and shared `(sin, cos)`).
     let threads = scratch.effective_threads(bodies.len());
     let pool = scratch.threads;
     let min_sort = scratch.min_sort.max(1);
@@ -3458,9 +3811,18 @@ pub fn step(
     let max_angular = config.max_rotation_speed.to_radians();
     let mirror = |body: &PhysicsBody, solved: &mut SolverBody| {
         let dynamic = body.active && !body.is_static;
-        let com = if dynamic { centre_of_mass(body) } else { Vec2::ZERO };
+        let com = if dynamic {
+            centre_of_mass(body)
+        } else {
+            Vec2::ZERO
+        };
+        let pos = if com == Vec2::ZERO {
+            body.pos
+        } else {
+            body.pos + com.rotate(body.rot)
+        };
         *solved = SolverBody {
-            pos: if com == Vec2::ZERO { body.pos } else { body.pos + com.rotate(body.rot) },
+            pos,
             rot: body.rot,
             vel: body.vel,
             ang_vel: body.ang_vel,
@@ -3471,32 +3833,52 @@ pub fn step(
             force: if dynamic { body.force } else { Vec2::ZERO },
             torque: if dynamic { body.torque } else { 0.0 },
             com,
-            pos0: if com == Vec2::ZERO { body.pos } else { body.pos + com.rotate(body.rot) },
+            pos0: pos,
             rot0: body.rot,
             rot_tick: body.rot,
             touched: false,
             is_static: !dynamic,
         };
     };
-    scratch.solver.clear();
-    scratch.solver.resize(bodies.len(), SolverBody::default());
-    if threads > 1 {
-        let chunk_len = bodies.len().div_ceil(threads).max(1);
-        rayon::scope(|scope| {
-            for (body_chunk, solver_chunk) in bodies
-                .chunks(chunk_len)
-                .zip(scratch.solver.chunks_mut(chunk_len))
-            {
-                scope.spawn(move |_| {
-                    for (body, solved) in body_chunk.iter().zip(solver_chunk.iter_mut()) {
-                        mirror(body, solved);
-                    }
-                });
-            }
-        });
+    let known_solver = known_solver.min(bodies.len()).min(scratch.solver.len());
+    #[cfg(test)]
+    for (index, body) in bodies[..known_solver].iter().enumerate() {
+        let mut fresh = SolverBody::default();
+        mirror(body, &mut fresh);
+        let given = scratch.solver[index];
+        assert_eq!(
+            format!("{given:?}"),
+            format!("{fresh:?}"),
+            "body {index}: the pre-filled SolverBody differs from mirror(body)"
+        );
+    }
+    if scratch.solver.len() < bodies.len() {
+        scratch.solver.resize(bodies.len(), SolverBody::default());
     } else {
-        for (body, solved) in bodies.iter().zip(scratch.solver.iter_mut()) {
-            mirror(body, solved);
+        scratch.solver.truncate(bodies.len());
+    }
+    let rest_bodies = &bodies[known_solver..];
+    if !rest_bodies.is_empty() {
+        let mirror_threads = scratch.effective_threads(rest_bodies.len());
+        let rest_solver = &mut scratch.solver[known_solver..];
+        if mirror_threads > 1 {
+            let chunk_len = rest_bodies.len().div_ceil(mirror_threads).max(1);
+            rayon::scope(|scope| {
+                for (body_chunk, solver_chunk) in rest_bodies
+                    .chunks(chunk_len)
+                    .zip(rest_solver.chunks_mut(chunk_len))
+                {
+                    scope.spawn(move |_| {
+                        for (body, solved) in body_chunk.iter().zip(solver_chunk.iter_mut()) {
+                            mirror(body, solved);
+                        }
+                    });
+                }
+            });
+        } else {
+            for (body, solved) in rest_bodies.iter().zip(rest_solver.iter_mut()) {
+                mirror(body, solved);
+            }
         }
     }
 
@@ -3609,10 +3991,12 @@ pub fn step(
                             continue;
                         }
                         let pose = body.pose();
+                        let (sin, cos) = pose.rot.sin_cos();
                         for (collider_index, collider) in body.colliders().iter().enumerate() {
                             let slot = offset * MAX_COLLIDERS + collider_index;
-                            pose_chunk[slot] = collider.world_pose(pose);
-                            aabb_chunk[slot] = collider.aabb(pose);
+                            let wp = collider.world_pose_sc(pose, sin, cos);
+                            pose_chunk[slot] = wp;
+                            aabb_chunk[slot] = collider.aabb_from_world_pose(wp);
                         }
                     }
                 });
@@ -3624,10 +4008,12 @@ pub fn step(
                 continue;
             }
             let pose = body.pose();
+            let (sin, cos) = pose.rot.sin_cos();
             for (collider_index, collider) in body.colliders().iter().enumerate() {
                 let slot = body_index * MAX_COLLIDERS + collider_index;
-                scratch.collider_poses[slot] = collider.world_pose(pose);
-                scratch.collider_aabbs[slot] = collider.aabb(pose);
+                let wp = collider.world_pose_sc(pose, sin, cos);
+                scratch.collider_poses[slot] = wp;
+                scratch.collider_aabbs[slot] = collider.aabb_from_world_pose(wp);
             }
         }
     }
@@ -3641,7 +4027,11 @@ pub fn step(
         let solver = &scratch.solver;
         let collider_aabbs = &scratch.collider_aabbs;
         let collider_poses = &scratch.collider_poses;
-        let chunk_count = crate::sim::ParallelGates::workers_for(pairs.len(), scratch.min_narrow_pairs, scratch.threads);
+        let chunk_count = crate::sim::ParallelGates::workers_for(
+            pairs.len(),
+            scratch.min_narrow_pairs,
+            scratch.threads,
+        );
         if chunk_count > 1 {
             let bodies_shared: &[PhysicsBody] = bodies;
             let chunk_size = pairs.len().div_ceil(chunk_count);
@@ -3708,24 +4098,55 @@ pub fn step(
     // The mouths that want to grab, and what their triggers may meet during the ten steps: those pairs are stepped (the game's mouth sees a trigger enter at
     // some physics step and grabs in the next `FixedUpdate`). The mouths that hold something are followed too (what leaves the trigger is let go).
     // With one step per tick the plain solver below knows no joints: a tick with a weld, or a mouth that wants to grab, goes through the island solver (one step).
-    let island_mode = config.fine_steps > 1 || !welds.is_empty() || bodies.iter().any(|body| body.grab_slots > 0);
+    let any_grab = known_any_grab
+        || bodies[known_solver..]
+            .iter()
+            .any(|body| body.grab_slots > 0);
+    #[cfg(test)]
+    debug_assert_eq!(
+        any_grab,
+        bodies.iter().any(|body| body.grab_slots > 0),
+        "known_any_grab hint disagrees with bodies"
+    );
+    let island_mode = config.fine_steps > 1 || !welds.is_empty() || any_grab;
     let mut grabs: Vec<GrabPair> = Vec::new();
     if island_mode {
-        let sensor_of = |body: &PhysicsBody| body.colliders().iter().position(|collider| collider.is_sensor);
-        let mut welded: Vec<(u32, u32)> = welds.iter().map(|weld| (weld.holder, weld.held)).collect();
+        let sensor_of = |body: &PhysicsBody| {
+            body.colliders()
+                .iter()
+                .position(|collider| collider.is_sensor)
+        };
+        let mut welded: Vec<(u32, u32)> =
+            welds.iter().map(|weld| (weld.holder, weld.held)).collect();
         welded.sort_unstable();
         for weld in &welds {
             if let Some(sensor) = sensor_of(&bodies[weld.holder as usize]) {
-                grabs.push(GrabPair { holder: weld.holder, target: weld.held, sensor: sensor as u8, welded: true });
+                grabs.push(GrabPair {
+                    holder: weld.holder,
+                    target: weld.held,
+                    sensor: sensor as u8,
+                    welded: true,
+                    overlaps: true,
+                });
             }
         }
         #[cfg(test)]
         let scan_start = grabs.len();
-        let (solver, collider_aabbs) = (&scratch.solver, &scratch.collider_aabbs);
+        let one_step_grabs = config.fine_steps <= 1;
+        let (solver, collider_aabbs, collider_poses) = (
+            &scratch.solver,
+            &scratch.collider_aabbs,
+            &scratch.collider_poses,
+        );
         let grabs_of = |pair: &BodyPair, out: &mut Vec<GrabPair>| {
             for (holder, target) in [(pair.body_a, pair.body_b), (pair.body_b, pair.body_a)] {
-                let (holder_body, target_body) = (&bodies[holder as usize], &bodies[target as usize]);
-                if holder_body.grab_slots == 0 || !target_body.grabbable || holder_body.tag == target_body.tag || !collision_allowed(holder_body.layer, target_body.layer) {
+                let (holder_body, target_body) =
+                    (&bodies[holder as usize], &bodies[target as usize]);
+                if holder_body.grab_slots == 0
+                    || !target_body.grabbable
+                    || holder_body.tag == target_body.tag
+                    || !collision_allowed(holder_body.layer, target_body.layer)
+                {
                     continue;
                 }
                 if welded.binary_search(&(holder, target)).is_ok() {
@@ -3735,17 +4156,46 @@ pub fn step(
                     continue;
                 };
                 let speed = (solver[target as usize].vel - solver[holder as usize].vel).length();
-                let margin = (speed * dt).min(12.0) + config.contact_offset + config.speculative_distance;
+                let margin =
+                    (speed * dt).min(12.0) + config.contact_offset + config.speculative_distance;
                 let mouth = collider_aabbs[holder as usize * MAX_COLLIDERS + sensor];
-                let reach = Aabb { min: mouth.min - Vec2::splat(margin), max: mouth.max + Vec2::splat(margin) };
-                if (0..target_body.colliders().len()).any(|collider| reach.overlaps(&collider_aabbs[target as usize * MAX_COLLIDERS + collider])) {
-                    out.push(GrabPair { holder, target, sensor: sensor as u8, welded: false });
+                let reach = Aabb {
+                    min: mouth.min - Vec2::splat(margin),
+                    max: mouth.max + Vec2::splat(margin),
+                };
+                if (0..target_body.colliders().len()).any(|collider| {
+                    reach.overlaps(&collider_aabbs[target as usize * MAX_COLLIDERS + collider])
+                }) {
+                    let overlaps = !one_step_grabs
+                        || sensor_overlaps(
+                            bodies,
+                            collider_aabbs,
+                            collider_poses,
+                            holder as usize,
+                            target as usize,
+                            sensor,
+                            config.contact_offset,
+                        );
+                    out.push(GrabPair {
+                        holder,
+                        target,
+                        sensor: sensor as u8,
+                        welded: false,
+                        overlaps,
+                    });
                 }
             }
         };
         // Every candidate pair is looked at (two bodies each, read from all over the array): with many pairs the pool takes runs of them,
         // and the grabs come back in the pairs' order.
-        if threads > 1 && !trace && scratch.pairs.len() >= scratch.min_broadphase.saturating_mul(GRAB_SCAN_PER_BROADPHASE).max(1) {
+        if threads > 1
+            && !trace
+            && scratch.pairs.len()
+                >= scratch
+                    .min_broadphase
+                    .saturating_mul(GRAB_SCAN_PER_BROADPHASE)
+                    .max(1)
+        {
             let run = scratch.pairs.len().div_ceil(threads * 4);
             let parts: Vec<Vec<GrabPair>> = scratch
                 .pairs
@@ -3810,7 +4260,7 @@ pub fn step(
             free_motion(body);
         }
     } else if threads > 1 {
-        let chunk_len = scratch.solver.len().div_ceil(threads).max(1);
+        let chunk_len = scratch.solver.len().div_ceil(threads * 4).max(64);
         scratch.solver.par_chunks_mut(chunk_len).for_each(|chunk| {
             for body in chunk {
                 free_motion(body);
@@ -3823,10 +4273,25 @@ pub fn step(
     }
     if !island_mode {
         if !scratch.constraints.is_empty() {
-            solve_soft_step(scratch, config, dt, max_angular, if trace { 1 } else { threads });
+            solve_soft_step(
+                scratch,
+                config,
+                dt,
+                max_angular,
+                if trace { 1 } else { threads },
+            );
         }
     } else if !scratch.constraints.is_empty() || !welds.is_empty() || !grabs.is_empty() {
-        fine_steps(bodies, scratch, config, dt, max_angular, if trace { 1 } else { threads }, &welds, &grabs);
+        fine_steps(
+            bodies,
+            scratch,
+            config,
+            dt,
+            max_angular,
+            if trace { 1 } else { threads },
+            &welds,
+            &grabs,
+        );
     }
     // What the contacts ended with is what the next step warm starts from (a contact that is gone loses its impulses).
     if island_mode {
@@ -3835,80 +4300,86 @@ pub fn step(
             scratch.carried.clear();
         }
     } else {
-    scratch.carried_next.clear();
-    for constraint in &scratch.constraints {
-        if constraint.normal_mass == 0.0 {
-            continue;
+        scratch.carried_next.clear();
+        for constraint in &scratch.constraints {
+            if constraint.normal_mass == 0.0 {
+                continue;
+            }
+            scratch.carried_next.push(CarriedImpulse {
+                key: constraint.key,
+                normal: constraint.normal_impulse,
+                tangent: if constraint.flipped {
+                    -constraint.tangent_impulse
+                } else {
+                    constraint.tangent_impulse
+                },
+            });
         }
-        scratch.carried_next.push(CarriedImpulse {
-            key: constraint.key,
-            normal: constraint.normal_impulse,
-            tangent: if constraint.flipped { -constraint.tangent_impulse } else { constraint.tangent_impulse },
-        });
-    }
-    scratch.carried_next.sort_unstable_by(|a, b| a.key.cmp(&b.key));
-    scratch.carried_next.dedup_by(|a, b| a.key == b.key);
-    std::mem::swap(&mut scratch.carried, &mut scratch.carried_next);
+        scratch.carried_next.sort_unstable_by_key(|a| a.key);
+        scratch.carried_next.dedup_by(|a, b| a.key == b.key);
+        std::mem::swap(&mut scratch.carried, &mut scratch.carried_next);
     }
     if trace {
         trace_scratch("position-solve", scratch);
     }
     scratch.clock.lap(Stage::PhysSolve, &mut lap);
-    // The bodies are back at their own positions (the solver moved their centres of mass).
+    // 8. Publish impulse stats, restore body origins from centre of mass, and write solver state back in one pass.
+    if !island_mode {
+        for constraint in &scratch.constraints {
+            if let Some(event) = scratch.contacts.get_mut(constraint.event as usize) {
+                event.normal_impulse += constraint.total_normal_impulse;
+                event.tangent_impulse += constraint.tangent_impulse;
+            }
+        }
+    }
     let to_own_position = |body: &mut SolverBody| {
         if body.com != Vec2::ZERO {
             body.pos -= body.com.rotate(body.rot);
         }
     };
-    if threads > 1 && !trace {
-        let chunk_len = scratch.solver.len().div_ceil(threads).max(1);
-        scratch.solver.par_chunks_mut(chunk_len).for_each(|chunk| {
-            for body in chunk {
-                to_own_position(body);
-            }
-        });
-    } else {
-        for body in scratch.solver.iter_mut() {
-            to_own_position(body);
-        }
-    }
-    // 8. Publish impulse stats and write the solver state back.
-    for constraint in &scratch.constraints {
-        if let Some(event) = scratch.contacts.get_mut(constraint.event as usize) {
-            event.normal_impulse += constraint.total_normal_impulse;
-            event.tangent_impulse += constraint.tangent_impulse;
-        }
-    }
     let skip = skip_write_back.min(bodies.len());
-    let (written, solved) = (&mut bodies[skip..], &scratch.solver[skip..]);
-    if threads > 1 {
-        let chunk_len = written.len().div_ceil(threads).max(1);
-        rayon::scope(|scope| {
-            for (body_chunk, solved_chunk) in
-                written.chunks_mut(chunk_len).zip(solved.chunks(chunk_len))
-            {
-                scope.spawn(move |_| {
-                    for (body, solved) in body_chunk.iter_mut().zip(solved_chunk.iter()) {
-                        if !body.active || body.is_static {
-                            continue;
+    // Bodies `0..skip` (bibites) are read by `bridge-after` directly via `SolverBody::own_position()`,
+    // avoiding an entire pass over `solver[..skip]` + a Rayon barrier here.
+    let written = &mut bodies[skip..];
+    if !written.is_empty() {
+        let wb_threads = if trace {
+            1
+        } else {
+            scratch.effective_threads(written.len())
+        };
+        let written_solved = &mut scratch.solver[skip..];
+        if wb_threads > 1 {
+            let chunk_len = written.len().div_ceil(wb_threads).max(1);
+            rayon::scope(|scope| {
+                for (body_chunk, solved_chunk) in written
+                    .chunks_mut(chunk_len)
+                    .zip(written_solved.chunks_mut(chunk_len))
+                {
+                    scope.spawn(move |_| {
+                        for (body, solved) in body_chunk.iter_mut().zip(solved_chunk.iter_mut()) {
+                            to_own_position(solved);
+                            if !body.active || body.is_static {
+                                continue;
+                            }
+                            body.pos = solved.pos;
+                            body.rot = solved.rot;
+                            body.vel = solved.vel;
+                            body.ang_vel = solved.ang_vel;
                         }
-                        body.pos = solved.pos;
-                        body.rot = solved.rot;
-                        body.vel = solved.vel;
-                        body.ang_vel = solved.ang_vel;
-                    }
-                });
+                    });
+                }
+            });
+        } else {
+            for (body, solved) in written.iter_mut().zip(written_solved.iter_mut()) {
+                to_own_position(solved);
+                if !body.active || body.is_static {
+                    continue;
+                }
+                body.pos = solved.pos;
+                body.rot = solved.rot;
+                body.vel = solved.vel;
+                body.ang_vel = solved.ang_vel;
             }
-        });
-    } else {
-        for (body, solved) in written.iter_mut().zip(solved.iter()) {
-            if !body.active || body.is_static {
-                continue;
-            }
-            body.pos = solved.pos;
-            body.rot = solved.rot;
-            body.vel = solved.vel;
-            body.ang_vel = solved.ang_vel;
         }
     }
     scratch.clock.lap(Stage::PhysWriteBack, &mut lap);
@@ -3927,15 +4398,33 @@ const ISLANDS_PER_CHUNK: usize = 8;
 /// pool when there are many), its colliders' poses, the contacts of its candidate pairs and the soft step of one substep made again at every step, its
 /// muscles' force turning with the body from step to step. The impulses of the steps are added to the contact events of the tick, and the last step's
 /// impulses are what the next tick warm starts from.
-fn fine_steps(bodies: &[PhysicsBody], scratch: &mut PhysicsScratch, config: &PhysicsConfig, dt: f32, max_angular: f32, threads: usize, welds: &[WeldDef], grabs: &[GrabPair]) {
+#[allow(clippy::too_many_arguments)]
+fn fine_steps(
+    bodies: &[PhysicsBody],
+    scratch: &mut PhysicsScratch,
+    config: &PhysicsConfig,
+    dt: f32,
+    max_angular: f32,
+    threads: usize,
+    welds: &[WeldDef],
+    grabs: &[GrabPair],
+) {
     let min_island_bodies = scratch.min_island_bodies.max(1);
     // One step per tick (the game at 1x) with the Box2D 2.4 solver: the same islands, one step, the rigid solver and rigid joints.
     let one_step = config.fine_steps <= 1;
-    let steps = if one_step { 1 } else { config.fine_steps.max(2) };
+    let steps = if one_step {
+        1
+    } else {
+        config.fine_steps.max(2)
+    };
     let h = dt / steps as f32;
     let inv_h = 1.0 / h;
     let rigid_solver = config.box2d_solver && one_step;
-    let contact_hertz = if rigid_solver { 0.0 } else { config.contact_hertz.min(0.25 * inv_h) };
+    let contact_hertz = if rigid_solver {
+        0.0
+    } else {
+        config.contact_hertz.min(0.25 * inv_h)
+    };
     let params = IslandParams {
         substeps: 1,
         h,
@@ -3946,7 +4435,11 @@ fn fine_steps(bodies: &[PhysicsBody], scratch: &mut PhysicsScratch, config: &Phy
         max_translation_speed: config.max_translation_speed,
         max_angular,
         bounce_threshold: config.bounce_threshold,
-        joint_soft: if rigid_solver { make_soft(0.0, JOINT_DAMPING_RATIO, h) } else { make_soft(JOINT_HERTZ, JOINT_DAMPING_RATIO, h) },
+        joint_soft: if rigid_solver {
+            make_soft(0.0, JOINT_DAMPING_RATIO, h)
+        } else {
+            make_soft(JOINT_HERTZ, JOINT_DAMPING_RATIO, h)
+        },
         rigid: rigid_solver.then_some(RigidSolver {
             velocity_iterations: config.velocity_iterations.max(1),
             position_iterations: config.position_iterations,
@@ -3958,8 +4451,11 @@ fn fine_steps(bodies: &[PhysicsBody], scratch: &mut PhysicsScratch, config: &Phy
     let global = &mut scratch.solver;
     let constraints = &scratch.constraints;
     let holds = |constraint: &ContactConstraint| constraint.normal_mass != 0.0 && constraint.near;
-    // The bodies the near contacts hold, once each, and their places.
-    let mut place = vec![u32::MAX; global.len()];
+    // The bodies the near contacts hold, once each, and their places (reuse persistent scratch map to avoid O(N) alloc/memset).
+    let mut place = std::mem::take(&mut scratch.island_place);
+    if place.len() < global.len() {
+        place.resize(global.len(), u32::MAX);
+    }
     let mut held: Vec<u32> = Vec::new();
     for constraint in constraints.iter().filter(|constraint| holds(constraint)) {
         for body in [constraint.body_a, constraint.body_b] {
@@ -3986,6 +4482,7 @@ fn fine_steps(bodies: &[PhysicsBody], scratch: &mut PhysicsScratch, config: &Phy
         }
     }
     if held.is_empty() {
+        scratch.island_place = place;
         scratch.carried.clear();
         return;
     }
@@ -4013,6 +4510,9 @@ fn fine_steps(bodies: &[PhysicsBody], scratch: &mut PhysicsScratch, config: &Phy
         }
     }
     for grab in grabs {
+        if one_step && !grab.welded && !grab.overlaps {
+            continue;
+        }
         let a = find(&mut parent, place[grab.holder as usize]);
         let b = find(&mut parent, place[grab.target as usize]);
         if a != b {
@@ -4022,13 +4522,13 @@ fn fine_steps(bodies: &[PhysicsBody], scratch: &mut PhysicsScratch, config: &Phy
     let mut island_of_root = vec![u32::MAX; held.len()];
     let mut island_of_place = vec![0u32; held.len()];
     let mut island_bodies: Vec<u32> = Vec::new();
-    for p in 0..held.len() {
+    for (p, island_slot) in island_of_place.iter_mut().enumerate() {
         let root = find(&mut parent, p as u32) as usize;
         if island_of_root[root] == u32::MAX {
             island_of_root[root] = island_bodies.len() as u32;
             island_bodies.push(0);
         }
-        island_of_place[p] = island_of_root[root];
+        *island_slot = island_of_root[root];
         island_bodies[island_of_root[root] as usize] += 1;
     }
     let island_count = island_bodies.len();
@@ -4095,64 +4595,205 @@ fn fine_steps(bodies: &[PhysicsBody], scratch: &mut PhysicsScratch, config: &Phy
         }
     }
     // The pairs the welds and the grabs add (one the island has already is not added again), each island's a list threaded through one array.
-    let mut extras = ExtraPairs { pairs: Vec::new(), next: Vec::new(), head: vec![u32::MAX; island_count], tail: vec![u32::MAX; island_count] };
+    let mut extras = ExtraPairs {
+        pairs: Vec::new(),
+        next: Vec::new(),
+        head: vec![u32::MAX; island_count],
+        tail: vec![u32::MAX; island_count],
+    };
     // The welds: their pair collides too (the game's joints are made with `enableCollision`), and what they carried from the last step.
-    let mut island_welds: Vec<Vec<WeldState>> = vec![Vec::new(); island_count];
+    // Flat array indexed by `weld_start[island]..weld_start[island + 1]` (avoids `island_count` heap `Vec` allocations every tick).
+    let mut weld_items: Vec<(u32, WeldState)> = Vec::with_capacity(welds.len());
     for weld in welds {
-        let (pa, pb) = (place[weld.holder as usize] as usize, place[weld.held as usize] as usize);
+        let (pa, pb) = (
+            place[weld.holder as usize] as usize,
+            place[weld.held as usize] as usize,
+        );
         let island = island_of_place[pa] as usize;
         let base = body_start[island];
         let (la, lb) = (new_place[pa] - base, new_place[pb] - base);
         extras.add(
             island,
-            BodyPair { body_a: la, body_b: lb, tag_a: local_bodies[new_place[pa] as usize].tag, tag_b: local_bodies[new_place[pb] as usize].tag },
-            &island_contact_pairs[contact_start[island] as usize..contact_start[island + 1] as usize],
+            BodyPair {
+                body_a: la,
+                body_b: lb,
+                tag_a: local_bodies[new_place[pa] as usize].tag,
+                tag_b: local_bodies[new_place[pb] as usize].tag,
+            },
+            &island_contact_pairs
+                [contact_start[island] as usize..contact_start[island + 1] as usize],
         );
         let tag = local_bodies[new_place[pb] as usize].tag;
         let holder_tag = local_bodies[new_place[pa] as usize].tag;
         let (mut linear, mut angular) = (Vec2::ZERO, 0.0);
-        if let Ok(at) = scratch.joint_carried.binary_search_by_key(&(tag, holder_tag), |entry| (entry.0, entry.1)) {
+        if let Ok(at) = scratch
+            .joint_carried
+            .binary_search_by_key(&(tag, holder_tag), |entry| (entry.0, entry.1))
+        {
             (linear, angular) = (scratch.joint_carried[at].2, scratch.joint_carried[at].3);
         }
-        island_welds[island].push(WeldState {
-            holder: la,
-            held: lb,
-            anchor: weld.anchor,
-            angle: weld.angle,
-            break_force: weld.break_force,
-            linear,
-            angular,
+        weld_items.push((
+            island as u32,
+            WeldState {
+                holder: la,
+                held: lb,
+                angle: weld.angle,
+                holder_origin_in_held: (-weld.anchor).rotate(-weld.angle),
+                break_force: weld.break_force,
+                linear,
+                angular,
+                broken: false,
+                held_global: weld.held,
+                tag,
+                holder_tag,
+            },
+        ));
+    }
+    let mut weld_start = vec![0u32; island_count + 1];
+    for (island, _) in &weld_items {
+        weld_start[*island as usize + 1] += 1;
+    }
+    for island in 0..island_count {
+        weld_start[island + 1] += weld_start[island];
+    }
+    let mut island_welds_flat: Vec<WeldState> = vec![
+        WeldState {
+            holder: 0,
+            held: 0,
+            angle: 0.0,
+            holder_origin_in_held: Vec2::ZERO,
+            break_force: 0.0,
+            linear: Vec2::ZERO,
+            angular: 0.0,
             broken: false,
-            held_global: weld.held,
-            tag,
-            holder_tag,
-        });
+            held_global: 0,
+            tag: 0,
+            holder_tag: 0,
+        };
+        weld_items.len()
+    ];
+    {
+        let mut next = weld_start.clone();
+        for (island, weld) in weld_items {
+            island_welds_flat[next[island as usize] as usize] = weld;
+            next[island as usize] += 1;
+        }
     }
     // The grabs: a pair that may be grabbed collides too, and its mouth's trigger is tested at every step.
     let mut grab_items: Vec<(u32, LocalGrab)> = Vec::with_capacity(grabs.len());
     for grab in grabs {
-        let (pa, pb) = (place[grab.holder as usize] as usize, place[grab.target as usize] as usize);
+        if one_step && !grab.welded && !grab.overlaps {
+            continue;
+        }
+        let (pa, pb) = (
+            place[grab.holder as usize] as usize,
+            place[grab.target as usize] as usize,
+        );
         let island = island_of_place[pa] as usize;
         let base = body_start[island];
         let (la, lb) = (new_place[pa] - base, new_place[pb] - base);
         extras.add(
             island,
-            BodyPair { body_a: la, body_b: lb, tag_a: local_bodies[new_place[pa] as usize].tag, tag_b: local_bodies[new_place[pb] as usize].tag },
-            &island_contact_pairs[contact_start[island] as usize..contact_start[island + 1] as usize],
+            BodyPair {
+                body_a: la,
+                body_b: lb,
+                tag_a: local_bodies[new_place[pa] as usize].tag,
+                tag_b: local_bodies[new_place[pb] as usize].tag,
+            },
+            &island_contact_pairs
+                [contact_start[island] as usize..contact_start[island + 1] as usize],
         );
-        grab_items.push((island as u32, LocalGrab { holder: la, target: lb, sensor: grab.sensor, welded: grab.welded, inside: false }));
+        grab_items.push((
+            island as u32,
+            LocalGrab {
+                holder: la,
+                target: lb,
+                sensor: grab.sensor,
+                welded: grab.welded,
+                inside: grab.overlaps,
+            },
+        ));
     }
     // Island `i`'s pairs are `all_pairs[pair_start[i]..pair_start[i + 1]]`: its contacts' pairs, then the ones the welds and the grabs added.
     let mut pair_start = vec![0u32; island_count + 1];
-    let mut all_pairs: Vec<BodyPair> = Vec::with_capacity(island_contact_pairs.len() + extras.pairs.len());
+    let mut all_pairs: Vec<BodyPair> =
+        Vec::with_capacity(island_contact_pairs.len() + extras.pairs.len());
+    let mut extra_start = vec![0u32; island_count + 1];
+    let mut all_extra_pairs: Vec<BodyPair> = Vec::with_capacity(extras.pairs.len());
     for island in 0..island_count {
-        all_pairs.extend_from_slice(&island_contact_pairs[contact_start[island] as usize..contact_start[island + 1] as usize]);
+        all_pairs.extend_from_slice(
+            &island_contact_pairs
+                [contact_start[island] as usize..contact_start[island + 1] as usize],
+        );
         let mut at = extras.head[island];
         while at != u32::MAX {
-            all_pairs.push(extras.pairs[at as usize]);
+            let p = extras.pairs[at as usize];
+            all_pairs.push(p);
+            all_extra_pairs.push(p);
             at = extras.next[at as usize];
         }
         pair_start[island + 1] = all_pairs.len() as u32;
+        extra_start[island + 1] = all_extra_pairs.len() as u32;
+    }
+    // When `steps == 1 && !config.catch_fast_approach`, `PhysNarrow` already ran on the exact initial poses for every pair in
+    // `island_contact_pairs`. Bucket those precomputed constraints & contact events by island so `run_island` only runs
+    // `narrow_phase_into` on `all_extra_pairs` (weld/grab pairs not already in `island_contact_pairs`).
+    let reuse_narrow = one_step && !config.catch_fast_approach;
+    let mut con_start = vec![0u32; if reuse_narrow { island_count + 1 } else { 1 }];
+    let mut ev_start = vec![0u32; if reuse_narrow { island_count + 1 } else { 1 }];
+    let mut island_constraints: Vec<ContactConstraint> = Vec::new();
+    let mut island_events: Vec<ContactEvent> = Vec::new();
+    if reuse_narrow {
+        let contacts = &scratch.contacts;
+        let mut last_ev = vec![u32::MAX; island_count];
+        for constraint in constraints.iter().filter(|constraint| holds(constraint)) {
+            let pa = place[constraint.body_a as usize] as usize;
+            let island = island_of_place[pa] as usize;
+            con_start[island + 1] += 1;
+            if constraint.event != u32::MAX && last_ev[island] != constraint.event {
+                last_ev[island] = constraint.event;
+                ev_start[island + 1] += 1;
+            }
+        }
+        for island in 0..island_count {
+            con_start[island + 1] += con_start[island];
+            ev_start[island + 1] += ev_start[island];
+        }
+        let total_con = con_start[island_count] as usize;
+        let total_ev = ev_start[island_count] as usize;
+        if total_con > 0 {
+            island_constraints = vec![constraints[0]; total_con];
+            island_events = vec![ContactEvent::default(); total_ev];
+            let mut next_con = con_start.clone();
+            let mut next_ev = ev_start.clone();
+            last_ev.fill(u32::MAX);
+            for constraint in constraints.iter().filter(|constraint| holds(constraint)) {
+                let pa = place[constraint.body_a as usize] as usize;
+                let pb = place[constraint.body_b as usize] as usize;
+                let island = island_of_place[pa] as usize;
+                let base = body_start[island];
+                let (la, lb) = (new_place[pa] - base, new_place[pb] - base);
+                let local_ev = if constraint.event == u32::MAX {
+                    u32::MAX
+                } else {
+                    if last_ev[island] != constraint.event {
+                        last_ev[island] = constraint.event;
+                        let mut ev = contacts[constraint.event as usize];
+                        ev.body_a = la as usize;
+                        ev.body_b = lb as usize;
+                        island_events[next_ev[island] as usize] = ev;
+                        next_ev[island] += 1;
+                    }
+                    (next_ev[island] - 1) - ev_start[island]
+                };
+                let mut c = *constraint;
+                c.body_a = la;
+                c.body_b = lb;
+                c.event = local_ev;
+                island_constraints[next_con[island] as usize] = c;
+                next_con[island] += 1;
+            }
+        }
     }
     // Island `i`'s grabs are `island_grabs[grab_start[i]..grab_start[i + 1]]`, in the order they came (a stable sort by island).
     grab_items.sort_by_key(|(island, _)| *island);
@@ -4175,21 +4816,47 @@ fn fine_steps(bodies: &[PhysicsBody], scratch: &mut PhysicsScratch, config: &Phy
             let base = body_start[island];
             let (la, lb) = (new_place[pa] - base, new_place[pb] - base);
             let pairs = &mut old_pairs[island];
-            if pairs.last().is_some_and(|last| last.body_a == la && last.body_b == lb) {
+            if pairs
+                .last()
+                .is_some_and(|last| last.body_a == la && last.body_b == lb)
+            {
                 continue;
             }
-            pairs.push(BodyPair { body_a: la, body_b: lb, tag_a: local_bodies[new_place[pa] as usize].tag, tag_b: local_bodies[new_place[pb] as usize].tag });
+            pairs.push(BodyPair {
+                body_a: la,
+                body_b: lb,
+                tag_a: local_bodies[new_place[pa] as usize].tag,
+                tag_b: local_bodies[new_place[pb] as usize].tag,
+            });
         }
         let mut old_grabs: Vec<Vec<(u32, u32, u8, bool)>> = vec![Vec::new(); island_count];
-        let joined = welds.iter().map(|weld| (weld.holder, weld.held, None)).chain(grabs.iter().map(|grab| (grab.holder, grab.target, Some(*grab))));
+        let joined = welds
+            .iter()
+            .map(|weld| (weld.holder, weld.held, None))
+            .chain(
+                grabs
+                    .iter()
+                    .filter(|grab| !(one_step && !grab.welded && !grab.overlaps))
+                    .map(|grab| (grab.holder, grab.target, Some(*grab))),
+            );
         for (holder, other, grab) in joined {
-            let (pa, pb) = (place[holder as usize] as usize, place[other as usize] as usize);
+            let (pa, pb) = (
+                place[holder as usize] as usize,
+                place[other as usize] as usize,
+            );
             let island = island_of_place[pa] as usize;
             let base = body_start[island];
             let (la, lb) = (new_place[pa] - base, new_place[pb] - base);
             let pairs = &mut old_pairs[island];
-            if !pairs.iter().any(|pair| (pair.body_a == la && pair.body_b == lb) || (pair.body_a == lb && pair.body_b == la)) {
-                pairs.push(BodyPair { body_a: la, body_b: lb, tag_a: local_bodies[new_place[pa] as usize].tag, tag_b: local_bodies[new_place[pb] as usize].tag });
+            if !pairs.iter().any(|pair| {
+                (pair.body_a == la && pair.body_b == lb) || (pair.body_a == lb && pair.body_b == la)
+            }) {
+                pairs.push(BodyPair {
+                    body_a: la,
+                    body_b: lb,
+                    tag_a: local_bodies[new_place[pa] as usize].tag,
+                    tag_b: local_bodies[new_place[pb] as usize].tag,
+                });
             }
             if let Some(grab) = grab {
                 old_grabs[island].push((la, lb, grab.sensor, grab.welded));
@@ -4201,22 +4868,37 @@ fn fine_steps(bodies: &[PhysicsBody], scratch: &mut PhysicsScratch, config: &Phy
                 &old_pairs[island][..],
                 "island {island}: the candidate pairs differ from the ones a list per island gave"
             );
-            let flat: Vec<(u32, u32, u8, bool)> =
-                island_grabs[grab_start[island] as usize..grab_start[island + 1] as usize].iter().map(|grab| (grab.holder, grab.target, grab.sensor, grab.welded)).collect();
-            assert_eq!(flat, old_grabs[island], "island {island}: the grabs differ from the ones a list per island gave");
+            let flat: Vec<(u32, u32, u8, bool)> = island_grabs
+                [grab_start[island] as usize..grab_start[island + 1] as usize]
+                .iter()
+                .map(|grab| (grab.holder, grab.target, grab.sensor, grab.welded))
+                .collect();
+            assert_eq!(
+                flat, old_grabs[island],
+                "island {island}: the grabs differ from the ones a list per island gave"
+            );
         }
     }
+    for &body in &held {
+        place[body as usize] = u32::MAX;
+    }
+    scratch.island_place = place;
     let carried_global = std::mem::take(&mut scratch.carried);
-    let mut outputs: Vec<IslandOutput> = Vec::new();
-    {
+    let outputs: Vec<IslandOutput> = {
         let mut pieces: Vec<IslandPiece<'_>> = Vec::with_capacity(island_count);
-        let (mut solver_rest, mut bodies_rest, mut index_rest, mut grabs_rest) = (&mut local[..], &local_bodies[..], &global_of_local[..], &mut island_grabs[..]);
-        for (island, island_weld_list) in island_welds.iter_mut().enumerate() {
+        let (mut solver_rest, mut bodies_rest, mut index_rest, mut grabs_rest) = (
+            &mut local[..],
+            &local_bodies[..],
+            &global_of_local[..],
+            &mut island_grabs[..],
+        );
+        for island in 0..island_count {
             let count = island_bodies[island] as usize;
             let (solver_part, rest_s) = solver_rest.split_at_mut(count);
             let (bodies_part, rest_b) = bodies_rest.split_at(count);
             let (index_part, rest_i) = index_rest.split_at(count);
-            let (grab_part, rest_g) = grabs_rest.split_at_mut((grab_start[island + 1] - grab_start[island]) as usize);
+            let (grab_part, rest_g) =
+                grabs_rest.split_at_mut((grab_start[island + 1] - grab_start[island]) as usize);
             solver_rest = rest_s;
             bodies_rest = rest_b;
             index_rest = rest_i;
@@ -4225,49 +4907,90 @@ fn fine_steps(bodies: &[PhysicsBody], scratch: &mut PhysicsScratch, config: &Phy
                 solver: solver_part,
                 bodies: bodies_part,
                 pairs: &all_pairs[pair_start[island] as usize..pair_start[island + 1] as usize],
+                extra_pairs: &all_extra_pairs
+                    [extra_start[island] as usize..extra_start[island + 1] as usize],
+                pre_constraints: if reuse_narrow && !island_constraints.is_empty() {
+                    &island_constraints[con_start[island] as usize..con_start[island + 1] as usize]
+                } else {
+                    &[]
+                },
+                pre_events: if reuse_narrow && !island_events.is_empty() {
+                    &island_events[ev_start[island] as usize..ev_start[island + 1] as usize]
+                } else {
+                    &[]
+                },
                 indices: index_part,
-                welds: island_weld_list,
+                welds: &island_welds_flat
+                    [weld_start[island] as usize..weld_start[island + 1] as usize],
                 grabs: grab_part,
             });
         }
         let carried = &carried_global[..];
+        let global_poses = &scratch.collider_poses[..];
+        let global_aabbs = &scratch.collider_aabbs[..];
+        let pair_bodies = &scratch.pair_bodies[..];
         if threads > 1 && island_count >= 2 * ISLANDS_PER_CHUNK && held.len() >= min_island_bodies {
             use rayon::prelude::*;
-            // Runs of islands, a few a worker, each with one output for all its islands in their order; the outputs come back in the order of
-            // the runs, which is the islands' order.
             let run = island_count.div_ceil(threads * 8).max(ISLANDS_PER_CHUNK);
-            outputs = pieces
+            pieces
                 .par_chunks_mut(run)
-                .map_init(IslandScratch::default, |work, run| {
-                    let mut output = IslandOutput::default();
-                    for piece in run.iter_mut() {
-                        run_island(work, piece, carried, config, &params, steps, &mut output);
+                .map_init(IslandScratch::default, |work, chunk| {
+                    let mut out = IslandOutput::default();
+                    for piece in chunk.iter_mut() {
+                        run_island(
+                            work,
+                            piece,
+                            carried,
+                            global_poses,
+                            global_aabbs,
+                            pair_bodies,
+                            config,
+                            &params,
+                            steps,
+                            reuse_narrow,
+                            &mut out,
+                        );
                     }
-                    output
+                    out
                 })
-                .collect();
+                .collect::<Vec<IslandOutput>>()
         } else {
             let mut work = IslandScratch::default();
-            let mut output = IslandOutput::default();
+            let mut out = IslandOutput::default();
             for piece in pieces.iter_mut() {
-                run_island(&mut work, piece, carried, config, &params, steps, &mut output);
+                run_island(
+                    &mut work,
+                    piece,
+                    carried,
+                    global_poses,
+                    global_aabbs,
+                    pair_bodies,
+                    config,
+                    &params,
+                    steps,
+                    reuse_narrow,
+                    &mut out,
+                );
             }
-            outputs.push(output);
+            vec![out]
         }
-    }
+    };
     for p in 0..held.len() {
         global[held[p] as usize] = local[new_place[p] as usize];
     }
-    // The grabs made inside the steps; the mouths' trigger lists are what the last step saw (a trigger the slice-0 pass found and the mouth had left, or one it
-    // entered since, is corrected).
+    // The grabs made inside the steps; the mouths' trigger lists are what the last step saw.
     let mut finals: Vec<(u32, u32, bool)> = Vec::new();
-    for output in &outputs {
-        scratch.new_welds.extend_from_slice(&output.new_welds);
-        finals.extend_from_slice(&output.overlaps);
+    for out in &outputs {
+        scratch.new_welds.extend_from_slice(&out.new_welds);
+        finals.extend_from_slice(&out.overlaps);
     }
     if !finals.is_empty() {
         finals.sort_unstable_by_key(|entry| (entry.0, entry.1));
-        let known = |holder: usize, target: usize| finals.binary_search_by_key(&(holder as u32, target as u32), |entry| (entry.0, entry.1)).is_ok();
+        let known = |holder: usize, target: usize| {
+            finals
+                .binary_search_by_key(&(holder as u32, target as u32), |entry| (entry.0, entry.1))
+                .is_ok()
+        };
         for trigger in scratch.triggers.iter_mut() {
             if trigger.sensor_a && known(trigger.body_a, trigger.body_b) {
                 trigger.sensor_a = false;
@@ -4276,7 +4999,9 @@ fn fine_steps(bodies: &[PhysicsBody], scratch: &mut PhysicsScratch, config: &Phy
                 trigger.sensor_b = false;
             }
         }
-        scratch.triggers.retain(|trigger| trigger.sensor_a || trigger.sensor_b);
+        scratch
+            .triggers
+            .retain(|trigger| trigger.sensor_a || trigger.sensor_b);
         for &(holder, target, inside) in &finals {
             if inside {
                 scratch.triggers.push(TriggerEvent {
@@ -4294,27 +5019,33 @@ fn fine_steps(bodies: &[PhysicsBody], scratch: &mut PhysicsScratch, config: &Phy
     // What the last step's contacts carried is what the next tick warm starts from.
     let mut carried_next = carried_global;
     carried_next.clear();
-    for output in &outputs {
-        carried_next.extend_from_slice(&output.carried);
+    for out in &outputs {
+        carried_next.extend_from_slice(&out.carried);
     }
-    carried_next.sort_unstable_by(|a, b| a.key.cmp(&b.key));
+    carried_next.sort_unstable_by_key(|a| a.key);
     scratch.carried = carried_next;
     // What the welds carried is what the next tick warm starts them from; the ones that gave way are reported.
     scratch.joint_carried.clear();
-    for list in &island_welds {
-        for weld in list {
+    for out in &outputs {
+        for weld in &out.welds {
             if weld.broken {
-                scratch.broken_welds.push((weld.held_global, weld.holder_tag));
+                scratch
+                    .broken_welds
+                    .push((weld.held_global, weld.holder_tag));
             } else {
-                scratch.joint_carried.push((weld.tag, weld.holder_tag, weld.linear, weld.angular));
+                scratch
+                    .joint_carried
+                    .push((weld.tag, weld.holder_tag, weld.linear, weld.angular));
             }
         }
     }
-    scratch.joint_carried.sort_unstable_by_key(|entry| (entry.0, entry.1));
+    scratch
+        .joint_carried
+        .sort_unstable_by_key(|entry| (entry.0, entry.1));
     // The contacts of the tick are those the steps found (a contact the tick's motion was thought to bring about, and did not, is none).
     scratch.contacts.clear();
-    for output in &outputs {
-        scratch.contacts.extend_from_slice(&output.events);
+    for out in &outputs {
+        scratch.contacts.extend_from_slice(&out.events);
     }
 }
 
@@ -4324,6 +5055,7 @@ struct IslandScratch {
     poses: Vec<Pose>,
     aabbs: Vec<Aabb>,
     narrow: NarrowOutput,
+    extra_narrow: NarrowOutput,
     carried: Vec<CarriedImpulse>,
     /// Every step's contact events, with their key and step (one event per contact is made of them at the end).
     seen: Vec<(ContactEventKey, u32, ContactEvent)>,
@@ -4331,16 +5063,27 @@ struct IslandScratch {
     slots_left: Vec<u8>,
     /// The grabs whose trigger shows the target, nearest first per holder.
     ready: Vec<(u32, f32, u64, usize)>,
+    /// Working weld list for the current island (reused across islands to avoid per-island `Vec` allocations).
+    welds: Vec<WeldState>,
+    /// Adjacency list `body -> list of holders` for O(1) `tied(a, b)` contact-weld filtering.
+    holders_head: Vec<u32>,
+    holders_val: Vec<u32>,
+    holders_next: Vec<u32>,
+    /// Precomputed per-weld velocity-iteration cache (reused across islands).
+    weld_vel_cache: Vec<WeldVelCache>,
 }
 
 /// One island's share of the fine steps' arrays: its bodies (solver state and physics bodies, by place in the island), its candidate pairs, the
-/// bodies' global indices, its welds (the steps add the grabs they make) and its grabs.
+/// bodies' global indices, its initial welds and its grabs.
 struct IslandPiece<'a> {
     solver: &'a mut [SolverBody],
     bodies: &'a [PhysicsBody],
     pairs: &'a [BodyPair],
+    extra_pairs: &'a [BodyPair],
+    pre_constraints: &'a [ContactConstraint],
+    pre_events: &'a [ContactEvent],
     indices: &'a [u32],
-    welds: &'a mut Vec<WeldState>,
+    welds: &'a [WeldState],
     grabs: &'a mut [LocalGrab],
 }
 
@@ -4357,7 +5100,8 @@ impl ExtraPairs {
     /// Adds `pair` to `island`'s list unless the island has it already, either way round: among its contacts' pairs (`contacts`) or the ones added.
     fn add(&mut self, island: usize, pair: BodyPair, contacts: &[BodyPair]) {
         let same = |other: &BodyPair| {
-            (other.body_a == pair.body_a && other.body_b == pair.body_b) || (other.body_a == pair.body_b && other.body_b == pair.body_a)
+            (other.body_a == pair.body_a && other.body_b == pair.body_b)
+                || (other.body_a == pair.body_b && other.body_b == pair.body_a)
         };
         if contacts.iter().any(same) {
             return;
@@ -4392,42 +5136,121 @@ struct IslandOutput {
     new_welds: Vec<NewWeld>,
     /// For each grab pair (holder, target by index in the slice given to `step`): whether the mouth's trigger overlapped the body at the start of the last step.
     overlaps: Vec<(u32, u32, bool)>,
+    /// Final weld states after stepping (for `joint_carried` and `broken_welds`).
+    welds: Vec<WeldState>,
 }
 
 /// Whether collider `sensor` of body `holder` overlaps any collider of body `target` (indices inside the island; `poses` and `aabbs` by collider slot).
-fn sensor_overlaps(bodies: &[PhysicsBody], aabbs: &[Aabb], poses: &[Pose], holder: usize, target: usize, sensor: usize, skin: f32) -> bool {
+fn sensor_overlaps(
+    bodies: &[PhysicsBody],
+    aabbs: &[Aabb],
+    poses: &[Pose],
+    holder: usize,
+    target: usize,
+    sensor: usize,
+    skin: f32,
+) -> bool {
     let mouth = &bodies[holder].colliders()[sensor];
-    let (mouth_box, mouth_pose) = (aabbs[holder * MAX_COLLIDERS + sensor], poses[holder * MAX_COLLIDERS + sensor]);
-    bodies[target].colliders().iter().enumerate().any(|(collider_index, collider)| {
-        mouth_box.overlaps(&aabbs[target * MAX_COLLIDERS + collider_index])
-            && collide_with_skin(&mouth.shape, mouth_pose, &collider.shape, poses[target * MAX_COLLIDERS + collider_index], skin).is_some()
-    })
+    let (mouth_box, mouth_pose) = (
+        aabbs[holder * MAX_COLLIDERS + sensor],
+        poses[holder * MAX_COLLIDERS + sensor],
+    );
+    bodies[target]
+        .colliders()
+        .iter()
+        .enumerate()
+        .any(|(collider_index, collider)| {
+            mouth_box.overlaps(&aabbs[target * MAX_COLLIDERS + collider_index])
+                && collide_with_skin(
+                    &mouth.shape,
+                    mouth_pose,
+                    &collider.shape,
+                    poses[target * MAX_COLLIDERS + collider_index],
+                    skin,
+                )
+                .is_some()
+        })
 }
 
 /// A body's origin (the solver keeps the centre of mass).
 fn own_position(body: &SolverBody) -> Vec2 {
-    if body.com == Vec2::ZERO { body.pos } else { body.pos - body.com.rotate(body.rot) }
+    if body.com == Vec2::ZERO {
+        body.pos
+    } else {
+        body.pos - body.com.rotate(body.rot)
+    }
 }
 
 /// One island's fine steps (see `fine_steps`): `solver` and `bodies` are the island's bodies, `pairs` its candidate pairs by their places in it.
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn run_island(
     work: &mut IslandScratch,
     piece: &mut IslandPiece<'_>,
     carried_global: &[CarriedImpulse],
+    global_poses: &[Pose],
+    global_aabbs: &[Aabb],
+    pair_bodies: &[bool],
     config: &PhysicsConfig,
     params: &IslandParams,
     steps: u32,
+    reuse_narrow: bool,
     output: &mut IslandOutput,
 ) {
-    let IslandPiece { solver, bodies, pairs, indices: global_index, welds, grabs } = piece;
-    let (solver, bodies, pairs, global_index): (&mut [SolverBody], &[PhysicsBody], &[BodyPair], &[u32]) = (solver, bodies, pairs, global_index);
-    let (welds, grabs): (&mut Vec<WeldState>, &mut [LocalGrab]) = (welds, grabs);
+    let IslandPiece {
+        solver,
+        bodies,
+        pairs,
+        extra_pairs,
+        pre_constraints,
+        pre_events,
+        indices: global_index,
+        welds: initial_welds,
+        grabs,
+        ..
+    } = piece;
+    let (solver, bodies, pairs, extra_pairs, pre_constraints, pre_events, global_index): (
+        &mut [SolverBody],
+        &[PhysicsBody],
+        &[BodyPair],
+        &[BodyPair],
+        &[ContactConstraint],
+        &[ContactEvent],
+        &[u32],
+    ) = (
+        solver,
+        bodies,
+        pairs,
+        extra_pairs,
+        pre_constraints,
+        pre_events,
+        global_index,
+    );
+    let grabs: &mut [LocalGrab] = grabs;
     let slots = bodies.len() * MAX_COLLIDERS;
-    let IslandScratch { poses, aabbs, narrow, carried, seen, slots_left, ready } = work;
-    poses.clear();
-    poses.resize(slots, Pose::new(Vec2::ZERO, 0.0));
-    aabbs.clear();
-    aabbs.resize(slots, Aabb::default());
+    let IslandScratch {
+        poses,
+        aabbs,
+        narrow,
+        extra_narrow,
+        carried,
+        seen,
+        slots_left,
+        ready,
+        welds,
+        holders_head,
+        holders_val,
+        holders_next,
+        weld_vel_cache,
+    } = work;
+    welds.clear();
+    welds.extend_from_slice(initial_welds);
+    let need_poses = !reuse_narrow || !grabs.is_empty() || !extra_pairs.is_empty();
+    if need_poses {
+        poses.clear();
+        poses.resize(slots, Pose::new(Vec2::ZERO, 0.0));
+        aabbs.clear();
+        aabbs.resize(slots, Aabb::default());
+    }
     carried.clear();
     seen.clear();
     slots_left.clear();
@@ -4435,23 +5258,73 @@ fn run_island(
         slots_left.extend(bodies.iter().map(|body| body.grab_slots));
     }
     for step in 0..steps {
-        for (index, (body, source)) in solver.iter_mut().zip(bodies).enumerate() {
-            body.pos0 = body.pos;
-            body.rot0 = body.rot;
-            let own = if body.com == Vec2::ZERO { body.pos } else { body.pos - body.com.rotate(body.rot) };
-            let pose = Pose::new(own, body.rot);
-            for (collider_index, collider) in source.colliders().iter().enumerate() {
-                poses[index * MAX_COLLIDERS + collider_index] = collider.world_pose(pose);
-                aabbs[index * MAX_COLLIDERS + collider_index] = collider.aabb(pose);
+        if !need_poses {
+            for body in solver.iter_mut() {
+                body.pos0 = body.pos;
+                body.rot0 = body.rot;
+            }
+        } else if reuse_narrow && step == 0 {
+            for (index, (body, source)) in solver.iter_mut().zip(bodies).enumerate() {
+                body.pos0 = body.pos;
+                body.rot0 = body.rot;
+                let g = global_index[index] as usize;
+                let dst = index * MAX_COLLIDERS;
+                if pair_bodies.get(g).copied().unwrap_or(false) {
+                    let src = g * MAX_COLLIDERS;
+                    poses[dst..dst + MAX_COLLIDERS]
+                        .copy_from_slice(&global_poses[src..src + MAX_COLLIDERS]);
+                    aabbs[dst..dst + MAX_COLLIDERS]
+                        .copy_from_slice(&global_aabbs[src..src + MAX_COLLIDERS]);
+                } else {
+                    let own = if body.com == Vec2::ZERO {
+                        body.pos
+                    } else {
+                        body.pos - body.com.rotate(body.rot)
+                    };
+                    let pose = Pose::new(own, body.rot);
+                    let (sin, cos) = body.rot.sin_cos();
+                    for (collider_index, collider) in source.colliders().iter().enumerate() {
+                        let wp = collider.world_pose_sc(pose, sin, cos);
+                        poses[dst + collider_index] = wp;
+                        aabbs[dst + collider_index] = collider.aabb_from_world_pose(wp);
+                    }
+                }
+            }
+        } else {
+            for (index, (body, source)) in solver.iter_mut().zip(bodies).enumerate() {
+                body.pos0 = body.pos;
+                body.rot0 = body.rot;
+                let own = if body.com == Vec2::ZERO {
+                    body.pos
+                } else {
+                    body.pos - body.com.rotate(body.rot)
+                };
+                let pose = Pose::new(own, body.rot);
+                let (sin, cos) = body.rot.sin_cos();
+                for (collider_index, collider) in source.colliders().iter().enumerate() {
+                    let wp = collider.world_pose_sc(pose, sin, cos);
+                    poses[index * MAX_COLLIDERS + collider_index] = wp;
+                    aabbs[index * MAX_COLLIDERS + collider_index] =
+                        collider.aabb_from_world_pose(wp);
+                }
             }
         }
         if !grabs.is_empty() {
-            // With ONE step per tick the game welds at the start of the step in which the trigger overlap shows (measured: a bibite driving at pellets of 60 /
-            // 400 units from 18 u welds them at the pose of the start of that step, and they move with it in that same step; welding one step later left
-            // the pellet where it was for 3-6 ticks and 0.9-3 u closer to the bibite): the overlap is read from the poses of this step's start.
+            // With ONE step per tick the game welds at the start of the step in which the trigger overlap shows.
+            // Non-welded grabs already had `grab.inside` computed in `grabs_of` when `steps == 1`; only welded grabs need checking here.
             if steps == 1 {
                 for grab in grabs.iter_mut() {
-                    grab.inside = sensor_overlaps(bodies, aabbs, poses, grab.holder as usize, grab.target as usize, grab.sensor as usize, config.contact_offset);
+                    if grab.welded {
+                        grab.inside = sensor_overlaps(
+                            bodies,
+                            aabbs,
+                            poses,
+                            grab.holder as usize,
+                            grab.target as usize,
+                            grab.sensor as usize,
+                            config.contact_offset,
+                        );
+                    }
                 }
             }
             // The mouths grab what their triggers met at an earlier step (the game's `UpdateOrgan` runs before each physics step and the trigger events of
@@ -4462,10 +5335,18 @@ fn run_island(
                     if grab.welded || !grab.inside || slots_left[grab.holder as usize] == 0 {
                         continue;
                     }
-                    let mouth = poses[grab.holder as usize * MAX_COLLIDERS + grab.sensor as usize].pos;
-                    ready.push((grab.holder, (own_position(&solver[grab.target as usize]) - mouth).length_sq(), bodies[grab.target as usize].tag, at));
+                    let mouth =
+                        poses[grab.holder as usize * MAX_COLLIDERS + grab.sensor as usize].pos;
+                    ready.push((
+                        grab.holder,
+                        (own_position(&solver[grab.target as usize]) - mouth).length_sq(),
+                        bodies[grab.target as usize].tag,
+                        at,
+                    ));
                 }
-                ready.sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
+                ready.sort_unstable_by(|a, b| {
+                    a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2))
+                });
                 for &(holder, _, _, at) in ready.iter() {
                     if slots_left[holder as usize] == 0 {
                         continue;
@@ -4473,14 +5354,16 @@ fn run_island(
                     slots_left[holder as usize] -= 1;
                     let target = grabs[at].target;
                     grabs[at].welded = true;
-                    let (holder_body, target_body) = (&solver[holder as usize], &solver[target as usize]);
-                    let anchor = (own_position(target_body) - own_position(holder_body)).rotate(-holder_body.rot);
+                    let (holder_body, target_body) =
+                        (&solver[holder as usize], &solver[target as usize]);
+                    let anchor = (own_position(target_body) - own_position(holder_body))
+                        .rotate(-holder_body.rot);
                     let angle = target_body.rot - holder_body.rot;
                     welds.push(WeldState {
                         holder,
                         held: target,
-                        anchor,
                         angle,
+                        holder_origin_in_held: (-anchor).rotate(-angle),
                         break_force: 0.0,
                         linear: Vec2::ZERO,
                         angular: 0.0,
@@ -4489,14 +5372,29 @@ fn run_island(
                         tag: bodies[target as usize].tag,
                         holder_tag: bodies[holder as usize].tag,
                     });
-                    output.new_welds.push(NewWeld { holder: global_index[holder as usize], held: global_index[target as usize], anchor, angle });
+                    output.new_welds.push(NewWeld {
+                        holder: global_index[holder as usize],
+                        held: global_index[target as usize],
+                        anchor,
+                        angle,
+                    });
                     if config.held_drag_off && bodies[target as usize].layer == LAYER_PELLETS {
                         solver[target as usize].linear_damping = 0.0;
                     }
                 }
             }
-            for grab in grabs.iter_mut() {
-                grab.inside = sensor_overlaps(bodies, aabbs, poses, grab.holder as usize, grab.target as usize, grab.sensor as usize, config.contact_offset);
+            if steps > 1 {
+                for grab in grabs.iter_mut() {
+                    grab.inside = sensor_overlaps(
+                        bodies,
+                        aabbs,
+                        poses,
+                        grab.holder as usize,
+                        grab.target as usize,
+                        grab.sensor as usize,
+                        config.contact_offset,
+                    );
+                }
             }
         }
         // A weld whose two anchors are far apart is not a weld of this pair (a holder that was wrapped across the world, or a body the weld was never made
@@ -4509,30 +5407,105 @@ fn run_island(
                 let (ra, rb) = weld_arms(solver, weld);
                 let (holder, held) = (&solver[weld.holder as usize], &solver[weld.held as usize]);
                 let error = (held.pos + rb) - (holder.pos + ra);
+                #[allow(clippy::neg_cmp_op_on_partial_ord)]
                 if !(error.length() <= WELD_MAX_ERROR) {
                     weld.broken = true;
                 }
             }
         }
-        narrow_phase_into(pairs, bodies, solver, aabbs, poses, config, params.h, true, narrow);
-        let NarrowOutput { contacts: events, constraints, .. } = narrow;
+        if reuse_narrow {
+            narrow.contacts.clear();
+            narrow.constraints.clear();
+            narrow.triggers.clear();
+            narrow.contacts.extend_from_slice(pre_events);
+            narrow.constraints.extend_from_slice(pre_constraints);
+            if !extra_pairs.is_empty() {
+                narrow_phase_into(
+                    extra_pairs,
+                    bodies,
+                    solver,
+                    aabbs,
+                    poses,
+                    config,
+                    params.h,
+                    true,
+                    extra_narrow,
+                );
+                let base_ev = narrow.contacts.len() as u32;
+                narrow.contacts.extend_from_slice(&extra_narrow.contacts);
+                for mut c in extra_narrow.constraints.drain(..) {
+                    if c.event != u32::MAX {
+                        c.event += base_ev;
+                    }
+                    narrow.constraints.push(c);
+                }
+            }
+        } else {
+            narrow_phase_into(
+                pairs, bodies, solver, aabbs, poses, config, params.h, true, narrow,
+            );
+        }
+        let NarrowOutput {
+            contacts: events,
+            constraints,
+            ..
+        } = narrow;
         if !welds.is_empty() {
             // Two bodies are tied to each other when a weld joins them (the holder and what it holds: `collideConnected` is off for the game's joints) or when one holder
-            // holds both (what a holder holds overlaps by construction and moves as one with it): none of their contacts pushes. The test is for each pair of bodies, not
-            // for a body's first holder: a bibite that holds something and is itself held (a bibite holding a bibite that holds a pellet), or a body in two mouths, belongs
-            // to more than one such set, and the contacts between its welded neighbours were left in the velocity solve; their carried impulses wound up by tens a tick
-            // (819 to 1,108 in five ticks on the island of the "deadly pile" save of 2026-11-22) and the group threw what it touched.
-            let tied = |a: u32, b: u32| {
-                welds.iter().any(|weld| (weld.holder == a && weld.held == b) || (weld.holder == b && weld.held == a))
-                    || welds.iter().any(|first| first.held == a && welds.iter().any(|second| second.held == b && second.holder == first.holder))
+            // holds both (what a holder holds overlaps by construction and moves as one with it): none of their contacts pushes.
+            // Build `holders_of[body]` linked list in O(W) so each contact check is O(1) instead of O(W^2).
+            holders_head.clear();
+            holders_head.resize(bodies.len(), u32::MAX);
+            holders_val.clear();
+            holders_next.clear();
+            for weld in welds.iter() {
+                let idx = holders_val.len() as u32;
+                holders_val.push(weld.holder);
+                let held = weld.held as usize;
+                holders_next.push(holders_head[held]);
+                holders_head[held] = idx;
+            }
+            let has_holder = |body: u32, holder: u32| -> bool {
+                let mut at = holders_head[body as usize];
+                while at != u32::MAX {
+                    if holders_val[at as usize] == holder {
+                        return true;
+                    }
+                    at = holders_next[at as usize];
+                }
+                false
+            };
+            let tied = |a: u32, b: u32| -> bool {
+                if has_holder(b, a) || has_holder(a, b) {
+                    return true;
+                }
+                let mut at = holders_head[a as usize];
+                while at != u32::MAX {
+                    if has_holder(b, holders_val[at as usize]) {
+                        return true;
+                    }
+                    at = holders_next[at as usize];
+                }
+                false
             };
             for constraint in constraints.iter_mut() {
                 constraint.welded = tied(constraint.body_a, constraint.body_b);
             }
         }
-        solve_island(solver, constraints, if step == 0 { carried_global } else { carried }, &mut welds[..], params);
+        solve_island(
+            solver,
+            constraints,
+            if step == 0 { carried_global } else { carried },
+            &mut welds[..],
+            params,
+            weld_vel_cache,
+        );
         for weld in welds.iter_mut() {
-            if !weld.broken && weld.break_force > 0.0 && (weld.linear.length() * params.inv_h > weld.break_force || weld.angular.abs() * params.inv_h > weld.break_force) {
+            if !weld.broken
+                && weld.break_force > 0.0
+                && (weld.linear.length() * params.inv_h > weld.break_force
+                    || weld.angular.abs() * params.inv_h > weld.break_force)
+            {
                 weld.broken = true;
             }
         }
@@ -4554,10 +5527,14 @@ fn run_island(
             carried.push(CarriedImpulse {
                 key: constraint.key,
                 normal: constraint.normal_impulse,
-                tangent: if constraint.flipped { -constraint.tangent_impulse } else { constraint.tangent_impulse },
+                tangent: if constraint.flipped {
+                    -constraint.tangent_impulse
+                } else {
+                    constraint.tangent_impulse
+                },
             });
         }
-        carried.sort_unstable_by(|a, b| a.key.cmp(&b.key));
+        carried.sort_unstable_by_key(|a| a.key);
         carried.dedup_by(|a, b| a.key == b.key);
     }
     // One event per contact: as the first step to report it saw it, the impulses of the steps added up (a contact keeps the orientation of its first report).
@@ -4569,7 +5546,11 @@ fn run_island(
             let first = output.events.last_mut().expect("a first report");
             let same_way = first.tag_a == event.tag_a;
             first.normal_impulse += event.normal_impulse;
-            first.tangent_impulse += if same_way { event.tangent_impulse } else { -event.tangent_impulse };
+            first.tangent_impulse += if same_way {
+                event.tangent_impulse
+            } else {
+                -event.tangent_impulse
+            };
         } else {
             let mut event = event;
             event.body_a = global_index[event.body_a] as usize;
@@ -4578,8 +5559,15 @@ fn run_island(
             last_key = Some(key);
         }
     }
-    output.overlaps.extend(grabs.iter().map(|grab| (global_index[grab.holder as usize], global_index[grab.target as usize], grab.inside)));
+    output.overlaps.extend(grabs.iter().map(|grab| {
+        (
+            global_index[grab.holder as usize],
+            global_index[grab.target as usize],
+            grab.inside,
+        )
+    }));
     output.carried.extend_from_slice(carried);
+    output.welds.extend_from_slice(welds);
 }
 
 /// What names a contact event: the two bodies' tags, smaller first, and the colliders' indices in that order.
@@ -4595,9 +5583,25 @@ impl ContactEventKey {
     /// The key of an event and whether it names the pair the other way round.
     fn of(event: &ContactEvent) -> (Self, bool) {
         if event.tag_a <= event.tag_b {
-            (Self { tag_a: event.tag_a, tag_b: event.tag_b, collider_a: event.collider_a, collider_b: event.collider_b }, false)
+            (
+                Self {
+                    tag_a: event.tag_a,
+                    tag_b: event.tag_b,
+                    collider_a: event.collider_a,
+                    collider_b: event.collider_b,
+                },
+                false,
+            )
         } else {
-            (Self { tag_a: event.tag_b, tag_b: event.tag_a, collider_a: event.collider_b, collider_b: event.collider_a }, true)
+            (
+                Self {
+                    tag_a: event.tag_b,
+                    tag_b: event.tag_a,
+                    collider_a: event.collider_b,
+                    collider_b: event.collider_a,
+                },
+                true,
+            )
         }
     }
 }
@@ -4612,13 +5616,21 @@ struct Soft {
 
 fn make_soft(hertz: f32, damping_ratio: f32, h: f32) -> Soft {
     if hertz == 0.0 {
-        return Soft { bias_rate: 0.0, mass_scale: 1.0, impulse_scale: 0.0 };
+        return Soft {
+            bias_rate: 0.0,
+            mass_scale: 1.0,
+            impulse_scale: 0.0,
+        };
     }
     let omega = 2.0 * std::f32::consts::PI * hertz;
     let a1 = 2.0 * damping_ratio + h * omega;
     let a2 = h * omega * a1;
     let a3 = 1.0 / (1.0 + a2);
-    Soft { bias_rate: omega / a1, mass_scale: a2 * a3, impulse_scale: a3 }
+    Soft {
+        bias_rate: omega / a1,
+        mass_scale: a2 * a3,
+        impulse_scale: a3,
+    }
 }
 
 /// One solve of every contact (`b2SolveContact`): the soft push-out and the speculative allowance when `use_bias`, the plain velocity
@@ -4636,28 +5648,43 @@ fn solve_contacts(
         if constraint.normal_mass == 0.0 {
             continue;
         }
-        let (body_a, body_b) = two_mut(solver, constraint.body_a as usize, constraint.body_b as usize);
+        let (body_a, body_b) = two_mut(
+            solver,
+            constraint.body_a as usize,
+            constraint.body_b as usize,
+        );
         let (ra, rb) = (constraint.anchor_a, constraint.anchor_b);
         // Where the bodies are now, from the motion since the step began.
         let delta_a = body_a.pos - body_a.pos0;
         let delta_b = body_b.pos - body_b.pos0;
-        let pr_a = ra.rotate(body_a.rot - body_a.rot0);
-        let pr_b = rb.rotate(body_b.rot - body_b.rot0);
+        let drot_a = body_a.rot - body_a.rot0;
+        let drot_b = body_b.rot - body_b.rot0;
+        let pr_a = if drot_a == 0.0 { ra } else { ra.rotate(drot_a) };
+        let pr_b = if drot_b == 0.0 { rb } else { rb.rotate(drot_b) };
         let d = (delta_b - delta_a) + (pr_b - pr_a);
         let s = d.dot(constraint.normal) + constraint.adjusted_separation;
         let (bias, mass_scale, impulse_scale) = if s > 0.0 {
             // Speculative: the bodies may close the gap, no further.
             (s * inv_h, 1.0, 0.0)
         } else if use_bias && !constraint.welded {
-            let params = if body_a.inv_mass == 0.0 || body_b.inv_mass == 0.0 { soft_static } else { soft };
-            ((params.bias_rate * s).max(-push_speed), params.mass_scale, params.impulse_scale)
+            let params = if body_a.inv_mass == 0.0 || body_b.inv_mass == 0.0 {
+                soft_static
+            } else {
+                soft
+            };
+            (
+                (params.bias_rate * s).max(-push_speed),
+                params.mass_scale,
+                params.impulse_scale,
+            )
         } else {
             (0.0, 1.0, 0.0)
         };
         let va = body_a.vel + ra.perp() * body_a.ang_vel;
         let vb = body_b.vel + rb.perp() * body_b.ang_vel;
         let normal_speed = (vb - va).dot(constraint.normal);
-        let impulse = -constraint.normal_mass * mass_scale * (normal_speed + bias) - impulse_scale * constraint.normal_impulse;
+        let impulse = -constraint.normal_mass * mass_scale * (normal_speed + bias)
+            - impulse_scale * constraint.normal_impulse;
         let old = constraint.normal_impulse;
         constraint.normal_impulse = (old + impulse).max(0.0);
         let applied = constraint.normal_impulse - old;
@@ -4683,12 +5710,22 @@ fn solve_contacts(
 /// The soft step (`b2SolverStage`s) for the bodies the contacts hold. The contacts tie the bodies into islands (bodies that touch, directly or through
 /// others); the islands do not influence each other, so each is solved by itself (on the pool when there are many) with the same result as solving them
 /// all in one list: see `solve_island`.
-fn solve_soft_step(scratch: &mut PhysicsScratch, config: &PhysicsConfig, dt: f32, max_angular: f32, threads: usize) {
+fn solve_soft_step(
+    scratch: &mut PhysicsScratch,
+    config: &PhysicsConfig,
+    dt: f32,
+    max_angular: f32,
+    threads: usize,
+) {
     let min_island_constraints = scratch.min_island_constraints.max(1);
     let substeps = config.substeps.max(1);
     let h = dt / substeps as f32;
     let inv_h = 1.0 / h;
-    let contact_hertz = if config.box2d_solver { 0.0 } else { config.contact_hertz.min(0.25 * inv_h) };
+    let contact_hertz = if config.box2d_solver {
+        0.0
+    } else {
+        config.contact_hertz.min(0.25 * inv_h)
+    };
     let params = IslandParams {
         substeps,
         h,
@@ -4748,14 +5785,14 @@ fn solve_soft_step(scratch: &mut PhysicsScratch, config: &PhysicsConfig, dt: f32
     let mut island_of_root = vec![u32::MAX; held.len()];
     let mut island_of_place = vec![0u32; held.len()];
     let mut island_bodies: Vec<u32> = Vec::new();
-    for p in 0..held.len() {
+    for (p, island_slot) in island_of_place.iter_mut().enumerate() {
         let root = find(&mut parent, p as u32) as usize;
         if island_of_root[root] == u32::MAX {
             island_of_root[root] = island_bodies.len() as u32;
             island_bodies.push(0);
         }
         let island = island_of_root[root];
-        island_of_place[p] = island;
+        *island_slot = island;
         island_bodies[island as usize] += 1;
     }
     let island_count = island_bodies.len();
@@ -4768,7 +5805,8 @@ fn solve_soft_step(scratch: &mut PhysicsScratch, config: &PhysicsConfig, dt: f32
         if constraint.normal_mass == 0.0 {
             continue;
         }
-        island_constraints[island_of_place[place[constraint.body_a as usize] as usize] as usize] += 1;
+        island_constraints[island_of_place[place[constraint.body_a as usize] as usize] as usize] +=
+            1;
     }
     let mut constraint_start = vec![0u32; island_count + 1];
     for i in 0..island_count {
@@ -4804,7 +5842,8 @@ fn solve_soft_step(scratch: &mut PhysicsScratch, config: &PhysicsConfig, dt: f32
     }
     {
         let carried = &scratch.carried[..];
-        let mut pieces: Vec<(&mut [SolverBody], &mut [ContactConstraint])> = Vec::with_capacity(island_count);
+        let mut pieces: Vec<(&mut [SolverBody], &mut [ContactConstraint])> =
+            Vec::with_capacity(island_count);
         let (mut bodies_rest, mut cons_rest) = (&mut local[..], &mut sorted[..]);
         for island in 0..island_count {
             let (bodies, rest_b) = bodies_rest.split_at_mut(island_bodies[island] as usize);
@@ -4813,12 +5852,20 @@ fn solve_soft_step(scratch: &mut PhysicsScratch, config: &PhysicsConfig, dt: f32
             cons_rest = rest_c;
             pieces.push((bodies, cons));
         }
-        if threads > 1 && constraint_total >= min_island_constraints && island_count >= 2 * ISLANDS_PER_CHUNK {
+        if threads > 1
+            && constraint_total >= min_island_constraints
+            && island_count >= 2 * ISLANDS_PER_CHUNK
+        {
             use rayon::prelude::*;
-            pieces.into_par_iter().with_min_len(ISLANDS_PER_CHUNK).for_each(|(bodies, cons)| solve_island(bodies, cons, carried, &mut [], &params));
+            pieces
+                .into_par_iter()
+                .with_min_len(ISLANDS_PER_CHUNK)
+                .for_each(|(bodies, cons)| {
+                    solve_island(bodies, cons, carried, &mut [], &params, &mut Vec::new())
+                });
         } else {
             for (bodies, cons) in pieces {
-                solve_island(bodies, cons, carried, &mut [], &params);
+                solve_island(bodies, cons, carried, &mut [], &params, &mut Vec::new());
             }
         }
     }
@@ -4865,14 +5912,37 @@ struct RigidSolver {
 /// The soft step of one island: the warm start from the impulses the same contacts ended the last step with; then for each substep the velocities
 /// are integrated (force, damping, speed limits), the carried impulses applied, the contacts solved with their soft push-out, the positions integrated, and the
 /// contacts relaxed; after the substeps the restitution is applied.
-fn solve_island(solver: &mut [SolverBody], constraints: &mut [ContactConstraint], carried: &[CarriedImpulse], welds: &mut [WeldState], params: &IslandParams) {
-    let IslandParams { substeps, h, inv_h, soft, soft_static, push_speed, max_translation_speed, max_angular, bounce_threshold, joint_soft, rigid } = *params;
+fn solve_island(
+    solver: &mut [SolverBody],
+    constraints: &mut [ContactConstraint],
+    carried: &[CarriedImpulse],
+    welds: &mut [WeldState],
+    params: &IslandParams,
+    weld_vel_cache: &mut Vec<WeldVelCache>,
+) {
+    let IslandParams {
+        substeps,
+        h,
+        inv_h,
+        soft,
+        soft_static,
+        push_speed,
+        max_translation_speed,
+        max_angular,
+        bounce_threshold,
+        joint_soft,
+        rigid,
+    } = *params;
     if !carried.is_empty() {
         for constraint in constraints.iter_mut() {
             if let Ok(at) = carried.binary_search_by(|entry| entry.key.cmp(&constraint.key)) {
                 let entry = carried[at];
                 constraint.normal_impulse = entry.normal;
-                constraint.tangent_impulse = if constraint.flipped { -entry.tangent } else { entry.tangent };
+                constraint.tangent_impulse = if constraint.flipped {
+                    -entry.tangent
+                } else {
+                    entry.tangent
+                };
             }
         }
     }
@@ -4884,7 +5954,10 @@ fn solve_island(solver: &mut [SolverBody], constraints: &mut [ContactConstraint]
         // glitch save of 2026-11-20; a reload cleared it, as the carried impulses are not saved). They are out of the solve altogether, with the impulses they carried. Which
         // pairs are tied is decided where the contacts are made (a weld joins them, or one holder holds both): the first version looked only at a body's first holder, and a
         // bibite that held a bibite while another held it, or a body in two mouths, kept its contacts (the glitch save of 2026-11-22).
-        for constraint in constraints.iter_mut().filter(|constraint| constraint.welded) {
+        for constraint in constraints
+            .iter_mut()
+            .filter(|constraint| constraint.welded)
+        {
             constraint.normal_mass = 0.0;
             constraint.normal_impulse = 0.0;
             constraint.tangent_impulse = 0.0;
@@ -4894,28 +5967,116 @@ fn solve_island(solver: &mut [SolverBody], constraints: &mut [ContactConstraint]
             if body.is_static || body.inv_mass == 0.0 {
                 continue;
             }
-            body.vel = (body.vel + turned_by(body.force, body.rot - body.rot_tick) * (h * body.inv_mass)) * (1.0 / (1.0 + h * body.linear_damping));
-            body.ang_vel = (body.ang_vel + body.torque * (h * body.inv_inertia)) * (1.0 / (1.0 + h * body.angular_damping));
+            body.vel = (body.vel
+                + turned_by(body.force, body.rot - body.rot_tick) * (h * body.inv_mass))
+                * (1.0 / (1.0 + h * body.linear_damping));
+            body.ang_vel = (body.ang_vel + body.torque * (h * body.inv_inertia))
+                * (1.0 / (1.0 + h * body.angular_damping));
             body.vel = body.vel.clamp_length(max_translation_speed);
             body.ang_vel = clamp(body.ang_vel, -max_angular, max_angular);
         }
-        for weld in welds.iter().filter(|weld| !weld.broken) {
-            warm_start_weld(solver, weld);
+        // Precompute weld arms and 3x3 inverse mass cofactors once: `body.rot` does not change during warm start or velocity iterations.
+        weld_vel_cache.clear();
+        if !welds.is_empty() {
+            weld_vel_cache.reserve(welds.len());
+            for weld in welds.iter() {
+                if weld.broken {
+                    weld_vel_cache.push(WeldVelCache {
+                        ra: Vec2::ZERO,
+                        rb: Vec2::ZERO,
+                        c11: 0.0,
+                        c12: 0.0,
+                        c13: 0.0,
+                        c22: 0.0,
+                        c23: 0.0,
+                        c33: 0.0,
+                        inv: 0.0,
+                        valid: false,
+                    });
+                    continue;
+                }
+                let (ra, rb) = weld_arms(solver, weld);
+                let (a, b) = (&solver[weld.holder as usize], &solver[weld.held as usize]);
+                let (ma, mb, ia, ib) = (a.inv_mass, b.inv_mass, a.inv_inertia, b.inv_inertia);
+                let k11 = ma + mb + ra.y * ra.y * ia + rb.y * rb.y * ib;
+                let k12 = -ra.y * ra.x * ia - rb.y * rb.x * ib;
+                let k13 = -ra.y * ia - rb.y * ib;
+                let k22 = ma + mb + ra.x * ra.x * ia + rb.x * rb.x * ib;
+                let k23 = ra.x * ia + rb.x * ib;
+                let k33 = ia + ib;
+                let c11 = k22 * k33 - k23 * k23;
+                let c12 = k13 * k23 - k12 * k33;
+                let c13 = k12 * k23 - k13 * k22;
+                let det = k11 * c11 + k12 * c12 + k13 * c13;
+                let valid = det.abs() >= 1e-24;
+                let (c22, c23, c33, inv) = if valid {
+                    (
+                        k11 * k33 - k13 * k13,
+                        k12 * k13 - k11 * k23,
+                        k11 * k22 - k12 * k12,
+                        1.0 / det,
+                    )
+                } else {
+                    (0.0, 0.0, 0.0, 0.0)
+                };
+                weld_vel_cache.push(WeldVelCache {
+                    ra,
+                    rb,
+                    c11,
+                    c12,
+                    c13,
+                    c22,
+                    c23,
+                    c33,
+                    inv,
+                    valid,
+                });
+            }
+            for (weld, cache) in welds.iter().zip(weld_vel_cache.iter()) {
+                if !weld.broken {
+                    warm_start_weld_cached(solver, weld, cache.ra, cache.rb);
+                }
+            }
         }
         for constraint in constraints.iter() {
-            let (body_a, body_b) = two_mut(solver, constraint.body_a as usize, constraint.body_b as usize);
-            apply_pair_impulse(body_a, body_b, constraint.anchor_a, constraint.anchor_b, constraint.normal, constraint.normal_impulse);
-            apply_pair_impulse(body_a, body_b, constraint.anchor_a, constraint.anchor_b, constraint.tangent, constraint.tangent_impulse);
+            let (body_a, body_b) = two_mut(
+                solver,
+                constraint.body_a as usize,
+                constraint.body_b as usize,
+            );
+            apply_pair_impulse(
+                body_a,
+                body_b,
+                constraint.anchor_a,
+                constraint.anchor_b,
+                constraint.normal,
+                constraint.normal_impulse,
+            );
+            apply_pair_impulse(
+                body_a,
+                body_b,
+                constraint.anchor_a,
+                constraint.anchor_b,
+                constraint.tangent,
+                constraint.tangent_impulse,
+            );
         }
-        // `b2Island::Solve`: every velocity iteration solves the joints and then the contacts. The welds used to be solved once, before the iterations (the soft step's order),
-        // and a group of welds that is not a tree (a body held by two mouths ties two holders together, a bibite holds a bibite that holds a pellet, ...) does not come out of
-        // one pass with its bodies moving together: the pass left the welded bodies' velocities up to hundreds of units a second apart at the end of every tick (the "deadly
-        // pile" save of 2026-11-22: a pile of bibites and pellets that threw what touched it, quiet again after a reload).
+        // `b2Island::Solve`: every velocity iteration solves the joints and then the contacts.
         for _ in 0..rigid.velocity_iterations {
-            for weld in welds.iter_mut().filter(|weld| !weld.broken) {
-                solve_weld(solver, weld, joint_soft, true);
+            for (weld, cache) in welds.iter_mut().zip(weld_vel_cache.iter()) {
+                if !weld.broken {
+                    solve_weld_cached(solver, weld, cache, joint_soft, true);
+                }
             }
-            solve_contacts(solver, constraints, soft, soft_static, inv_h, push_speed, false);
+            solve_contacts(
+                solver,
+                constraints,
+                soft,
+                soft_static,
+                inv_h,
+                push_speed,
+                false,
+            );
         }
         // (The iterations added the accumulated impulse each time: the step's impulse is the accumulated one.)
         for constraint in constraints.iter_mut() {
@@ -4954,19 +6115,30 @@ fn solve_island(solver: &mut [SolverBody], constraints: &mut [ContactConstraint]
                 if constraint.normal_mass == 0.0 || constraint.welded {
                     continue;
                 }
-                let (body_a, body_b) = two_mut(solver, constraint.body_a as usize, constraint.body_b as usize);
+                let (body_a, body_b) = two_mut(
+                    solver,
+                    constraint.body_a as usize,
+                    constraint.body_b as usize,
+                );
                 let (ra, rb) = (constraint.anchor_a, constraint.anchor_b);
                 let delta_a = body_a.pos - body_a.pos0;
                 let delta_b = body_b.pos - body_b.pos0;
-                let pr_a = ra.rotate(body_a.rot - body_a.rot0);
-                let pr_b = rb.rotate(body_b.rot - body_b.rot0);
-                let s = ((delta_b - delta_a) + (pr_b - pr_a)).dot(constraint.normal) + constraint.adjusted_separation;
-                let c = (rigid.baumgarte * (s + rigid.linear_slop)).clamp(-rigid.max_linear_correction, 0.0);
+                let drot_a = body_a.rot - body_a.rot0;
+                let drot_b = body_b.rot - body_b.rot0;
+                let pr_a = if drot_a == 0.0 { ra } else { ra.rotate(drot_a) };
+                let pr_b = if drot_b == 0.0 { rb } else { rb.rotate(drot_b) };
+                let s = ((delta_b - delta_a) + (pr_b - pr_a)).dot(constraint.normal)
+                    + constraint.adjusted_separation;
+                let c = (rigid.baumgarte * (s + rigid.linear_slop))
+                    .clamp(-rigid.max_linear_correction, 0.0);
                 if c == 0.0 {
                     continue;
                 }
                 let (rn_a, rn_b) = (pr_a.cross(constraint.normal), pr_b.cross(constraint.normal));
-                let k = body_a.inv_mass + body_b.inv_mass + body_a.inv_inertia * rn_a * rn_a + body_b.inv_inertia * rn_b * rn_b;
+                let k = body_a.inv_mass
+                    + body_b.inv_mass
+                    + body_a.inv_inertia * rn_a * rn_a
+                    + body_b.inv_inertia * rn_b * rn_b;
                 if k <= 0.0 {
                     continue;
                 }
@@ -4978,49 +6150,86 @@ fn solve_island(solver: &mut [SolverBody], constraints: &mut [ContactConstraint]
             }
         }
     } else {
-    for _ in 0..substeps {
-        for body in solver.iter_mut() {
-            if body.is_static || body.inv_mass == 0.0 {
-                continue;
+        for _ in 0..substeps {
+            for body in solver.iter_mut() {
+                if body.is_static || body.inv_mass == 0.0 {
+                    continue;
+                }
+                body.vel = (body.vel
+                    + turned_by(body.force, body.rot - body.rot_tick) * (h * body.inv_mass))
+                    * (1.0 / (1.0 + h * body.linear_damping));
+                body.ang_vel = (body.ang_vel + body.torque * (h * body.inv_inertia))
+                    * (1.0 / (1.0 + h * body.angular_damping));
+                body.vel = body.vel.clamp_length(max_translation_speed);
+                body.ang_vel = clamp(body.ang_vel, -max_angular, max_angular);
             }
-            body.vel = (body.vel + turned_by(body.force, body.rot - body.rot_tick) * (h * body.inv_mass)) * (1.0 / (1.0 + h * body.linear_damping));
-            body.ang_vel = (body.ang_vel + body.torque * (h * body.inv_inertia)) * (1.0 / (1.0 + h * body.angular_damping));
-            body.vel = body.vel.clamp_length(max_translation_speed);
-            body.ang_vel = clamp(body.ang_vel, -max_angular, max_angular);
-        }
-        // Warm start.
-        for weld in welds.iter().filter(|weld| !weld.broken) {
-            warm_start_weld(solver, weld);
-        }
-        for constraint in constraints.iter() {
-            let (body_a, body_b) = two_mut(solver, constraint.body_a as usize, constraint.body_b as usize);
-            apply_pair_impulse(body_a, body_b, constraint.anchor_a, constraint.anchor_b, constraint.normal, constraint.normal_impulse);
-            apply_pair_impulse(body_a, body_b, constraint.anchor_a, constraint.anchor_b, constraint.tangent, constraint.tangent_impulse);
-        }
-        for weld in welds.iter_mut().filter(|weld| !weld.broken) {
-            solve_weld(solver, weld, joint_soft, true);
-        }
-        solve_contacts(solver, constraints, soft, soft_static, inv_h, push_speed, true);
-        for body in solver.iter_mut() {
-            if body.is_static || body.inv_mass == 0.0 {
-                continue;
+            // Warm start.
+            for weld in welds.iter().filter(|weld| !weld.broken) {
+                warm_start_weld(solver, weld);
             }
-            body.pos += body.vel * h;
-            body.rot += body.ang_vel * h;
-        }
-        for weld in welds.iter_mut().filter(|weld| !weld.broken) {
-            solve_weld(solver, weld, joint_soft, false);
-        }
-        solve_contacts(solver, constraints, soft, soft_static, inv_h, push_speed, false);
-        // The limits hold for what the solver left.
-        for body in solver.iter_mut() {
-            if body.is_static || body.inv_mass == 0.0 {
-                continue;
+            for constraint in constraints.iter() {
+                let (body_a, body_b) = two_mut(
+                    solver,
+                    constraint.body_a as usize,
+                    constraint.body_b as usize,
+                );
+                apply_pair_impulse(
+                    body_a,
+                    body_b,
+                    constraint.anchor_a,
+                    constraint.anchor_b,
+                    constraint.normal,
+                    constraint.normal_impulse,
+                );
+                apply_pair_impulse(
+                    body_a,
+                    body_b,
+                    constraint.anchor_a,
+                    constraint.anchor_b,
+                    constraint.tangent,
+                    constraint.tangent_impulse,
+                );
             }
-            body.vel = body.vel.clamp_length(max_translation_speed);
-            body.ang_vel = clamp(body.ang_vel, -max_angular, max_angular);
+            for weld in welds.iter_mut().filter(|weld| !weld.broken) {
+                solve_weld(solver, weld, joint_soft, true);
+            }
+            solve_contacts(
+                solver,
+                constraints,
+                soft,
+                soft_static,
+                inv_h,
+                push_speed,
+                true,
+            );
+            for body in solver.iter_mut() {
+                if body.is_static || body.inv_mass == 0.0 {
+                    continue;
+                }
+                body.pos += body.vel * h;
+                body.rot += body.ang_vel * h;
+            }
+            for weld in welds.iter_mut().filter(|weld| !weld.broken) {
+                solve_weld(solver, weld, joint_soft, false);
+            }
+            solve_contacts(
+                solver,
+                constraints,
+                soft,
+                soft_static,
+                inv_h,
+                push_speed,
+                false,
+            );
+            // The limits hold for what the solver left.
+            for body in solver.iter_mut() {
+                if body.is_static || body.inv_mass == 0.0 {
+                    continue;
+                }
+                body.vel = body.vel.clamp_length(max_translation_speed);
+                body.ang_vel = clamp(body.ang_vel, -max_angular, max_angular);
+            }
         }
-    }
     }
     if rigid.is_none() {
         apply_restitution(solver, constraints, bounce_threshold);
@@ -5028,17 +6237,29 @@ fn solve_island(solver: &mut [SolverBody], constraints: &mut [ContactConstraint]
 }
 
 /// `b2ApplyRestitution`: the bounce of the contacts that closed fast enough (after the soft step; in the 2.4 solver before the positions are integrated).
-fn apply_restitution(solver: &mut [SolverBody], constraints: &mut [ContactConstraint], bounce_threshold: f32) {
+fn apply_restitution(
+    solver: &mut [SolverBody],
+    constraints: &mut [ContactConstraint],
+    bounce_threshold: f32,
+) {
     for constraint in constraints.iter_mut() {
-        if constraint.restitution == 0.0 || constraint.relative_velocity > -bounce_threshold || constraint.max_normal_impulse == 0.0 {
+        if constraint.restitution == 0.0
+            || constraint.relative_velocity > -bounce_threshold
+            || constraint.max_normal_impulse == 0.0
+        {
             continue;
         }
-        let (body_a, body_b) = two_mut(solver, constraint.body_a as usize, constraint.body_b as usize);
+        let (body_a, body_b) = two_mut(
+            solver,
+            constraint.body_a as usize,
+            constraint.body_b as usize,
+        );
         let (ra, rb) = (constraint.anchor_a, constraint.anchor_b);
         let va = body_a.vel + ra.perp() * body_a.ang_vel;
         let vb = body_b.vel + rb.perp() * body_b.ang_vel;
         let normal_speed = (vb - va).dot(constraint.normal);
-        let impulse = -constraint.normal_mass * (normal_speed + constraint.restitution * constraint.relative_velocity);
+        let impulse = -constraint.normal_mass
+            * (normal_speed + constraint.restitution * constraint.relative_velocity);
         let old = constraint.normal_impulse;
         constraint.normal_impulse = (old + impulse).max(0.0);
         let applied = constraint.normal_impulse - old;
@@ -5070,13 +6291,15 @@ const WELD_MAX_ERROR: f32 = 200.0;
 #[inline]
 fn weld_arms(solver: &[SolverBody], weld: &WeldState) -> (Vec2, Vec2) {
     let (holder, held) = (&solver[weld.holder as usize], &solver[weld.held as usize]);
-    let holder_origin_in_held = (-weld.anchor).rotate(-weld.angle);
-    ((-holder.com).rotate(holder.rot), (holder_origin_in_held - held.com).rotate(held.rot))
+    (
+        (-holder.com).rotate(holder.rot),
+        (weld.holder_origin_in_held - held.com).rotate(held.rot),
+    )
 }
 
-/// Applies the impulses a weld carried (`b2WeldJoint` warm start).
-fn warm_start_weld(solver: &mut [SolverBody], weld: &WeldState) {
-    let (ra, rb) = weld_arms(solver, weld);
+/// Applies the impulses a weld carried (`b2WeldJoint` warm start) using precomputed world arms.
+#[inline]
+fn warm_start_weld_cached(solver: &mut [SolverBody], weld: &WeldState, ra: Vec2, rb: Vec2) {
     let (a, b) = two_mut(solver, weld.holder as usize, weld.held as usize);
     a.vel -= weld.linear * a.inv_mass;
     a.ang_vel -= a.inv_inertia * (ra.cross(weld.linear) + weld.angular);
@@ -5084,12 +6307,70 @@ fn warm_start_weld(solver: &mut [SolverBody], weld: &WeldState) {
     b.ang_vel += b.inv_inertia * (rb.cross(weld.linear) + weld.angular);
 }
 
+/// Applies the impulses a weld carried (`b2WeldJoint` warm start).
+fn warm_start_weld(solver: &mut [SolverBody], weld: &WeldState) {
+    let (ra, rb) = weld_arms(solver, weld);
+    warm_start_weld_cached(solver, weld, ra, rb);
+}
+
+/// One solve of a weld using precomputed arms and 3×3 inverse mass cofactors (bit-exact with `solve_weld`).
+#[inline]
+fn solve_weld_cached(
+    solver: &mut [SolverBody],
+    weld: &mut WeldState,
+    cache: &WeldVelCache,
+    soft: Soft,
+    use_bias: bool,
+) {
+    if !cache.valid {
+        return;
+    }
+    let (ra, rb) = (cache.ra, cache.rb);
+    let (a, b) = two_mut(solver, weld.holder as usize, weld.held as usize);
+    let (bias_rate, mass_scale, impulse_scale) = if use_bias {
+        (soft.bias_rate, soft.mass_scale, soft.impulse_scale)
+    } else {
+        (0.0, 1.0, 0.0)
+    };
+    let (ma, mb, ia, ib) = (a.inv_mass, b.inv_mass, a.inv_inertia, b.inv_inertia);
+    let cdot = (b.vel + rb.perp() * b.ang_vel) - (a.vel + ra.perp() * a.ang_vel);
+    let cdot_angle = b.ang_vel - a.ang_vel;
+    let rhs = if bias_rate == 0.0 {
+        [cdot.x, cdot.y, cdot_angle]
+    } else {
+        let c = (b.pos + rb) - (a.pos + ra);
+        let c_angle = (b.rot - a.rot) - weld.angle;
+        [
+            cdot.x + bias_rate * c.x,
+            cdot.y + bias_rate * c.y,
+            cdot_angle + bias_rate * c_angle,
+        ]
+    };
+    let x = [
+        (cache.c11 * rhs[0] + cache.c12 * rhs[1] + cache.c13 * rhs[2]) * cache.inv,
+        (cache.c12 * rhs[0] + cache.c22 * rhs[1] + cache.c23 * rhs[2]) * cache.inv,
+        (cache.c13 * rhs[0] + cache.c23 * rhs[1] + cache.c33 * rhs[2]) * cache.inv,
+    ];
+    let impulse = Vec2::new(-mass_scale * x[0], -mass_scale * x[1]) - weld.linear * impulse_scale;
+    let impulse_angle = -mass_scale * x[2] - impulse_scale * weld.angular;
+    weld.linear += impulse;
+    weld.angular += impulse_angle;
+    a.vel -= impulse * ma;
+    a.ang_vel -= ia * (ra.cross(impulse) + impulse_angle);
+    b.vel += impulse * mb;
+    b.ang_vel += ib * (rb.cross(impulse) + impulse_angle);
+}
+
 /// One solve of a weld (`b2SolveWeldJoint` with its soft constraint): the angle first, then the two anchors' coincidence. Without `use_bias` it is the plain
 /// velocity constraint (the relax pass).
 fn solve_weld(solver: &mut [SolverBody], weld: &mut WeldState, soft: Soft, use_bias: bool) {
     let (ra, rb) = weld_arms(solver, weld);
     let (a, b) = two_mut(solver, weld.holder as usize, weld.held as usize);
-    let (bias_rate, mass_scale, impulse_scale) = if use_bias { (soft.bias_rate, soft.mass_scale, soft.impulse_scale) } else { (0.0, 1.0, 0.0) };
+    let (bias_rate, mass_scale, impulse_scale) = if use_bias {
+        (soft.bias_rate, soft.mass_scale, soft.impulse_scale)
+    } else {
+        (0.0, 1.0, 0.0)
+    };
     // The angle and the two anchors' coincidence are one constraint of three rows, solved together (`b2WeldJoint`'s 3 x 3 block): a light body held at a long lever by a
     // heavy one couples the rows strongly, and solving them one after the other did not converge (the light body rang, and with a stiff joint it blew up).
     let (ma, mb, ia, ib) = (a.inv_mass, b.inv_mass, a.inv_inertia, b.inv_inertia);
@@ -5103,7 +6384,11 @@ fn solve_weld(solver: &mut [SolverBody], weld: &mut WeldState, soft: Soft, use_b
     let c_angle = (b.rot - a.rot) - weld.angle;
     let cdot = (b.vel + rb.perp() * b.ang_vel) - (a.vel + ra.perp() * a.ang_vel);
     let cdot_angle = b.ang_vel - a.ang_vel;
-    let rhs = [cdot.x + bias_rate * c.x, cdot.y + bias_rate * c.y, cdot_angle + bias_rate * c_angle];
+    let rhs = [
+        cdot.x + bias_rate * c.x,
+        cdot.y + bias_rate * c.y,
+        cdot_angle + bias_rate * c_angle,
+    ];
     // x = K^-1 rhs by cofactors.
     let c11 = k22 * k33 - k23 * k23;
     let c12 = k13 * k23 - k12 * k33;
@@ -5593,26 +6878,37 @@ mod tests {
                     _ => rng.f32_range(1.0, 8.0),
                 };
                 let half = if whole_numbers { half.round() } else { half };
-                let tag = if rng.f32() < 0.05 { (index / 2) as u64 } else { index as u64 + 1 };
+                let tag = if rng.f32() < 0.05 {
+                    (index / 2) as u64
+                } else {
+                    index as u64 + 1
+                };
                 boxes.push(BodyBox {
-                    aabb: Aabb { min: Vec2::new(x - half, y - half), max: Vec2::new(x + half, y + half) },
+                    aabb: Aabb {
+                        min: Vec2::new(x - half, y - half),
+                        max: Vec2::new(x + half, y + half),
+                    },
                     tag,
                     layer: layers[(rng.f32() * 4.0) as usize % 4],
                     valid: rng.f32() > 0.05,
                 });
             }
             for threads in [0usize, 4] {
-                let mut sweep = PhysicsScratch::default();
-                sweep.threads = threads;
-                sweep.min_broadphase = 1;
-                sweep.min_sort = 1;
-                sweep.body_boxes = boxes.clone();
+                let mut sweep = PhysicsScratch {
+                    threads,
+                    min_broadphase: 1,
+                    min_sort: 1,
+                    body_boxes: boxes.clone(),
+                    ..Default::default()
+                };
                 let mut lap = Instant::now();
                 sweep_broadphase(&mut sweep, threads, 1, &mut lap);
-                let mut grid = PhysicsScratch::default();
-                grid.threads = threads;
-                grid.min_broadphase = 1;
-                grid.body_boxes = boxes.clone();
+                let mut grid = PhysicsScratch {
+                    threads,
+                    min_broadphase: 1,
+                    body_boxes: boxes.clone(),
+                    ..Default::default()
+                };
                 if !grid_broadphase(&mut grid, 1) {
                     declined += 1;
                     continue;
@@ -5621,11 +6917,17 @@ mod tests {
                 with_pairs += usize::from(!sweep.pairs.is_empty());
                 sweep.pairs.sort_unstable_by_key(key);
                 grid.pairs.sort_unstable_by_key(key);
-                assert_eq!(grid.pairs, sweep.pairs, "case {case}: {n} bodies in a world of {world}, {threads} threads");
+                assert_eq!(
+                    grid.pairs, sweep.pairs,
+                    "case {case}: {n} bodies in a world of {world}, {threads} threads"
+                );
                 assert!(!grid.dense_cap_hit);
             }
         }
-        assert!(used > 200 && with_pairs > 150, "the grid took {used} worlds (declined {declined}), {with_pairs} of them with pairs");
+        assert!(
+            used > 200 && with_pairs > 150,
+            "the grid took {used} worlds (declined {declined}), {with_pairs} of them with pairs"
+        );
     }
 
     /// A box that is not a finite box, or a world the sweep would hand to the capped grid, is not the grid broadphase's to answer: it declines and
@@ -5633,32 +6935,57 @@ mod tests {
     #[test]
     fn the_grid_broadphase_declines_what_it_cannot_answer_for() {
         let finite = |x: f32| BodyBox {
-            aabb: Aabb { min: Vec2::new(x, 0.0), max: Vec2::new(x + 3.0, 3.0) },
+            aabb: Aabb {
+                min: Vec2::new(x, 0.0),
+                max: Vec2::new(x + 3.0, 3.0),
+            },
             tag: x as u64 + 1,
             layer: LAYER_BIBITE,
             valid: true,
         };
         let spread: Vec<BodyBox> = (0..40).map(|i| finite(i as f32 * 20.0)).collect();
-        let mut scratch = PhysicsScratch::default();
-        scratch.body_boxes = spread.clone();
-        assert!(grid_broadphase(&mut scratch, 8), "a plain spread world is the grid's");
+        let mut scratch = PhysicsScratch {
+            body_boxes: spread.clone(),
+            ..Default::default()
+        };
+        assert!(
+            grid_broadphase(&mut scratch, 8),
+            "a plain spread world is the grid's"
+        );
         for broken in [f32::NAN, f32::INFINITY] {
             let mut boxes = spread.clone();
             boxes[7].aabb.max.x = broken;
-            let mut scratch = PhysicsScratch::default();
-            scratch.body_boxes = boxes;
-            assert!(!grid_broadphase(&mut scratch, 8), "a box with {broken} in it");
+            let mut scratch = PhysicsScratch {
+                body_boxes: boxes,
+                ..Default::default()
+            };
+            assert!(
+                !grid_broadphase(&mut scratch, 8),
+                "a box with {broken} in it"
+            );
         }
         // Everything on top of everything: dense.
         let pile: Vec<BodyBox> = (0..300)
-            .map(|i| BodyBox { aabb: Aabb { min: Vec2::ZERO, max: Vec2::splat(4.0) }, tag: i + 1, layer: LAYER_BIBITE, valid: true })
+            .map(|i| BodyBox {
+                aabb: Aabb {
+                    min: Vec2::ZERO,
+                    max: Vec2::splat(4.0),
+                },
+                tag: i + 1,
+                layer: LAYER_BIBITE,
+                valid: true,
+            })
             .collect();
-        let mut scratch = PhysicsScratch::default();
-        scratch.body_boxes = pile;
+        let mut scratch = PhysicsScratch {
+            body_boxes: pile,
+            ..Default::default()
+        };
         assert!(!grid_broadphase(&mut scratch, 8), "a pile of bodies");
         // Too few bodies for the size asked.
-        let mut scratch = PhysicsScratch::default();
-        scratch.body_boxes = spread;
+        let mut scratch = PhysicsScratch {
+            body_boxes: spread,
+            ..Default::default()
+        };
         assert!(!grid_broadphase(&mut scratch, 100));
     }
 
@@ -5711,14 +7038,30 @@ mod tests {
             }
             let (fast, general) = (body.aabb(), body.aabb_general());
             let bits = |boxed: Option<Aabb>| {
-                boxed.map(|b| [b.min.x.to_bits(), b.min.y.to_bits(), b.max.x.to_bits(), b.max.y.to_bits()])
+                boxed.map(|b| {
+                    [
+                        b.min.x.to_bits(),
+                        b.min.y.to_bits(),
+                        b.max.x.to_bits(),
+                        b.max.y.to_bits(),
+                    ]
+                })
             };
             assert_eq!(bits(fast), bits(general), "case {case}: {body:?}");
-            if body.collider_count() == 1 && radius > 0.0 && radius.is_finite() && body.pos.x.is_finite() && body.rot.is_finite() && case % 17 != 0 {
+            if body.collider_count() == 1
+                && radius > 0.0
+                && radius.is_finite()
+                && body.pos.x.is_finite()
+                && body.rot.is_finite()
+                && case % 17 != 0
+            {
                 shortcut_cases += 1;
             }
         }
-        assert!(shortcut_cases > 20_000, "only {shortcut_cases} cases took the shortcut");
+        assert!(
+            shortcut_cases > 20_000,
+            "only {shortcut_cases} cases took the shortcut"
+        );
     }
 
     #[test]
@@ -5933,7 +7276,13 @@ mod tests {
     #[test]
     fn capsules_side_by_side_make_two_contact_points() {
         let a = Shape::capsule_from_size(Vec2::new(5.0, 9.0));
-        let m = collide(&a, Pose::new(Vec2::ZERO, 0.0), &a, Pose::new(Vec2::new(4.5, 0.3), 0.0)).expect("overlap");
+        let m = collide(
+            &a,
+            Pose::new(Vec2::ZERO, 0.0),
+            &a,
+            Pose::new(Vec2::new(4.5, 0.3), 0.0),
+        )
+        .expect("overlap");
         assert_eq!(m.count, 2, "{m:?}");
         // Both ends of the shared side are on the same side of the middle, symmetrically.
         assert!(m.points[0].point.y != m.points[1].point.y);
@@ -5950,7 +7299,10 @@ mod tests {
         let mut scratch = PhysicsScratch::new();
         step(&mut bodies, &config, 0.1, &mut scratch);
         // The game's damping over one step: ten slices of `1 / (1 + h c / 10)`.
-        close(bodies[0].vel.x, 10.0 * (1.0_f32 + 0.1 * 1.0 / 10.0).powi(-10));
+        close(
+            bodies[0].vel.x,
+            10.0 * (1.0_f32 + 0.1 * 1.0 / 10.0).powi(-10),
+        );
         // Clamp to max translation speed.
         bodies[0].vel = Vec2::new(900.0, 0.0);
         bodies[0].linear_damping = 0.0;
@@ -5977,9 +7329,15 @@ mod tests {
             step(&mut bodies, &config, 1.0 / 30.0, &mut scratch);
         }
         let centre = bodies[0].pos + Vec2::new(0.0, -2.0).rotate(bodies[0].rot);
-        assert!(centre.distance(Vec2::new(0.0, -2.0)) < 0.02, "the centre of mass moved to {centre:?}");
+        assert!(
+            centre.distance(Vec2::new(0.0, -2.0)) < 0.02,
+            "the centre of mass moved to {centre:?}"
+        );
         assert!((bodies[0].rot - 2.0).abs() < 1e-3);
-        assert!(bodies[0].pos.length() > 1.0, "the pivot should swing round the centre of mass");
+        assert!(
+            bodies[0].pos.length() > 1.0,
+            "the pivot should swing round the centre of mass"
+        );
         // A body that is pushed, not spun, moves like one without an offset.
         let mut pushed = circle_body(2, Vec2::ZERO, 1.0, 1.0, LAYER_BIBITE);
         pushed.colliders_mut()[0].offset = Vec2::new(0.0, -2.0);
@@ -6013,7 +7371,12 @@ mod tests {
         let mut bodies = [body];
         step(&mut bodies, &config, dt, &mut PhysicsScratch::new());
         assert!(bodies[0].vel.x < 0.0);
-        assert!((bodies[0].vel.x - v.x).abs() < 1e-4 * v.y.abs().max(1.0) && (bodies[0].vel.y - v.y).abs() < 1e-3, "{:?} vs {v:?}", bodies[0].vel);
+        assert!(
+            (bodies[0].vel.x - v.x).abs() < 1e-4 * v.y.abs().max(1.0)
+                && (bodies[0].vel.y - v.y).abs() < 1e-3,
+            "{:?} vs {v:?}",
+            bodies[0].vel
+        );
         assert!((bodies[0].rot - theta).abs() < 1e-5);
     }
 
@@ -6430,20 +7793,55 @@ mod tests {
         // (The holder's rotation is an unwrapped angle of the long life of the bibite: -155 rad, as in the save.)
         let rot0 = -155.09f32;
         for (turn, spin_in, speed_in, thrust, torque, label) in [
-            (0.09f32, -1.27f32, Vec2::new(9.4, 2.8), Vec2::new(18.0, 25.0), 15.0f32, "turning and pushing"),
-            (-0.09, 1.9, Vec2::new(-6.0, 4.0), Vec2::new(-12.0, 30.0), -9.0, "turning the other way and pushing"),
-            (0.0, 0.7, Vec2::new(0.0, 12.0), Vec2::new(0.0, 40.0), 0.0, "straight and pushing at the giant"),
-            (0.0, -2.5, Vec2::new(25.0, 0.0), Vec2::new(25.0, 0.0), 12.0, "spinning and pushing along its rim"),
+            (
+                0.09f32,
+                -1.27f32,
+                Vec2::new(9.4, 2.8),
+                Vec2::new(18.0, 25.0),
+                15.0f32,
+                "turning and pushing",
+            ),
+            (
+                -0.09,
+                1.9,
+                Vec2::new(-6.0, 4.0),
+                Vec2::new(-12.0, 30.0),
+                -9.0,
+                "turning the other way and pushing",
+            ),
+            (
+                0.0,
+                0.7,
+                Vec2::new(0.0, 12.0),
+                Vec2::new(0.0, 40.0),
+                0.0,
+                "straight and pushing at the giant",
+            ),
+            (
+                0.0,
+                -2.5,
+                Vec2::new(25.0, 0.0),
+                Vec2::new(25.0, 0.0),
+                12.0,
+                "spinning and pushing along its rim",
+            ),
         ] {
             let mut holder = PhysicsBody::new_dynamic(1, LAYER_BIBITE, 1.7, 17.3);
             holder.pos = Vec2::ZERO;
             let _ = holder.add_collider(Collider::solid(Shape::circle(4.0)));
             // (The maze save's plants have a mass density of 1e35: a pellet of 423,000 u^2 is past the largest f32, an infinite mass with no inverse.)
-            let mut giant = PhysicsBody::new_dynamic(2, LAYER_PELLETS, f32::INFINITY, f32::INFINITY);
+            let mut giant =
+                PhysicsBody::new_dynamic(2, LAYER_PELLETS, f32::INFINITY, f32::INFINITY);
             giant.pos = Vec2::new(78.5, 358.2);
             let _ = giant.add_collider(Collider::solid(Shape::circle(radius)));
             // The weld froze the pose they had: the giant's origin in the holder's frame, and the relative rotation.
-            let weld = WeldDef { held: 1, holder: 0, anchor: giant.pos.rotate(-rot0), angle: -rot0, break_force: 0.0 };
+            let weld = WeldDef {
+                held: 1,
+                holder: 0,
+                anchor: giant.pos.rotate(-rot0),
+                angle: -rot0,
+                break_force: 0.0,
+            };
             holder.rot = rot0 + turn;
             holder.vel = speed_in;
             holder.ang_vel = spin_in;
@@ -6482,15 +7880,28 @@ mod tests {
         pellet.pos = Vec2::new(12.0, 0.0);
         let _ = pellet.add_collider(Collider::solid(Shape::circle(3.0)));
         // Both welds were made with the pellet 12 units from the holder; the second holder is 1000 units from where the pellet is.
-        let weld = |holder: u32| WeldDef { held: 2, holder, anchor: Vec2::new(12.0, 0.0), angle: 0.0, break_force: 0.0 };
-        for (order, label) in [([0u32, 1u32], "the holder that stays first"), ([1, 0], "the holder that lets go first")] {
+        let weld = |holder: u32| WeldDef {
+            held: 2,
+            holder,
+            anchor: Vec2::new(12.0, 0.0),
+            angle: 0.0,
+            break_force: 0.0,
+        };
+        for (order, label) in [
+            ([0u32, 1u32], "the holder that stays first"),
+            ([1, 0], "the holder that lets go first"),
+        ] {
             let mut bodies = vec![near, far, pellet];
             let mut scratch = PhysicsScratch::new();
             for holder in order {
                 scratch.add_weld(weld(holder));
             }
             step(&mut bodies, &config, dt, &mut scratch);
-            assert_eq!(scratch.broken_welds(), &[(2, 2)], "{label}: the pellet's weld to the holder with tag 2 gave way, and only that one");
+            assert_eq!(
+                scratch.broken_welds(),
+                &[(2, 2)],
+                "{label}: the pellet's weld to the holder with tag 2 gave way, and only that one"
+            );
         }
     }
 
@@ -6500,16 +7911,52 @@ mod tests {
     /// clamp) wound them up by 100 to 250 a tick, past a thousand in ten ticks, and the light bodies near them were thrown at the speed limit. The contacts inside a weld
     /// group do not push (`constraint.welded`: not by the soft bias, not by the position solve, and now not by the velocity solve either).
     #[test]
+    #[allow(clippy::approx_constant)]
     fn the_contacts_inside_a_weld_group_carry_no_impulse_while_the_holder_turns() {
         let config = PhysicsConfig::default();
         let dt = 1.0 / 30.0;
         // (anchor of the first held body, anchor of the second, holder's spin to begin with, its torque, a light pellet that touches the group)
         for (label, first_at, second_at, spin, torque, pellet) in [
-            ("overlapping, turning", Vec2::new(4.0, 0.0), Vec2::new(-3.0, 3.0), 0.0f32, 40.0f32, false),
-            ("overlapping, spin on the clamp", Vec2::new(4.0, 0.0), Vec2::new(-3.0, 3.0), 6.28, 40.0, false),
-            ("held a little further off", Vec2::new(8.0, 0.0), Vec2::new(-6.0, 6.0), 6.28, 40.0, false),
-            ("on the holder's origin", Vec2::new(0.5, 0.0), Vec2::new(-0.5, 0.5), 6.28, 40.0, false),
-            ("with a light pellet touching", Vec2::new(4.0, 0.0), Vec2::new(-3.0, 3.0), 6.28, 40.0, true),
+            (
+                "overlapping, turning",
+                Vec2::new(4.0, 0.0),
+                Vec2::new(-3.0, 3.0),
+                0.0f32,
+                40.0f32,
+                false,
+            ),
+            (
+                "overlapping, spin on the clamp",
+                Vec2::new(4.0, 0.0),
+                Vec2::new(-3.0, 3.0),
+                6.28,
+                40.0,
+                false,
+            ),
+            (
+                "held a little further off",
+                Vec2::new(8.0, 0.0),
+                Vec2::new(-6.0, 6.0),
+                6.28,
+                40.0,
+                false,
+            ),
+            (
+                "on the holder's origin",
+                Vec2::new(0.5, 0.0),
+                Vec2::new(-0.5, 0.5),
+                6.28,
+                40.0,
+                false,
+            ),
+            (
+                "with a light pellet touching",
+                Vec2::new(4.0, 0.0),
+                Vec2::new(-3.0, 3.0),
+                6.28,
+                40.0,
+                true,
+            ),
         ] {
             let mut holder = PhysicsBody::new_dynamic(1, LAYER_BIBITE, 0.675, 4.1);
             let _ = holder.add_collider(Collider::solid(Shape::circle(3.5)));
@@ -6521,8 +7968,20 @@ mod tests {
             let _ = second.add_collider(Collider::solid(Shape::circle(3.0)));
             // Both welds froze the pose they were made in: the held body's origin in the holder's frame, and the relative rotation.
             let welds = [
-                WeldDef { held: 1, holder: 0, anchor: first_at, angle: 0.0, break_force: 0.0 },
-                WeldDef { held: 2, holder: 0, anchor: second_at, angle: 0.0, break_force: 0.0 },
+                WeldDef {
+                    held: 1,
+                    holder: 0,
+                    anchor: first_at,
+                    angle: 0.0,
+                    break_force: 0.0,
+                },
+                WeldDef {
+                    held: 2,
+                    holder: 0,
+                    anchor: second_at,
+                    angle: 0.0,
+                    break_force: 0.0,
+                },
             ];
             // The holder turns as hard as its muscles let it, and pushes.
             holder.torque = torque;
@@ -6553,10 +8012,16 @@ mod tests {
                     }
                 }
             }
-            assert_eq!(inside, 0.0, "{label}: a contact inside the weld group carried an impulse");
+            assert_eq!(
+                inside, 0.0,
+                "{label}: a contact inside the weld group carried an impulse"
+            );
             assert!(fastest < 30.0, "{label}: the group left at {fastest} u/s");
             if pellet {
-                assert!(outside > 0.0, "{label}: the light pellet that touches the group is not pushed by it any more");
+                assert!(
+                    outside > 0.0,
+                    "{label}: the light pellet that touches the group is not pushed by it any more"
+                );
             }
         }
     }
@@ -6574,7 +8039,13 @@ mod tests {
         let mut free = PhysicsBody::new_dynamic(3, LAYER_BIBITE, 1.0, 4.0);
         free.pos = Vec2::new(16.5, 0.0);
         let _ = free.add_collider(Collider::solid(Shape::circle(3.0)));
-        let weld = WeldDef { held: 1, holder: 0, anchor: Vec2::new(12.0, 0.0), angle: 0.0, break_force: 0.0 };
+        let weld = WeldDef {
+            held: 1,
+            holder: 0,
+            anchor: Vec2::new(12.0, 0.0),
+            angle: 0.0,
+            break_force: 0.0,
+        };
         let mut bodies = vec![holder, held, free];
         let mut scratch = PhysicsScratch::new();
         scratch.add_weld(weld);
@@ -6583,7 +8054,11 @@ mod tests {
             step(&mut bodies, &config, dt, &mut scratch);
         }
         // (A resting overlap is taken out by the position solve, not by a velocity.)
-        assert!(bodies[2].pos.x > 16.5 + 0.1, "the free body that overlaps the held pellet was not pushed away: {:?}", bodies[2].pos);
+        assert!(
+            bodies[2].pos.x > 16.5 + 0.1,
+            "the free body that overlaps the held pellet was not pushed away: {:?}",
+            bodies[2].pos
+        );
     }
 
     /// A loop of welds (the "deadly pile" save of 2026-11-22: two clumps of pellets that threw and killed what touched them, and were quiet again after a reload). The island is
@@ -6599,19 +8074,86 @@ mod tests {
         let dt = 1.0 / 30.0;
         // (mass, inertia, linear damping, position, rotation, velocity, spin, the muscles' force, their torque), heavy holder first. Linear damping is the drag coefficient
         // (5) times the size over the mass; angular damping is half the coefficient.
-        let specs: [(f32, f32, f32, Vec2, f32, Vec2, f32, Vec2, f32); 6] = [
-            (11.11, 500.0, 10.7, Vec2::new(-83.49, 248.03), -459.67, Vec2::new(-22.4, 9.5), -1.30, Vec2::new(339.48, 220.97), -101.26),
-            (2.02, 22.2, 28.8, Vec2::new(-68.44, 247.33), -63.07, Vec2::new(45.4, 27.2), 0.08, Vec2::new(10.66, 44.60), -11.01),
-            (2.31, 26.3, 25.7, Vec2::new(-60.73, 251.18), 19.40, Vec2::new(33.9, 25.9), 2.78, Vec2::new(-83.18, 134.33), -80.37),
-            (0.256, 0.685, 91.0, Vec2::new(-61.11, 259.16), 4.51, Vec2::new(51.0, 34.7), -0.75, Vec2::ZERO, 0.0),
-            (2.72, 77.0, 28.0, Vec2::new(-68.45, 262.50), 13.24, Vec2::new(7.3, -1.4), 2.78, Vec2::ZERO, 0.0),
-            (0.0546, 0.0186, 90.0, Vec2::new(-73.32, 250.13), -0.10, Vec2::new(-42.7, -39.2), -3.80, Vec2::ZERO, 0.0),
+        type BodySpec = (f32, f32, f32, Vec2, f32, Vec2, f32, Vec2, f32);
+        let specs: [BodySpec; 6] = [
+            (
+                11.11,
+                500.0,
+                10.7,
+                Vec2::new(-83.49, 248.03),
+                -459.67,
+                Vec2::new(-22.4, 9.5),
+                -1.30,
+                Vec2::new(339.48, 220.97),
+                -101.26,
+            ),
+            (
+                2.02,
+                22.2,
+                28.8,
+                Vec2::new(-68.44, 247.33),
+                -63.07,
+                Vec2::new(45.4, 27.2),
+                0.08,
+                Vec2::new(10.66, 44.60),
+                -11.01,
+            ),
+            (
+                2.31,
+                26.3,
+                25.7,
+                Vec2::new(-60.73, 251.18),
+                19.40,
+                Vec2::new(33.9, 25.9),
+                2.78,
+                Vec2::new(-83.18, 134.33),
+                -80.37,
+            ),
+            (
+                0.256,
+                0.685,
+                91.0,
+                Vec2::new(-61.11, 259.16),
+                4.51,
+                Vec2::new(51.0, 34.7),
+                -0.75,
+                Vec2::ZERO,
+                0.0,
+            ),
+            (
+                2.72,
+                77.0,
+                28.0,
+                Vec2::new(-68.45, 262.50),
+                13.24,
+                Vec2::new(7.3, -1.4),
+                2.78,
+                Vec2::ZERO,
+                0.0,
+            ),
+            (
+                0.0546,
+                0.0186,
+                90.0,
+                Vec2::new(-73.32, 250.13),
+                -0.10,
+                Vec2::new(-42.7, -39.2),
+                -3.80,
+                Vec2::ZERO,
+                0.0,
+            ),
         ];
         // (holder, held): 0 holds 5, 1 and 4; 1 holds 2; 2 holds 3 and 4 again.
         let pairs: [(u32, u32); 6] = [(0, 5), (0, 1), (0, 4), (1, 2), (2, 3), (2, 4)];
         let mut bodies: Vec<PhysicsBody> = Vec::new();
-        for (index, &(mass, inertia, damping, pos, rot, vel, spin, force, torque)) in specs.iter().enumerate() {
-            let layer = if index < 3 { LAYER_BIBITE } else { LAYER_PELLETS };
+        for (index, &(mass, inertia, damping, pos, rot, vel, spin, force, torque)) in
+            specs.iter().enumerate()
+        {
+            let layer = if index < 3 {
+                LAYER_BIBITE
+            } else {
+                LAYER_PELLETS
+            };
             let mut body = PhysicsBody::new_dynamic(index as u64 + 1, layer, mass, inertia);
             body.pos = pos;
             body.rot = rot;
@@ -6631,17 +8173,30 @@ mod tests {
             .iter()
             .map(|&(holder, held)| {
                 let (a, b) = (&bodies[holder as usize], &bodies[held as usize]);
-                WeldDef { held, holder, anchor: (b.pos - a.pos).rotate(-a.rot), angle: b.rot - a.rot, break_force: 0.0 }
+                WeldDef {
+                    held,
+                    holder,
+                    anchor: (b.pos - a.pos).rotate(-a.rot),
+                    angle: b.rot - a.rot,
+                    break_force: 0.0,
+                }
             })
             .collect();
         // Two bodies are tied when a weld joins them or one holder holds both (the tags are the places plus one).
         let tag = |index: u32| u64::from(index) + 1;
         let tied = |a: u64, b: u64| {
-            pairs.iter().any(|&(holder, held)| (tag(holder) == a && tag(held) == b) || (tag(holder) == b && tag(held) == a))
-                || pairs.iter().any(|&(first, held)| tag(held) == a && pairs.iter().any(|&(second, other)| tag(other) == b && second == first))
+            pairs.iter().any(|&(holder, held)| {
+                (tag(holder) == a && tag(held) == b) || (tag(holder) == b && tag(held) == a)
+            }) || pairs.iter().any(|&(first, held)| {
+                tag(held) == a
+                    && pairs
+                        .iter()
+                        .any(|&(second, other)| tag(other) == b && second == first)
+            })
         };
         let mut scratch = PhysicsScratch::new();
-        let (mut residual, mut fastest, mut inside, mut touching) = (0.0f32, 0.0f32, 0.0f32, 0usize);
+        let (mut residual, mut fastest, mut inside, mut touching) =
+            (0.0f32, 0.0f32, 0.0f32, 0usize);
         for tick in 0..40 {
             for weld in &welds {
                 scratch.add_weld(*weld);
@@ -6663,12 +8218,24 @@ mod tests {
             for &(holder, held) in &pairs {
                 // What a weld keeps at zero: the velocity of the holder's origin as a point of the held body against the holder's own, and the difference of the spins.
                 let (a, b) = (&bodies[holder as usize], &bodies[held as usize]);
-                residual = residual.max((b.vel + (a.pos - b.pos).perp() * b.ang_vel - a.vel).length() + (b.ang_vel - a.ang_vel).abs() * 10.0);
+                residual = residual.max(
+                    (b.vel + (a.pos - b.pos).perp() * b.ang_vel - a.vel).length()
+                        + (b.ang_vel - a.ang_vel).abs() * 10.0,
+                );
             }
         }
-        assert!(touching > 0, "the bodies of the group do not touch: the test checks nothing");
-        assert_eq!(inside, 0.0, "a contact between bodies that a weld ties carried an impulse");
-        assert!(residual < 30.0, "welded bodies ended a tick {residual} (u/s, plus ten times rad/s) apart");
+        assert!(
+            touching > 0,
+            "the bodies of the group do not touch: the test checks nothing"
+        );
+        assert_eq!(
+            inside, 0.0,
+            "a contact between bodies that a weld ties carried an impulse"
+        );
+        assert!(
+            residual < 30.0,
+            "welded bodies ended a tick {residual} (u/s, plus ten times rad/s) apart"
+        );
         assert!(fastest < 100.0, "the weld group reached {fastest} u/s");
     }
 

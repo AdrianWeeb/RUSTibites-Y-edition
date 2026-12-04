@@ -549,7 +549,13 @@ pub fn target_in_view(
     object_radius: f32,
 ) -> Option<InView> {
     let dir = target_pos - subject_pos;
-    let distance = unity::magnitude(dir);
+    let dir_sq = f64::from(dir.x) * f64::from(dir.x) + f64::from(dir.y) * f64::from(dir.y);
+    let max_dist = f64::from(params.view_radius) + f64::from(object_radius);
+    let bound = max_dist + 1e-3;
+    if dir_sq > bound * bound {
+        return None;
+    }
+    let distance = dir_sq.sqrt() as f32;
     if f64::from(distance) - f64::from(object_radius) > f64::from(params.view_radius) {
         return None;
     }
@@ -570,7 +576,10 @@ pub fn target_in_view(
     }
     let angle = unity::signed_angle(subject_up, dir);
     if angle.abs() < half_angle {
-        let effective = unity::max((f64::from(distance) - f64::from(object_radius)) as f32, 0.001);
+        let effective = unity::max(
+            (f64::from(distance) - f64::from(object_radius)) as f32,
+            0.001,
+        );
         return Some(InView {
             distance: effective,
             angle_deg: angle,
@@ -580,9 +589,12 @@ pub fn target_in_view(
 
     // Outside the cone: solve the intersection of the view-cone boundary with
     // the target circle (game's line/circle maths).
-    let cone = unity::cos((unity::DEG_TO_RAD_FACTOR * (f64::from(angle.abs()) - f64::from(half_angle))) as f32);
+    let cone = unity::cos(
+        (unity::DEG_TO_RAD_FACTOR * (f64::from(angle.abs()) - f64::from(half_angle))) as f32,
+    );
     let k1 = (2.0 * f64::from(distance) * f64::from(cone)) as f32;
-    let k2 = (f64::from(distance) * f64::from(distance) - f64::from(object_radius) * f64::from(object_radius)) as f32;
+    let k2 = (f64::from(distance) * f64::from(distance)
+        - f64::from(object_radius) * f64::from(object_radius)) as f32;
     let discriminant = (f64::from(k1) * f64::from(k1) - 4.0 * f64::from(k2)) as f32;
     if discriminant <= 0.0 {
         return None;
@@ -596,7 +608,10 @@ pub fn target_in_view(
     Some(InView {
         distance: effective,
         angle_deg: clamped_angle,
-        direction: unity::rotate(subject_up, (unity::DEG_TO_RAD_FACTOR * f64::from(clamped_angle)) as f32) * effective,
+        direction: unity::rotate(
+            subject_up,
+            (unity::DEG_TO_RAD_FACTOR * f64::from(clamped_angle)) as f32,
+        ) * effective,
     })
 }
 
@@ -625,13 +640,32 @@ pub enum WeightOf {
 /// rounded once.
 #[must_use]
 pub fn fov_weight_of(distance: f32, angle_deg: f32, params: &FovParams, what: WeightOf) -> f32 {
+    if crate::math::fast_math_enabled() {
+        let d = FOV_WEIGHT_BASE - distance / params.view_radius;
+        let power = d * d;
+        let angle_term = FOV_WEIGHT_BASE - angle_deg.abs() / (params.view_angle * 0.5);
+        return match what {
+            WeightOf::Pellet(size_factor) => power * size_factor * angle_term,
+            WeightOf::Bibite { max_health } => (max_health * 0.01) * power * angle_term,
+            WeightOf::Corpse {
+                base_body_area,
+                health_ratio,
+            } => power * (base_body_area * 0.05) * (1.0 - health_ratio) * angle_term,
+        };
+    }
     let base = f64::from(FOV_WEIGHT_BASE);
-    let power = f64::from(crate::math::pow((base - f64::from(distance) / f64::from(params.view_radius)) as f32, 2.0));
+    let d = (base - f64::from(distance) / f64::from(params.view_radius)) as f32;
+    let power = f64::from((f64::from(d) * f64::from(d)) as f32);
     let angle_term = base - f64::from(angle_deg.abs()) / (f64::from(params.view_angle) / 2.0);
     let weight = match what {
         WeightOf::Pellet(size_factor) => power * f64::from(size_factor) * angle_term,
         WeightOf::Bibite { max_health } => f64::from(max_health) / 100.0 * power * angle_term,
-        WeightOf::Corpse { base_body_area, health_ratio } => power * f64::from(base_body_area) / 20.0 * (1.0 - f64::from(health_ratio)) * angle_term,
+        WeightOf::Corpse {
+            base_body_area,
+            health_ratio,
+        } => {
+            power * f64::from(base_body_area) / 20.0 * (1.0 - f64::from(health_ratio)) * angle_term
+        }
     };
     weight as f32
 }
@@ -741,7 +775,9 @@ impl FovTargets {
             TargetKind::Meat => &self.meat,
         };
         let sum = list.iter().map(|target| target.weight).sum();
-        let max = list.iter().fold(0.0_f32, |max, target| max.max(target.weight));
+        let max = list
+            .iter()
+            .fold(0.0_f32, |max, target| max.max(target.weight));
         (list, sum, max)
     }
 }
@@ -757,6 +793,11 @@ pub struct FovSensor {
     subject_up: Vec2,
     params: FovParams,
     mask: FovMask,
+    /// Precomputed trig constants for `half_angle_deg()` (invariant across all candidates).
+    half_angle: f32,
+    half_tan_pad: f32,
+    half_cos: f32,
+    half_sin: f32,
     bibite_weight_sum: f32,
     bibite_dir_sum: Vec2,
     bibite: FovChannel,
@@ -778,11 +819,23 @@ impl FovSensor {
     /// `subject_up` (`Vec2::Y` rotated by the body rotation).
     #[must_use]
     pub fn new(subject_pos: Vec2, subject_up: Vec2, params: FovParams, mask: FovMask) -> Self {
+        let half_angle = params.half_angle_deg();
+        let (half_tan_pad, half_cos, half_sin) = if half_angle < 90.0 {
+            let half_rad = half_angle * PI / 180.0;
+            let (s, c) = half_rad.sin_cos();
+            ((s / c) * 1.001, c, s)
+        } else {
+            (0.0, 0.0, 0.0)
+        };
         Self {
             subject_pos,
             subject_up,
             params,
             mask,
+            half_angle,
+            half_tan_pad,
+            half_cos,
+            half_sin,
             bibite_weight_sum: 0.0,
             bibite_dir_sum: Vec2::ZERO,
             bibite: FovChannel::default(),
@@ -800,6 +853,76 @@ impl FovSensor {
         }
     }
 
+    /// Precomputed-trig variant of [`target_in_view`] (bit-exact with `target_in_view`).
+    #[inline]
+    fn test_in_view(&self, target_pos: Vec2, object_radius: f32) -> Option<InView> {
+        let dir = target_pos - self.subject_pos;
+        let dir_sq = f64::from(dir.x) * f64::from(dir.x) + f64::from(dir.y) * f64::from(dir.y);
+        let max_dist = f64::from(self.params.view_radius) + f64::from(object_radius);
+        // Fast pre-sqrt range reject (small slack preserves exact boundary rounding of `f32` `distance`).
+        let bound = max_dist + 1e-3;
+        if dir_sq > bound * bound {
+            return None;
+        }
+        let distance = dir_sq.sqrt() as f32;
+        if f64::from(distance) - f64::from(object_radius) > f64::from(self.params.view_radius) {
+            return None;
+        }
+        if self.half_angle < 90.0 && distance > 1e-3 {
+            let (dot, cross) = (self.subject_up.dot(dir), self.subject_up.cross(dir));
+            let clearly_outside = dot <= 0.0 || cross.abs() > dot * self.half_tan_pad;
+            if clearly_outside
+                && cross.abs() * self.half_cos - dot * self.half_sin
+                    > object_radius + 1e-3 * distance
+            {
+                return None;
+            }
+        }
+        let angle = unity::signed_angle(self.subject_up, dir);
+        if angle.abs() < self.half_angle {
+            let effective = unity::max(
+                (f64::from(distance) - f64::from(object_radius)) as f32,
+                0.001,
+            );
+            let dir_norm = if distance > 1e-5 {
+                Vec2::new(dir.x / distance, dir.y / distance)
+            } else {
+                Vec2::ZERO
+            };
+            return Some(InView {
+                distance: effective,
+                angle_deg: angle,
+                direction: dir_norm * effective,
+            });
+        }
+        let cone = unity::cos(
+            (unity::DEG_TO_RAD_FACTOR * (f64::from(angle.abs()) - f64::from(self.half_angle)))
+                as f32,
+        );
+        let k1 = (2.0 * f64::from(distance) * f64::from(cone)) as f32;
+        let k2 = (f64::from(distance) * f64::from(distance)
+            - f64::from(object_radius) * f64::from(object_radius)) as f32;
+        let discriminant = (f64::from(k1) * f64::from(k1) - 4.0 * f64::from(k2)) as f32;
+        if discriminant <= 0.0 {
+            return None;
+        }
+        let root = f64::from(discriminant).sqrt() as f32;
+        let effective = unity::max(0.001, (f64::from(k1) / 2.0 - f64::from(root) / 2.0) as f32);
+        if effective > self.params.view_radius {
+            return None;
+        }
+        let clamped_angle =
+            (f64::from(unity::sign(angle)) * f64::from(self.params.view_angle) / 2.0) as f32;
+        Some(InView {
+            distance: effective,
+            angle_deg: clamped_angle,
+            direction: unity::rotate(
+                self.subject_up,
+                (unity::DEG_TO_RAD_FACTOR * f64::from(clamped_angle)) as f32,
+            ) * effective,
+        })
+    }
+
     /// The FOV mask this sensor was created with.
     #[inline]
     pub fn mask(&self) -> FovMask {
@@ -814,16 +937,15 @@ impl FovSensor {
         if !self.mask.plant {
             return;
         }
-        let Some(view) = target_in_view(
-            self.subject_pos,
-            self.subject_up,
-            &self.params,
-            pos,
-            pellet_radius,
-        ) else {
+        let Some(view) = self.test_in_view(pos, pellet_radius) else {
             return;
         };
-        let weight = fov_weight_of(view.distance, view.angle_deg, &self.params, WeightOf::Pellet(pellet_size_term(amount)));
+        let weight = fov_weight_of(
+            view.distance,
+            view.angle_deg,
+            &self.params,
+            WeightOf::Pellet(pellet_size_term(amount)),
+        );
         self.plant.count += 1;
         self.plant.max_weight = unity::max(self.plant.max_weight, weight);
         self.plant_dir_sum += view.direction * weight;
@@ -835,16 +957,15 @@ impl FovSensor {
         if !self.mask.meat {
             return;
         }
-        let Some(view) = target_in_view(
-            self.subject_pos,
-            self.subject_up,
-            &self.params,
-            pos,
-            pellet_radius,
-        ) else {
+        let Some(view) = self.test_in_view(pos, pellet_radius) else {
             return;
         };
-        let weight = fov_weight_of(view.distance, view.angle_deg, &self.params, WeightOf::Pellet(pellet_size_term(amount)));
+        let weight = fov_weight_of(
+            view.distance,
+            view.angle_deg,
+            &self.params,
+            WeightOf::Pellet(pellet_size_term(amount)),
+        );
         self.meat.count += 1;
         self.meat.max_weight = unity::max(self.meat.max_weight, weight);
         self.meat_dir_sum += view.direction * weight;
@@ -863,20 +984,77 @@ impl FovSensor {
         if !self.mask.meat {
             return;
         }
-        let Some(view) = target_in_view(
-            self.subject_pos,
-            self.subject_up,
-            &self.params,
-            pos,
-            side_radius,
-        ) else {
+        let Some(view) = self.test_in_view(pos, side_radius) else {
             return;
         };
-        let weight = fov_weight_of(view.distance, view.angle_deg, &self.params, WeightOf::Corpse { base_body_area, health_ratio });
+        let weight = fov_weight_of(
+            view.distance,
+            view.angle_deg,
+            &self.params,
+            WeightOf::Corpse {
+                base_body_area,
+                health_ratio,
+            },
+        );
         self.meat.count += 1;
         self.meat.max_weight = unity::max(self.meat.max_weight, weight);
         self.meat_dir_sum += view.direction * weight;
         self.meat_weight_sum += weight;
+    }
+
+    /// Feeds a bibite (and its corpse meat contribution if dead) with a single `test_in_view`
+    /// check; `details` is only invoked when the target is actually visible (avoiding cold
+    /// cache-line reads and `sin`/`cos` for `up()` on rejected candidates).
+    #[inline]
+    pub fn add_bibite_lazy<F>(&mut self, pos: Vec2, side_radius: f32, details: F)
+    where
+        F: FnOnce() -> (bool, f32, f32, Vec2, f32, [f32; 3], bool),
+    {
+        if !self.mask.bibite {
+            return;
+        }
+        let Some(view) = self.test_in_view(pos, side_radius) else {
+            return;
+        };
+        let (dead, base_body_area, health_ratio, up, max_health, color, is_ready) = details();
+        if dead && self.mask.meat {
+            let weight = fov_weight_of(
+                view.distance,
+                view.angle_deg,
+                &self.params,
+                WeightOf::Corpse {
+                    base_body_area,
+                    health_ratio,
+                },
+            );
+            self.meat.count += 1;
+            self.meat.max_weight = unity::max(self.meat.max_weight, weight);
+            self.meat_dir_sum += view.direction * weight;
+            self.meat_weight_sum += weight;
+        }
+        let weight = fov_weight_of(
+            view.distance,
+            view.angle_deg,
+            &self.params,
+            WeightOf::Bibite { max_health },
+        );
+        self.bibite.count += 1;
+        self.bibite.max_weight = unity::max(self.bibite.max_weight, weight);
+        self.bibite_dir_sum += view.direction * weight;
+        self.bibite_weight_sum += weight;
+
+        self.herd_heading += up;
+        self.herd_center += view.direction;
+        if view.distance < self.params.herd_separation_distance {
+            let factor = (1.0
+                - f64::from(view.distance) / f64::from(self.params.herd_separation_distance))
+                as f32;
+            self.herd_separation += -unity::normalized(view.direction) * factor;
+        }
+        self.closest_distance = view.distance;
+        if is_ready {
+            self.target_color = color;
+        }
     }
 
     /// Feeds a bibite (alive or dead) into the bibite channel and herd
@@ -897,16 +1075,15 @@ impl FovSensor {
         if !self.mask.bibite {
             return;
         }
-        let Some(view) = target_in_view(
-            self.subject_pos,
-            self.subject_up,
-            &self.params,
-            pos,
-            side_radius,
-        ) else {
+        let Some(view) = self.test_in_view(pos, side_radius) else {
             return;
         };
-        let weight = fov_weight_of(view.distance, view.angle_deg, &self.params, WeightOf::Bibite { max_health });
+        let weight = fov_weight_of(
+            view.distance,
+            view.angle_deg,
+            &self.params,
+            WeightOf::Bibite { max_health },
+        );
         self.bibite.count += 1;
         self.bibite.max_weight = unity::max(self.bibite.max_weight, weight);
         self.bibite_dir_sum += view.direction * weight;
@@ -917,7 +1094,9 @@ impl FovSensor {
         self.herd_center += view.direction;
         if view.distance < self.params.herd_separation_distance {
             // `-dir2Target.normalized * (1f - dist2Target / herdSeparationDistance)`: the factor is a double expression rounded to a float as the argument.
-            let factor = (1.0 - f64::from(view.distance) / f64::from(self.params.herd_separation_distance)) as f32;
+            let factor = (1.0
+                - f64::from(view.distance) / f64::from(self.params.herd_separation_distance))
+                as f32;
             self.herd_separation += -unity::normalized(view.direction) * factor;
         }
         // `FieldOfView.cs:479-488`: `dist2Bibite` is only ever initialised to
@@ -948,7 +1127,11 @@ impl FovSensor {
                 heading: self.herd_heading,
                 sum_direction: unity::signed_angle(self.subject_up, combined),
                 // `Mathf.Cos((float)Math.PI / 180f * Vector2.Angle(upvect, herdSeparationVector))`: the argument a double product rounded to a float (1 for a zero vector).
-                separation_projection: unity::cos((unity::DEG_TO_RAD_FACTOR * f64::from(unity::angle(self.subject_up, self.herd_separation))) as f32),
+                separation_projection: unity::cos(
+                    (unity::DEG_TO_RAD_FACTOR
+                        * f64::from(unity::angle(self.subject_up, self.herd_separation)))
+                        as f32,
+                ),
             }
         } else {
             HerdState::default()
@@ -973,9 +1156,11 @@ impl FovSensor {
             let mean = dir_sum / weight_sum;
             // `1f - Mathf.Min(val.magnitude / viewRadius, 1f)` and `2f * Vector2.SignedAngle(upvect, val) / viewAngle`: the quotient of the first is rounded to a float as an
             // argument, the second is one double expression rounded when stored.
-            let ratio = (f64::from(unity::magnitude(mean)) / f64::from(self.params.view_radius)) as f32;
+            let ratio =
+                (f64::from(unity::magnitude(mean)) / f64::from(self.params.view_radius)) as f32;
             channel.closeness = 1.0 - unity::min(ratio, 1.0);
-            channel.angle = (2.0 * f64::from(unity::signed_angle(self.subject_up, mean)) / f64::from(self.params.view_angle)) as f32;
+            channel.angle = (2.0 * f64::from(unity::signed_angle(self.subject_up, mean))
+                / f64::from(self.params.view_angle)) as f32;
         } else {
             channel.closeness = 0.0;
             channel.angle = 0.0;
@@ -1074,7 +1259,8 @@ impl PheroAccumulator {
             result.sum[channel] = self.sums[channel];
             result.sense[channel] = phero_sense_value(self.sums[channel]);
             result.angle[channel] = unity::signed_angle(subject_up, self.dir_sums[channel]) / 180.0;
-            result.heading[channel] = unity::signed_angle(subject_up, self.heading_sums[channel]) / 180.0;
+            result.heading[channel] =
+                unity::signed_angle(subject_up, self.heading_sums[channel]) / 180.0;
         }
         result
     }
@@ -1300,9 +1486,20 @@ mod tests {
         // Zero vectors: atan2(0, 0) == 0.
         assert_eq!(signed_angle_deg(Vec2::Y, Vec2::ZERO), 0.0);
         // ... whatever the signs of `from`: `x * 0` and `y * 0` are both -0 for a `from` facing down-left, and atan2(+-0, -0) is 180 degrees.
-        for from in [Vec2::new(-0.6, -0.8), Vec2::new(-0.6, 0.8), Vec2::new(0.6, -0.8), Vec2::new(0.6, 0.8), -Vec2::Y, -Vec2::X] {
+        for from in [
+            Vec2::new(-0.6, -0.8),
+            Vec2::new(-0.6, 0.8),
+            Vec2::new(0.6, -0.8),
+            Vec2::new(0.6, 0.8),
+            -Vec2::Y,
+            -Vec2::X,
+        ] {
             assert_eq!(signed_angle_deg(from, Vec2::ZERO), 0.0, "from {from:?}");
-            assert_eq!(signed_angle_deg(from, Vec2::new(-0.0, -0.0)), 0.0, "from {from:?}, to -0");
+            assert_eq!(
+                signed_angle_deg(from, Vec2::new(-0.0, -0.0)),
+                0.0,
+                "from {from:?}, to -0"
+            );
         }
         // Unity's Angle() returns 0 when a vector is zero.
         assert_eq!(angle_deg(Vec2::Y, Vec2::ZERO), 0.0);

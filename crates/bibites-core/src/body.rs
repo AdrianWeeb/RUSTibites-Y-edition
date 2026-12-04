@@ -29,8 +29,8 @@ use crate::organs::{
     StomachMaterial, bibite_bite_input, bite_chunk_area, bite_knockback_impulse,
     blend_turn_towards, compute_movement, egg_energy_investment, egg_required_energy,
     mouth_derived, movement_penalty, out_of_bound_dist_sq, pellet_bite_input, propulsion_derived,
-    resolve_bite_damage, shade_avoidance_steering, try_swallow_bibite,
-    try_swallow_pellet, void_avoidance_weight, world_wrap_position,
+    resolve_bite_damage, shade_avoidance_steering, try_swallow_bibite, try_swallow_pellet,
+    void_avoidance_weight, world_wrap_position,
 };
 use crate::pellet::{MaterialKind, PelletPose, PelletStore};
 use crate::pellet_sleep::{PelletSleep, REST_ROTATION_NOISE, STAMP_LEN};
@@ -443,12 +443,12 @@ impl BodyGeometry {
     }
 
     /// Sets the size and recomputes; returns the delta of `base_body_area`
-    /// (`num2` in `Set2DSize`, `BibiteBody.cs:703-706`).
+    /// (`num2` in `Set2DSize`, `BibiteBody.cs:703-706`: `(new_size - d2Size) * 80`).
     pub fn set_d2(&mut self, new_d2_size: f32, settings: &BodySettings) -> f32 {
-        let old_area = self.base_body_area;
+        let delta_d2 = new_d2_size - self.d2_size;
         self.d2_size = new_d2_size;
         self.recompute(settings);
-        self.base_body_area - old_area
+        delta_d2 * AREA_PER_D2
     }
 
     /// Sets the fat inflation factor and recomputes area/radii.
@@ -1127,8 +1127,13 @@ pub fn ageing_factor(age_hours: f32, base_aging_threshold: f32, metabolic_rate: 
 }
 
 /// `(1 - ageStrengthPenalties)^ageingFactor` (`BibiteBody.cs:310`).
+#[inline]
 pub fn age_strength_penalty_factor(ageing_factor: f32, settings: &BodySettings) -> f32 {
-    (1.0 - settings.age_strength_penalties).powf(ageing_factor)
+    if ageing_factor == 0.0 {
+        1.0
+    } else {
+        (1.0 - settings.age_strength_penalties).powf(ageing_factor)
+    }
 }
 
 /// `ageingFactor * ageMetabolismPenalties` (`BibiteBody.cs:312`).
@@ -1280,7 +1285,8 @@ pub struct GrowthGenes {
 pub fn growth_rate(maturity: f32, genes: &GrowthGenes) -> f32 {
     // `Mathf.Pow` is a float (the double power rounded); the rest of the expression is one double expression rounded once on return (the game's arithmetic, see `math::sigmoid`).
     let power = f64::from(crate::math::pow(maturity, genes.growth_maturity_exponent));
-    (f64::from(genes.metabolic_rate) / (1.0 + f64::from(genes.growth_maturity_factor) * power)) as f32
+    (f64::from(genes.metabolic_rate) / (1.0 + f64::from(genes.growth_maturity_factor) * power))
+        as f32
 }
 
 /// One growth-step decision (`BibiteGrowth.FixedUpdate`, `BibiteGrowth.cs:91-107`).
@@ -1368,7 +1374,11 @@ impl GrowthState {
         let maturity = self.maturity(genes);
         let rate = growth_rate(maturity, genes);
         // `brain.Output(Want2Grow) * num * growthUpdatePeriod * growthScale / 100f`: one double expression, rounded once when stored.
-        let delta = (f64::from(want_to_grow) * f64::from(rate) * f64::from(period) * f64::from(genes.growth_scale) / 100.0) as f32;
+        let delta = (f64::from(want_to_grow)
+            * f64::from(rate)
+            * f64::from(period)
+            * f64::from(genes.growth_scale)
+            / 100.0) as f32;
         let new_growth = self.growth + delta;
         let organ_base_body_area = AREA_PER_D2 * self.growth * genes.size_ratio * genes.size_ratio;
         let was_mature = self.mature;
@@ -1383,7 +1393,9 @@ impl GrowthState {
 
         // `(growth - appliedGrowth) / appliedGrowth > 0.005f`: the quotient stays a double in the comparison.
         let update_scale = if self.applied_growth > 0.0 {
-            (f64::from(new_growth) - f64::from(self.applied_growth)) / f64::from(self.applied_growth) > f64::from(0.005_f32)
+            (f64::from(new_growth) - f64::from(self.applied_growth))
+                / f64::from(self.applied_growth)
+                > f64::from(0.005_f32)
         } else {
             true
         };
@@ -1394,7 +1406,9 @@ impl GrowthState {
         Some(GrowthStep {
             new_growth,
             // `body.Set2DSize(growth * sizeRatio * sizeRatio, ..)`: the argument is one double expression rounded once.
-            new_d2_size: (f64::from(new_growth) * f64::from(genes.size_ratio) * f64::from(genes.size_ratio)) as f32,
+            new_d2_size: (f64::from(new_growth)
+                * f64::from(genes.size_ratio)
+                * f64::from(genes.size_ratio)) as f32,
             organ_base_body_area,
             update_scale,
             period,
@@ -2043,7 +2057,7 @@ impl SlotSummary {
     pub(crate) fn of(record: &BibiteRecord) -> Self {
         let mut bits = 0;
         let mut species = 0;
-        if !record.body.dead {
+        if !record.body.dead && !record.is_corpse {
             bits |= Self::LIVE;
             if record.meta.is_rad {
                 bits |= Self::RAD;
@@ -2060,6 +2074,38 @@ impl SlotSummary {
             bits |= Self::PHERO;
         }
         Self { species, bits }
+    }
+}
+
+/// The HUD's per-slot inputs, maintained alongside the scanning summaries.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct HudSlotStats {
+    population: bool,
+    corpse: bool,
+    generation: u32,
+    age_seconds: f32,
+}
+
+impl HudSlotStats {
+    fn of(record: Option<&BibiteRecord>) -> Self {
+        let Some(record) = record else {
+            return Self::default();
+        };
+        let population = !record.is_corpse;
+        Self {
+            population,
+            corpse: record.is_corpse,
+            generation: if population {
+                record.meta.generation
+            } else {
+                0
+            },
+            age_seconds: if population {
+                record.clock.time_alive
+            } else {
+                0.0
+            },
+        }
     }
 }
 
@@ -2147,6 +2193,9 @@ pub struct BibiteRecord {
     pub(crate) colliders_gen: u32,
     /// Per-target missed-physics-tick ages for mouth contact grace retention.
     pub mouth_target_ages: [u8; 10],
+    /// Cached `mouth.desire_grab >= MOUTH_DEAD_ZONE`, stamped with `phys_stamp` so `build-bibites`
+    /// stays on lines 0-1 instead of pulling `mouth` from a cold cache line.
+    pub(crate) cached_wants_grab: bool,
     // ---- Lines 2-3: what the physics body is built from besides the pose.
     /// Cached local collider shapes (scaled by the current `d1Size`), refreshed
     /// when the body size changes; hot path for the physics bridge mirror.
@@ -2186,11 +2235,15 @@ pub struct BibiteRecord {
     pub growth_genes: GrowthGenes,
     /// Steering inputs written by the world FOV/zone phase.
     pub steering: SteeringInputs,
+    /// Armor organ (read every tick by `refresh_physics_cache`, kept inside the hot organs run).
+    pub armor: ArmorOrgan,
+    /// Cached brain outputs inline in the hot organs run (avoids touching `Brain` + heap `runtime` on ~93% of ticks).
+    pub(crate) cached_outputs: [f32; N_OUTPUTS],
+    /// Whether `cached_outputs` matches `brain.output_values_copy()` (invalidated by `get_mut`/`for_each_mut`).
+    pub(crate) cached_outputs_valid: bool,
     // ---- Touched on the ticks a bibite senses or thinks, or by an event.
     /// World senses (written by the world sensing phase in B2b).
     pub senses: SenseOutputs,
-    /// Armor organ.
-    pub armor: ArmorOrgan,
     // ---- The lists of contacts and targets: touched by the bibites that have any.
     /// Other-body tags active in the previous step (enter-event detection).
     pub prev_contact_tags: [u64; 8],
@@ -2361,6 +2414,16 @@ impl BibiteRecord {
         self.body.rigid_body(organ_masses, bs)
     }
 
+    /// Returns the 11 brain outputs from the inline hot cache when valid, otherwise populates from `brain`.
+    #[inline]
+    fn outputs_cached(&mut self) -> [f32; N_OUTPUTS] {
+        if !self.cached_outputs_valid {
+            self.cached_outputs = self.brain.output_values_copy();
+            self.cached_outputs_valid = true;
+        }
+        self.cached_outputs
+    }
+
     /// Leaves in `derived` what the physics body will be built from and what the sweep after the step would write there (the
     /// rigid body, as the body gets it, and the copies of the geometry), and stamps the record with the epoch. It runs at the
     /// end of the bibite's turn, with the organs in the cache, so that the build does not have to pull nine lines of every
@@ -2376,6 +2439,7 @@ impl BibiteRecord {
         self.derived.linear_damping = rb.linear_damping;
         self.derived.angular_damping = rb.angular_damping;
         self.sync_derived_geometry();
+        self.cached_wants_grab = self.mouth.desire_grab >= MOUTH_DEAD_ZONE;
         self.phys_stamp = env.epoch;
     }
 
@@ -2418,7 +2482,9 @@ impl BibiteRecord {
         let pose = phys::Pose::new(self.pos, self.rot);
         let circle = phys::Shape::circle(radius.max(1e-4));
         let at = phys::Pose::new(center, 0.0);
-        self.colliders().iter().any(|collider| phys::collide(&circle, at, &collider.shape, collider.world_pose(pose)).is_some())
+        self.colliders().iter().any(|collider| {
+            phys::collide(&circle, at, &collider.shape, collider.world_pose(pose)).is_some()
+        })
     }
 
     /// Read-only snapshot of the game's Bibite Stats panel fields.
@@ -2742,12 +2808,108 @@ const BLOOD_LOG_CAP: usize = 256;
 
 static BLOOD_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
+/// Maximum number of targets a bibite mouth can hold simultaneously (matches `BibiteRecord::held_targets`).
+const MAX_HELD_TARGETS: u8 = 10;
+
+/// Bitmask for `n_held_targets` (0..=10) inside [`BibiteStore::pose_flags`].
+const POSE_HELD_MASK: u16 = 0x00FF;
+/// Bit flag for `BibiteRecord::cached_wants_grab` inside [`BibiteStore::pose_flags`].
+const POSE_WANTS_GRAB: u16 = 1 << 8;
+/// Bit flag for `BibiteRecord::is_corpse` inside [`BibiteStore::pose_flags`].
+const POSE_IS_CORPSE: u16 = 1 << 9;
+/// Bit flag meaning `poses[slot].{pos, rot, d1_size}` and `throttles[slot]` match `records[slot]`
+/// (cleared by any external mutable borrow so hot readers fall back to `records[slot]`).
+const POSE_POSE_VALID: u16 = 1 << 10;
+
+/// Hot 64-byte pose + physics-body mirror stored per slot in [`BibiteStore`].
+///
+/// Fits in a single cache line (`64 B`, 1.28 MB at 20k bibites, 6.4 MB at 100k bibites) so
+/// `build-bibites`, `refresh_bibite_hash`, and `bibites-view` culling scan contiguous 64-byte
+/// entries instead of touching 2.3 KB [`BibiteRecord`]s.
+///
+/// Validity invariants:
+/// - `pose_flags[slot] & POSE_POSE_VALID != 0`: `pos`, `rot`, `d1_size`, and `throttles[slot]`
+///   match `records[slot]` bit-for-bit.
+/// - `pose.phys_stamp == store.epoch`: every field of `BibitePose` and `pose_flags[slot]`
+///   matches `records[slot]` for `build-bibites`.
+#[derive(Clone, Copy, Debug, Default)]
+#[repr(C, align(64))]
+pub struct BibitePose {
+    /// Position.
+    pub pos: Vec2,
+    /// Velocity.
+    pub vel: Vec2,
+    /// Rotation (radians).
+    pub rot: f32,
+    /// Angular velocity (rad/s).
+    pub ang_vel: f32,
+    /// Pending movement force for the next physics step.
+    pub pending_force: Vec2,
+    /// Pending movement torque for the next physics step.
+    pub pending_torque: f32,
+    /// Cached rigid-body mass.
+    pub mass: f32,
+    /// Cached rigid-body moment of inertia.
+    pub inertia: f32,
+    /// Cached linear damping.
+    pub linear_damping: f32,
+    /// Cached angular damping.
+    pub angular_damping: f32,
+    /// Cached `derived.d1_size` (for spatial-hash radius and viewer frustum culling).
+    pub d1_size: f32,
+    /// Epoch when the rigid-body cache was stamped (`0` = invalidated).
+    pub phys_stamp: u32,
+    /// Collider generation matching `records[slot].colliders_gen`.
+    pub colliders_gen: u32,
+}
+
+const _: () = assert!(std::mem::size_of::<BibitePose>() == 64);
+
+#[inline(always)]
+fn sync_pose_from_record(
+    pose: &mut BibitePose,
+    flags: &mut u16,
+    throttle: &mut SenseThrottle,
+    record: &BibiteRecord,
+) {
+    *pose = BibitePose {
+        pos: record.pos,
+        vel: record.vel,
+        rot: record.rot,
+        ang_vel: record.ang_vel,
+        pending_force: record.pending_force,
+        pending_torque: record.pending_torque,
+        mass: record.derived.mass,
+        inertia: record.derived.inertia,
+        linear_damping: record.derived.linear_damping,
+        angular_damping: record.derived.angular_damping,
+        d1_size: record.derived.d1_size,
+        phys_stamp: record.phys_stamp,
+        colliders_gen: record.colliders_gen,
+    };
+    let mut f = POSE_POSE_VALID | (u16::from(record.n_held_targets) & POSE_HELD_MASK);
+    if record.cached_wants_grab {
+        f |= POSE_WANTS_GRAB;
+    }
+    if record.is_corpse {
+        f |= POSE_IS_CORPSE;
+    }
+    *flags = f;
+    *throttle = record.throttle;
+}
+
 /// The bibite store: a generational slot vector with a dense iteration list.
 #[derive(Clone, Debug)]
 pub struct BibiteStore {
     /// The blood bursts of the bodies that exploded, each with a number that only grows (across stores too), for the viewer's particles.
     blood: Vec<(u64, BloodBurst)>,
     records: Vec<Option<BibiteRecord>>,
+    /// Hot 64-byte pose + physics mirror indexed by slot (always same length as `records`).
+    poses: Vec<BibitePose>,
+    /// Compact per-slot flags (`n_held_targets`, `cached_wants_grab`, `is_corpse`, `POSE_POSE_VALID`), indexed by slot.
+    pose_flags: Vec<u16>,
+    /// Compact 12-byte sense throttle mirror indexed by slot (for `step_sensing` prefilter).
+    throttles: Vec<SenseThrottle>,
     generations: Vec<u32>,
     free: Vec<u32>,
     dense: Vec<u32>,
@@ -2781,9 +2943,19 @@ pub struct BibiteStore {
     summaries_all: bool,
     /// How many summaries carry [`SlotSummary::RAD`], right after [`BibiteStore::refresh_summaries`].
     rad_live: usize,
+    /// Last HUD fields seen per slot; independent of the compact sensing summary.
+    hud_slot_stats: Vec<HudSlotStats>,
+    /// Cached live population and corpses (HUD population semantics).
+    hud_population: u32,
+    hud_corpses: u32,
+    /// Cached generation and age totals for the non-corpse population.
+    hud_generation_sum: u64,
+    hud_age_seconds_sum: f64,
     /// The position of every slot in `dense` (`u32::MAX` for a slot with no live record): `remove` finds the slot to move in one
     /// step, and the rank of every slot (the order the serial passes visit the bibites in) is a copy of this.
     dense_pos: Vec<u32>,
+    /// Weak-reference interner used when loading saves so identical species brains share one `Arc<BrainTopology>`.
+    brain_interner: crate::brain::BrainTopologyInterner,
 }
 
 /// Removals the log keeps before the hash is told to look at every entry instead.
@@ -2840,6 +3012,9 @@ impl BibiteStore {
     pub fn with_settings(settings: SimSettings) -> Self {
         Self {
             records: Vec::new(),
+            poses: Vec::new(),
+            pose_flags: Vec::new(),
+            throttles: Vec::new(),
             generations: Vec::new(),
             free: Vec::new(),
             dense: Vec::new(),
@@ -2860,36 +3035,129 @@ impl BibiteStore {
             summary_listed: Vec::new(),
             summaries_all: false,
             rad_live: 0,
+            hud_slot_stats: Vec::new(),
+            hud_population: 0,
+            hud_corpses: 0,
+            hud_generation_sum: 0,
+            hud_age_seconds_sum: 0.0,
             dense_pos: Vec::new(),
+            brain_interner: crate::brain::BrainTopologyInterner::default(),
         }
     }
 
-    /// Replaces the settings snapshot (e.g. scenario load).
+    /// Replaces the settings snapshot (e.g. scenario load or animated settings).
     pub fn set_settings(&mut self, settings: SimSettings) {
-        let old_metabolism_cost =
-            BodySettings::from_sim_settings(&self.settings).base_metabolism_cost;
+        use crate::genome::GenomeSettings;
+        let old_bs = BodySettings::from_sim_settings(&self.settings);
+        let old_body_energy_key = (
+            self.settings.base_body_growth_cost().to_bits(),
+            self.settings.view_angle_added_cost().to_bits(),
+            self.settings.view_radius_added_cost().to_bits(),
+            self.settings.armor_energy_density().to_bits(),
+        );
+        let old_phys_key = (
+            old_bs.bibite_mass_density.to_bits(),
+            old_bs.drag_coefficient.to_bits(),
+            self.settings
+                .scenario
+                .stomach_content_contribution
+                .to_bits(),
+            self.settings.materials.fat.mass_density.to_bits(),
+            self.settings.materials.armor.mass_density.to_bits(),
+        );
         self.settings = settings;
+        let bs = BodySettings::from_sim_settings(&self.settings);
+        let new_body_energy_key = (
+            self.settings.base_body_growth_cost().to_bits(),
+            self.settings.view_angle_added_cost().to_bits(),
+            self.settings.view_radius_added_cost().to_bits(),
+            self.settings.armor_energy_density().to_bits(),
+        );
+        let new_phys_key = (
+            bs.bibite_mass_density.to_bits(),
+            bs.drag_coefficient.to_bits(),
+            self.settings
+                .scenario
+                .stomach_content_contribution
+                .to_bits(),
+            self.settings.materials.fat.mass_density.to_bits(),
+            self.settings.materials.armor.mass_density.to_bits(),
+        );
+        // `MetabolismCost` changes re-run `UpdateMetabolism` (`BibiteBody.cs:511`).
+        let metabolism_changed =
+            bs.base_metabolism_cost.to_bits() != old_bs.base_metabolism_cost.to_bits();
+        let body_params_changed = metabolism_changed
+            || bs.energy_usage_efficiency.to_bits() != old_bs.energy_usage_efficiency.to_bits()
+            || bs.health_energy_factor.to_bits() != old_bs.health_energy_factor.to_bits()
+            || bs.health_material_density.to_bits() != old_bs.health_material_density.to_bits()
+            || new_body_energy_key != old_body_energy_key;
+        let phys_cache_changed = new_phys_key != old_phys_key;
+        if !body_params_changed && !phys_cache_changed {
+            return;
+        }
+        if !body_params_changed {
+            if self.records.len() >= 512 {
+                use rayon::prelude::*;
+                self.records
+                    .par_chunks_mut(256)
+                    .zip(self.poses.par_chunks_mut(256))
+                    .for_each(|(chunk, poses)| {
+                        for (entry, pose) in chunk.iter_mut().zip(poses.iter_mut()) {
+                            if let Some(record) = entry.as_mut() {
+                                record.phys_stamp = 0;
+                                pose.phys_stamp = 0;
+                            }
+                        }
+                    });
+            } else {
+                for (entry, pose) in self.records.iter_mut().zip(self.poses.iter_mut()) {
+                    if let Some(record) = entry.as_mut() {
+                        record.phys_stamp = 0;
+                        pose.phys_stamp = 0;
+                    }
+                }
+            }
+            return;
+        }
         // `MetabolicEfficiency` is re-read on `energyUsageEfficiency` changes
         // (`BibiteBody.cs:384`) and `HealthEnergyRatio` /
         // `SumBodyAndHealthEnergyRatio` are live properties of the genome
         // (`BibiteGenes.cs:119-123`), so existing bibites follow settings
         // edits. `baseEnergyDensity` stays cached, as in the game.
-        let bs = BodySettings::from_sim_settings(&self.settings);
-        // `MetabolismCost` changes re-run `UpdateMetabolism` (`BibiteBody.cs:511`).
-        let metabolism_changed = bs.base_metabolism_cost != old_metabolism_cost;
-        for record in self.records.iter_mut().flatten() {
+        let settings_ref = &self.settings;
+        let update_one = |record: &mut BibiteRecord, pose: &mut BibitePose| {
             record.phys_stamp = 0;
+            pose.phys_stamp = 0;
             if metabolism_changed {
                 record
                     .body
                     .update_metabolism(age_hours(record.clock.time_alive), &bs);
             }
-            let density = record.genome.body_energy_density(&self.settings);
+            let density = record.genome.body_energy_density(settings_ref);
             let params = &mut record.body.params;
             params.metabolic_efficiency = bs.energy_usage_efficiency.powf(params.metabolic_rate);
             params.health_energy_ratio = density * bs.health_energy_factor;
             params.sum_body_health_energy_ratio = density * (1.0 + bs.health_energy_factor);
             params.health_material_density = bs.health_material_density;
+        };
+        if self.records.len() >= 512 {
+            use rayon::prelude::*;
+            self.records
+                .par_chunks_mut(256)
+                .zip(self.poses.par_chunks_mut(256))
+                .for_each(|(chunk, poses)| {
+                    for (entry, pose) in chunk.iter_mut().zip(poses.iter_mut()) {
+                        if let Some(record) = entry.as_mut() {
+                            update_one(record, pose);
+                        }
+                    }
+                });
+        } else {
+            for (entry, pose) in self.records.iter_mut().zip(self.poses.iter_mut()) {
+                if let Some(record) = entry.as_mut() {
+                    update_one(record, pose);
+                }
+            }
         }
     }
 
@@ -2973,10 +3241,29 @@ impl BibiteStore {
     pub fn get_mut(&mut self, id: BibiteId) -> Option<&mut BibiteRecord> {
         let slot = self.slot_of(id)?;
         self.touch_summary(slot);
+        self.poses[slot].phys_stamp = 0;
+        self.pose_flags[slot] = 0;
         let record = self.records[slot].as_mut()?;
         // Whatever the caller does, the physics cache is not known to hold afterwards (see `refresh_physics_cache`).
         record.phys_stamp = 0;
+        record.cached_outputs_valid = false;
         Some(record)
+    }
+
+    /// Syncs the hot SoA pose/flags/throttle mirror for `slot` from `self.records[slot]`.
+    #[inline(always)]
+    fn sync_pose_slot(&mut self, slot: usize) {
+        if let Some(record) = self.records[slot].as_ref() {
+            sync_pose_from_record(
+                &mut self.poses[slot],
+                &mut self.pose_flags[slot],
+                &mut self.throttles[slot],
+                record,
+            );
+        } else {
+            self.poses[slot].phys_stamp = 0;
+            self.pose_flags[slot] = 0;
+        }
     }
 
     /// Dense iteration over live ids.
@@ -3105,8 +3392,11 @@ impl BibiteStore {
         for index in 0..self.dense.len() {
             let slot = self.dense[index] as usize;
             let id = self.id_at_slot(slot);
+            self.poses[slot].phys_stamp = 0;
+            self.pose_flags[slot] = 0;
             if let Some(record) = self.records[slot].as_mut() {
                 record.phys_stamp = 0;
+                record.cached_outputs_valid = false;
                 f(id, record);
             }
         }
@@ -3205,7 +3495,6 @@ impl BibiteStore {
                     if record.id != *id {
                         continue;
                     }
-                    record.phys_stamp = 0;
                     if let Some((senses, steering)) = senses {
                         record.senses = *senses;
                         if let Some(steering) = steering {
@@ -3219,18 +3508,91 @@ impl BibiteStore {
             });
     }
 
+    /// Number of record slots in the arena (used to partition sensing chunks directly by slot stretch).
+    #[inline]
+    pub(crate) fn record_slots_len(&self) -> usize {
+        self.records.len()
+    }
+
+    /// Direct stretch-partitioned write-back for `step_sensing`: `chunks[s]` contains only outcomes
+    /// whose handle slot falls in `s * stretch_len .. (s + 1) * stretch_len`, eliminating the
+    /// 1,024-`Vec` bucket sort, `FovSeenCache::clone_from`, spurious `phys_stamp = 0`, and 2 Rayon barriers.
+    pub(crate) fn apply_senses_by_stretch(
+        &mut self,
+        stretch_len: usize,
+        chunks: &mut [Vec<crate::world::SensingOutcome>],
+        parallel: bool,
+    ) {
+        if !parallel {
+            for results in chunks.iter_mut() {
+                for (id, senses, cache) in results.drain(..) {
+                    let Some(record) = self
+                        .records
+                        .get_mut(id.handle().slot() as usize)
+                        .and_then(Option::as_mut)
+                    else {
+                        continue;
+                    };
+                    if record.id != id {
+                        continue;
+                    }
+                    if let Some((senses, steering)) = senses {
+                        record.senses = senses;
+                        if let Some(steering) = steering {
+                            record.steering = steering;
+                        }
+                    }
+                    if let Some(cache) = cache {
+                        record.fov_seen = cache;
+                    }
+                }
+            }
+            return;
+        }
+        self.records
+            .par_chunks_mut(stretch_len)
+            .zip(chunks.par_iter_mut())
+            .enumerate()
+            .for_each(|(stretch, (records, results))| {
+                let base = stretch * stretch_len;
+                for (id, senses, cache) in results.drain(..) {
+                    let offset = id.handle().slot() as usize - base;
+                    let Some(record) = records[offset].as_mut() else {
+                        continue;
+                    };
+                    if record.id != id {
+                        continue;
+                    }
+                    if let Some((senses, steering)) = senses {
+                        record.senses = senses;
+                        if let Some(steering) = steering {
+                            record.steering = steering;
+                        }
+                    }
+                    if let Some(cache) = cache {
+                        record.fov_seen = cache;
+                    }
+                }
+            });
+    }
+
     /// [`BibiteStore::apply_senses`] for the results as the sensing jobs left them, one buffer each: the pool cuts every buffer into
     /// the records' stretches in parallel, takes the records by stretches and applies what is for them, and empties the buffers
     /// (the drop of the results' caches is the pool's too). No bibite has more than one result, so the order in which they are
     /// applied cannot show.
+    #[cfg(test)]
+    #[allow(dead_code)]
     pub(crate) fn apply_senses_chunks(
         &mut self,
         chunks: &mut [Vec<crate::world::SensingOutcome>],
         executor: crate::sim::ParallelExecutor<'_>,
     ) {
         let total: usize = chunks.iter().map(Vec::len).sum();
-        let workers =
-            crate::sim::ParallelGates::workers_for(total, self.gates.due_brains, executor.threads());
+        let workers = crate::sim::ParallelGates::workers_for(
+            total,
+            self.gates.due_brains,
+            executor.threads(),
+        );
         if workers <= 1 {
             for chunk in chunks.iter_mut() {
                 self.apply_senses(chunk, executor);
@@ -3254,8 +3616,10 @@ impl BibiteStore {
         let chunks_ref: &[Vec<crate::world::SensingOutcome>] = chunks;
         self.records
             .par_chunks_mut(chunk_len)
+            .zip(self.poses.par_chunks_mut(chunk_len))
+            .zip(self.pose_flags.par_chunks_mut(chunk_len))
             .enumerate()
-            .for_each(|(stretch, records)| {
+            .for_each(|(stretch, ((records, poses), flags))| {
                 for (job, results) in chunks_ref.iter().enumerate() {
                     for &index in &buckets[job][stretch] {
                         let (id, senses, cache) = &results[index as usize];
@@ -3267,6 +3631,8 @@ impl BibiteStore {
                             continue;
                         }
                         record.phys_stamp = 0;
+                        poses[offset].phys_stamp = 0;
+                        flags[offset] = 0;
                         if let Some((senses, steering)) = senses {
                             record.senses = *senses;
                             if let Some(steering) = steering {
@@ -3343,6 +3709,9 @@ impl BibiteStore {
             None => {
                 let slot = self.records.len();
                 self.records.push(None);
+                self.poses.push(BibitePose::default());
+                self.pose_flags.push(0);
+                self.throttles.push(SenseThrottle::default());
                 self.generations.push(0);
                 slot
             }
@@ -3352,6 +3721,12 @@ impl BibiteStore {
         if record.n_mouth_targets > 0 {
             self.mouth_candidates_valid = false;
         }
+        sync_pose_from_record(
+            &mut self.poses[slot],
+            &mut self.pose_flags[slot],
+            &mut self.throttles[slot],
+            &record,
+        );
         self.records[slot] = Some(record);
         self.dense.push(slot as u32);
         if self.dense_pos.len() <= slot {
@@ -3380,6 +3755,8 @@ impl BibiteStore {
     pub fn remove(&mut self, id: BibiteId) -> Option<BibiteRecord> {
         let slot = self.slot_of(id)?;
         self.touch_summary(slot);
+        self.poses[slot].phys_stamp = 0;
+        self.pose_flags[slot] = 0;
         let record = self.records[slot].take();
         let index = self.dense_pos.get(slot).copied().unwrap_or(u32::MAX) as usize;
         if self.dense.get(index) == Some(&(slot as u32)) {
@@ -3439,12 +3816,8 @@ impl BibiteStore {
         }
         let records = &self.records;
         let generations = &self.generations;
-        let min_len = crate::sim::ParallelGates::chunk_len(
-            self.dense.len(),
-            self.gates.records,
-            workers,
-            4,
-        );
+        let min_len =
+            crate::sim::ParallelGates::chunk_len(self.dense.len(), self.gates.records, workers, 4);
         out.par_extend(
             self.dense
                 .par_iter()
@@ -3504,14 +3877,22 @@ impl BibiteStore {
         let count = self.records.len();
         self.summaries.resize(count, SlotSummary::default());
         self.summary_listed.resize(count, false);
+        self.hud_slot_stats.resize(count, HudSlotStats::default());
         if self.summaries_all {
             let mut rad = 0;
+            self.hud_population = 0;
+            self.hud_corpses = 0;
+            self.hud_generation_sum = 0;
+            self.hud_age_seconds_sum = 0.0;
             for slot in 0..count {
                 let summary = self.records[slot]
                     .as_ref()
                     .map_or_else(SlotSummary::default, SlotSummary::of);
                 rad += usize::from(summary.bits & SlotSummary::RAD != 0);
                 self.summaries[slot] = summary;
+                let hud = HudSlotStats::of(self.records[slot].as_ref());
+                self.apply_hud_slot_stats(hud);
+                self.hud_slot_stats[slot] = hud;
             }
             self.rad_live = rad;
             self.summary_listed.fill(false);
@@ -3528,12 +3909,52 @@ impl BibiteStore {
                 self.rad_live -= usize::from(self.summaries[slot].bits & SlotSummary::RAD != 0);
                 self.rad_live += usize::from(summary.bits & SlotSummary::RAD != 0);
                 self.summaries[slot] = summary;
+                let hud = HudSlotStats::of(self.records[slot].as_ref());
+                self.remove_hud_slot_stats(self.hud_slot_stats[slot]);
+                self.apply_hud_slot_stats(hud);
+                self.hud_slot_stats[slot] = hud;
             }
             self.summary_touched = touched;
             self.summary_touched.clear();
         }
         #[cfg(test)]
         self.assert_summaries_current();
+    }
+
+    fn apply_hud_slot_stats(&mut self, stats: HudSlotStats) {
+        self.hud_population += u32::from(stats.population);
+        self.hud_corpses += u32::from(stats.corpse);
+        self.hud_generation_sum += u64::from(stats.generation);
+        self.hud_age_seconds_sum += f64::from(stats.age_seconds);
+    }
+
+    fn remove_hud_slot_stats(&mut self, stats: HudSlotStats) {
+        self.hud_population = self
+            .hud_population
+            .saturating_sub(u32::from(stats.population));
+        self.hud_corpses = self.hud_corpses.saturating_sub(u32::from(stats.corpse));
+        self.hud_generation_sum = self
+            .hud_generation_sum
+            .saturating_sub(u64::from(stats.generation));
+        self.hud_age_seconds_sum -= f64::from(stats.age_seconds);
+        if self.hud_population == 0 {
+            self.hud_generation_sum = 0;
+            self.hud_age_seconds_sum = 0.0;
+        }
+    }
+
+    /// Cached population and mean vitals used by the HUD. Refresh summaries first.
+    pub(crate) fn hud_population_stats(&self) -> (u32, u32, f32, f32) {
+        if self.hud_population == 0 {
+            return (0, self.hud_corpses, 0.0, 0.0);
+        }
+        let count = f64::from(self.hud_population);
+        (
+            self.hud_population,
+            self.hud_corpses,
+            (self.hud_generation_sum as f64 / count) as f32,
+            (self.hud_age_seconds_sum / count / 3600.0) as f32,
+        )
     }
 
     /// Test oracle: every summary equals the one made from its record now. A write to a summarized field that does not go
@@ -3606,18 +4027,138 @@ impl BibiteStore {
             out.extend(self.dense.iter().filter_map(|slot| ask(*slot)));
             return;
         }
-        let min_len = crate::sim::ParallelGates::chunk_len(
-            self.dense.len(),
-            self.gates.scans,
-            workers,
-            4,
-        );
+        let min_len =
+            crate::sim::ParallelGates::chunk_len(self.dense.len(), self.gates.scans, workers, 4);
         out.par_extend(
             self.dense
                 .par_iter()
                 .with_min_len(min_len)
                 .filter_map(|slot| ask(*slot)),
         );
+    }
+
+    /// Visits every live bibite's `(id, pos, 4.5 * d1_size)` in dense order from the compact 64-byte
+    /// [`BibitePose`] mirror (falling back to `records[slot]` only when invalidated), avoiding 2.3 KB
+    /// record cache misses during [`crate::world::World::refresh_bibite_hash`].
+    pub(crate) fn for_each_hash_place(&self, mut f: impl FnMut(BibiteId, Vec2, f32)) {
+        for &slot in &self.dense {
+            let slot = slot as usize;
+            let id = self.id_at_slot(slot);
+            if self.pose_flags[slot] & POSE_POSE_VALID != 0 {
+                let pose = &self.poses[slot];
+                #[cfg(test)]
+                {
+                    let record = self.records[slot]
+                        .as_ref()
+                        .expect("every dense slot holds a record");
+                    assert_eq!(
+                        pose.pos.x.to_bits(),
+                        record.pos.x.to_bits(),
+                        "BibitePose.pos.x drifted from BibiteRecord at slot {slot}"
+                    );
+                    assert_eq!(
+                        pose.pos.y.to_bits(),
+                        record.pos.y.to_bits(),
+                        "BibitePose.pos.y drifted from BibiteRecord at slot {slot}"
+                    );
+                    assert_eq!(
+                        pose.d1_size.to_bits(),
+                        record.derived.d1_size.to_bits(),
+                        "BibitePose.d1_size drifted from BibiteRecord at slot {slot}"
+                    );
+                }
+                f(id, pose.pos, 4.5 * pose.d1_size);
+            } else if let Some(record) = self.records[slot].as_ref() {
+                f(id, record.pos, 4.5 * record.derived.d1_size);
+            }
+        }
+    }
+
+    /// Collects the ids of live bibites due for sensing in dense order, reading only the compact
+    /// `summaries` (8 B), `pose_flags` (2 B), and `throttles` (12 B) slices when valid instead of
+    /// touching 2.3 KB [`BibiteRecord`]s. Needs [`BibiteStore::refresh_summaries`] first.
+    pub(crate) fn collect_due_senses_into<F>(
+        &self,
+        executor: crate::sim::ParallelExecutor<'_>,
+        out: &mut Vec<BibiteId>,
+        pred: F,
+    ) where
+        F: Fn(&SenseThrottle, bool) -> bool + Sync,
+    {
+        debug_assert!(
+            self.summary_touched.is_empty()
+                && !self.summaries_all
+                && self.summaries.len() == self.records.len(),
+            "the summaries are read before they were refreshed"
+        );
+        let pool = executor.threads();
+        let records = &self.records[..];
+        let summaries = &self.summaries;
+        let pose_flags = &self.pose_flags;
+        let throttles = &self.throttles;
+        let generations = &self.generations;
+        let ask = |slot: u32| -> Option<BibiteId> {
+            let slot = slot as usize;
+            let summary = summaries[slot];
+            if summary.bits & SlotSummary::SENSIBLE == 0 {
+                return None;
+            }
+            let has_phero = summary.bits & SlotSummary::PHERO != 0;
+            let due = if pose_flags[slot] & POSE_POSE_VALID != 0 {
+                pred(&throttles[slot], has_phero)
+            } else {
+                let record = records[slot].as_ref()?;
+                pred(&record.throttle, has_phero)
+            };
+            due.then(|| BibiteId::from_handle(Handle::new(slot as u32, generations[slot])))
+        };
+        let workers =
+            crate::sim::ParallelGates::workers_for(self.dense.len(), self.gates.scans, pool);
+        if workers <= 1 {
+            out.extend(self.dense.iter().filter_map(|slot| ask(*slot)));
+            return;
+        }
+        let min_len =
+            crate::sim::ParallelGates::chunk_len(self.dense.len(), self.gates.scans, workers, 4);
+        out.par_extend(
+            self.dense
+                .par_iter()
+                .with_min_len(min_len)
+                .filter_map(|slot| ask(*slot)),
+        );
+    }
+
+    /// Visits every live bibite whose conservative bounding box overlaps `[view_min, view_max]`
+    /// in dense order. Off-screen bibites are rejected using the compact 64-byte [`BibitePose`]
+    /// slice without touching their 2.3 KB [`BibiteRecord`].
+    pub fn for_each_visible_render(
+        &self,
+        view_min: Vec2,
+        view_max: Vec2,
+        radius_scale: f32,
+        mut f: impl FnMut(BibiteId, &BibiteRecord),
+    ) {
+        for &slot in &self.dense {
+            let slot = slot as usize;
+            if self.pose_flags[slot] & POSE_POSE_VALID != 0 {
+                let pose = &self.poses[slot];
+                let d1 = pose.d1_size;
+                if !d1.is_finite() || d1 <= 0.0 {
+                    continue;
+                }
+                let r = d1 * radius_scale;
+                if pose.pos.x + r < view_min.x
+                    || pose.pos.x - r > view_max.x
+                    || pose.pos.y + r < view_min.y
+                    || pose.pos.y - r > view_max.y
+                {
+                    continue;
+                }
+            }
+            if let Some(record) = self.records[slot].as_ref() {
+                f(self.id_at_slot(slot), record);
+            }
+        }
     }
 
     /// The bibites that hold something, in dense order: the physics step pins what they hold to their mouths.
@@ -3649,7 +4190,11 @@ impl BibiteStore {
     /// # Errors
     ///
     /// Returns an error for a non-positive/non-finite spawn size.
-    pub fn spawn_with_growth_basis(&mut self, spawn: BibiteSpawn, basis: &Genome) -> crate::error::Result<BibiteId> {
+    pub fn spawn_with_growth_basis(
+        &mut self,
+        spawn: BibiteSpawn,
+        basis: &Genome,
+    ) -> crate::error::Result<BibiteId> {
         let record = Self::build_record(spawn, &self.settings, Some(basis))?;
         Ok(self.insert_record(record))
     }
@@ -3673,6 +4218,7 @@ impl BibiteStore {
             brain: {
                 let mut brain = save.brain.clone();
                 brain.heal_unfed_nodes();
+                self.brain_interner.intern(&mut brain);
                 brain
             },
             vitals: SpawnVitals::Baby,
@@ -3721,7 +4267,9 @@ impl BibiteStore {
             record.fat.refresh_inflate();
             if record.fat.inflate_factor > 0.0 {
                 let body_settings = BodySettings::from_sim_settings(&settings);
-                record.body.set_inflate_factor(record.fat.inflate_factor, &body_settings);
+                record
+                    .body
+                    .set_inflate_factor(record.fat.inflate_factor, &body_settings);
                 record.refresh_organs(&settings);
                 record.refresh_colliders();
             }
@@ -3904,9 +4452,15 @@ impl BibiteStore {
             Some(growth) => growth * size_ratio * size_ratio,
             None => {
                 // `StartBody`: a newborn with less energy than `BodyEnergyAtBirth` is only as big as that share (`newSize = Energy / bodyEnergyAtBirth`).
-                let energy = spawn.energy.unwrap_or_else(|| genome.lay_body_energy(settings));
+                let energy = spawn
+                    .energy
+                    .unwrap_or_else(|| genome.lay_body_energy(settings));
                 let needed = genome.body_energy_at_birth(settings);
-                if energy < needed && needed > 0.0 { energy / needed } else { d2_birth }
+                if energy < needed && needed > 0.0 {
+                    energy / needed
+                } else {
+                    d2_birth
+                }
             }
         };
         if !(d2.is_finite() && d2 > 0.0) {
@@ -4015,6 +4569,9 @@ impl BibiteStore {
             mouth_targets: [0; 10],
             n_mouth_targets: 0,
             mouth_target_ages: [0; 10],
+            cached_wants_grab: false,
+            cached_outputs: [0.0; N_OUTPUTS],
+            cached_outputs_valid: false,
             held_targets: [0; 10],
             n_held_targets: 0,
             phys_stamp: 0,
@@ -4134,8 +4691,22 @@ impl BibiteStore {
             rebuilt[slot] = Some(record);
         }
         self.records = rebuilt;
-        self.summaries = vec![SlotSummary::default(); self.records.len()];
-        self.summary_listed = vec![false; self.records.len()];
+        let slot_count = self.records.len();
+        self.poses = vec![BibitePose::default(); slot_count];
+        self.pose_flags = vec![0; slot_count];
+        self.throttles = vec![SenseThrottle::default(); slot_count];
+        for (slot, entry) in self.records.iter().enumerate() {
+            if let Some(record) = entry.as_ref() {
+                sync_pose_from_record(
+                    &mut self.poses[slot],
+                    &mut self.pose_flags[slot],
+                    &mut self.throttles[slot],
+                    record,
+                );
+            }
+        }
+        self.summaries = vec![SlotSummary::default(); slot_count];
+        self.summary_listed = vec![false; slot_count];
         self.summary_touched.clear();
         self.summaries_all = true;
         self.generations = checkpoint.generations;
@@ -4839,6 +5410,8 @@ pub struct BibiteScratch {
     swallows: Vec<PendingSwallow>,
     /// The relative pose of each held body at the grab, by the held body's tag and the holder's (a pellet may be held by several bibites at once): `(held tag, holder tag, the held body's origin in the holder's frame, the relative rotation)`.
     weld_frames: Vec<(u64, u64, Vec2, f32)>,
+    /// O(1) lookup from pellet handle slot -> index in `pellet_ids` (validated against `pellet_ids[idx] == pellet_id`).
+    pellet_body_offset: Vec<u32>,
     /// The grabs let go of this tick, `(holder tag, held tag)`: the game destroys a `FixedJoint2D` at the end of the frame, so the joint is still there for the physics
     /// steps of the tick in which the mouth lets go (the recoil of a throw is added to a holder that is still welded to what it held).
     pending_releases: Vec<(u64, u64)>,
@@ -4859,6 +5432,8 @@ pub struct BibiteScratch {
     /// body `i` was given.
     kept_bibite_bodies: usize,
     bibite_body_gens: Vec<u32>,
+    /// Cached `centre_of_mass(body)` per kept bibite body (recomputed only when `bibite_body_gens` changes).
+    bibite_body_coms: Vec<Vec2>,
     physics: phys::PhysicsScratch,
     bibite_ids: Vec<BibiteId>,
     pellet_ids: Vec<PelletId>,
@@ -4943,7 +5518,7 @@ struct PoolPart {
 /// the lines of a record that the three have in common are fetched from memory once and are still in the core's own cache for
 /// the next (64 records with their hot lines are well under the 512 KB of a core's L2). Measured at 20,000 bibites, any block
 /// from 16 to 1,024 records runs the same: the gain over three passes is in the memory trips and the three fork-joins saved.
-const SWEEP_BLOCK: usize = 64;
+const SWEEP_BLOCK: usize = 24;
 
 /// How many stretches of records each worker's share of a sweep over the records is cut into: the stretches are taken by whichever
 /// worker is free, so the more of them there are, the less the slowest one holds the others up at the end of the sweep.
@@ -5038,6 +5613,7 @@ impl BibiteScratch {
         self.physics_bodies.clear();
         self.kept_bibite_bodies = 0;
         self.bibite_body_gens.clear();
+        self.bibite_body_coms.clear();
         self.bibite_ids.clear();
         self.pellet_ids.clear();
         self.egg_ids.clear();
@@ -5183,6 +5759,7 @@ impl BibiteStore {
             zones: ctx.zones,
             bs: &bs,
             dt,
+            attacked_dmg_decay_factor: ATTACKED_DMG_DECAY_BASE.powf(dt),
             plant: &plant_material,
             meat: &meat_material,
             fat_params: &fat_material,
@@ -5222,6 +5799,11 @@ impl BibiteStore {
                 .clock
                 .lap(crate::sim::Stage::BodyBrains, &mut lap);
             for index in 0..id_count {
+                if let Some(ahead_id) = ctx.scratch.ids.get(index + 4)
+                    && let Some(entry) = self.records.get(ahead_id.handle().slot() as usize)
+                {
+                    prefetch_turn((entry as *const Option<BibiteRecord>).cast::<u8>());
+                }
                 let id = ctx.scratch.ids[index];
                 self.tick_brain_post(id, ctx, &env);
             }
@@ -5392,115 +5974,209 @@ impl BibiteStore {
         let rank: &[u32] = &ctx.scratch.rank;
         let wanted_tags: &[u64] = &wanted;
         let wanted_slots: &[bool] = &snapshot_slots;
+        let pellets_ref: &PelletStore = &*ctx.pellets;
         let split_turns = split_turns_enabled();
         let parts: Vec<PoolPart> = self
             .records
             .par_chunks_mut(chunk_len)
-            .map(|chunk| {
-                let mut part = PoolPart::default();
-                let mut due: Vec<usize> = Vec::with_capacity(SWEEP_BLOCK);
-                for block in chunk.chunks_mut(SWEEP_BLOCK) {
-                    // Pass A: metabolism and upkeep, the cadences, who is due for a brain step.
-                    due.clear();
-                    for (offset, entry) in block.iter_mut().enumerate() {
-                        let Some(record) = entry.as_mut() else {
-                            continue;
-                        };
-                        let (is_due, death) = Self::tick_brain_pre_record(record, settings);
-                        if is_due {
-                            due.push(offset);
-                        }
-                        if let Some(death) = death {
-                            part.starved
-                                .push((rank[record.id.handle().slot() as usize], death));
-                        }
-                    }
-                    // The brains that are due.
-                    for &offset in &due {
-                        if let Some(record) = block[offset].as_mut() {
-                            let inputs = Self::assemble_record_inputs(record);
-                            let _ = record.brain.step(&inputs, period);
-                        }
-                    }
-                    // Pass B for the turns that touch nothing but their own record.
-                    for entry in block.iter_mut() {
-                        let Some(record) = entry.as_mut() else {
-                            continue;
-                        };
-                        let slot = record.id.handle().slot();
-                        if wanted_slots.get(slot as usize).copied().unwrap_or(false) {
-                            let tag = bibite_tag(record.id);
-                            if wanted_tags.binary_search(&tag).is_ok() {
-                                part.snapshots
-                                    .push((tag, Some(bibite_snapshot(tag, record))));
-                            }
-                        }
-                        if record.body.dead {
-                            // A corpse's turn is its decay, which touches nothing but its own record (`corpse_tick`), unless the body died
-                            // this tick with eggs in its womb (`OnDeathStatusChange` lays them into the world's egg store: that turn stays
-                            // whole in dense order). A corpse the decay bursts leaves the meat pile, the spilled stomach and its removal to
-                            // its place in the dense order (they reach the pellets, the random numbers and the store). What the others see
-                            // of it is as before: a mouth before it in dense order reads the snapshot taken above, before the decay; one
-                            // after it reads the record, decayed, or finds it gone; bites and swallows are applied after every turn.
-                            // (Most bodies of an old world are corpses: 18,000 of Ringworld's 32,765, every one of them a turn in a row on
-                            // one thread before this.)
-                            let lays_eggs = record.body.dying && record.born && record.egg_layer.n_eggs() > 0;
-                            if !split_turns || lays_eggs {
-                                part.heavy.push((slot, 0));
-                                part.lanes.dead += 1;
-                                part.lanes.heavy += 1;
+            .zip(self.poses.par_chunks_mut(chunk_len))
+            .zip(self.pose_flags.par_chunks_mut(chunk_len))
+            .zip(self.throttles.par_chunks_mut(chunk_len))
+            .map_init(
+                || Vec::with_capacity(SWEEP_BLOCK),
+                |due, (((chunk, pose_chunk), flag_chunk), throttle_chunk)| {
+                    let mut part = PoolPart::default();
+                    for (((block, pose_block), flag_block), throttle_block) in chunk
+                        .chunks_mut(SWEEP_BLOCK)
+                        .zip(pose_chunk.chunks_mut(SWEEP_BLOCK))
+                        .zip(flag_chunk.chunks_mut(SWEEP_BLOCK))
+                        .zip(throttle_chunk.chunks_mut(SWEEP_BLOCK))
+                    {
+                        // Pass A: metabolism and upkeep, the cadences, who is due for a brain step.
+                        due.clear();
+                        for (offset, entry) in block.iter_mut().enumerate() {
+                            let Some(record) = entry.as_mut() else {
                                 continue;
+                            };
+                            let (is_due, death) = Self::tick_brain_pre_record(record, settings);
+                            if is_due {
+                                due.push(offset);
                             }
-                            part.lanes.corpses_in_sweep += 1;
-                            if record.body.corpse_tick(env.dt, env.bs).exploded {
-                                part.heavy.push((slot, turn::CORPSE_DONE));
-                                part.lanes.dead += 1;
-                                part.lanes.heavy += 1;
-                            } else {
-                                part.lanes.light += 1;
+                            if let Some(death) = death {
+                                part.starved
+                                    .push((rank[record.id.handle().slot() as usize], death));
                             }
-                            continue;
                         }
-                        if !record.born || !record.is_ready {
-                            continue;
-                        }
-                        let outputs = record.brain.output_values_copy();
-                        let reasons = pass_b_heavy_reasons(record, &outputs, env.settings, env.dt);
-                        if reasons != 0 {
-                            let mut done = 0;
-                            // The head of the turn (the counters, the stomach, the womb, the fat, the movement, the mouth's latching of
-                            // the outputs) touches nothing but this record when no egg is to be laid, so it is taken here whatever else
-                            // the turn will do. (A revival step comes before it in the dense order: those turns stay whole.)
-                            if split_turns
-                                && reasons & heavy::EGGS == 0
-                                && !(record.body.corpse_decay > 0.0)
-                            {
-                                pass_b_head(record, &mut LocalOnly, env, &outputs);
-                                part.lanes.head_in_sweep += 1;
-                                done = turn::HEAD_DONE;
-                                if reasons & heavy::EMIT != 0 {
-                                    done |= turn::EMITS;
+                        // The brains that are due (batched in 8/4-wide SIMD groups when >= 4 are due in the block).
+                        if due.len() >= 4 {
+                            let n_due = due.len();
+                            let mut due_inputs = [BrainInputs::new(); SWEEP_BLOCK];
+                            let mut due_brains: Vec<&mut Brain> = Vec::with_capacity(n_due);
+                            let mut due_outs: Vec<&mut [f32; N_OUTPUTS]> =
+                                Vec::with_capacity(n_due);
+                            let mut cursor = 0usize;
+                            for (offset, entry) in block.iter_mut().enumerate() {
+                                if cursor >= n_due {
+                                    break;
+                                }
+                                if offset != due[cursor] {
+                                    continue;
+                                }
+                                if let Some(record) = entry.as_mut() {
+                                    due_inputs[cursor] = Self::assemble_record_inputs(record);
+                                    record.cached_outputs_valid = true;
+                                    due_brains.push(&mut record.brain);
+                                    due_outs.push(&mut record.cached_outputs);
+                                }
+                                cursor += 1;
+                            }
+                            let len = due_brains.len();
+                            Brain::step_batch_into(
+                                &mut due_brains,
+                                &due_inputs[..len],
+                                period,
+                                &mut due_outs,
+                            );
+                        } else {
+                            for &offset in due.iter() {
+                                if let Some(record) = block[offset].as_mut() {
+                                    let inputs = Self::assemble_record_inputs(record);
+                                    record.brain.step_into(
+                                        &inputs,
+                                        period,
+                                        &mut record.cached_outputs,
+                                    );
+                                    record.cached_outputs_valid = true;
                                 }
                             }
-                            part.heavy.push((slot, done));
-                            part.lanes.add_reasons(reasons);
-                            continue;
                         }
-                        part.lanes.light += 1;
-                        if pass_b_live(record, &mut LocalOnly, env, &outputs, &[]) {
-                            part.deaths.push((
-                                rank[slot as usize],
-                                PendingDeath {
-                                    id: record.id,
-                                    cause: DeathCause::Starvation,
-                                    swallowed: false,
-                                },
-                            ));
+                        // Pass B for the turns that touch nothing but their own record.
+                        for (((entry, pose), flags), throttle) in block
+                            .iter_mut()
+                            .zip(pose_block.iter_mut())
+                            .zip(flag_block.iter_mut())
+                            .zip(throttle_block.iter_mut())
+                        {
+                            let Some(record) = entry.as_mut() else {
+                                continue;
+                            };
+                            let slot = record.id.handle().slot();
+                            if wanted_slots.get(slot as usize).copied().unwrap_or(false) {
+                                let tag = bibite_tag(record.id);
+                                if wanted_tags.binary_search(&tag).is_ok() {
+                                    part.snapshots
+                                        .push((tag, Some(bibite_snapshot(tag, record))));
+                                }
+                            }
+                            if record.body.dead {
+                                // A corpse's turn is its decay, which touches nothing but its own record (`corpse_tick`), unless the body died
+                                // this tick with eggs in its womb (`OnDeathStatusChange` lays them into the world's egg store: that turn stays
+                                // whole in dense order). A corpse the decay bursts leaves the meat pile, the spilled stomach and its removal to
+                                // its place in the dense order (they reach the pellets, the random numbers and the store). What the others see
+                                // of it is as before: a mouth before it in dense order reads the snapshot taken above, before the decay; one
+                                // after it reads the record, decayed, or finds it gone; bites and swallows are applied after every turn.
+                                // (Most bodies of an old world are corpses: 18,000 of Ringworld's 32,765, every one of them a turn in a row on
+                                // one thread before this.)
+                                let lays_eggs = record.body.dying
+                                    && record.born
+                                    && record.egg_layer.n_eggs() > 0;
+                                if !split_turns || lays_eggs {
+                                    pose.phys_stamp = 0;
+                                    *flags = 0;
+                                    part.heavy.push((slot, 0));
+                                    part.lanes.dead += 1;
+                                    part.lanes.heavy += 1;
+                                    continue;
+                                }
+                                part.lanes.corpses_in_sweep += 1;
+                                if record.body.corpse_tick(env.dt, env.bs).exploded {
+                                    pose.phys_stamp = 0;
+                                    *flags = 0;
+                                    part.heavy.push((slot, turn::CORPSE_DONE));
+                                    part.lanes.dead += 1;
+                                    part.lanes.heavy += 1;
+                                } else {
+                                    // `corpse_tick` only mutates health/energy/decay, never geometry or organ masses;
+                                    // compute the rigid-body cache once after spawn/bite/settings change and re-stamp on
+                                    // subsequent ticks so corpses also hit the 64-byte `BibitePose` path in `build-bibites`.
+                                    if record.phys_stamp == 0 {
+                                        record.refresh_physics_cache(env);
+                                    } else {
+                                        record.phys_stamp = env.epoch;
+                                    }
+                                    sync_pose_from_record(pose, flags, throttle, record);
+                                    part.lanes.light += 1;
+                                }
+                                continue;
+                            }
+                            if !record.born || !record.is_ready {
+                                sync_pose_from_record(pose, flags, throttle, record);
+                                continue;
+                            }
+                            let outputs = record.outputs_cached();
+                            let reasons =
+                                pass_b_heavy_reasons(record, &outputs, env.settings, env.dt);
+                            if reasons != 0 {
+                                let mut done = 0;
+                                // The head of the turn (the counters, the stomach, the womb, the fat, the movement, the mouth's latching of
+                                // the outputs) touches nothing but this record when no egg is to be laid, so it is taken here whatever else
+                                // the turn will do. (A revival step comes before it in the dense order: those turns stay whole.)
+                                #[allow(clippy::neg_cmp_op_on_partial_ord)]
+                                if split_turns
+                                    && reasons & heavy::EGGS == 0
+                                    && !(record.body.corpse_decay > 0.0)
+                                {
+                                    let up = pass_b_head(record, &mut LocalOnly, env, &outputs);
+                                    // Most bibites with mouth/held targets are idle this tick (in bite cooldown,
+                                    // not releasing, not grabbing a new target, and no live plant pellet in mouth):
+                                    // finish `pass_b_post` right here in the parallel sweep with `record` hot in L1.
+                                    if !cfg!(test)
+                                        && reasons & heavy::EMIT == 0
+                                        && mouth_is_idle(record, &outputs, pellets_ref)
+                                    {
+                                        part.lanes.light += 1;
+                                        if pass_b_post(record, &mut LocalOnly, env, &outputs, up) {
+                                            part.deaths.push((
+                                                rank[slot as usize],
+                                                PendingDeath {
+                                                    id: record.id,
+                                                    cause: DeathCause::Starvation,
+                                                    swallowed: false,
+                                                },
+                                            ));
+                                        }
+                                        sync_pose_from_record(pose, flags, throttle, record);
+                                        continue;
+                                    }
+                                    part.lanes.head_in_sweep += 1;
+                                    done = turn::HEAD_DONE;
+                                    if reasons & heavy::EMIT != 0 {
+                                        done |= turn::EMITS;
+                                    }
+                                }
+                                pose.phys_stamp = 0;
+                                *flags = 0;
+                                part.heavy.push((slot, done));
+                                part.lanes.add_reasons(reasons);
+                                continue;
+                            }
+                            part.lanes.light += 1;
+                            if pass_b_live(record, &mut LocalOnly, env, &outputs, &[]) {
+                                part.deaths.push((
+                                    rank[slot as usize],
+                                    PendingDeath {
+                                        id: record.id,
+                                        cause: DeathCause::Starvation,
+                                        swallowed: false,
+                                    },
+                                ));
+                            }
+                            sync_pose_from_record(pose, flags, throttle, record);
                         }
                     }
-                }
-                part
-            })
+                    part
+                },
+            )
             .collect();
         let mut heavy_slots: Vec<(u32, u8)> = Vec::new();
         let mut pool_deaths: Vec<(u32, PendingDeath)> = Vec::new();
@@ -5614,31 +6290,44 @@ impl BibiteStore {
             let parts: Vec<Vec<(u32, PendingDeath)>> = self
                 .records
                 .par_chunks_mut(chunk_len)
+                .zip(self.poses.par_chunks_mut(chunk_len))
+                .zip(self.pose_flags.par_chunks_mut(chunk_len))
+                .zip(self.throttles.par_chunks_mut(chunk_len))
                 .enumerate()
-                .map(|(index, chunk)| {
-                    let base = index * chunk_len;
-                    let first = slots.partition_point(|slot| (*slot as usize) < base);
-                    let end = slots.partition_point(|slot| (*slot as usize) < base + chunk.len());
-                    let mut deaths = Vec::new();
-                    for &slot in &slots[first..end] {
-                        let Some(record) = chunk[slot as usize - base].as_mut() else {
-                            continue;
-                        };
-                        let outputs = record.brain.output_values_copy();
-                        let up = crate::math::unity::transform_up(record.rot);
-                        if pass_b_post(record, &mut LocalOnly, env, &outputs, up) {
-                            deaths.push((
-                                rank[slot as usize],
-                                PendingDeath {
-                                    id: record.id,
-                                    cause: DeathCause::Starvation,
-                                    swallowed: false,
-                                },
-                            ));
+                .map(
+                    |(index, (((chunk, pose_chunk), flag_chunk), throttle_chunk))| {
+                        let base = index * chunk_len;
+                        let first = slots.partition_point(|slot| (*slot as usize) < base);
+                        let end =
+                            slots.partition_point(|slot| (*slot as usize) < base + chunk.len());
+                        let mut deaths = Vec::new();
+                        for &slot in &slots[first..end] {
+                            let offset = slot as usize - base;
+                            let Some(record) = chunk[offset].as_mut() else {
+                                continue;
+                            };
+                            let outputs = record.outputs_cached();
+                            let up = crate::math::unity::transform_up(record.rot);
+                            if pass_b_post(record, &mut LocalOnly, env, &outputs, up) {
+                                deaths.push((
+                                    rank[slot as usize],
+                                    PendingDeath {
+                                        id: record.id,
+                                        cause: DeathCause::Starvation,
+                                        swallowed: false,
+                                    },
+                                ));
+                            }
+                            sync_pose_from_record(
+                                &mut pose_chunk[offset],
+                                &mut flag_chunk[offset],
+                                &mut throttle_chunk[offset],
+                                record,
+                            );
                         }
-                    }
-                    deaths
-                })
+                        deaths
+                    },
+                )
                 .collect();
             for part in parts {
                 pool_deaths.extend(part);
@@ -5669,7 +6358,8 @@ impl BibiteStore {
             return (false, None);
         }
         // `UseEnergy((metabolism + brain.brainUpkeepCost) * Time.fixedDeltaTime)`: the argument is one double expression rounded once.
-        let upkeep = ((f64::from(record.body.metabolism) + f64::from(record.derived.brain_upkeep)) * f64::from(dt)) as f32;
+        let upkeep = ((f64::from(record.body.metabolism) + f64::from(record.derived.brain_upkeep))
+            * f64::from(dt)) as f32;
         // A new frame of the game: the `Hurting` calls of the last one are over (see `BodyState::death_hurts`).
         record.body.death_hurts = 0;
         let spend = record.body.use_energy(upkeep, true);
@@ -5845,6 +6535,7 @@ impl BibiteStore {
                                 let slot = (chunk_base + offset) as u32;
                                 if slots_part.binary_search(&slot).is_ok() {
                                     if let Some(record) = entry.as_mut() {
+                                        record.cached_outputs_valid = false;
                                         brains.push(&mut record.brain);
                                     }
                                 }
@@ -5869,6 +6560,7 @@ impl BibiteStore {
             for (slot, entry) in self.records.iter_mut().enumerate() {
                 if due_slots.binary_search(&(slot as u32)).is_ok() {
                     if let Some(record) = entry.as_mut() {
+                        record.cached_outputs_valid = false;
                         brains.push(&mut record.brain);
                     }
                 }
@@ -5881,6 +6573,9 @@ impl BibiteStore {
     /// propulsion kinematics, in dense iteration order.
     fn tick_brain_post(&mut self, id: BibiteId, ctx: &mut BibiteTickCtx<'_>, env: &OrganEnv<'_>) {
         let (bs, dt) = (env.bs, env.dt);
+        let Some(slot) = self.slot_of(id) else {
+            return;
+        };
         {
             let Some(record) = self.get_mut(id) else {
                 return;
@@ -5905,10 +6600,14 @@ impl BibiteStore {
                 let tick = record.body.corpse_tick(dt, bs);
                 if tick.exploded {
                     self.burst_corpse(id, ctx);
+                } else {
+                    record.refresh_physics_cache(env);
+                    self.sync_pose_slot(slot);
                 }
                 return;
             }
             if !record.born || !record.is_ready {
+                self.sync_pose_slot(slot);
                 return;
             }
             // `Revival`'s 0.1 s steps (a live bibite with a corpse decay left is being revived).
@@ -5918,6 +6617,22 @@ impl BibiteStore {
                     record.revival_step();
                 }
             }
+            // Fast path (~90%+ of bibites): when the mouth has no targets, stay inside this
+            // single `record` borrow and skip `mouth_snapshots` (avoids 3 handle lookups,
+            // `[TargetSnapshot::default(); 10]` stack zeroing, and `sort_by`).
+            if record.n_mouth_targets == 0 {
+                let outputs = record.outputs_cached();
+                let non_finite = pass_b_live(record, &mut CtxShared(&mut *ctx), env, &outputs, &[]);
+                if non_finite {
+                    ctx.scratch.deaths.push(PendingDeath {
+                        id,
+                        cause: DeathCause::Starvation,
+                        swallowed: false,
+                    });
+                }
+                self.sync_pose_slot(slot);
+                return;
+            }
         }
         let Some((snapshots, count)) = self.mouth_snapshots(id, ctx) else {
             return;
@@ -5925,7 +6640,7 @@ impl BibiteStore {
         let Some(record) = self.get_mut(id) else {
             return;
         };
-        let outputs = record.brain.output_values_copy();
+        let outputs = record.outputs_cached();
         let non_finite = pass_b_live(
             record,
             &mut CtxShared(&mut *ctx),
@@ -5940,6 +6655,7 @@ impl BibiteStore {
                 swallowed: false,
             });
         }
+        self.sync_pose_slot(slot);
     }
 
     /// The burst of a corpse whose decay ([`BodyState::corpse_tick`]) took its health below zero this tick: the meat pile, the spilled
@@ -5970,11 +6686,12 @@ impl BibiteStore {
         id: BibiteId,
         ctx: &mut BibiteTickCtx<'_>,
     ) -> Option<([TargetSnapshot; 10], usize)> {
-        let (targets, count) = match self.get(id) {
-            Some(record) => (record.mouth_targets, record.n_mouth_targets as usize),
-            None => return None,
-        };
+        let record = self.get(id)?;
+        let (targets, count) = (record.mouth_targets, record.n_mouth_targets as usize);
         let mut snapshots = [TargetSnapshot::default(); 10];
+        if count == 0 {
+            return Some((snapshots, 0));
+        }
         for index in 0..count {
             snapshots[index] = self
                 .target_snapshot(id, targets[index], ctx)
@@ -5990,8 +6707,14 @@ impl BibiteStore {
         // from the mouth transform (the bibite origin) every update, so the
         // nearest target is bitten/swallowed first. Stable sort keeps
         // trigger order as the tie-break.
-        let origin = self.get(id)?.pos;
-        snapshots[..count].sort_by(|a, b| a.pos.distance(origin).total_cmp(&b.pos.distance(origin)));
+        if count > 1 {
+            let origin = self.get(id)?.pos;
+            snapshots[..count].sort_by(|a, b| {
+                (a.pos - origin)
+                    .length_sq()
+                    .total_cmp(&(b.pos - origin).length_sq())
+            });
+        }
         Some((snapshots, count))
     }
 
@@ -6008,12 +6731,23 @@ impl BibiteStore {
         let Some((snapshots, count)) = self.mouth_snapshots(id, ctx) else {
             return false;
         };
-        let Some(record) = self.get_mut(id) else {
+        let Some(slot) = self.slot_of(id) else {
             return false;
         };
-        let outputs = record.brain.output_values_copy();
-        organs_hooks(record, &mut CtxShared(&mut *ctx), &outputs, &snapshots[..count]);
+        let Some(record) = self.records[slot].as_mut() else {
+            return false;
+        };
+        let outputs = record.outputs_cached();
+        organs_hooks(
+            record,
+            &mut CtxShared(&mut *ctx),
+            &outputs,
+            &snapshots[..count],
+        );
         if leave {
+            record.phys_stamp = 0;
+            self.poses[slot].phys_stamp = 0;
+            self.pose_flags[slot] = 0;
             return true;
         }
         let up = crate::math::unity::transform_up(record.rot);
@@ -6024,6 +6758,7 @@ impl BibiteStore {
                 swallowed: false,
             });
         }
+        self.sync_pose_slot(slot);
         false
     }
 
@@ -6095,11 +6830,19 @@ impl BibiteStore {
     /// `BibiteMouth.ReleaseAndMaybeThrowAllHeldObjects` (cs:777-810), the throwing half: the force comes from the mass of everything held
     /// (`links.Sum(mass)`), every held body gets `up * force / nHeld` as an impulse (its velocity changes by impulse / mass, on top of the
     /// velocity it has), and the holder is pushed back by the whole force when the grab is below -0.25.
-    fn resolve_throw(&mut self, throw: &PendingThrow, pellets: &mut PelletStore, settings: &SimSettings) {
+    fn resolve_throw(
+        &mut self,
+        throw: &PendingThrow,
+        pellets: &mut PelletStore,
+        settings: &SimSettings,
+    ) {
         let masses: Vec<(BibiteId, f32)> = throw
             .prey
             .iter()
-            .filter_map(|id| self.get(*id).map(|record| (*id, record.current_mass(settings).max(0.001))))
+            .filter_map(|id| {
+                self.get(*id)
+                    .map(|record| (*id, record.current_mass(settings).max(0.001)))
+            })
             .collect();
         let pellet_masses: Vec<(PelletId, f32, PelletPose)> = throw
             .pellets
@@ -6107,14 +6850,25 @@ impl BibiteStore {
             .filter_map(|id| {
                 let view = pellets.get(*id)?;
                 let density = pellets.materials().get(view.material).mass_density;
-                Some((*id, (view.amount * density).max(0.000_1), pellets.pose(*id)?))
+                Some((
+                    *id,
+                    (view.amount * density).max(0.000_1),
+                    pellets.pose(*id)?,
+                ))
             })
             .collect();
-        let total: f32 = masses.iter().map(|(_, mass)| *mass).sum::<f32>() + pellet_masses.iter().map(|(_, mass, _)| *mass).sum::<f32>();
+        let total: f32 = masses.iter().map(|(_, mass)| *mass).sum::<f32>()
+            + pellet_masses.iter().map(|(_, mass, _)| *mass).sum::<f32>();
         if total <= 0.0 {
             return;
         }
-        let force = crate::organs::throw_force_magnitude(throw.throwing_force_factor, throw.jaw_strength, throw.desire, total, throw.jaw_mass);
+        let force = crate::organs::throw_force_magnitude(
+            throw.throwing_force_factor,
+            throw.jaw_strength,
+            throw.desire,
+            total,
+            throw.jaw_mass,
+        );
         // The game's arithmetic overflows for a mass that big (a held wall of the maze save weighs infinity, plant density 1e35: infinity over infinity is NaN, and a few
         // thousand times the jaw's strength of mass makes the product infinite, `BibiteMouth.cs:792`): a force that is not a number moves nothing here (what Unity's
         // `AddForce` does with one was not found out). Added to the velocities it made them NaN, and a bibite with a NaN pose dies as a hazard.
@@ -6127,7 +6881,13 @@ impl BibiteStore {
             }
         }
         for (id, mass, pose) in pellet_masses {
-            let _ = pellets.set_pose(id, PelletPose { velocity: pose.velocity + throw.up * (force / throw.n_held / mass), ..pose });
+            let _ = pellets.set_pose(
+                id,
+                PelletPose {
+                    velocity: pose.velocity + throw.up * (force / throw.n_held / mass),
+                    ..pose
+                },
+            );
         }
         if throw.desire < -0.25 {
             if let Some(holder) = self.get_mut(throw.holder) {
@@ -6285,7 +7045,12 @@ impl BibiteStore {
             );
             let report = report_for_numbers(report, had_numbers);
             record.let_go_on_death(ctx.pellets);
-            (report, record.pos, record.body.geometry.body_length / 2.0, bursts)
+            (
+                report,
+                record.pos,
+                record.body.geometry.body_length / 2.0,
+                bursts,
+            )
         };
         if let Some(energy) = report.meat_energy {
             for _ in 0..bursts {
@@ -6346,6 +7111,8 @@ struct OrganEnv<'a> {
     zones: &'a [ZoneCircle],
     bs: &'a BodySettings,
     dt: f32,
+    /// Precomputed `ATTACKED_DMG_DECAY_BASE.powf(dt)` once per tick instead of per bitten bibite.
+    attacked_dmg_decay_factor: f32,
     plant: &'a MaterialParams,
     meat: &'a MaterialParams,
     fat_params: &'a MaterialParams,
@@ -6591,7 +7358,7 @@ fn pass_b_heavy_reasons(
     let want_to_lay = outputs[Output::Want2Lay.index()];
     if want_to_lay >= LAYING_THRESHOLD {
         let mut womb = record.egg_layer;
-        let rate = record.genome.metabolic_rate();
+        let rate = record.body.params.metabolic_rate;
         let probe = womb.update(
             dt,
             outputs[Output::EggProduction.index()],
@@ -6611,6 +7378,76 @@ fn pass_b_heavy_reasons(
         }
     }
     reasons
+}
+
+/// Returns `true` when `organs_hooks` (`plant_in_mouth`, `vomit`, `release_grab`, `tick_mouth`)
+/// is guaranteed to be a complete no-op for `record` after `pass_b_head` has already latched
+/// `record.mouth` outputs and incremented `bite_progress`.
+#[inline]
+fn mouth_is_idle(record: &BibiteRecord, outputs: &[f32; N_OUTPUTS], pellets: &PelletStore) -> bool {
+    let bite_period = record.mouth_derived.bite_period;
+    // 1. Vomit (`organs_hooks`): runs whenever `want_eat < VOMIT_WANT_EAT && bite_progress >= bite_period`.
+    if outputs[Output::Want2Eat.index()] < VOMIT_WANT_EAT
+        && record.mouth.bite_progress >= bite_period
+    {
+        return false;
+    }
+    let n_held = record.n_held_targets as usize;
+    let n_mouth = record.n_mouth_targets as usize;
+    // 2. Explicit release (`organs_hooks`): runs when `desire_grab <= -MOUTH_DEAD_ZONE` and holding something.
+    if n_held > 0 && record.mouth.desire_grab <= -MOUTH_DEAD_ZONE {
+        return false;
+    }
+    // 3. Held-target exit (`tick_mouth`): any held target not still inside `mouth_targets` with `age == 0` is released.
+    for h in 0..n_held {
+        let tag = record.held_targets[h];
+        let still_inside = (0..n_mouth)
+            .any(|m| record.mouth_targets[m] == tag && record.mouth_target_ages[m] == 0);
+        if !still_inside {
+            return false;
+        }
+    }
+    // 4. Mouth targets (`plant_in_mouth` + `tick_mouth` grab/swallow/attack/bite).
+    if n_mouth > 0 {
+        let self_tag = bibite_tag(record.id);
+        let wants_new_grab =
+            record.mouth.desire_grab >= MOUTH_DEAD_ZONE && n_held < record.held_targets.len();
+        let bite_or_ongoing =
+            record.mouth.attacked_last_frame || record.mouth.bite_ready(bite_period);
+        let can_attack = record.mouth.desire_attack > MOUTH_DEAD_ZONE && bite_or_ongoing;
+        let can_chew_pellet = (record.mouth.desire_attack > MOUTH_DEAD_ZONE
+            || record.mouth.desire_eat > MOUTH_DEAD_ZONE)
+            && bite_or_ongoing;
+        for m in 0..n_mouth {
+            let tag = record.mouth_targets[m];
+            if tag == self_tag || egg_id_from_tag(tag).is_some() {
+                continue;
+            }
+            // Any live plant pellet could increment `plant_contact_ticks` (unless eaten earlier in dense order).
+            if let Some(pid) = pellet_id_from_tag(tag) {
+                if pellets.material(pid) == Some(MaterialKind::Plant) || can_chew_pellet {
+                    return false;
+                }
+            }
+            let grabbed = record.is_held(tag);
+            if wants_new_grab && !grabbed {
+                return false;
+            }
+            if record.mouth.can_swallow
+                && if grabbed {
+                    record.mouth.desire_eat >= record.mouth.desire_grab
+                } else {
+                    record.mouth.desire_eat > MOUTH_DEAD_ZONE
+                }
+            {
+                return false;
+            }
+            if can_attack {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 /// A live, born and ready bibite's pass-B turn after its mouth targets were looked at: the attacked-damage decay, the organs,
@@ -6638,7 +7475,9 @@ fn pass_b_head<S: OrganShared>(
     // `BibiteBody.cs:622-625`: after the brain step and before the
     // organs, `attackedDmg` decays every fixed update.
     if record.body.attacked_dmg > 0.0 {
-        record.body.attacked_dmg = attacked_dmg_decay(record.body.attacked_dmg, env.dt);
+        record.body.attacked_dmg = (record.body.attacked_dmg * env.attacked_dmg_decay_factor
+            - ATTACKED_DMG_DECAY_LINEAR * env.dt)
+            .max(0.0);
     }
     organs_head(record, shared, env, outputs)
 }
@@ -6655,9 +7494,7 @@ fn pass_b_post<S: OrganShared>(
 ) -> bool {
     let (bs, dt) = (env.bs, env.dt);
     organs_post(record, shared, env, outputs, up);
-    let clock_tick = record
-        .clock
-        .tick(dt, record.brain.output_value(Output::ClkReset));
+    let clock_tick = record.clock.tick(dt, outputs[Output::ClkReset.index()]);
     if clock_tick.aged {
         // `clock.OnAging` -> `UpdateMetabolism` every 120 s alive
         // (`BibiteBody.cs:510`, `InternalClock.cs:86-89`).
@@ -6729,14 +7566,17 @@ fn organs_head<S: OrganShared>(
     );
     let rate = record.growth_genes.metabolic_rate;
     // Stomach.
-    let stomach_before = record.stomach.total_amount();
-    let digest = record
-        .stomach
-        .update(dt, outputs[Output::Digestion.index()], rate, plant, meat);
-    record.feeding.stomach_digested_u2 +=
-        f64::from((stomach_before - record.stomach.total_amount()).max(0.0));
-    record.feeding.stomach_energy_gain_e += f64::from(digest.energy_gain);
-    record.body.gain_energy(digest.energy_gain);
+    if !record.stomach.is_empty() {
+        let stomach_before = record.stomach.total_amount();
+        let digest =
+            record
+                .stomach
+                .update(dt, outputs[Output::Digestion.index()], rate, plant, meat);
+        record.feeding.stomach_digested_u2 +=
+            f64::from((stomach_before - record.stomach.total_amount()).max(0.0));
+        record.feeding.stomach_energy_gain_e += f64::from(digest.energy_gain);
+        record.body.gain_energy(digest.energy_gain);
+    }
     // Egg layer.
     let egg_tick = record.egg_layer.update(
         dt,
@@ -6931,22 +7771,27 @@ fn apply_environment_steering(
         // and the bibite steers for ITS centre when it is outside that one. The scan keeps a vector `val4` to the chosen zone's edge: a zone replaces the
         // chosen one when `distance - radius` (negative inside it) is less than the length of that vector (infinite at first), so the last zone the bibite is
         // inside wins over the ones before it.
-        let mut chosen: Option<&ZoneCircle> = None;
+        let mut chosen: Option<(Vec2, f32, f32)> = None;
         let mut reach = f32::INFINITY;
         for zone in zones {
             let to_centre = zone.pos - record.pos;
             let distance = to_centre.length();
             if distance - zone.radius < reach {
                 // `val5 - radius * val5.normalized`: along the line to the centre, `|distance - radius|` long (nothing when the bibite is at the centre of a zero-radius zone).
-                reach = if distance > 0.0 { (distance - zone.radius).abs() } else { 0.0 };
-                chosen = Some(zone);
+                reach = if distance > 0.0 {
+                    (distance - zone.radius).abs()
+                } else {
+                    0.0
+                };
+                chosen = Some((to_centre, distance, zone.radius));
             }
         }
-        if let Some(zone) = chosen {
-            let to_centre = zone.pos - record.pos;
-            let distance = to_centre.length();
-            if distance > zone.radius {
-                let weight = void_avoidance_weight(distance - zone.radius, settings.scenario.void_avoidance_distance);
+        if let Some((to_centre, distance, radius)) = chosen {
+            if distance > radius {
+                let weight = void_avoidance_weight(
+                    distance - radius,
+                    settings.scenario.void_avoidance_distance,
+                );
                 // `Mathf.Tanh(Vector2.SignedAngle(up, val4))`: the angle in degrees.
                 let angle = up.cross(to_centre).atan2(up.dot(to_centre)).to_degrees();
                 turn = blend_turn_towards(turn, angle, weight);
@@ -6956,9 +7801,12 @@ fn apply_environment_steering(
     // Void avoidance runs before shade avoidance in the game (cs:272-307).
     if settings.scenario.shade_avoidance && settings.scenario.shade_outside_of_bounds {
         let out2 = out_of_bound_dist_sq(sim_size);
-        let to_origin = -record.pos;
-        let angle = up.cross(to_origin).atan2(up.dot(to_origin)).to_degrees();
-        turn = shade_avoidance_steering(turn, record.pos.length_sq(), out2, angle);
+        let dist_sq = record.pos.length_sq();
+        if dist_sq > out2 {
+            let to_origin = -record.pos;
+            let angle = up.cross(to_origin).atan2(up.dot(to_origin)).to_degrees();
+            turn = shade_avoidance_steering(turn, dist_sq, out2, angle);
+        }
     }
     turn = clamp(turn, -1.0, 1.0) * penalty;
     let accelerate = if derived.muscle_move_strength > f32::EPSILON {
@@ -7043,7 +7891,8 @@ fn tick_mouth(record: &mut BibiteRecord, ctx: &mut BibiteTickCtx<'_>, targets: &
     let mut held_at = 0;
     while held_at < record.n_held_targets as usize {
         let tag = record.held_targets[held_at];
-        let inside = (0..record.n_mouth_targets as usize).any(|at| record.mouth_targets[at] == tag && record.mouth_target_ages[at] == 0);
+        let inside = (0..record.n_mouth_targets as usize)
+            .any(|at| record.mouth_targets[at] == tag && record.mouth_target_ages[at] == 0);
         if inside {
             held_at += 1;
         } else {
@@ -7073,12 +7922,11 @@ fn tick_mouth(record: &mut BibiteRecord, ctx: &mut BibiteTickCtx<'_>, targets: &
         }
         let grabbed = record.is_held(target.tag);
         let can_swallow = record.mouth.can_swallow
-            && record.mouth.desire_eat
-                > if grabbed {
-                    record.mouth.desire_grab
-                } else {
-                    MOUTH_DEAD_ZONE
-                };
+            && if grabbed {
+                record.mouth.desire_eat >= record.mouth.desire_grab
+            } else {
+                record.mouth.desire_eat > MOUTH_DEAD_ZONE
+            };
         if can_swallow {
             match try_swallow_bibite(
                 target.body_length,
@@ -7201,12 +8049,11 @@ fn tick_mouth_pellet(
     }
     let grabbed = record.is_held(target.tag);
     let can_swallow = record.mouth.can_swallow
-        && record.mouth.desire_eat
-            > if grabbed {
-                record.mouth.desire_grab
-            } else {
-                MOUTH_DEAD_ZONE
-            };
+        && if grabbed {
+            record.mouth.desire_eat >= record.mouth.desire_grab
+        } else {
+            record.mouth.desire_eat > MOUTH_DEAD_ZONE
+        };
     if can_swallow {
         match try_swallow_pellet(
             target.radius,
@@ -7247,29 +8094,39 @@ fn tick_mouth_pellet(
             PelletSwallow::NeedsBite | PelletSwallow::NoSpace | PelletSwallow::TooBig => {}
         }
     }
-    if record.mouth.desire_attack <= MOUTH_DEAD_ZONE {
+    let wants_bite_pellet =
+        record.mouth.desire_attack > MOUTH_DEAD_ZONE || record.mouth.desire_eat > MOUTH_DEAD_ZONE;
+    if !wants_bite_pellet {
         return;
     }
     let ongoing = record.mouth.attacked_last_frame;
     if !ongoing && !record.mouth.bite_ready(bite_period) {
         return;
     }
-    if !ongoing {
-        record.mouth.consume_bite_period(bite_period);
-    }
     let cohesiveness = if target.material == 0 {
         plant.cohesiveness
     } else {
         meat.cohesiveness
     };
+    let effective_bite_strength = if record.mouth.desire_attack > record.mouth.desire_eat {
+        record.mouth.bite_strength
+    } else {
+        crate::organs::bite_force(
+            record.mouth.desire_attack.max(record.mouth.desire_eat),
+            record.mouth_derived.jaw_strength,
+        )
+    };
     let input = pellet_bite_input(
         record.mouth.mouth_opening,
-        record.mouth.bite_strength,
+        effective_bite_strength,
         cohesiveness,
         target.radius,
     );
     let chunk = bite_chunk_area(&input);
     if record.mouth.desire_attack > record.mouth.desire_eat {
+        if !ongoing {
+            record.mouth.consume_bite_period(bite_period);
+        }
         let normal = (record.pos - target.pos).normalized();
         if let Some(ripped) = ctx.pellets.rip_chunk(
             pellet_id,
@@ -7295,6 +8152,9 @@ fn tick_mouth_pellet(
     let amount = chunk.min(space).min(target.amount);
     if amount <= 0.0 {
         return;
+    }
+    if !ongoing && record.mouth.desire_attack <= record.mouth.desire_eat {
+        record.mouth.consume_bite_period(bite_period);
     }
     let removed = if target.amount - amount < settings.scenario.min_pellet_size {
         ctx.pellets.remove(pellet_id);
@@ -7351,7 +8211,9 @@ impl BibiteRecord {
     fn release_tag(&mut self, tag: u64, ctx: &mut BibiteTickCtx<'_>) {
         let count = self.n_held_targets as usize;
         if let Some(index) = self.held_targets[..count].iter().position(|t| *t == tag) {
-            ctx.scratch.pending_releases.push((bibite_tag(self.id), tag));
+            ctx.scratch
+                .pending_releases
+                .push((bibite_tag(self.id), tag));
             self.held_targets[index] = self.held_targets[count - 1];
             self.n_held_targets -= 1;
             self.mouth.n_held = self.n_held_targets as usize;
@@ -7443,8 +8305,12 @@ fn release_grab(record: &mut BibiteRecord, ctx: &mut BibiteTickCtx<'_>) {
     if record.mouth.desire_grab <= -0.25 {
         ctx.scratch.throws.push(PendingThrow {
             holder: record.id,
-            prey: (0..count).filter_map(|index| bibite_id_from_tag(record.held_targets[index])).collect(),
-            pellets: (0..count).filter_map(|index| pellet_id_from_tag(record.held_targets[index])).collect(),
+            prey: (0..count)
+                .filter_map(|index| bibite_id_from_tag(record.held_targets[index]))
+                .collect(),
+            pellets: (0..count)
+                .filter_map(|index| pellet_id_from_tag(record.held_targets[index]))
+                .collect(),
             up: crate::math::unity::transform_up(record.rot),
             n_held: count as f32,
             throwing_force_factor: ctx.settings.scenario.throwing_force_factor,
@@ -7454,7 +8320,9 @@ fn release_grab(record: &mut BibiteRecord, ctx: &mut BibiteTickCtx<'_>) {
         });
     }
     for index in 0..count {
-        ctx.scratch.pending_releases.push((bibite_tag(record.id), record.held_targets[index]));
+        ctx.scratch
+            .pending_releases
+            .push((bibite_tag(record.id), record.held_targets[index]));
         if let Some(id) = pellet_id_from_tag(record.held_targets[index]) {
             ctx.pellets.set_held(id, false);
         }
@@ -7663,12 +8531,13 @@ fn after_step(record: &mut BibiteRecord, index: usize, after: &AfterStep<'_>) ->
         record.prev_contact_tags[..current_count].copy_from_slice(&current_tags[..current_count]);
         record.n_prev_contact_tags = current_count as u8;
     }
-    // Write the pose back (a bibite's body is always active and dynamic, so the solver has its final state).
+    // Write the pose back (a bibite's body is always active and dynamic, so the solver has its final state;
+    // `own_position` restores body origin from COM here so `write-back` skips `0..bibite_count` completely).
     let solved = &after.solver[index];
     let lost = write_back_bibite_pose(
         record,
         BridgePose {
-            pos: solved.pos,
+            pos: solved.own_position(),
             rot: solved.rot,
             vel: solved.vel,
             ang_vel: solved.ang_vel,
@@ -7882,7 +8751,8 @@ fn write_back_bibite_pose(
 ) -> bool {
     // One test for the six numbers: a NaN or an infinity in any of them makes the sum one (and a sum of finite poses overflows only
     // at 1e38 units, a pose that is lost as well).
-    let lost = !(pose.pos.x + pose.pos.y + pose.rot + pose.vel.x + pose.vel.y + pose.ang_vel).is_finite();
+    let lost =
+        !(pose.pos.x + pose.pos.y + pose.rot + pose.vel.x + pose.vel.y + pose.ang_vel).is_finite();
     if lost {
         record.vel = Vec2::ZERO;
         record.ang_vel = 0.0;
@@ -7937,22 +8807,18 @@ struct HeldWeld {
 // (The physics build works the welds out on the pool from a quarter of `ParallelGates::records` holders (64 with the default sizes), and makes
 // the promoted sleepers' bodies there from `records` of them (256).)
 
-fn pellet_offset(pellets: &PelletStore, ids: &[PelletId], id: PelletId) -> Option<usize> {
-    let found = pellets
-        .dense_position(id.handle().slot() as usize)
-        .and_then(|dense| {
-            let at = ids.partition_point(|other| {
-                pellets
-                    .dense_position(other.handle().slot() as usize)
-                    .is_some_and(|place| place < dense)
-            });
-            (ids.get(at) == Some(&id)).then_some(at)
-        });
+#[inline]
+fn pellet_offset(slot_offsets: &[u32], ids: &[PelletId], id: PelletId) -> Option<usize> {
+    let slot = id.handle().slot() as usize;
+    let found = slot_offsets.get(slot).copied().and_then(|at| {
+        let at = at as usize;
+        (ids.get(at) == Some(&id)).then_some(at)
+    });
     #[cfg(test)]
     assert_eq!(
         found,
         ids.iter().position(|other| *other == id),
-        "the pellets of the step are not in dense order"
+        "pellet_body_offset disagrees with linear lookup"
     );
     found
 }
@@ -7995,10 +8861,17 @@ fn build_pellet_physics_body(
             phys::prefab::CORPS_RESTITUTION,
         ),
     };
+    // `SettingsUpdater.UpdatePelletRotation`: `freezeRotation = !pelletRotation`, zeroing rotation when disabled.
+    if !settings.scenario.pellet_rotation {
+        body.inv_inertia = 0.0;
+        body.rot = 0.0;
+        body.ang_vel = 0.0;
+    }
     // `MatterPellet.ToggleCollision`: without pellet collision the collider is a trigger and the rotation is frozen.
     let collider = if settings.scenario.pellet_collision {
         phys::Collider::solid(phys::Shape::circle(radius)).with_material(friction, restitution)
     } else {
+        body.inv_inertia = 0.0;
         body.ang_vel = 0.0;
         phys::Collider::sensor(phys::Shape::circle(radius))
     };
@@ -8035,9 +8908,12 @@ fn build_egg_physics_body(egg: &EggRecord, id: EggId, settings: &SimSettings) ->
     body
 }
 
-/// What the resting-pellet grid is laid out for.
+/// What the resting-pellet grid is laid out for (world size and pellet physics toggles).
 fn pellet_sleep_stamp(settings: &SimSettings) -> [u32; STAMP_LEN] {
-    [settings.independents.simulation_size.to_bits()]
+    let flags = u32::from(settings.scenario.pellet_rotation)
+        | (u32::from(settings.scenario.pellet_collision) << 1)
+        | (u32::from(settings.scenario.pellet_merge) << 2);
+    [settings.independents.simulation_size.to_bits(), flags]
 }
 
 /// The box the promotion pass asks the resting pellets about, for body `index` of the step: the one the build made when there
@@ -8135,22 +9011,37 @@ fn build_bibite_physics_body(
         let _ = body.add_collider(collider);
     }
     body.grabbable = true;
-    set_grab_reach(&mut body, record, dt);
+    set_grab_reach(&mut body, record, dt, epoch);
     body
 }
 
 /// What a mouth that wants to grab needs of the broadphase: its box reaches as far as it (and what it meets) can move in a tick.
-fn set_grab_reach(body: &mut phys::PhysicsBody, record: &BibiteRecord, dt: f32) {
-    body.grab_slots = grab_slots_of(record);
-    body.box_margin = if body.grab_slots > 0 { (record.vel.length() + GRAB_REACH_SPEED) * dt } else { 0.0 };
+fn set_grab_reach(body: &mut phys::PhysicsBody, record: &BibiteRecord, dt: f32, epoch: u32) {
+    body.grab_slots = grab_slots_of(record, epoch);
+    body.box_margin = if body.grab_slots > 0 {
+        (record.vel.length() + GRAB_REACH_SPEED) * dt
+    } else {
+        0.0
+    };
 }
 
 /// The speed (u/s) of what a grabbing mouth may meet, on top of its own, for the box it asks the broadphase for.
 const GRAB_REACH_SPEED: f32 = 30.0;
 
 /// How many more bodies the bibite's mouth takes this tick: `desireToGrab >= 0.15` and links left (`links` holds ten).
-fn grab_slots_of(record: &BibiteRecord) -> u8 {
-    if record.mouth.desire_grab >= MOUTH_DEAD_ZONE && !record.is_corpse {
+fn grab_slots_of(record: &BibiteRecord, epoch: u32) -> u8 {
+    let wants_grab = if record.phys_stamp == epoch {
+        #[cfg(test)]
+        debug_assert_eq!(
+            record.cached_wants_grab,
+            record.mouth.desire_grab >= MOUTH_DEAD_ZONE,
+            "cached_wants_grab is stale for a stamped record"
+        );
+        record.cached_wants_grab
+    } else {
+        record.mouth.desire_grab >= MOUTH_DEAD_ZONE
+    };
+    if wants_grab && !record.is_corpse {
         (record.held_targets.len() as u8).saturating_sub(record.n_held_targets)
     } else {
         0
@@ -8178,7 +9069,9 @@ fn update_bibite_physics_body(
     let rb = bibite_rigid_body(record, settings, bs, epoch);
     let mass = rb.mass.max(0.000_1);
     let inertia = rb.inertia.max(0.000_1);
-    body.set_mass(mass, inertia);
+    if body.mass != mass || body.inertia != inertia {
+        body.set_mass(mass, inertia);
+    }
     body.pos = record.pos;
     body.rot = record.rot;
     body.vel = record.vel;
@@ -8187,7 +9080,47 @@ fn update_bibite_physics_body(
     body.torque = record.pending_torque;
     body.linear_damping = rb.linear_damping;
     body.angular_damping = rb.angular_damping;
-    set_grab_reach(body, record, dt);
+    set_grab_reach(body, record, dt, epoch);
+}
+
+/// Fast-path update of a kept bibite [`phys::PhysicsBody`] directly from the 64-byte [`BibitePose`]
+/// and 2-byte `pose_flags` mirror without touching the 2.3 KB [`BibiteRecord`].
+///
+/// Caller must verify `pose.phys_stamp == epoch && body.tag == bibite_tag(id) && *colliders_gen == pose.colliders_gen`.
+#[inline(always)]
+fn update_bibite_physics_body_from_pose(
+    body: &mut phys::PhysicsBody,
+    pose: &BibitePose,
+    flags: u16,
+    dt: f32,
+) {
+    body.attached_to = 0;
+    let mass = pose.mass.max(0.000_1);
+    let inertia = pose.inertia.max(0.000_1);
+    if body.mass != mass || body.inertia != inertia {
+        body.set_mass(mass, inertia);
+    }
+    body.pos = pose.pos;
+    body.rot = pose.rot;
+    body.vel = pose.vel;
+    body.ang_vel = pose.ang_vel;
+    body.force = pose.pending_force;
+    body.torque = pose.pending_torque;
+    body.linear_damping = pose.linear_damping;
+    body.angular_damping = pose.angular_damping;
+    let wants_grab = flags & POSE_WANTS_GRAB != 0;
+    let is_corpse = flags & POSE_IS_CORPSE != 0;
+    let n_held = (flags & POSE_HELD_MASK) as u8;
+    body.grab_slots = if wants_grab && !is_corpse {
+        MAX_HELD_TARGETS.saturating_sub(n_held)
+    } else {
+        0
+    };
+    body.box_margin = if body.grab_slots > 0 {
+        (pose.vel.length() + GRAB_REACH_SPEED) * dt
+    } else {
+        0.0
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -8256,122 +9189,214 @@ impl BibiteStore {
         let bs = BodySettings::from_sim_settings(settings);
         let dt = 1.0 / settings.sim_tps.max(1) as f32;
         let epoch = self.epoch;
-        let config = phys::PhysicsConfig { held_drag_off: settings.scenario.disable_drag_on_held_pellet, ..phys::PhysicsConfig::default() };
+        let config = phys::PhysicsConfig {
+            held_drag_off: settings.scenario.disable_drag_on_held_pellet,
+            ..phys::PhysicsConfig::default()
+        };
         let mut bodies = std::mem::take(&mut scratch.physics_bodies);
         let mut body_gens = std::mem::take(&mut scratch.bibite_body_gens);
+        let mut body_coms = std::mem::take(&mut scratch.bibite_body_coms);
         let threads = executor.map_or(1, |executor| executor.threads());
         let record_workers =
             crate::sim::ParallelGates::workers_for(self.dense.len(), self.gates.records, threads);
         let parallel = record_workers > 1;
-        // On the pool the bibites' bodies of the last step are kept (the pellets' and eggs' bodies behind them go): each is
-        // brought up to date below, in place when it is still the same bibite's with the same colliders. Anywhere else the
-        // vector starts again, and a step that returns early leaves nothing to keep.
-        let kept = if parallel {
-            scratch.kept_bibite_bodies.min(bodies.len())
-        } else {
-            0
-        };
+        // Both on the pool and serially, the bibites' bodies of the last step are kept (the pellets' and eggs' bodies behind them
+        // go): each is updated in place when it is still the same bibite's with the same colliders. A step that returns early
+        // leaves nothing to keep.
+        let kept = scratch.kept_bibite_bodies.min(bodies.len());
         scratch.kept_bibite_bodies = 0;
         bodies.truncate(kept);
-        if !parallel {
-            body_gens.clear();
-        }
         bodies.reserve(self.len() + pellets.len() + eggs.len());
         let mut bibite_ids = std::mem::take(&mut scratch.bibite_ids);
         bibite_ids.clear();
-        // The bodies are built straight into place in dense order (each one reads only its own record), so the pool's
-        // workers fill disjoint stretches of the vector and nothing has to be sorted or merged afterwards.
-        // The bibites' boxes are made here, where the body is in the cache: the pass below that asks the resting pellets who
-        // is overlapped, and the step, reuse them instead of computing every box again.
-        let boxes = scratch.physics.boxes_for_next_step();
-        boxes.clear();
+        // The bodies are built straight into place in dense order (each one reads only its own 64-byte pose),
+        // pre-filling both `body_boxes` and `solver` with a single `(sin, cos)` and cached `centre_of_mass`.
+        let (boxes, solver) = scratch.physics.boxes_and_solver_for_next_step();
         // The bibites that hold something, as dense positions, found by the build, which looks at every record anyway.
         let held_dense: Option<Vec<u32>>;
+        let any_grab: bool;
+        let count = self.dense.len();
+        bodies.truncate(count);
+        bodies.resize(count, phys::PhysicsBody::new_static(0, phys::LAYER_BIBITE));
+        body_gens.truncate(count);
+        body_gens.resize(count, 0);
+        body_coms.truncate(count);
+        body_coms.resize(count, Vec2::ZERO);
         if parallel {
             let records = &self.records;
+            let poses = &self.poses;
+            let pose_flags = &self.pose_flags;
             let generations = &self.generations;
-            let count = self.dense.len();
-            let min_len = crate::sim::ParallelGates::chunk_len(
-                count,
-                self.gates.records,
-                record_workers,
-                1,
-            );
-            // The kept bodies are the first ones (those of the same dense positions as last time); a body that is not the
-            // bibite's now is made again. New positions get a body no bibite's tag or generation matches.
-            bodies.truncate(count);
-            bodies.resize(count, phys::PhysicsBody::new_static(0, phys::LAYER_BIBITE));
-            body_gens.truncate(count);
-            body_gens.resize(count, 0);
-            boxes.clear();
-            boxes.resize(count, phys::BodyBox::INVALID);
-            let held_parts: Vec<Vec<u32>> = bodies
+            let min_len =
+                crate::sim::ParallelGates::chunk_len(count, self.gates.records, record_workers, 4);
+            if boxes.len() < count {
+                boxes.resize(count, phys::BodyBox::INVALID);
+            } else {
+                boxes.truncate(count);
+            }
+            if solver.len() < count {
+                solver.resize(count, phys::SolverBody::default());
+            } else {
+                solver.truncate(count);
+            }
+            if bibite_ids.len() < count {
+                bibite_ids.resize(count, BibiteId::from_handle(Handle::new(0, 0)));
+            } else {
+                bibite_ids.truncate(count);
+            }
+            let held_parts: Vec<(Vec<u32>, bool)> = bodies
                 .par_chunks_mut(min_len)
                 .zip(body_gens.par_chunks_mut(min_len))
+                .zip(body_coms.par_chunks_mut(min_len))
                 .zip(boxes.par_chunks_mut(min_len))
+                .zip(solver.par_chunks_mut(min_len))
+                .zip(bibite_ids.par_chunks_mut(min_len))
                 .zip(self.dense.par_chunks(min_len))
                 .enumerate()
-                .map(|(chunk, (((bodies, gens), boxes), slots))| {
-                    let mut held = Vec::new();
-                    for (offset, (((body, generation), boxed), slot)) in bodies
-                        .iter_mut()
-                        .zip(gens)
-                        .zip(boxes)
-                        .zip(slots)
-                        .enumerate()
-                    {
-                        let record = records[*slot as usize]
-                            .as_ref()
-                            .expect("every dense slot holds a record");
-                        update_bibite_physics_body(
-                            body, generation, record, settings, &bs, dt, epoch,
-                        );
-                        *boxed = phys::BodyBox::of(body);
-                        if record.n_held_targets > 0 {
-                            held.push((chunk * min_len + offset) as u32);
+                .map(
+                    |(chunk, ((((((bodies, gens), coms), boxes), solveds), ids), slots))| {
+                        let mut held = Vec::new();
+                        let mut local_grab = false;
+                        for (
+                            offset,
+                            ((((((body, generation), com), boxed), solved), id_out), &slot_u32),
+                        ) in bodies
+                            .iter_mut()
+                            .zip(gens)
+                            .zip(coms)
+                            .zip(boxes)
+                            .zip(solveds)
+                            .zip(ids)
+                            .zip(slots)
+                            .enumerate()
+                        {
+                            let slot = slot_u32 as usize;
+                            let id =
+                                BibiteId::from_handle(Handle::new(slot_u32, generations[slot]));
+                            let pose = &poses[slot];
+                            if pose.phys_stamp == epoch
+                                && body.tag == bibite_tag(id)
+                                && *generation == pose.colliders_gen
+                            {
+                                let flags = pose_flags[slot];
+                                update_bibite_physics_body_from_pose(body, pose, flags, dt);
+                                let (sin, cos) = body.rot.sin_cos();
+                                *boxed = phys::BodyBox::of_with_sc(body, sin, cos);
+                                *solved =
+                                    phys::SolverBody::from_body_with_com_sc(body, *com, sin, cos);
+                                *id_out = id;
+                                local_grab |= body.grab_slots > 0;
+                                if flags & POSE_HELD_MASK != 0 {
+                                    held.push((chunk * min_len + offset) as u32);
+                                }
+                            } else {
+                                let record = records[slot]
+                                    .as_ref()
+                                    .expect("every dense slot holds a record");
+                                let rebuilt = body.tag != bibite_tag(record.id)
+                                    || *generation != record.colliders_gen;
+                                update_bibite_physics_body(
+                                    body, generation, record, settings, &bs, dt, epoch,
+                                );
+                                if rebuilt {
+                                    *com = phys::centre_of_mass(body);
+                                }
+                                let (sin, cos) = body.rot.sin_cos();
+                                *boxed = phys::BodyBox::of_with_sc(body, sin, cos);
+                                *solved =
+                                    phys::SolverBody::from_body_with_com_sc(body, *com, sin, cos);
+                                *id_out = record.id;
+                                local_grab |= body.grab_slots > 0;
+                                if record.n_held_targets > 0 {
+                                    held.push((chunk * min_len + offset) as u32);
+                                }
+                            }
                         }
-                    }
-                    held
-                })
+                        (held, local_grab)
+                    },
+                )
                 .collect();
-            held_dense = Some(held_parts.concat());
-            #[cfg(test)]
-            for (index, slot) in self.dense.iter().enumerate() {
-                let record = self.records[*slot as usize]
-                    .as_ref()
-                    .expect("every dense slot holds a record");
-                let fresh = build_bibite_physics_body(record, settings, &bs, dt, epoch);
-                assert_eq!(
-                    format!("{:?}", bodies[index]),
-                    format!("{fresh:?}"),
-                    "the physics body kept for dense position {index} is not the one a fresh build makes"
-                );
+            any_grab = held_parts.iter().any(|(_, grab)| *grab);
+            let mut held_all = Vec::new();
+            for (part, _) in held_parts {
+                held_all.extend(part);
             }
-            // The ids come from the generations, which are packed: the records themselves are not touched again.
-            bibite_ids.par_extend(self.dense.par_iter().with_min_len(min_len).map(|slot| {
-                BibiteId::from_handle(Handle::new(*slot, generations[*slot as usize]))
-            }));
+            held_dense = Some(held_all);
         } else {
             boxes.clear();
-            // The same list as on the pool, made in the loop that reads every record anyway: a scan for the holders afterwards
-            // is another pass over all the records.
+            boxes.reserve(count);
+            solver.clear();
+            solver.reserve(count);
+            bibite_ids.clear();
+            bibite_ids.reserve(count);
             let mut held = Vec::new();
-            for id in self.ids() {
-                let Some(record) = self.get(id) else {
-                    continue;
-                };
-                let body = build_bibite_physics_body(record, settings, &bs, dt, epoch);
-                boxes.push(phys::BodyBox::of(&body));
-                if record.n_held_targets > 0 {
-                    held.push(bodies.len() as u32);
+            let mut local_grab = false;
+            for (index, (((body, generation), com), &slot_u32)) in bodies
+                .iter_mut()
+                .zip(body_gens.iter_mut())
+                .zip(body_coms.iter_mut())
+                .zip(self.dense.iter())
+                .enumerate()
+            {
+                let slot = slot_u32 as usize;
+                let id = self.id_at_slot(slot);
+                let pose = &self.poses[slot];
+                if pose.phys_stamp == epoch
+                    && body.tag == bibite_tag(id)
+                    && *generation == pose.colliders_gen
+                {
+                    let flags = self.pose_flags[slot];
+                    update_bibite_physics_body_from_pose(body, pose, flags, dt);
+                    let (sin, cos) = body.rot.sin_cos();
+                    boxes.push(phys::BodyBox::of_with_sc(body, sin, cos));
+                    solver.push(phys::SolverBody::from_body_with_com_sc(
+                        body, *com, sin, cos,
+                    ));
+                    local_grab |= body.grab_slots > 0;
+                    if flags & POSE_HELD_MASK != 0 {
+                        held.push(index as u32);
+                    }
+                    bibite_ids.push(id);
+                } else {
+                    let record = self.records[slot]
+                        .as_ref()
+                        .expect("every dense slot holds a record");
+                    let rebuilt =
+                        body.tag != bibite_tag(record.id) || *generation != record.colliders_gen;
+                    update_bibite_physics_body(body, generation, record, settings, &bs, dt, epoch);
+                    if rebuilt {
+                        *com = phys::centre_of_mass(body);
+                    }
+                    let (sin, cos) = body.rot.sin_cos();
+                    boxes.push(phys::BodyBox::of_with_sc(body, sin, cos));
+                    solver.push(phys::SolverBody::from_body_with_com_sc(
+                        body, *com, sin, cos,
+                    ));
+                    local_grab |= body.grab_slots > 0;
+                    if record.n_held_targets > 0 {
+                        held.push(index as u32);
+                    }
+                    bibite_ids.push(record.id);
                 }
-                bodies.push(body);
-                bibite_ids.push(id);
             }
+            any_grab = local_grab;
             held_dense = Some(held);
+        }
+        #[cfg(test)]
+        for (index, slot) in self.dense.iter().enumerate() {
+            let record = self.records[*slot as usize]
+                .as_ref()
+                .expect("every dense slot holds a record");
+            let fresh = build_bibite_physics_body(record, settings, &bs, dt, epoch);
+            assert_eq!(
+                format!("{:?}", bodies[index]),
+                format!("{fresh:?}"),
+                "the physics body kept for dense position {index} is not the one a fresh build makes"
+            );
         }
         let bibite_count = bodies.len();
         scratch.physics.boxes_ready(bibite_count);
+        scratch.physics.solver_ready(bibite_count, any_grab);
         scratch.physics.skip_write_back_of(bibite_count);
         scratch.clock.lap(crate::sim::Stage::PhysBuild, &mut lap);
         // Pellets. With enough of them, the ones at rest are left out of the step (see `pellet_sleep`): only the awake ones are
@@ -8572,14 +9597,24 @@ impl BibiteStore {
                 let promoted_body = |slot: &u32| -> Option<(u32, PelletId, phys::PhysicsBody)> {
                     let id = pellets.live_id(*slot as usize)?;
                     let body = build_pellet_physics_body(pellets, id, settings)?;
-                    Some((pellets.dense_position(*slot as usize).unwrap_or(u32::MAX), id, body))
+                    Some((
+                        pellets.dense_position(*slot as usize).unwrap_or(u32::MAX),
+                        id,
+                        body,
+                    ))
                 };
-                let mut promoted: Vec<(u32, PelletId, phys::PhysicsBody)> =
-                    if promotion_workers > 1 && sleep.promoted().len() >= self.gates.records.max(1) {
-                        sleep.promoted().par_iter().with_min_len(64).filter_map(promoted_body).collect()
-                    } else {
-                        sleep.promoted().iter().filter_map(promoted_body).collect()
-                    };
+                let mut promoted: Vec<(u32, PelletId, phys::PhysicsBody)> = if promotion_workers > 1
+                    && sleep.promoted().len() >= self.gates.records.max(1)
+                {
+                    sleep
+                        .promoted()
+                        .par_iter()
+                        .with_min_len(64)
+                        .filter_map(promoted_body)
+                        .collect()
+                } else {
+                    sleep.promoted().iter().filter_map(promoted_body).collect()
+                };
                 promoted.sort_unstable_by_key(|entry| entry.0);
                 // Merged in place from the back: the bodies after the awake pellets' (the eggs') move up by the number promoted, then each
                 // place from the end takes the awake pellet or the promoted one that comes last in dense order (an awake pellet before a
@@ -8615,7 +9650,8 @@ impl BibiteStore {
                 #[cfg(test)]
                 assert!(
                     pellet_ids.windows(2).all(|pair| {
-                        let place = |id: &PelletId| pellets.dense_position(id.handle().slot() as usize);
+                        let place =
+                            |id: &PelletId| pellets.dense_position(id.handle().slot() as usize);
                         place(&pair[0]) < place(&pair[1])
                     }),
                     "the pellets of the step are not in dense order after the promoted sleepers joined them"
@@ -8623,6 +9659,19 @@ impl BibiteStore {
             }
             sleep.clear_promoted();
         }
+        if !holders_now.is_empty() || !scratch.pending_releases.is_empty() {
+            let mut max_slot = 0usize;
+            for id in &pellet_ids {
+                max_slot = max_slot.max(id.handle().slot() as usize + 1);
+            }
+            if scratch.pellet_body_offset.len() < max_slot {
+                scratch.pellet_body_offset.resize(max_slot, u32::MAX);
+            }
+            for (offset, id) in pellet_ids.iter().enumerate() {
+                scratch.pellet_body_offset[id.handle().slot() as usize] = offset as u32;
+            }
+        }
+        let pellet_slot_offsets: &[u32] = &scratch.pellet_body_offset;
         let mut weld_info: Vec<(u32, BibiteId, u64)> = Vec::new();
         let mut frames_now: Vec<(u64, u64, Vec2, f32)> = Vec::new();
         // The welds of each holder: what it holds, where, and the frame the weld keeps. A holder's record and its look-ups are cache misses, so
@@ -8632,7 +9681,11 @@ impl BibiteStore {
             let Some(record) = self.get(id) else {
                 return;
             };
-            let holder_at = self.dense_pos.get(id.handle().slot() as usize).copied().unwrap_or(u32::MAX) as usize;
+            let holder_at = self
+                .dense_pos
+                .get(id.handle().slot() as usize)
+                .copied()
+                .unwrap_or(u32::MAX) as usize;
             if holder_at >= bodies.len() {
                 return;
             }
@@ -8643,9 +9696,13 @@ impl BibiteStore {
             // 70-unit pellet in its mouth: the hold is gone by tick 8 and is not made again), which a weld that never gave way did not reproduce: 63 % of the shrek of
             // `shrekvssabertoothtest1` held something at every moment here against 5 % in the game.
             // (The game only writes the new value while the grab output is at least 0.15 and leaves the last one in place below that: no value below the 0.15 one is ever set.)
-            let break_force = crate::organs::grab_break_force(record.mouth_derived.jaw_strength, record.genome.gene(Gene::Diet), record.mouth.desire_grab.max(0.15), record.n_held_targets as usize);
-            for held_index in 0..record.n_held_targets as usize {
-                let tag = record.held_targets[held_index];
+            let break_force = crate::organs::grab_break_force(
+                record.mouth_derived.jaw_strength,
+                record.genome.gene(Gene::Diet),
+                record.mouth.desire_grab.max(0.15),
+                record.n_held_targets as usize,
+            );
+            for &tag in &record.held_targets[..record.n_held_targets as usize] {
                 let held_at = if let Some(prey) = bibite_id_from_tag(tag) {
                     // A prey that is gone is gone: its slot may already hold a newcomer (a hatchling takes the slot of what was just eaten, in the same tick), and a
                     // weld to the newcomer joined the holder to a bibite from anywhere in the world, with the frame the prey had: the rigid weld pulled the pair
@@ -8655,7 +9712,7 @@ impl BibiteStore {
                         None => continue,
                     }
                 } else if let Some(pellet_id) = pellet_id_from_tag(tag) {
-                    match pellet_offset(pellets, &pellet_ids, pellet_id) {
+                    match pellet_offset(pellet_slot_offsets, &pellet_ids, pellet_id) {
                         Some(offset) => pellet_start + offset,
                         None => continue,
                     }
@@ -8665,17 +9722,28 @@ impl BibiteStore {
                 if held_at >= bodies.len() || held_at == holder_at {
                     continue;
                 }
-                let known = weld_frames.binary_search_by_key(&(tag, holder_tag), |frame| (frame.0, frame.1)).ok();
+                let known = weld_frames
+                    .binary_search_by_key(&(tag, holder_tag), |frame| (frame.0, frame.1))
+                    .ok();
                 let (anchor, angle) = match known {
                     Some(at) => (weld_frames[at].2, weld_frames[at].3),
                     None => {
                         let (holder, held) = (&bodies[holder_at], &bodies[held_at]);
-                        ((held.pos - holder.pos).rotate(-holder.rot), held.rot - holder.rot)
+                        (
+                            (held.pos - holder.pos).rotate(-holder.rot),
+                            held.rot - holder.rot,
+                        )
                     }
                 };
                 out.push(HeldWeld {
                     frame: (tag, holder_tag, anchor, angle),
-                    weld: phys::WeldDef { held: held_at as u32, holder: holder_at as u32, anchor, angle, break_force },
+                    weld: phys::WeldDef {
+                        held: held_at as u32,
+                        holder: holder_at as u32,
+                        anchor,
+                        angle,
+                        break_force,
+                    },
                     info: (held_at as u32, id, tag),
                 });
             }
@@ -8712,7 +9780,10 @@ impl BibiteStore {
         // The joints of the grabs let go of this tick are still there (the game destroys them at the end of the frame): welded for this tick's steps, forgotten after.
         for index in 0..scratch.pending_releases.len() {
             let (holder_tag, tag) = scratch.pending_releases[index];
-            if frames_now.binary_search_by_key(&(tag, holder_tag), |frame| (frame.0, frame.1)).is_ok() {
+            if frames_now
+                .binary_search_by_key(&(tag, holder_tag), |frame| (frame.0, frame.1))
+                .is_ok()
+            {
                 continue;
             }
             let Some(holder_id) = bibite_id_from_tag(holder_tag) else {
@@ -8727,7 +9798,7 @@ impl BibiteStore {
                     None => continue,
                 }
             } else if let Some(pellet_id) = pellet_id_from_tag(tag) {
-                match pellet_offset(pellets, &pellet_ids, pellet_id) {
+                match pellet_offset(pellet_slot_offsets, &pellet_ids, pellet_id) {
                     Some(offset) => pellet_start + offset,
                     None => continue,
                 }
@@ -8737,11 +9808,21 @@ impl BibiteStore {
             if holder_at >= bodies.len() || held_at >= bodies.len() || held_at == holder_at {
                 continue;
             }
-            let Some(at) = scratch.weld_frames.binary_search_by_key(&(tag, holder_tag), |frame| (frame.0, frame.1)).ok() else {
+            let Some(at) = scratch
+                .weld_frames
+                .binary_search_by_key(&(tag, holder_tag), |frame| (frame.0, frame.1))
+                .ok()
+            else {
                 continue;
             };
             let (anchor, angle) = (scratch.weld_frames[at].2, scratch.weld_frames[at].3);
-            scratch.physics.add_weld(phys::WeldDef { held: held_at as u32, holder: holder_at as u32, anchor, angle, break_force: 0.0 });
+            scratch.physics.add_weld(phys::WeldDef {
+                held: held_at as u32,
+                holder: holder_at as u32,
+                anchor,
+                angle,
+                break_force: 0.0,
+            });
         }
         scratch.pending_releases.clear();
         scratch.weld_frames = frames_now;
@@ -8760,7 +9841,10 @@ impl BibiteStore {
         // The joints that gave way (`OnLinkBroke`): the holder lets go.
         for &(held_at, holder_tag) in scratch.physics.broken_welds() {
             // (A body can be held by several holders: the weld that gave way is the one of the holder the step names, not the first of the held body's.)
-            let Some(&(_, holder_id, tag)) = weld_info.iter().find(|info| info.0 == held_at && bibite_tag(info.1) == holder_tag) else {
+            let Some(&(_, holder_id, tag)) = weld_info
+                .iter()
+                .find(|info| info.0 == held_at && bibite_tag(info.1) == holder_tag)
+            else {
                 continue;
             };
             if let Some(record) = self.get_mut(holder_id) {
@@ -8777,6 +9861,7 @@ impl BibiteStore {
         }
         // The grabs the steps made (the mouth saw the trigger enter at some step and grabbed in the next): they are held from now on.
         let made: Vec<phys::NewWeld> = scratch.physics.new_welds().to_vec();
+        let mut added_frames: Vec<(u64, u64, Vec2, f32)> = Vec::new();
         for weld in made {
             let holder_at = weld.holder as usize;
             if holder_at >= bibite_count || weld.held as usize >= bodies.len() {
@@ -8793,9 +9878,20 @@ impl BibiteStore {
                 pellets.set_held(pellet_id, true);
             }
             record.add_held(tag);
-            scratch.weld_frames.retain(|frame| !(frame.0 == tag && frame.1 == holder_tag));
-            let at = scratch.weld_frames.partition_point(|frame| (frame.0, frame.1) < (tag, holder_tag));
-            scratch.weld_frames.insert(at, (tag, holder_tag, weld.anchor, weld.angle));
+            if let Ok(at) = scratch
+                .weld_frames
+                .binary_search_by_key(&(tag, holder_tag), |frame| (frame.0, frame.1))
+            {
+                scratch.weld_frames[at] = (tag, holder_tag, weld.anchor, weld.angle);
+            } else {
+                added_frames.push((tag, holder_tag, weld.anchor, weld.angle));
+            }
+        }
+        if !added_frames.is_empty() {
+            scratch.weld_frames.extend(added_frames);
+            scratch
+                .weld_frames
+                .sort_unstable_by_key(|frame| (frame.0, frame.1));
         }
         // The step timed its own stages; the bridge's second half starts here.
         lap = std::time::Instant::now();
@@ -8810,7 +9906,7 @@ impl BibiteStore {
                 .zip(scratch.physics.solved())
                 .take(bibite_count)
             {
-                body.pos = solved.pos;
+                body.pos = solved.own_position();
                 body.rot = solved.rot;
                 body.vel = solved.vel;
                 body.ang_vel = solved.ang_vel;
@@ -8861,11 +9957,19 @@ impl BibiteStore {
             let parts: Vec<(Vec<u32>, Vec<u32>, Vec<u32>)> = self
                 .records
                 .par_chunks_mut(chunk_len)
-                .map(|chunk| {
+                .zip(self.poses.par_chunks_mut(chunk_len))
+                .zip(self.pose_flags.par_chunks_mut(chunk_len))
+                .zip(self.throttles.par_chunks_mut(chunk_len))
+                .map(|(((chunk, pose_chunk), flag_chunk), throttle_chunk)| {
                     let mut held = Vec::new();
                     let mut mouthed = Vec::new();
                     let mut lost = Vec::new();
-                    for entry in chunk.iter_mut() {
+                    for (((entry, pose), flags), throttle) in chunk
+                        .iter_mut()
+                        .zip(pose_chunk.iter_mut())
+                        .zip(flag_chunk.iter_mut())
+                        .zip(throttle_chunk.iter_mut())
+                    {
                         let Some(record) = entry.as_mut() else {
                             continue;
                         };
@@ -8876,6 +9980,32 @@ impl BibiteStore {
                         }
                         if after_step(record, index as usize, &after) {
                             lost.push(index);
+                        }
+                        if pose.phys_stamp == epoch {
+                            // Fast pose-only update: `after_step` only wrote kinematics + cleared pending force/torque,
+                            // leaving rigid-body cache, `pose_flags`, and `throttles` unchanged.
+                            pose.pos = record.pos;
+                            pose.vel = record.vel;
+                            pose.rot = record.rot;
+                            pose.ang_vel = record.ang_vel;
+                            pose.pending_force = Vec2::ZERO;
+                            pose.pending_torque = 0.0;
+                            #[cfg(test)]
+                            {
+                                let (mut exp_pose, mut exp_flags, mut exp_throttle) =
+                                    (BibitePose::default(), 0u16, SenseThrottle::default());
+                                sync_pose_from_record(
+                                    &mut exp_pose,
+                                    &mut exp_flags,
+                                    &mut exp_throttle,
+                                    record,
+                                );
+                                assert_eq!(format!("{pose:?}"), format!("{exp_pose:?}"));
+                                assert_eq!(*flags, exp_flags);
+                                assert_eq!(*throttle, exp_throttle);
+                            }
+                        } else {
+                            sync_pose_from_record(pose, flags, throttle, record);
                         }
                         if record.n_held_targets > 0 {
                             held.push(index);
@@ -8911,6 +10041,9 @@ impl BibiteStore {
             };
             self.mouth_candidates_valid = false;
             for (index, id) in bibite_ids.iter().enumerate() {
+                let Some(slot) = self.slot_of(*id) else {
+                    continue;
+                };
                 if let Some(record) = self.get_mut(*id) {
                     if after_step(record, index, &after) {
                         lost_poses.push(index as u32);
@@ -8918,6 +10051,7 @@ impl BibiteStore {
                     if record.n_held_targets > 0 {
                         holders.push(index as u32);
                     }
+                    self.sync_pose_slot(slot);
                 }
             }
         }
@@ -9024,21 +10158,36 @@ impl BibiteStore {
                     contact.collider_a,
                 )
             };
-            if !scratch.cur_collisions.insert(key)
-                || scratch.suppress_collision_damage
-                || scratch.prev_collisions.contains(&key)
-            {
+            if !scratch.cur_collisions.insert(key) {
                 continue;
             }
             // `MatterPellet.OnCollisionEnter2D` with `pelletMerge`: of two pellets of one material that touch, the one that is not smaller takes the other's
-            // amount and momentum (when both are as big the first callback wins: here the lower tag).
+            // amount and momentum (when both are as big the first callback wins: here the lower tag). Checked before `prev_collisions` so pellets already
+            // touching on load or when `pelletMerge` is toggled on still merge instead of staying stuck overlapping forever.
             if settings.scenario.pellet_merge
-                && let (Some(a), Some(b)) = (pellet_id_from_tag(contact.tag_a), pellet_id_from_tag(contact.tag_b))
+                && let (Some(a), Some(b)) = (
+                    pellet_id_from_tag(contact.tag_a),
+                    pellet_id_from_tag(contact.tag_b),
+                )
             {
-                let (first, second) = if contact.tag_a <= contact.tag_b { (a, b) } else { (b, a) };
+                let (first, second) = if contact.tag_a <= contact.tag_b {
+                    (a, b)
+                } else {
+                    (b, a)
+                };
                 if pellets.try_merge(first, second).is_none() {
                     let _ = pellets.try_merge(second, first);
                 }
+                continue;
+            }
+            if scratch.suppress_collision_damage || scratch.prev_collisions.contains(&key) {
+                continue;
+            }
+            // Pellets (e.g. overlapping meat clumps waking from sleep) must not deal
+            // high-speed collision damage to bibites.
+            if pellet_id_from_tag(contact.tag_a).is_some()
+                || pellet_id_from_tag(contact.tag_b).is_some()
+            {
                 continue;
             }
             let closing = -(contact.normal.dot(contact.relative_velocity));
@@ -9053,7 +10202,15 @@ impl BibiteStore {
                 let damage = collision_damage(closing, self_mass, &bs, CollisionSign::AsIs);
                 // `Hurting` calls `Die` at once, so a second hit in the same step meets the corpse (full health), not the dying body.
                 if damage > 0.0 && record.body.hurt(damage).died {
-                    self.die_now(victim_id, DeathCause::Collision, false, pellets, rng, settings, events);
+                    self.die_now(
+                        victim_id,
+                        DeathCause::Collision,
+                        false,
+                        pellets,
+                        rng,
+                        settings,
+                        events,
+                    );
                 }
             }
         }
@@ -9070,7 +10227,8 @@ impl BibiteStore {
         scratch.sleep = sleep;
         scratch.physics_bodies = bodies;
         scratch.bibite_body_gens = body_gens;
-        scratch.kept_bibite_bodies = if parallel { bibite_count } else { 0 };
+        scratch.bibite_body_coms = body_coms;
+        scratch.kept_bibite_bodies = bibite_count;
         scratch.clock.lap(crate::sim::Stage::PhysBridge, &mut lap);
     }
 
@@ -9105,7 +10263,12 @@ impl BibiteStore {
             );
             let report = report_for_numbers(report, had_numbers);
             record.let_go_on_death(pellets);
-            (report, record.pos, record.body.geometry.body_length / 2.0, bursts)
+            (
+                report,
+                record.pos,
+                record.body.geometry.body_length / 2.0,
+                bursts,
+            )
         };
         if let Some(energy) = report.meat_energy {
             for _ in 0..bursts {
@@ -9950,7 +11113,7 @@ mod b2b_tests {
         for _ in 0..200 {
             let mut ctx = services.ctx(&settings);
             store.tick(&mut ctx);
-            if store.len() == 0 {
+            if store.is_empty() {
                 break;
             }
         }
@@ -9961,8 +11124,16 @@ mod b2b_tests {
             .filter_map(|pellet| services.pellets.get(pellet).map(|view| view.amount))
             .collect();
         // Metabolism (which kills), fat, muscles and healing always spend; an adult that makes eggs spends a fifth time.
-        assert!((4..=5).contains(&amounts.len()), "each energy spend of the frame bursts the dead body again: {amounts:?}");
-        assert!(amounts.iter().all(|amount| (*amount - amounts[0]).abs() < 1e-3), "all four carry the body's energy: {amounts:?}");
+        assert!(
+            (4..=5).contains(&amounts.len()),
+            "each energy spend of the frame bursts the dead body again: {amounts:?}"
+        );
+        assert!(
+            amounts
+                .iter()
+                .all(|amount| (*amount - amounts[0]).abs() < 1e-3),
+            "all four carry the body's energy: {amounts:?}"
+        );
     }
 
     /// `GUIManager.LayEggIfBibite` -> `LayEgg()`: one egg regardless of egg
@@ -10038,8 +11209,14 @@ mod b2b_tests {
         let egg = services.eggs.get(egg_id).unwrap();
         // (the egg's brain may have mutated: each node holds what a fresh node with ITS bias holds)
         let accelerate = egg.brain.output_value(Output::Accelerate);
-        assert!((accelerate - egg.brain.output_bias(Output::Accelerate).tanh()).abs() < 1e-5, "the parent's 1.0 is not inherited: {accelerate}");
-        assert_eq!(egg.brain.output_value(Output::PhereOut1), egg.brain.output_bias(Output::PhereOut1).max(0.0));
+        assert!(
+            (accelerate - egg.brain.output_bias(Output::Accelerate).tanh()).abs() < 1e-5,
+            "the parent's 1.0 is not inherited: {accelerate}"
+        );
+        assert_eq!(
+            egg.brain.output_value(Output::PhereOut1),
+            egg.brain.output_bias(Output::PhereOut1).max(0.0)
+        );
     }
 
     #[test]
@@ -10228,7 +11405,11 @@ mod b2b2_tests {
             is_rect: false,
             half_extents: Vec2::ZERO,
         };
-        let command = organs::MovementCommand { force: Vec2::Y, torque: 0.0, movement_cost: 0.0 };
+        let command = organs::MovementCommand {
+            force: Vec2::Y,
+            torque: 0.0,
+            movement_cost: 0.0,
+        };
         let steer = |position: Vec2, zones: &[ZoneCircle]| {
             let mut store = store.clone();
             let mut settings = settings.clone();
@@ -10238,13 +11419,34 @@ mod b2b2_tests {
             apply_environment_steering(record, &settings, zones, command, Vec2::Y, 1.0).torque
         };
         // Inside the first zone (centre 0, radius 100) and far outside the second (centre 5000): no steering.
-        assert_eq!(steer(Vec2::new(50.0, 0.0), &[zone(0, 0.0, 100.0), zone(1, 5000.0, 100.0)]), 0.0);
+        assert_eq!(
+            steer(
+                Vec2::new(50.0, 0.0),
+                &[zone(0, 0.0, 100.0), zone(1, 5000.0, 100.0)]
+            ),
+            0.0
+        );
         // The same bibite with the zones the other way round: the last zone it is inside wins, still no steering.
-        assert_eq!(steer(Vec2::new(50.0, 0.0), &[zone(1, 5000.0, 100.0), zone(0, 0.0, 100.0)]), 0.0);
+        assert_eq!(
+            steer(
+                Vec2::new(50.0, 0.0),
+                &[zone(1, 5000.0, 100.0), zone(0, 0.0, 100.0)]
+            ),
+            0.0
+        );
         // Outside both: it heads for the nearer one (to its left, the bibite faces +y: a left turn is positive torque... the zone at -x is on its left).
-        let near_left = steer(Vec2::new(-300.0, 0.0), &[zone(0, -500.0, 100.0), zone(1, 5000.0, 100.0)]);
-        let near_right = steer(Vec2::new(300.0, 0.0), &[zone(0, 500.0, 100.0), zone(1, -5000.0, 100.0)]);
-        assert!(near_left > 0.0 && near_right < 0.0, "{near_left} {near_right}");
+        let near_left = steer(
+            Vec2::new(-300.0, 0.0),
+            &[zone(0, -500.0, 100.0), zone(1, 5000.0, 100.0)],
+        );
+        let near_right = steer(
+            Vec2::new(300.0, 0.0),
+            &[zone(0, 500.0, 100.0), zone(1, -5000.0, 100.0)],
+        );
+        assert!(
+            near_left > 0.0 && near_right < 0.0,
+            "{near_left} {near_right}"
+        );
         // The pull grows with the distance outside it up to `voidAvoidanceDistance` (100): 100 outside is the whole of it.
         let weak = steer(Vec2::new(-650.0, 0.0), &[zone(0, -500.0, 100.0)]);
         let full = steer(Vec2::new(-800.0, 0.0), &[zone(0, -500.0, 100.0)]);
@@ -10331,12 +11533,18 @@ mod b2b2_tests {
         let holder = spawn_adult(&mut store, &genome, &brain, Vec2::ZERO);
         let prey = spawn_adult(&mut store, &genome, &brain, Vec2::new(0.0, 8.0));
         let mut pellets = PelletStore::default();
-        let pellet = pellets.spawn(crate::pellet::PelletSpawn::new(MaterialKind::Plant, 30.0, Vec2::new(0.0, 6.0)));
+        let pellet = pellets.spawn(crate::pellet::PelletSpawn::new(
+            MaterialKind::Plant,
+            30.0,
+            Vec2::new(0.0, 6.0),
+        ));
         let before = pellets.pose(pellet).unwrap();
         store.get_mut(prey).unwrap().vel = Vec2::new(1.0, 0.0);
         let prey_mass = store.get(prey).unwrap().current_mass(&settings).max(0.001);
-        let pellet_mass = (30.0 * pellets.materials().get(MaterialKind::Plant).mass_density).max(0.000_1);
-        let (factor, jaw_strength, jaw_mass) = (settings.scenario.throwing_force_factor, 50.0_f32, 2.0_f32);
+        let pellet_mass =
+            (30.0 * pellets.materials().get(MaterialKind::Plant).mass_density).max(0.000_1);
+        let (factor, jaw_strength, jaw_mass) =
+            (settings.scenario.throwing_force_factor, 50.0_f32, 2.0_f32);
         let throw = PendingThrow {
             holder,
             prey: vec![prey],
@@ -10348,16 +11556,26 @@ mod b2b2_tests {
             desire: -1.0,
             jaw_mass,
         };
-        let holder_mass = store.get(holder).unwrap().current_mass(&settings).max(0.001);
+        let holder_mass = store
+            .get(holder)
+            .unwrap()
+            .current_mass(&settings)
+            .max(0.001);
         store.resolve_throw(&throw, &mut pellets, &settings);
         let total = prey_mass + pellet_mass;
         let force = factor * jaw_strength * total / (jaw_mass + total);
         let after = pellets.pose(pellet).unwrap();
-        assert!((after.velocity.y - before.velocity.y - force / 2.0 / pellet_mass).abs() < 1e-3 * (1.0 + after.velocity.y.abs()));
+        assert!(
+            (after.velocity.y - before.velocity.y - force / 2.0 / pellet_mass).abs()
+                < 1e-3 * (1.0 + after.velocity.y.abs())
+        );
         let thrown = store.get(prey).unwrap();
         assert!((thrown.vel.y - force / 2.0 / prey_mass).abs() < 1e-3 * (1.0 + thrown.vel.y.abs()));
         assert_eq!(thrown.vel.x, 1.0, "the velocity it had is kept");
-        assert!((store.get(holder).unwrap().vel.y + force / holder_mass).abs() < 1e-3 * (1.0 + (force / holder_mass).abs()));
+        assert!(
+            (store.get(holder).unwrap().vel.y + force / holder_mass).abs()
+                < 1e-3 * (1.0 + (force / holder_mass).abs())
+        );
     }
 
     #[test]
@@ -10367,8 +11585,15 @@ mod b2b2_tests {
         let (mut store, settings, genome, brain) = fixture();
         let holder = spawn_adult(&mut store, &genome, &brain, Vec2::ZERO);
         let mut pellets = PelletStore::default();
-        pellets.materials_mut().get_mut(MaterialKind::Plant).mass_density = 1.0e35;
-        let wall = pellets.spawn(crate::pellet::PelletSpawn::new(MaterialKind::Plant, 423_065.0, Vec2::new(0.0, 6.0)));
+        pellets
+            .materials_mut()
+            .get_mut(MaterialKind::Plant)
+            .mass_density = 1.0e35;
+        let wall = pellets.spawn(crate::pellet::PelletSpawn::new(
+            MaterialKind::Plant,
+            423_065.0,
+            Vec2::new(0.0, 6.0),
+        ));
         let before = pellets.pose(wall).unwrap();
         store.get_mut(holder).unwrap().vel = Vec2::new(2.0, 1.0);
         let throw = PendingThrow {
@@ -10383,14 +11608,32 @@ mod b2b2_tests {
             jaw_mass: 2.0,
         };
         store.resolve_throw(&throw, &mut pellets, &settings);
-        assert_eq!(store.get(holder).unwrap().vel, Vec2::new(2.0, 1.0), "the holder is not pushed by a force that is not a number");
-        assert_eq!(pellets.pose(wall).unwrap().velocity, before.velocity, "and the wall keeps its velocity");
+        assert_eq!(
+            store.get(holder).unwrap().vel,
+            Vec2::new(2.0, 1.0),
+            "the holder is not pushed by a force that is not a number"
+        );
+        assert_eq!(
+            pellets.pose(wall).unwrap().velocity,
+            before.velocity,
+            "and the wall keeps its velocity"
+        );
         // An ordinary throw of the same holder still works.
         let mut ordinary = PelletStore::default();
-        let pellet = ordinary.spawn(crate::pellet::PelletSpawn::new(MaterialKind::Plant, 30.0, Vec2::new(0.0, 6.0)));
-        let throw = PendingThrow { pellets: vec![pellet], ..throw };
+        let pellet = ordinary.spawn(crate::pellet::PelletSpawn::new(
+            MaterialKind::Plant,
+            30.0,
+            Vec2::new(0.0, 6.0),
+        ));
+        let throw = PendingThrow {
+            pellets: vec![pellet],
+            ..throw
+        };
         store.resolve_throw(&throw, &mut ordinary, &settings);
-        assert!(ordinary.pose(pellet).unwrap().velocity.y > 0.0, "an ordinary pellet is thrown");
+        assert!(
+            ordinary.pose(pellet).unwrap().velocity.y > 0.0,
+            "an ordinary pellet is thrown"
+        );
     }
 
     #[test]
@@ -10399,11 +11642,23 @@ mod b2b2_tests {
         let (mut store, settings, genome, brain) = fixture();
         let holder = spawn_adult(&mut store, &genome, &brain, Vec2::ZERO);
         let mut services = Services::new();
-        let first = services.pellets.spawn(crate::pellet::PelletSpawn::new(MaterialKind::Plant, 5.0, Vec2::new(1.0, 0.0)));
-        let second = services.pellets.spawn(crate::pellet::PelletSpawn::new(MaterialKind::Plant, 5.0, Vec2::new(1.5, 0.0)));
+        let first = services.pellets.spawn(crate::pellet::PelletSpawn::new(
+            MaterialKind::Plant,
+            5.0,
+            Vec2::new(1.0, 0.0),
+        ));
+        let second = services.pellets.spawn(crate::pellet::PelletSpawn::new(
+            MaterialKind::Plant,
+            5.0,
+            Vec2::new(1.5, 0.0),
+        ));
         let targets = [
-            store.snapshot_target(pellet_tag(first), &services.pellets).unwrap(),
-            store.snapshot_target(pellet_tag(second), &services.pellets).unwrap(),
+            store
+                .snapshot_target(pellet_tag(first), &services.pellets)
+                .unwrap(),
+            store
+                .snapshot_target(pellet_tag(second), &services.pellets)
+                .unwrap(),
         ];
         let record = store.get_mut(holder).unwrap();
         record.mouth.desire_grab = 1.0;
@@ -10423,8 +11678,14 @@ mod b2b2_tests {
         }
         assert_eq!(record.n_held_targets, 10);
         assert!(record.is_held(pellet_tag(first)) && !record.is_held(pellet_tag(second)));
-        assert!(services.pellets.is_held(first), "the pellet the mouth holds is flagged");
-        assert!(!services.pellets.is_held(second), "a pellet no mouth holds is not flagged as held");
+        assert!(
+            services.pellets.is_held(first),
+            "the pellet the mouth holds is flagged"
+        );
+        assert!(
+            !services.pellets.is_held(second),
+            "a pellet no mouth holds is not flagged as held"
+        );
     }
 
     #[test]
@@ -10523,13 +11784,31 @@ mod b2b_physics_tests {
             settings.scenario.pellet_merge = merge;
             let mut store = BibiteStore::with_settings(settings.clone());
             let (mut pellets, mut eggs, mut rng, mut scratch) = services();
-            let big = pellets.spawn(crate::pellet::PelletSpawn::new(MaterialKind::Plant, 20.0, Vec2::new(0.0, 0.0)));
-            let small = pellets.spawn(crate::pellet::PelletSpawn::new(MaterialKind::Plant, 5.0, Vec2::new(1.0, 0.0)));
+            let big = pellets.spawn(crate::pellet::PelletSpawn::new(
+                MaterialKind::Plant,
+                20.0,
+                Vec2::new(0.0, 0.0),
+            ));
+            let small = pellets.spawn(crate::pellet::PelletSpawn::new(
+                MaterialKind::Plant,
+                5.0,
+                Vec2::new(1.0, 0.0),
+            ));
             let mut events = Vec::new();
             for _ in 0..3 {
-                store.step_physics(&mut pellets, &mut eggs, &settings, &mut rng, &mut scratch, &mut events);
+                store.step_physics(
+                    &mut pellets,
+                    &mut eggs,
+                    &settings,
+                    &mut rng,
+                    &mut scratch,
+                    &mut events,
+                );
             }
-            (pellets.get(big).map(|view| view.amount), pellets.get(small).is_some())
+            (
+                pellets.get(big).map(|view| view.amount),
+                pellets.get(small).is_some(),
+            )
         };
         let (kept, small_alive) = run(true);
         assert!(!small_alive, "the smaller pellet was absorbed");
@@ -10544,12 +11823,68 @@ mod b2b_physics_tests {
             let mut settings = SimSettings::game_defaults();
             settings.scenario.pellet_collision = collision;
             let (mut pellets, _, _, _) = services();
-            let id = pellets.spawn(crate::pellet::PelletSpawn::new(MaterialKind::Plant, 20.0, Vec2::ZERO));
+            let id = pellets.spawn(crate::pellet::PelletSpawn::new(
+                MaterialKind::Plant,
+                20.0,
+                Vec2::ZERO,
+            ));
             build_pellet_physics_body(&pellets, id, &settings).expect("a body")
         };
         assert!(!make(true).colliders()[0].is_sensor);
         let body = make(false);
-        assert!(body.colliders()[0].is_sensor && body.ang_vel == 0.0);
+        assert!(body.colliders()[0].is_sensor && body.ang_vel == 0.0 && body.inv_inertia == 0.0);
+    }
+
+    #[test]
+    fn pellets_without_rotation_have_frozen_rotation_and_zero_angle() {
+        let make = |rotation_enabled: bool| {
+            let mut settings = SimSettings::game_defaults();
+            settings.scenario.pellet_rotation = rotation_enabled;
+            let (mut pellets, _, _, _) = services();
+            let mut spawn = crate::pellet::PelletSpawn::new(MaterialKind::Plant, 20.0, Vec2::ZERO);
+            spawn.rotation = 1.25;
+            spawn.angular_velocity = 3.5;
+            let id = pellets.spawn(spawn);
+            build_pellet_physics_body(&pellets, id, &settings).expect("a body")
+        };
+        let spinning = make(true);
+        assert!(spinning.inv_inertia > 0.0);
+        assert!((spinning.rot - 1.25).abs() < 1e-6);
+        assert!((spinning.ang_vel - 3.5).abs() < 1e-6);
+
+        let frozen = make(false);
+        assert_eq!(frozen.inv_inertia, 0.0);
+        assert_eq!(frozen.rot, 0.0);
+        assert_eq!(frozen.ang_vel, 0.0);
+    }
+
+    #[test]
+    fn pellet_sleep_stamp_invalidates_on_pellet_rotation_and_collision_toggles() {
+        let mut settings = SimSettings::game_defaults();
+        let base = pellet_sleep_stamp(&settings);
+        settings.scenario.pellet_rotation = !settings.scenario.pellet_rotation;
+        let rot_off = pellet_sleep_stamp(&settings);
+        assert_ne!(
+            base, rot_off,
+            "toggling pellet_rotation must wake sleeping pellets"
+        );
+        settings.scenario.pellet_collision = !settings.scenario.pellet_collision;
+        let both_off = pellet_sleep_stamp(&settings);
+        assert_ne!(
+            rot_off, both_off,
+            "toggling pellet_collision must wake sleeping pellets"
+        );
+    }
+
+    #[test]
+    fn set_d2_uses_csharp_delta_d2_times_area_per_d2_rounding() {
+        let bs = BodySettings::default();
+        // Pick values where `(new - old) * 80.0` differs by 1 ULP from `80.0 * new - 80.0 * old`.
+        let old = 0.3_f32;
+        let new = 0.7_f32;
+        let mut geom = BodyGeometry::from_d2(old, 0.0, &bs);
+        let delta = geom.set_d2(new, &bs);
+        assert_eq!(delta.to_bits(), ((new - old) * AREA_PER_D2).to_bits());
     }
 
     #[test]
@@ -10787,12 +12122,19 @@ mod holder_tests {
             assert!(store.get(holder).unwrap().is_held(bibite_tag(prey)));
             store.remove(prey);
             let newcomer = spawn_adult_at(&mut store, Vec2::new(5000.0, -3000.0));
-            assert_eq!(newcomer.handle().slot(), prey.handle().slot(), "the newcomer takes the slot of the prey");
+            assert_eq!(
+                newcomer.handle().slot(),
+                prey.handle().slot(),
+                "the newcomer takes the slot of the prey"
+            );
             assert_ne!(newcomer, prey, "and is another bibite");
             let before = store.get(newcomer).unwrap().pos;
             step(&mut store, 6);
             let moved = (store.get(newcomer).unwrap().pos - before).length();
-            assert!(moved < 50.0, "{threads} threads: the newcomer was pulled {moved} units by a hold on the bibite that was in its slot");
+            assert!(
+                moved < 50.0,
+                "{threads} threads: the newcomer was pulled {moved} units by a hold on the bibite that was in its slot"
+            );
             assert!(
                 (store.get(holder).unwrap().pos.length()) < 50.0,
                 "{threads} threads: the holder was pulled to {:?}",
@@ -10810,7 +12152,11 @@ mod holder_tests {
         let mut rng = Rng::from_seed(5);
         let holder = spawn_adult_at(&mut store, Vec2::ZERO);
         let prey = spawn_adult_at(&mut store, Vec2::new(0.0, 9.0));
-        let pellet = pellets.spawn(PelletSpawn::new(MaterialKind::Plant, 30.0, Vec2::new(4.0, 9.0)));
+        let pellet = pellets.spawn(PelletSpawn::new(
+            MaterialKind::Plant,
+            30.0,
+            Vec2::new(4.0, 9.0),
+        ));
         {
             let record = store.get_mut(holder).unwrap();
             record.held_targets[0] = bibite_tag(prey);
@@ -10839,7 +12185,11 @@ mod holder_tests {
         let mut pellets = PelletStore::default();
         let mut rng = Rng::from_seed(5);
         let holder = spawn_adult_at(&mut store, Vec2::ZERO);
-        let pellet = pellets.spawn(PelletSpawn::new(MaterialKind::Plant, 30.0, Vec2::new(4.0, 9.0)));
+        let pellet = pellets.spawn(PelletSpawn::new(
+            MaterialKind::Plant,
+            30.0,
+            Vec2::new(4.0, 9.0),
+        ));
         {
             let record = store.get_mut(holder).unwrap();
             record.held_targets[0] = pellet_tag(pellet);
@@ -10848,8 +12198,19 @@ mod holder_tests {
         }
         pellets.set_held(pellet, true);
         let mut events = Vec::new();
-        store.die_now(holder, DeathCause::Swallowed, true, &mut pellets, &mut rng, &settings, &mut events);
-        assert!(store.get(holder).is_none(), "the swallowed bibite is destroyed");
+        store.die_now(
+            holder,
+            DeathCause::Swallowed,
+            true,
+            &mut pellets,
+            &mut rng,
+            &settings,
+            &mut events,
+        );
+        assert!(
+            store.get(holder).is_none(),
+            "the swallowed bibite is destroyed"
+        );
         assert!(!pellets.is_held(pellet), "its pellet is let go of");
     }
 
@@ -10868,10 +12229,20 @@ mod holder_tests {
         store.kill(healthy, DeathCause::Starvation);
         let mut events = Vec::new();
         store.resolve_pending_deaths(&mut pellets, &settings, &mut rng, &mut events);
-        assert!(store.get(broken).is_none(), "the bibite of NaN size is destroyed");
-        assert!(store.get(healthy).is_some_and(|record| record.is_corpse), "a bibite with numbers leaves a corpse");
+        assert!(
+            store.get(broken).is_none(),
+            "the bibite of NaN size is destroyed"
+        );
+        assert!(
+            store.get(healthy).is_some_and(|record| record.is_corpse),
+            "a bibite with numbers leaves a corpse"
+        );
         assert_eq!(pellets.len(), 0, "and no pile of meat is made of NaN");
-        assert!(events.iter().any(|event| matches!(event, BibiteEvent::Death { bibite, .. } if *bibite == broken)));
+        assert!(
+            events.iter().any(
+                |event| matches!(event, BibiteEvent::Death { bibite, .. } if *bibite == broken)
+            )
+        );
     }
 
     /// A weld whose two anchors are thousands of units apart is let go of, not solved: the rigid weld would take the whole error out in one step.
@@ -10886,7 +12257,11 @@ mod holder_tests {
         let mut scratch = BibiteScratch::new();
         let holder = spawn_adult_at(&mut store, Vec2::ZERO);
         // A pellet held by the holder, in the frame the holder had it in (7 units ahead), and now thousands of units away (a wrapped holder, a stale frame).
-        let pellet = pellets.spawn(PelletSpawn::new(MaterialKind::Plant, 30.0, Vec2::new(0.0, 7.0)));
+        let pellet = pellets.spawn(PelletSpawn::new(
+            MaterialKind::Plant,
+            30.0,
+            Vec2::new(0.0, 7.0),
+        ));
         {
             let record = store.get_mut(holder).unwrap();
             record.held_targets[0] = pellet_tag(pellet);
@@ -10894,11 +12269,30 @@ mod holder_tests {
             record.mouth.n_held = 1;
         }
         pellets.set_held(pellet, true);
-        physics_steps(&mut store, &mut pellets, &mut eggs, &mut rng, &mut scratch, &settings, 3);
-        assert!(store.get(holder).unwrap().is_held(pellet_tag(pellet)), "the pair is joined");
+        physics_steps(
+            &mut store,
+            &mut pellets,
+            &mut eggs,
+            &mut rng,
+            &mut scratch,
+            &settings,
+            3,
+        );
+        assert!(
+            store.get(holder).unwrap().is_held(pellet_tag(pellet)),
+            "the pair is joined"
+        );
         // The holder is moved (the weld keeps the frame): 6,000 units away from the pellet.
         store.get_mut(holder).unwrap().pos = Vec2::new(6000.0, 0.0);
-        physics_steps(&mut store, &mut pellets, &mut eggs, &mut rng, &mut scratch, &settings, 2);
+        physics_steps(
+            &mut store,
+            &mut pellets,
+            &mut eggs,
+            &mut rng,
+            &mut scratch,
+            &settings,
+            2,
+        );
         let pellet_at = pellets.pos(pellet).unwrap();
         assert!(
             (pellet_at - Vec2::new(0.0, 7.0)).length() < 100.0,
@@ -10909,7 +12303,10 @@ mod holder_tests {
             "the holder was pulled to {:?}",
             store.get(holder).unwrap().pos
         );
-        assert!(!store.get(holder).unwrap().is_held(pellet_tag(pellet)), "the weld that cannot be one is let go of");
+        assert!(
+            !store.get(holder).unwrap().is_held(pellet_tag(pellet)),
+            "the weld that cannot be one is let go of"
+        );
         assert!(!pellets.is_held(pellet));
     }
 
@@ -10942,17 +12339,35 @@ mod holder_tests {
                     ParallelExecutor::new(pool.as_ref()),
                 );
             }
-            match store.get(bad) {
-                Some(record) => {
-                    assert!(record.body.dead, "{threads} threads: the bibite with a NaN pose is alive");
-                    assert!(record.pos.is_finite() && record.vel.is_finite() && record.rot.is_finite(), "{threads} threads: its pose is {:?} {:?} {}", record.pos, record.vel, record.rot);
-                    assert_eq!(record.pos, Vec2::new(100.0, 50.0), "it keeps the last position it had");
-                }
-                None => {}
+            if let Some(record) = store.get(bad) {
+                assert!(
+                    record.body.dead,
+                    "{threads} threads: the bibite with a NaN pose is alive"
+                );
+                assert!(
+                    record.pos.is_finite() && record.vel.is_finite() && record.rot.is_finite(),
+                    "{threads} threads: its pose is {:?} {:?} {}",
+                    record.pos,
+                    record.vel,
+                    record.rot
+                );
+                assert_eq!(
+                    record.pos,
+                    Vec2::new(100.0, 50.0),
+                    "it keeps the last position it had"
+                );
             }
             let fine = store.get(fine).unwrap();
-            assert!(!fine.body.dead && fine.pos.is_finite(), "{threads} threads: the others are untouched");
-            assert!(events.iter().any(|event| matches!(event, BibiteEvent::Death { bibite, .. } if *bibite == bad)), "{threads} threads: a death event was reported");
+            assert!(
+                !fine.body.dead && fine.pos.is_finite(),
+                "{threads} threads: the others are untouched"
+            );
+            assert!(
+                events.iter().any(
+                    |event| matches!(event, BibiteEvent::Death { bibite, .. } if *bibite == bad)
+                ),
+                "{threads} threads: a death event was reported"
+            );
         }
     }
 
@@ -10966,9 +12381,21 @@ mod holder_tests {
         let mut rng = Rng::from_seed(5);
         let mut scratch = BibiteScratch::new();
         let _bibite = spawn_adult_at(&mut store, Vec2::new(500.0, 0.0));
-        let pellet = pellets.spawn(PelletSpawn::new(MaterialKind::Plant, 30.0, Vec2::new(-300.0, 20.0)));
+        let pellet = pellets.spawn(PelletSpawn::new(
+            MaterialKind::Plant,
+            30.0,
+            Vec2::new(-300.0, 20.0),
+        ));
         let _ = pellets.set_velocity(pellet, Vec2::new(f32::NAN, 1.0));
-        physics_steps(&mut store, &mut pellets, &mut eggs, &mut rng, &mut scratch, &settings, 3);
+        physics_steps(
+            &mut store,
+            &mut pellets,
+            &mut eggs,
+            &mut rng,
+            &mut scratch,
+            &settings,
+            3,
+        );
         let at = pellets.pos(pellet).unwrap();
         assert!(at.is_finite(), "the pellet is at {at:?}");
     }
@@ -11086,11 +12513,22 @@ mod holder_tests {
             }
             let mut events = Vec::new();
             store.get_mut(holder).unwrap().pending_force = Vec2::new(0.0, 80.0);
-            store.step_physics_with_executor(&mut pellets, &mut eggs, &settings, &mut rng, &mut scratch, &mut events, ParallelExecutor::Serial);
+            store.step_physics_with_executor(
+                &mut pellets,
+                &mut eggs,
+                &settings,
+                &mut rng,
+                &mut scratch,
+                &mut events,
+                ParallelExecutor::Serial,
+            );
             store.get(holder).unwrap().vel.length()
         };
         let (free, loaded) = (speed_after(false), speed_after(true));
-        assert!(free > 0.0 && loaded < 0.8 * free, "free {free}, with the pellet {loaded}");
+        assert!(
+            free > 0.0 && loaded < 0.8 * free,
+            "free {free}, with the pellet {loaded}"
+        );
     }
 
     /// What is held keeps the pose it had when it was grabbed (the game's `FixedJoint2D` joins the two as they are), however the holder moves and turns,
@@ -11105,7 +12543,11 @@ mod holder_tests {
         let mut rng = Rng::from_seed(9);
         let mut scratch = BibiteScratch::new();
         let holder = spawn_adult_at(&mut store, Vec2::ZERO);
-        let pellet = pellets.spawn(PelletSpawn::new(MaterialKind::Plant, 60.0, Vec2::new(0.0, 6.0)));
+        let pellet = pellets.spawn(PelletSpawn::new(
+            MaterialKind::Plant,
+            60.0,
+            Vec2::new(0.0, 6.0),
+        ));
         {
             let record = store.get_mut(holder).unwrap();
             record.held_targets[0] = pellet_tag(pellet);
@@ -11119,12 +12561,28 @@ mod holder_tests {
             let record = store.get_mut(holder).unwrap();
             record.pending_force = Vec2::Y.rotate(record.rot) * 60.0;
             record.pending_torque = 400.0;
-            store.step_physics_with_executor(&mut pellets, &mut eggs, &settings, &mut rng, &mut scratch, &mut events, ParallelExecutor::Serial);
+            store.step_physics_with_executor(
+                &mut pellets,
+                &mut eggs,
+                &settings,
+                &mut rng,
+                &mut scratch,
+                &mut events,
+                ParallelExecutor::Serial,
+            );
         }
         let record = store.get(holder).unwrap();
-        assert!(record.pos.length() > 3.0 && record.rot.abs() > 0.2, "the holder moved to {:?}, turned {}", record.pos, record.rot);
+        assert!(
+            record.pos.length() > 3.0 && record.rot.abs() > 0.2,
+            "the holder moved to {:?}, turned {}",
+            record.pos,
+            record.rot
+        );
         let offset = (pellets.pos(pellet).unwrap() - record.pos).rotate(-record.rot);
-        assert!((offset - Vec2::new(0.0, 6.0)).length() < 0.1, "the pellet is at {offset:?} in the holder's frame");
+        assert!(
+            (offset - Vec2::new(0.0, 6.0)).length() < 0.1,
+            "the pellet is at {offset:?} in the holder's frame"
+        );
         assert_eq!(record.n_held_targets, 1, "the joint held");
     }
 
@@ -11149,15 +12607,29 @@ mod holder_tests {
             record.mouth.desire_grab = 1.0;
             let record = store.get_mut(prey).unwrap();
             record.pending_force = Vec2::Y.rotate(record.rot) * 30.0;
-            store.step_physics_with_executor(&mut pellets, &mut eggs, &settings, &mut rng, &mut scratch, &mut events, ParallelExecutor::Serial);
+            store.step_physics_with_executor(
+                &mut pellets,
+                &mut eggs,
+                &settings,
+                &mut rng,
+                &mut scratch,
+                &mut events,
+                ParallelExecutor::Serial,
+            );
             let record = store.get(holder).unwrap();
             if tick >= 10 {
                 worst = worst.max((record.vel - last).length());
             }
             last = record.vel;
         }
-        assert!(store.get(holder).unwrap().is_held(bibite_tag(prey)), "the prey was not held");
-        assert!(worst < 3.0, "the holder's velocity jumped by {worst} in one tick");
+        assert!(
+            store.get(holder).unwrap().is_held(bibite_tag(prey)),
+            "the prey was not held"
+        );
+        assert!(
+            worst < 3.0,
+            "the holder's velocity jumped by {worst} in one tick"
+        );
     }
 
     /// At ONE physics step per tick (the game at 1x) a bibite that grabs a pellet carries it: the weld forms at the start of the step in which the mouth's trigger
@@ -11173,7 +12645,11 @@ mod holder_tests {
         let mut rng = Rng::from_seed(5);
         let mut scratch = BibiteScratch::new();
         let holder = spawn_adult_at(&mut store, Vec2::ZERO);
-        let pellet = pellets.spawn(crate::pellet::PelletSpawn::new(MaterialKind::Plant, 60.0, Vec2::new(0.0, 12.0)));
+        let pellet = pellets.spawn(crate::pellet::PelletSpawn::new(
+            MaterialKind::Plant,
+            60.0,
+            Vec2::new(0.0, 12.0),
+        ));
         let mut events = Vec::new();
         let mut held_at = None;
         let mut offsets: Vec<f32> = Vec::new();
@@ -11181,7 +12657,15 @@ mod holder_tests {
             let record = store.get_mut(holder).unwrap();
             record.mouth.desire_grab = 1.0;
             record.pending_force = Vec2::Y.rotate(record.rot) * 40.0;
-            store.step_physics_with_executor(&mut pellets, &mut eggs, &settings, &mut rng, &mut scratch, &mut events, ParallelExecutor::Serial);
+            store.step_physics_with_executor(
+                &mut pellets,
+                &mut eggs,
+                &settings,
+                &mut rng,
+                &mut scratch,
+                &mut events,
+                ParallelExecutor::Serial,
+            );
             if held_at.is_none() && store.get(holder).unwrap().is_held(pellet_tag(pellet)) {
                 held_at = Some(tick);
             }
@@ -11191,9 +12675,19 @@ mod holder_tests {
         }
         assert!(held_at.is_some(), "the pellet was not held");
         assert!(offsets.len() > 10);
-        let (lowest, highest) = offsets.iter().fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), &x| (low.min(x), high.max(x)));
-        assert!(highest - lowest < 0.5, "the held pellet slid in the mouth: its offset went from {lowest} to {highest}");
-        assert!(lowest > 4.0, "the pellet is inside the holder: offset {lowest}");
+        let (lowest, highest) = offsets
+            .iter()
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(low, high), &x| {
+                (low.min(x), high.max(x))
+            });
+        assert!(
+            highest - lowest < 0.5,
+            "the held pellet slid in the mouth: its offset went from {lowest} to {highest}"
+        );
+        assert!(
+            lowest > 4.0,
+            "the pellet is inside the holder: offset {lowest}"
+        );
     }
 
     /// A bibite holding a pellet thousands of times its own mass, a long way off (the Archipelago save's holders): the weld is a three-row constraint solved as one
@@ -11208,7 +12702,11 @@ mod holder_tests {
         let mut rng = Rng::from_seed(5);
         let mut scratch = BibiteScratch::new();
         let holder = spawn_adult_at(&mut store, Vec2::ZERO);
-        let pellet = pellets.spawn(crate::pellet::PelletSpawn::new(MaterialKind::Plant, 1900.0, Vec2::new(0.0, 24.0)));
+        let pellet = pellets.spawn(crate::pellet::PelletSpawn::new(
+            MaterialKind::Plant,
+            1900.0,
+            Vec2::new(0.0, 24.0),
+        ));
         let mut events = Vec::new();
         let mut fastest = 0.0f32;
         for tick in 0..90 {
@@ -11216,12 +12714,23 @@ mod holder_tests {
             record.mouth.desire_grab = 1.0;
             record.pending_force = Vec2::Y.rotate(record.rot) * 25.0;
             record.pending_torque = 15.0;
-            store.step_physics_with_executor(&mut pellets, &mut eggs, &settings, &mut rng, &mut scratch, &mut events, ParallelExecutor::Serial);
+            store.step_physics_with_executor(
+                &mut pellets,
+                &mut eggs,
+                &settings,
+                &mut rng,
+                &mut scratch,
+                &mut events,
+                ParallelExecutor::Serial,
+            );
             if tick >= 15 {
                 fastest = fastest.max(store.get(holder).unwrap().vel.length());
             }
         }
-        assert!(store.get(holder).unwrap().is_held(pellet_tag(pellet)), "the pellet was not held");
+        assert!(
+            store.get(holder).unwrap().is_held(pellet_tag(pellet)),
+            "the pellet was not held"
+        );
         assert!(fastest < 12.0, "the holder reached {fastest} u/s");
     }
 
@@ -11235,7 +12744,11 @@ mod holder_tests {
     fn a_holder_of_a_wall_that_grabs_the_meat_pressed_against_it_is_not_thrown() {
         let settings = SimSettings::game_defaults();
         let radius = 2.5 * (423_065.0f32 / 20.0).sqrt();
-        for (variant, meat_at) in [("meat ahead of the mouth", Vec2::new(-1.0, 4.4)), ("meat beside the mouth", Vec2::new(-3.5, 3.9)), ("meat under the holder", Vec2::new(-0.5, 2.2))] {
+        for (variant, meat_at) in [
+            ("meat ahead of the mouth", Vec2::new(-1.0, 4.4)),
+            ("meat beside the mouth", Vec2::new(-3.5, 3.9)),
+            ("meat under the holder", Vec2::new(-0.5, 2.2)),
+        ] {
             let mut store = BibiteStore::with_settings(settings.clone());
             let mut pellets = PelletStore::default();
             pellets.materials_mut().plant.mass_density = 1.0e35;
@@ -11243,7 +12756,11 @@ mod holder_tests {
             let mut rng = Rng::from_seed(11);
             let mut scratch = BibiteScratch::new();
             let holder = spawn_adult_at(&mut store, Vec2::ZERO);
-            let wall = pellets.spawn(PelletSpawn::new(MaterialKind::Plant, 423_065.0, Vec2::new(0.0, radius + 3.1)));
+            let wall = pellets.spawn(PelletSpawn::new(
+                MaterialKind::Plant,
+                423_065.0,
+                Vec2::new(0.0, radius + 3.1),
+            ));
             let meat = pellets.spawn(PelletSpawn::new(MaterialKind::Meat, 4.74, meat_at));
             let mut events = Vec::new();
             let (mut fastest, mut spin) = (0.0f32, 0.0f32);
@@ -11253,17 +12770,41 @@ mod holder_tests {
                 record.mouth.desire_grab = 1.0;
                 record.pending_force = Vec2::Y.rotate(record.rot) * 30.0;
                 record.pending_torque = if tick % 40 < 20 { 6.0 } else { -6.0 };
-                store.step_physics_with_executor(&mut pellets, &mut eggs, &settings, &mut rng, &mut scratch, &mut events, ParallelExecutor::Serial);
+                store.step_physics_with_executor(
+                    &mut pellets,
+                    &mut eggs,
+                    &settings,
+                    &mut rng,
+                    &mut scratch,
+                    &mut events,
+                    ParallelExecutor::Serial,
+                );
                 let record = store.get(holder).unwrap();
                 fastest = fastest.max(record.vel.length());
                 spin = spin.max(record.ang_vel.abs());
-                if held_both_at.is_none() && record.is_held(pellet_tag(wall)) && record.is_held(pellet_tag(meat)) {
+                if held_both_at.is_none()
+                    && record.is_held(pellet_tag(wall))
+                    && record.is_held(pellet_tag(meat))
+                {
                     held_both_at = Some(tick);
                 }
-                assert!(pellets.get(meat).is_none_or(|view| view.velocity.length() < 60.0), "{variant}: the meat left at {} u/s on tick {tick}", pellets.get(meat).unwrap().velocity.length());
+                assert!(
+                    pellets
+                        .get(meat)
+                        .is_none_or(|view| view.velocity.length() < 60.0),
+                    "{variant}: the meat left at {} u/s on tick {tick}",
+                    pellets.get(meat).unwrap().velocity.length()
+                );
             }
-            assert!(held_both_at.is_some(), "{variant}: the holder never held both the wall and the meat (holds {} things)", store.get(holder).unwrap().n_held_targets);
-            assert!(fastest < 40.0, "{variant}: the holder reached {fastest} u/s");
+            assert!(
+                held_both_at.is_some(),
+                "{variant}: the holder never held both the wall and the meat (holds {} things)",
+                store.get(holder).unwrap().n_held_targets
+            );
+            assert!(
+                fastest < 40.0,
+                "{variant}: the holder reached {fastest} u/s"
+            );
             assert!(spin < 4.0, "{variant}: the holder spun at {spin} rad/s");
         }
     }
@@ -11281,7 +12822,11 @@ mod holder_tests {
         let mut scratch = BibiteScratch::new();
         let left = spawn_adult_at(&mut store, Vec2::new(-10.0, 0.0));
         let right = spawn_adult_at(&mut store, Vec2::new(10.0, 0.0));
-        let pellet = pellets.spawn(crate::pellet::PelletSpawn::new(MaterialKind::Plant, 1900.0, Vec2::new(0.0, 26.0)));
+        let pellet = pellets.spawn(crate::pellet::PelletSpawn::new(
+            MaterialKind::Plant,
+            1900.0,
+            Vec2::new(0.0, 26.0),
+        ));
         let mut events = Vec::new();
         let mut last = [Vec2::ZERO; 2];
         let mut worst = 0.0f32;
@@ -11292,7 +12837,15 @@ mod holder_tests {
                 record.pending_force = Vec2::Y.rotate(record.rot) * 20.0;
                 record.pending_torque = if k == 0 { 8.0 } else { -8.0 };
             }
-            store.step_physics_with_executor(&mut pellets, &mut eggs, &settings, &mut rng, &mut scratch, &mut events, ParallelExecutor::Serial);
+            store.step_physics_with_executor(
+                &mut pellets,
+                &mut eggs,
+                &settings,
+                &mut rng,
+                &mut scratch,
+                &mut events,
+                ParallelExecutor::Serial,
+            );
             for (k, id) in [left, right].iter().enumerate() {
                 let record = store.get(*id).unwrap();
                 if tick >= 20 {
@@ -11301,9 +12854,15 @@ mod holder_tests {
                 last[k] = record.vel;
             }
         }
-        let holding = [left, right].iter().filter(|id| store.get(**id).unwrap().is_held(pellet_tag(pellet))).count();
+        let holding = [left, right]
+            .iter()
+            .filter(|id| store.get(**id).unwrap().is_held(pellet_tag(pellet)))
+            .count();
         assert!(holding >= 1, "nobody held the pellet");
-        assert!(worst < 4.0, "a holder's velocity jumped by {worst} in one tick");
+        assert!(
+            worst < 4.0,
+            "a holder's velocity jumped by {worst} in one tick"
+        );
     }
 
     /// A mouth that wants to grab, driving into a pellet: the physics steps see the trigger enter in the middle of a tick and the grab is made in the next
@@ -11318,24 +12877,44 @@ mod holder_tests {
         let mut rng = Rng::from_seed(9);
         let mut scratch = BibiteScratch::new();
         let holder = spawn_adult_at(&mut store, Vec2::ZERO);
-        let pellet = pellets.spawn(PelletSpawn::new(MaterialKind::Plant, 60.0, Vec2::new(0.0, 14.0)));
+        let pellet = pellets.spawn(PelletSpawn::new(
+            MaterialKind::Plant,
+            60.0,
+            Vec2::new(0.0, 14.0),
+        ));
         let mut events = Vec::new();
         let mut grabbed_at = None;
         for tick in 0..60 {
             let record = store.get_mut(holder).unwrap();
             record.mouth.desire_grab = 1.0;
             record.pending_force = Vec2::Y.rotate(record.rot) * 60.0;
-            store.step_physics_with_executor(&mut pellets, &mut eggs, &settings, &mut rng, &mut scratch, &mut events, ParallelExecutor::Serial);
+            store.step_physics_with_executor(
+                &mut pellets,
+                &mut eggs,
+                &settings,
+                &mut rng,
+                &mut scratch,
+                &mut events,
+                ParallelExecutor::Serial,
+            );
             if grabbed_at.is_none() && store.get(holder).unwrap().is_held(pellet_tag(pellet)) {
                 grabbed_at = Some(tick);
                 assert!(pellets.is_held(pellet), "the pellet is marked held");
             }
         }
         let record = store.get(holder).unwrap();
-        assert!(grabbed_at.is_some(), "the pellet was never grabbed (holder at {:?}, pellet at {:?})", record.pos, pellets.pos(pellet));
+        assert!(
+            grabbed_at.is_some(),
+            "the pellet was never grabbed (holder at {:?}, pellet at {:?})",
+            record.pos,
+            pellets.pos(pellet)
+        );
         assert!(record.is_held(pellet_tag(pellet)), "still held at the end");
         let offset = (pellets.pos(pellet).unwrap() - record.pos).rotate(-record.rot);
-        assert!(offset.length() < 20.0 && pellets.pos(pellet).unwrap().y > 14.0, "the pellet rides with the holder: {offset:?}");
+        assert!(
+            offset.length() < 20.0 && pellets.pos(pellet).unwrap().y > 14.0,
+            "the pellet rides with the holder: {offset:?}"
+        );
     }
 
     /// A holder holding a pellet or a bibite stays where it is (it was pushed backwards by the held body's contact).
@@ -11385,14 +12964,21 @@ mod holder_tests {
                 );
                 if step % 8 == 0 {
                     let record = store.get(holder).unwrap();
-                    line += &format!(" [{step}: pos {:.2},{:.2} vel {:.2},{:.2}]", record.pos.x, record.pos.y, record.vel.x, record.vel.y);
+                    line += &format!(
+                        " [{step}: pos {:.2},{:.2} vel {:.2},{:.2}]",
+                        record.pos.x, record.pos.y, record.vel.x, record.vel.y
+                    );
                 }
             }
             println!("PROBE {scenario}:{line}");
             if scenario.contains("held") {
                 // The game joins held things with a joint (the pair still collides): the holder is not pushed away by what it holds.
                 let record = store.get(holder).unwrap();
-                assert!(record.pos.length() < 0.5, "{scenario}: the holder drifted to {:?}", record.pos);
+                assert!(
+                    record.pos.length() < 0.5,
+                    "{scenario}: the holder drifted to {:?}",
+                    record.pos
+                );
             }
         }
     }
@@ -11935,7 +13521,14 @@ mod b2a_tests {
         let (due, _) = BibiteStore::tick_brain_pre_record(record, &settings);
         assert!(due, "the brain counter reached its period");
         let throttle = store.sense_throttle(id).expect("throttle");
-        assert_eq!((throttle.brain_counter, throttle.lookup_counter, throttle.sense_counter), (0, 2, 4));
+        assert_eq!(
+            (
+                throttle.brain_counter,
+                throttle.lookup_counter,
+                throttle.sense_counter
+            ),
+            (0, 2, 4)
+        );
         // below its period a counter does what it always did
         settings.vision_lookup_updates = 10;
         settings.vision_sense_updates = 5;
@@ -11949,7 +13542,14 @@ mod b2a_tests {
         let (due, _) = BibiteStore::tick_brain_pre_record(record, &settings);
         assert!(due);
         let throttle = store.sense_throttle(id).expect("throttle");
-        assert_eq!((throttle.brain_counter, throttle.lookup_counter, throttle.sense_counter), (0, 0, 0));
+        assert_eq!(
+            (
+                throttle.brain_counter,
+                throttle.lookup_counter,
+                throttle.sense_counter
+            ),
+            (0, 0, 0)
+        );
     }
 
     #[test]
