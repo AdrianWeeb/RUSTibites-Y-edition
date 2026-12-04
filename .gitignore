@@ -35,9 +35,10 @@ tools/parity/_*.py
 # Extracted game artwork (local reference only; the tinted icon itself is tracked)
 assets/icon/original.ico
 
-# Python bytecode
+# Python bytecode & packaging
 **/__pycache__/
 *.pyc
+*.egg-info/
 
 # Viewer data written relative to the working directory, light-profile build output
 /userdata/
