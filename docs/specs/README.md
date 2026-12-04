@@ -7,6 +7,6 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 
 | Spec | Título | Estado | Ítem de `PARITY_REMAINING.md` |
 |---|---|---|---|
-| — | — | — | — |
+| [SPEC-001](SPEC-001-SlowMotionSteps.md) | SlowMotionSteps | en curso | CORE-P0-3 |
 
 Estados: `borrador` → `aprobada` → `en curso` → `cerrada`.
