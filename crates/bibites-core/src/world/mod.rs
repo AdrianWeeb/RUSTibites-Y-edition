@@ -88,6 +88,21 @@ pub const MAX_SPEED: f32 = 100.0;
 /// Slack of the slow-motion step accumulator, so a speed that is not an exact binary fraction (`0.1`, `0.3`) still closes its
 /// cycle (`0.3` makes `3, 3, 4` steps, not `3, 3, 3, 4, ...`).
 const SLOW_STEP_EPSILON: f64 = 1e-6;
+/// A slow speed this close to `1 / n` counts as exactly `1 / n` inside the step accumulator (SPEC-001 D2; `docs/DEVIATIONS.md`): `0.3333`
+/// makes 3 steps every tick, not `3, 3, 3, 4`. The step length and [`World::speed`] keep the speed as set.
+const SLOW_STEP_SNAP: f64 = 1e-3;
+
+/// The speed the slow-motion accumulator counts with: `speed`, or `1 / n` when `speed` is within [`SLOW_STEP_SNAP`] of it.
+fn accumulator_speed(speed: f32) -> f64 {
+    let speed = f64::from(speed);
+    let n = (1.0 / speed).round().max(1.0);
+    let inverse = 1.0 / n;
+    if (speed - inverse).abs() < SLOW_STEP_SNAP {
+        inverse
+    } else {
+        speed
+    }
+}
 
 /// Simulation-area bounds and world-edge constants (spec §0.2/§7.1).
 #[derive(Clone, Copy, Debug, PartialEq)]

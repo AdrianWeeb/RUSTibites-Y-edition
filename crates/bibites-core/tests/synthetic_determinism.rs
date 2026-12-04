@@ -321,3 +321,24 @@ fn slow_motion_resumes_bit_exactly_from_a_checkpoint_in_the_middle_of_its_cycle(
         reference.simulated_time().to_bits()
     );
 }
+
+#[test]
+fn a_speed_within_1e_3_of_an_inverse_runs_that_many_steps_every_tick() {
+    let mut world = empty_world();
+    world.set_speed(0.3333).expect("valid speed");
+    for tick in 0..12 {
+        world.tick();
+        assert_eq!(world.steps_last_tick(), 3, "tick {tick}");
+    }
+    assert_eq!(world.speed(), 0.3333, "speed() keeps the value as set");
+    // 0.3 is 0.033 away from 1/3: it keeps the game's 3, 3, 4 pattern.
+    let mut world = empty_world();
+    world.set_speed(0.3).expect("valid speed");
+    let steps: Vec<u32> = (0..3)
+        .map(|_| {
+            world.tick();
+            world.steps_last_tick()
+        })
+        .collect();
+    assert_eq!(steps, [3, 3, 4]);
+}

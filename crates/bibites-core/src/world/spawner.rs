@@ -852,7 +852,7 @@ impl World {
         } else {
             // `Time.fixedDeltaTime = base * timeScale`: each step is that long, and the tick runs the steps that fit in it.
             let dt_step = base * self.speed;
-            let speed = f64::from(self.speed);
+            let speed = accumulator_speed(self.speed);
             let mut steps = 0;
             self.slow_step_acc += 1.0;
             while self.slow_step_acc + SLOW_STEP_EPSILON >= speed {

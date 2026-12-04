@@ -21,6 +21,7 @@ Reproducir el comportamiento del juego por debajo de `1x` de velocidad: hoy el m
 - **D2:** con `0 < speed < 1`, cada paso usa exactamente `dt_step = base * speed` (fiel a `Time.fixedDeltaTime` en Unity). `World` mantiene un acumulador adimensional `slow_step_acc: f64` (serializado en `SimSnapshot`, reseteado a `0.0` al cambiar `speed`): cada `World::tick()` suma `1.0` y ejecuta `tick_stages(dt_step)` mientras `acc + 1e-6 >= f64::from(speed)`, restando `f64::from(speed)` con suelo `0.0` en cada paso.
   - Para divisores exactos (`0.5`, `0.25`, `0.1`): siempre `2`, `4`, `10` pasos por tick.
   - Para velocidades no inversas de entero (p. ej. `0.3`): patrón `3, 3, 4` pasos por tick (`10` pasos = `3 * base` cada 3 ticks, sin deriva acumulada).
+  - **Tolerancia (única desviación, `docs/DEVIATIONS.md` D25):** dentro del acumulador, una `speed` a menos de `1e-3` de `1/n` cuenta como `1/n` exacto (`0.3333` → siempre 3 pasos); `dt_step` y `speed()` conservan el valor original.
   - Para `speed >= 1.0`: ruta rápida directa (`1` paso con `dt_step = base`, sin tocar el acumulador).
 - **D3:** `RUSTIBITES_PHYS` se mantiene como override de depuración y gana sobre `speed` (junto con `ten_steps_for_this_test()` en tests unitarios).
 - **D4:** un único solver físico (**Box2D 2.4**, `fine_steps = 1`, `substeps = 1`, `box2d_solver = true`) para todo `0 < speed <= 1`. No se cambia a *soft step* en `speed = 0.1`; el camino *soft step* (`10,10`, `catch_fast_approach`, `speculative_distance = 0.05`) queda exclusivamente detrás de `RUSTIBITES_PHYS` (D3).
