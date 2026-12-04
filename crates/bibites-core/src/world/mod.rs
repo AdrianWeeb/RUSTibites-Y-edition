@@ -81,6 +81,14 @@ use std::time::Instant;
 /// Query result cap used by the game's `Physics2D.*NonAlloc` calls.
 pub const DEFAULT_QUERY_CAP: usize = 128;
 
+/// Slowest simulation speed the game offers (`TimeController` speed slider `minValue = 0.1`).
+pub const MIN_SPEED: f32 = 0.1;
+/// Fastest simulation speed the game offers (`TimeController` speed slider `maxValue = 100`).
+pub const MAX_SPEED: f32 = 100.0;
+/// Slack of the slow-motion step accumulator, so a speed that is not an exact binary fraction (`0.1`, `0.3`) still closes its
+/// cycle (`0.3` makes `3, 3, 4` steps, not `3, 3, 3, 4, ...`).
+const SLOW_STEP_EPSILON: f64 = 1e-6;
+
 /// Simulation-area bounds and world-edge constants (spec §0.2/§7.1).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WorldBounds {
@@ -720,6 +728,13 @@ pub struct World {
     animator_progress: f32,
     animator_started: Vec<bool>,
     animator_ended: Vec<bool>,
+    /// Simulation speed (`Time.timeScale`, [`MIN_SPEED`] to [`MAX_SPEED`]); below 1 a tick runs several `FixedUpdate`s of
+    /// `base * speed` seconds (SPEC-001 D2).
+    speed: f32,
+    /// Slow-motion accumulator, in ticks: each tick adds 1 and each step takes `speed` (always 0 at `speed >= 1`).
+    slow_step_acc: f64,
+    /// `FixedUpdate`s the last tick ran (observational: not in checkpoints or the fingerprint).
+    steps_last_tick: u32,
 }
 
 impl World {
@@ -805,6 +820,9 @@ impl World {
             animator_progress: 0.0,
             animator_started: Vec::new(),
             animator_ended: Vec::new(),
+            speed: 1.0,
+            slow_step_acc: 0.0,
+            steps_last_tick: 0,
         };
         // Worlds start serial; `World::set_threads` propagates the current
         // setting to the body store's parallel-brain path.

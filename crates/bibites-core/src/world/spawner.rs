@@ -834,18 +834,41 @@ impl World {
         }
     }
 
-    /// The stages of [`World::tick`], on whichever thread runs them.
+    /// The stages of [`World::tick`], on whichever thread runs them: one logical tick of `1 / sim_tps` simulated seconds, made of
+    /// one `FixedUpdate` at `speed >= 1` and of several shorter ones below (SPEC-001 D2/D5).
     pub(super) fn tick_stages(&mut self) {
         // The tick's length is the settings' rate: a tool that wrote `settings.sim_tps` itself (instead of [`World::set_sim_tps`] or
         // [`World::apply_settings`]) is followed here, so the clock and the bodies (which read the rate from the settings) never disagree.
         if self.settings.sim_tps > 0 && self.clock.tps() != self.settings.sim_tps {
             self.clock.set_tps(self.settings.sim_tps);
         }
-        let dt = self.clock.dt();
+        let base = self.clock.dt();
         let start = Instant::now();
         self.clock.step();
-        self.simulated_time += f64::from(dt);
         self.mark_phase(Phase::Clock, start);
+        if self.speed >= 1.0 {
+            self.steps_last_tick = 1;
+            self.fixed_update(base);
+        } else {
+            // `Time.fixedDeltaTime = base * timeScale`: each step is that long, and the tick runs the steps that fit in it.
+            let dt_step = base * self.speed;
+            let speed = f64::from(self.speed);
+            let mut steps = 0;
+            self.slow_step_acc += 1.0;
+            while self.slow_step_acc + SLOW_STEP_EPSILON >= speed {
+                self.fixed_update(dt_step);
+                self.slow_step_acc = (self.slow_step_acc - speed).max(0.0);
+                steps += 1;
+            }
+            self.steps_last_tick = steps;
+        }
+        self.phase_timings.tick_complete();
+    }
+
+    /// One `FixedUpdate` of `dt` simulated seconds: every stage of the tick, in the game's order.
+    fn fixed_update(&mut self, dt: f32) {
+        // `TimeKeeper.FixedUpdate`: `simulatedTime += fixedDeltaTime`.
+        self.simulated_time += f64::from(dt);
         // Phase 2: settings animators (0.1 s manager cadence).
         let start = Instant::now();
         self.step_settings_animators(dt);
@@ -899,7 +922,6 @@ impl World {
         let start = Instant::now();
         self.sync_all_hashes();
         self.mark_phase(Phase::HashSync, start);
-        self.phase_timings.tick_complete();
     }
 
     /// `DataLogger.FixedUpdate`: once per simulated minute, logs every stream
@@ -1441,6 +1463,12 @@ impl World {
             }
         }
         snapshot.push_section(CHECKPOINT_SPAWNER_TAG, spawner)?;
+        if self.speed.to_bits() != 1.0_f32.to_bits() || self.slow_step_acc.to_bits() != 0 {
+            let mut slow = Vec::with_capacity(12);
+            cp_push_f32(&mut slow, self.speed);
+            cp_push_u64(&mut slow, self.slow_step_acc.to_bits());
+            snapshot.push_section(CHECKPOINT_SLOW_MOTION_TAG, slow)?;
+        }
         snapshot.push_section(
             CHECKPOINT_FINGERPRINT_TAG,
             crate::sim::state_fingerprint(self).to_le_bytes().to_vec(),
@@ -1551,6 +1579,21 @@ impl World {
             }
         }
         self.spawner_accumulator = snapshot.spawner_accumulator;
+        // A checkpoint without the section was taken at 1x.
+        let (speed, slow_step_acc) = match snapshot.extension_payload(CHECKPOINT_SLOW_MOTION_TAG) {
+            Some(bytes) => {
+                let mut reader = CheckpointReader::new(bytes.as_slice());
+                (reader.f32()?, f64::from_bits(reader.u64()?))
+            }
+            None => (1.0, 0.0),
+        };
+        if !slow_step_acc.is_finite() || slow_step_acc < 0.0 {
+            return Err(crate::error::Error::invalid_data(
+                "invalid checkpoint slow-motion accumulator",
+            ));
+        }
+        self.set_speed(speed)?;
+        self.slow_step_acc = slow_step_acc;
         if snapshot.decay_period != self.decay.period() {
             return Err(crate::error::Error::invalid_data(
                 "checkpoint decay period does not match world",

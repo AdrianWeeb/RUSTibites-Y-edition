@@ -2176,6 +2176,41 @@ impl World {
         self.apply_settings(settings)
     }
 
+    /// Simulation speed (`Time.timeScale`): 1 unless [`World::set_speed`] changed it.
+    #[inline]
+    #[must_use]
+    pub fn speed(&self) -> f32 {
+        self.speed
+    }
+
+    /// `FixedUpdate`s the last [`World::tick`] ran (1 at `speed >= 1`; 0 before the first tick).
+    #[inline]
+    #[must_use]
+    pub fn steps_last_tick(&self) -> u32 {
+        self.steps_last_tick
+    }
+
+    /// Changes the simulation speed (`TimeController.UpdateTimeScale`). At `speed >= 1` a tick is one `FixedUpdate` of
+    /// `1 / sim_tps` seconds, as before; below 1 each step is `speed / sim_tps` seconds long and a tick runs as many as add up to
+    /// one tick of simulated time (`0.5` → 2, `0.1` → 10, `0.3` → `3, 3, 4`). A new speed starts its cycle afresh.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::invalid_data`] for a speed that is not finite or lies outside the game's [`MIN_SPEED`] to [`MAX_SPEED`]
+    /// (the world keeps the speed it had).
+    pub fn set_speed(&mut self, speed: f32) -> Result<()> {
+        if !speed.is_finite() || !(MIN_SPEED..=MAX_SPEED).contains(&speed) {
+            return Err(Error::invalid_data(format!(
+                "speed {speed} is outside {MIN_SPEED}..={MAX_SPEED}"
+            )));
+        }
+        if speed.to_bits() != self.speed.to_bits() {
+            self.speed = speed;
+            self.slow_step_acc = 0.0;
+        }
+        Ok(())
+    }
+
     /// Evaluates one `SimulationMetric` against this world (challenge score /
     /// conditions): species count/biomass, tag count/biomass (live bibites +
     /// incubating eggs), material count/biomass, time and constant.

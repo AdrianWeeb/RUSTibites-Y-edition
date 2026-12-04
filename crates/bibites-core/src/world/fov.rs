@@ -383,6 +383,9 @@ pub const CHECKPOINT_TOOLS_TAG: u16 = 0x010A;
 pub const CHECKPOINT_HASH_TAG: u16 = 0x010B;
 /// Checkpoint extension tag: the zones' logs (the species Position tab's history).
 pub const CHECKPOINT_ZONE_LOG_TAG: u16 = 0x010D;
+/// Checkpoint extension tag: simulation speed and slow-motion accumulator (SPEC-001; only written when not at the default 1x, so
+/// checkpoints at 1x keep their bytes).
+pub const CHECKPOINT_SLOW_MOTION_TAG: u16 = 0x010E;
 
 pub(super) fn cp_push_u32(out: &mut Vec<u8>, value: u32) {
     out.extend_from_slice(&value.to_le_bytes());

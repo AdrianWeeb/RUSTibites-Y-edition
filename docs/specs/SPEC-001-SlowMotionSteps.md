@@ -17,8 +17,11 @@ Reproducir el comportamiento del juego por debajo de `1x` de velocidad: hoy el m
 **Fuera de alcance:** velocidades `> 1x` (sin cambio, 1 paso por tick); `CheckMinFPS`/`engineTimeScale` (ajuste de rendimiento del host, no de simulación); cambiar el solver de contactos (CORE-P0-1).
 
 ## 2. Contratos
-- **D1:** `speed` entra como parámetro de configuración de simulación (no por variable de entorno). Valores no finitos o `<= 0` se rechazan en validación (y se acota el mínimo al rango soportado por el juego, a verificar en `TimeController.cs`). Con `speed >= 1` la ruta es idéntica a la actual (`n = 1`, `dt_step = base`, sin trabajo extra y con el fingerprint dorado `16669489463609345664` intacto).
-- **D2:** con `0 < speed < 1`, cada tick lógico de duración `base = 1 / simTPS` ejecuta `n = (1.0 / speed).round().max(1.0) as u32` pasos de `dt_step = base / n as f32`. Esto cuantiza velocidades no inversas de entero (p. ej. `0.3` → `n = 3`, `dt_step = base / 3`) y garantiza que `n * dt_step == base` sin deriva de tiempo simulado por tick.
+- **D1:** `speed` entra como parámetro de configuración de simulación (no por variable de entorno). Valores no finitos o `<= 0` se rechazan en validación y se acota al rango del juego `[0.1, 100]` (verificado en etapa 1, `TimeController.cs` l. 162-184). Con `speed >= 1` la ruta es idéntica a la actual (`n = 1`, `dt_step = base`, sin trabajo extra y con el fingerprint dorado `16669489463609345664` intacto).
+- **D2:** con `0 < speed < 1`, cada paso usa exactamente `dt_step = base * speed` (fiel a `Time.fixedDeltaTime` en Unity). `World` mantiene un acumulador adimensional `slow_step_acc: f64` (serializado en `SimSnapshot`, reseteado a `0.0` al cambiar `speed`): cada `World::tick()` suma `1.0` y ejecuta `tick_stages(dt_step)` mientras `acc + 1e-6 >= f64::from(speed)`, restando `f64::from(speed)` con suelo `0.0` en cada paso.
+  - Para divisores exactos (`0.5`, `0.25`, `0.1`): siempre `2`, `4`, `10` pasos por tick.
+  - Para velocidades no inversas de entero (p. ej. `0.3`): patrón `3, 3, 4` pasos por tick (`10` pasos = `3 * base` cada 3 ticks, sin deriva acumulada).
+  - Para `speed >= 1.0`: ruta rápida directa (`1` paso con `dt_step = base`, sin tocar el acumulador).
 - **D3:** `RUSTIBITES_PHYS` se mantiene como override de depuración y gana sobre `speed` (junto con `ten_steps_for_this_test()` en tests unitarios).
 - **D4:** un único solver físico (**Box2D 2.4**, `fine_steps = 1`, `substeps = 1`, `box2d_solver = true`) para todo `0 < speed <= 1`. No se cambia a *soft step* en `speed = 0.1`; el camino *soft step* (`10,10`, `catch_fast_approach`, `speculative_distance = 0.05`) queda exclusivamente detrás de `RUSTIBITES_PHYS` (D3).
 - **D5:** enfoque de **`FixedUpdate` completo**: con `0 < speed < 1`, cada uno de los `n` pasos ejecuta la secuencia completa de `tick_stages(dt_step)`, fiel a Unity. `clock.tick()` y `phase_timings.tick_complete()` cuentan ticks lógicos (1 vez por `World::tick()`), mientras `simulated_time` avanza `+ dt_step` en cada paso. En la etapa 1 se auditan los sistemas de `tick_stages` que hoy no reciben `dt` (`step_physics`, `step_rad_zones`, `step_death_resolution`) o que usan contadores de llamadas en vez de acumuladores de tiempo (`step_decay`, throttle de `step_sensing`) frente a `Here/`.
@@ -26,7 +29,7 @@ Reproducir el comportamiento del juego por debajo de `1x` de velocidad: hoy el m
 ## 3. Pruebas
 - Sintéticos (sin `testdata/`), en `crates/bibites-core/tests/synthetic_determinism.rs` y `crates/bibites-core/src/world/tests.rs`:
   1. `speed = 1.0` → mismo fingerprint dorado (`16669489463609345664`).
-  2. `speed = 0.5`, `0.25` y `0.3` → `n = 2`, `4` y `3` pasos por tick con `dt_step = base / n` y `simulated_time` acumulado igual a `ticks * base` (± redondeo f32/f64).
+  2. `speed = 0.5`, `0.25`, `0.1` → exactamente `2`, `4`, `10` pasos por tick con `dt_step = base * speed`; `speed = 0.3` → patrón `3, 3, 4` en 3 ticks (10 pasos totales, `simulated_time == 3 * base` ± redondeo f32/f64) y checkpoint/resume bit-exacto a mitad del ciclo (tick 1).
   3. `speed = 0.1` → usa Box2D 2.4 (`1,1`) en 10 pasos por tick; con `RUSTIBITES_PHYS` activo, gana el override (D3/D4).
   4. Energía y daño por tick equivalentes (± tolerancia de redondeo f32 acotada) entre `speed = 1` y `speed = 0.5` en un cuerpo aislado sin contactos.
   5. Determinismo: 1 hilo vs 4 hilos bit-exacto con `speed = 0.5`.
@@ -35,8 +38,8 @@ Reproducir el comportamiento del juego por debajo de `1x` de velocidad: hoy el m
 ## 4. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Auditoría de `tick_stages` frente a `Here/` (`step_physics`, `step_decay`, `step_sensing`, `step_rad_zones`, rango mínimo de `speed`) | — |
-| 2 | `speed` en la configuración, validación y bucle de `n` pasos con `dt_step = base / n` (ruta `speed >= 1` intacta) | — |
+| 1 | Auditoría de `tick_stages` frente a `Here/` (`step_physics`, `step_decay`, `step_sensing`, `step_rad_zones`, rango mínimo de `speed`) | `06127d7` |
+| 2 | `speed` en la configuración, validación `[0.1, 100]` y acumulador `slow_step_acc` con `dt_step = base * speed` (D2; ruta `speed >= 1` intacta) | — |
 | 3 | Propagar `dt_step` a `step_physics` y ajustar los sistemas con contador de ticks identificados en etapa 1 + tests 1-5 | — |
 
 ## 5. Criterio de cierre
@@ -60,4 +63,11 @@ Rango de `speed` en el juego: `minValue = 0.1`, `maxValue = 100` (`TimeControlle
 | `step_zones` (`Zone.cs` l. 136-158) | `fixedDeltaTime` en producción de pellets y movimiento | recibe `dt` | recibe `dt_step` |
 | `clock` / `simulated_time` (`spawner.rs:844-848`) | `TimeKeeper.FixedUpdate`: `simulatedTime += fixedDeltaTime` | `clock.step()` y `simulated_time += dt` por tick | `simulated_time += dt_step` por paso; `clock.step()` por tick lógico |
 
-**Punto a decidir (afecta a D2):** el C# no cuantiza. Con `val = 0.3`, `fixedDeltaTime = 0.3 * base` exacto y Unity ejecuta `1/0.3 = 3.33` pasos por `base` de tiempo simulado. D2 propone `n = round(1/speed)` y `dt_step = base / n` (`0.3` → `n = 3`, `dt_step = 0.333 * base`), lo que **no** coincide con el juego salvo cuando `1/speed` es entero. Alternativa fiel: `dt_step = base * speed` y un acumulador que ejecute pasos al acumular `>= base`. Ambas dejan `speed = 1` intacto y coinciden en `speed = 1/n`.
+**Decisión (resuelta en D2, spec aprobada):** se adopta la alternativa fiel (`dt_step = base * speed` + acumulador), descartando la cuantización `n = round(1/speed)`. Contexto: el C# no cuantiza.
+
+### Etapa 2 — `speed` y bucle de pasos
+- `World::set_speed` / `speed()` (rango `[MIN_SPEED, MAX_SPEED] = [0.1, 100]`, rechaza no finitos; cambiar de valor reinicia `slow_step_acc`). `speed` es estado de ejecución del `World` (como `Time.timeScale`), no un campo de `SimSettings` (no forma parte del formato de guardado del juego).
+- `tick_stages` cuenta el tick lógico (`clock.step()`, `tick_complete()`) y ejecuta `fixed_update(dt)` una vez (`speed >= 1`, `dt = base`) o mientras lo permita el acumulador (`dt = base * speed`); `simulated_time += dt` por paso. `steps_last_tick()` expone los pasos del último tick (observacional).
+- Checkpoint: sección de extensión `CHECKPOINT_SLOW_MOTION_TAG = 0x010E` (`speed: f32`, `slow_step_acc: f64`), escrita solo fuera de `1x`: los checkpoints a `1x` conservan sus bytes y la versión de `SimSnapshot` no cambia; sin la sección se restaura `1x`.
+- Pendiente para etapa 3: los cuerpos y `step_physics` siguen derivando `dt` de `sim_tps` dentro de cada paso (ver tabla de etapa 1), así que por debajo de `1x` aún no son fieles.
+- Tests (`synthetic_determinism.rs`): rango de `speed`; patrones `2/4/10` y `3,3,4` (`0.75` → `1,1,2`); `simulated_time` bit a bit por paso y `clock.tick()` lógico; reinicio del ciclo al cambiar `speed`; fingerprint dorado intacto tras `0.5 → 1`; 1 vs 4 hilos a `0.5`; bytes de checkpoint a `1x` intactos; resume bit-exacto a mitad de ciclo (`0.3`, tick 1).
