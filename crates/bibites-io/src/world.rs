@@ -187,9 +187,11 @@ pub fn world_contents_from_save(bundle: &SaveBundle) -> Result<WorldContents> {
     })
 }
 
+type ParentLinkPair = (Vec<[Option<u32>; 2]>, Vec<[Option<u32>; 2]>);
+
 /// `SaveSystem.LoadWorld`'s id resolution: a bibite's or egg's `parent1` is looked up among the bibites' own ids (0 means none,
 /// the first bibite with that id wins), and `parent2` only when the first was found. Returns the positions in the bundle's lists.
-fn resolve_parent_links(bundle: &SaveBundle) -> (Vec<[Option<u32>; 2]>, Vec<[Option<u32>; 2]>) {
+fn resolve_parent_links(bundle: &SaveBundle) -> ParentLinkPair {
     let mut slot_of: std::collections::HashMap<i32, u32> =
         std::collections::HashMap::with_capacity(bundle.bibite_ids.len());
     for (slot, id) in bundle.bibite_ids.iter().enumerate() {
@@ -510,10 +512,29 @@ fn parse_pellets(
                 }
                 None => (None, 0.0),
             };
+            let rb2d = pellet.get("rb2d");
+            let velocity = Vec2::new(
+                rb2d.and_then(|body| body.get("vx"))
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0) as f32,
+                rb2d.and_then(|body| body.get("vy"))
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0) as f32,
+            );
+            let rotation_deg = pellet
+                .get("transform")
+                .and_then(|transform| transform.get("rotation"))
+                .and_then(Value::as_f64)
+                .or_else(|| rb2d.and_then(|body| body.get("r")).and_then(Value::as_f64))
+                .unwrap_or(0.0) as f32;
+            let rotation = rotation_deg.to_radians();
             out.push(PelletRecord {
                 material,
                 amount,
                 pos,
+                velocity,
+                rotation,
+                angular_velocity: 0.0,
                 owner_zone,
                 held: false,
                 fresh_time_remaining,
@@ -543,18 +564,19 @@ fn pellets_to_json(contents: &WorldContents) -> Value {
             .map(|zone| zone.name.clone())
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| "free pellets".to_string());
+        let rotation_deg = f64::from(pellet.rotation.to_degrees());
         let mut entry = serde_json::json!({
             "transform": {
                 "position": [f64::from(pellet.pos.x), f64::from(pellet.pos.y)],
-                "rotation": 0.0,
+                "rotation": rotation_deg,
                 "scale": 1.0,
             },
             "rb2d": {
                 "px": f64::from(pellet.pos.x),
                 "py": f64::from(pellet.pos.y),
-                "vx": 0.0,
-                "vy": 0.0,
-                "r": 0.0,
+                "vx": f64::from(pellet.velocity.x),
+                "vy": f64::from(pellet.velocity.y),
+                "r": rotation_deg,
             },
             "pellet": pellet_entry_json(pellet, &contents.settings),
         });
