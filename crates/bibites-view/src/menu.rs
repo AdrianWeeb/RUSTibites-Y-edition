@@ -167,7 +167,6 @@ impl PanelState {
 
     /// Topmost open panel (the Escape-stack markers are not panels).
     #[must_use]
-    #[allow(dead_code)] // TODO(bind): panel rendering/scroll wiring
     pub fn top(&self) -> Option<crate::ui::PanelKind> {
         self.modal.or_else(|| {
             self.open
@@ -185,7 +184,11 @@ impl PanelState {
         if self.modal.take().is_some() {
             return true;
         }
-        match self.open.iter().rposition(|kind| !kind.is_escape_marker() && !kind.is_tool_entry()) {
+        match self
+            .open
+            .iter()
+            .rposition(|kind| !kind.is_escape_marker() && !kind.is_tool_entry())
+        {
             Some(index) => {
                 self.open.remove(index);
                 true
@@ -218,19 +221,19 @@ impl PanelState {
     }
 
     /// Escape handling: closes modal/top entry; `false` if the stack was empty.
-    #[allow(dead_code)] // TODO(bind): panel rendering/scroll wiring
+    #[cfg(test)] // The window needs the popped panel kind, so it dispatches through pop_escape.
     pub fn escape(&mut self) -> bool {
         self.pop_escape().is_some()
     }
 
     /// Sets/clears a modal.
-    #[allow(dead_code)] // TODO(bind): panel/modal rendering uses this next
+    #[allow(dead_code)] // Stack-level API; live dialogs use their own layer state.
     pub fn set_modal(&mut self, modal: Option<crate::ui::PanelKind>) {
         self.modal = modal;
     }
 
     /// Current modal.
-    #[allow(dead_code)] // TODO(bind): panel/modal rendering uses this next
+    #[allow(dead_code)] // Stack-level API; live dialogs use their own layer state.
     #[must_use]
     pub fn modal(&self) -> Option<crate::ui::PanelKind> {
         self.modal
@@ -238,13 +241,13 @@ impl PanelState {
 
     /// Scroll offset of the top panel.
     #[must_use]
-    #[allow(dead_code)] // TODO(bind): panel rendering/scroll wiring
+    #[allow(dead_code)] // Menu lists keep their live offsets in MenuState.
     pub fn scroll(&self) -> Vec2 {
         self.scroll
     }
 
     /// Sets the scroll offset of the top panel.
-    #[allow(dead_code)] // TODO(bind): panel rendering/scroll wiring
+    #[allow(dead_code)] // Menu lists keep their live offsets in MenuState.
     pub fn set_scroll(&mut self, scroll: Vec2) {
         self.scroll = scroll;
     }
@@ -542,7 +545,7 @@ impl MenuState {
 
     /// Scenarios offered by the New view.
     #[must_use]
-    #[allow(dead_code)] // TODO(bind): menu views render these lists
+    #[allow(dead_code)] // The runtime renders scenario entries with their metadata; tests inspect paths.
     pub fn scenarios(&self) -> &[PathBuf] {
         &self.scenarios
     }
@@ -1653,7 +1656,10 @@ fn local_utc_offset_secs() -> i64 {
 /// `FileInfo.LastWriteTime.ToString("dd/MM/yyyy HH:mm")` in local time.
 /// `DateTime.Now.ToString("yyyyMMddHHmmss")` for the sprite generator's file names.
 pub(crate) fn file_stamp(time: std::time::SystemTime) -> String {
-    let secs = time.duration_since(std::time::UNIX_EPOCH).map_or(0, |duration| duration.as_secs()) as i64 + local_utc_offset_secs();
+    let secs = time
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs()) as i64
+        + local_utc_offset_secs();
     let days = secs.div_euclid(86_400);
     let rem = secs.rem_euclid(86_400);
     let z = days + 719_468;
@@ -1665,7 +1671,12 @@ pub(crate) fn file_stamp(time: std::time::SystemTime) -> String {
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
-    format!("{year:04}{month:02}{day:02}{:02}{:02}{:02}", rem / 3_600, (rem % 3_600) / 60, rem % 60)
+    format!(
+        "{year:04}{month:02}{day:02}{:02}{:02}{:02}",
+        rem / 3_600,
+        (rem % 3_600) / 60,
+        rem % 60
+    )
 }
 
 pub(crate) fn format_save_date(time: std::time::SystemTime) -> String {
@@ -1741,14 +1752,26 @@ impl MenuState {
         let mut result = MenuAction::None;
         let mut handled = false;
         // The scenario editor's graph and its Ctrl-clicks need where and how the press happened.
-        let (ctrl, shift, scale) = (self.ctrl_down, self.shift_down, frame.scale.max(f32::EPSILON));
+        let (ctrl, shift, scale) = (
+            self.ctrl_down,
+            self.shift_down,
+            frame.scale.max(f32::EPSILON),
+        );
         if let Some(editor) = self.editor.as_deref_mut() {
-            editor.pointer = crate::scenario_editor::Pointer { ctrl, cursor: [point.x, point.y], rect: under, shift, scale };
+            editor.pointer = crate::scenario_editor::Pointer {
+                ctrl,
+                cursor: [point.x, point.y],
+                rect: under,
+                shift,
+                scale,
+            };
             // A press anywhere but on the open text field closes it without applying (`ExitEditField`).
             let inside = actions.iter().any(|action| {
                 matches!(
                     action,
-                    crate::ui::UiAction::ZoneNameEdit(_) | crate::ui::UiAction::DynEditValue(_) | crate::ui::UiAction::ValueEditInside
+                    crate::ui::UiAction::ZoneNameEdit(_)
+                        | crate::ui::UiAction::DynEditValue(_)
+                        | crate::ui::UiAction::ValueEditInside
                 )
             });
             if !inside {
@@ -1787,10 +1810,13 @@ impl MenuState {
                     if span > 0.0 {
                         // `Slider.OnPointerDown`: a press on the handle keeps the handle's place under the pointer (the value does not
                         // move until the pointer does), one on the track moves the handle there.
-                        let handle = f32::from(x0) + self.user_settings.fraction(usize::from(index)) * span;
+                        let handle =
+                            f32::from(x0) + self.user_settings.fraction(usize::from(index)) * span;
                         let grab = slider_grab(handle, point.x, scale);
-                        self.user_settings
-                            .set_fraction(usize::from(index), (point.x - grab - f32::from(x0)) / span);
+                        self.user_settings.set_fraction(
+                            usize::from(index),
+                            (point.x - grab - f32::from(x0)) / span,
+                        );
                         // The press holds the slider: the pointer moves it from here (`slider_drag_move`).
                         self.slider_drag = Some(HeldSlider::Setting(index, x0, x1, grab));
                     }
@@ -1805,7 +1831,8 @@ impl MenuState {
                     let span = f32::from(x1) - f32::from(x0);
                     if span > 0.0 {
                         let slot = usize::from(index).min(4);
-                        let handle = f32::from(x0) + Self::tps_fraction_of(slot, self.tps_values[slot]) * span;
+                        let handle = f32::from(x0)
+                            + Self::tps_fraction_of(slot, self.tps_values[slot]) * span;
                         let grab = slider_grab(handle, point.x, scale);
                         self.tps_set_fraction(slot, (point.x - grab - f32::from(x0)) / span);
                         self.slider_drag = Some(HeldSlider::Tps(index, x0, x1, grab));
@@ -2022,6 +2049,22 @@ impl MenuState {
         self.select_save((!self.saves.is_empty()).then_some(0));
     }
 
+    /// Refreshes the menus after a file was imported into the active content folder.
+    pub fn refresh_after_import(&mut self, root: &Path, message: impl Into<String>) {
+        if !self.data_roots.iter().any(|candidate| candidate == root) {
+            self.data_roots.insert(0, root.to_path_buf());
+        }
+        self.reload_saves();
+        self.reload_scenarios();
+        self.reload_library();
+        self.status = message.into();
+    }
+
+    /// Reports an import result without rescanning the libraries.
+    pub fn report_import(&mut self, message: &str) {
+        self.status = message.to_owned();
+    }
+
     /// The title menu's "Load": the list of saves is read from the folders, and the saves are checked beside the window
     /// ([`MenuState::report_corrupted_saves`]); the click that does this must return at once.
     pub fn open_load_game(&mut self) {
@@ -2055,25 +2098,30 @@ impl MenuState {
         let (sender, found) = std::sync::mpsc::channel();
         let stop = std::sync::Arc::clone(&cancel);
         let thread_paths = paths.clone();
-        let spawned = std::thread::Builder::new().name("save-check".to_owned()).spawn(move || {
-            for path in thread_paths {
-                if stop.load(std::sync::atomic::Ordering::Relaxed) {
-                    break;
+        let spawned = std::thread::Builder::new()
+            .name("save-check".to_owned())
+            .spawn(move || {
+                for path in thread_paths {
+                    if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                        break;
+                    }
+                    if let Some(reason) = checked_save_problem(&path)
+                        && sender.send((path, reason)).is_err()
+                    {
+                        break;
+                    }
                 }
-                if let Some(reason) = checked_save_problem(&path)
-                    && sender.send((path, reason)).is_err()
-                {
-                    break;
-                }
-            }
-        });
+            });
         if spawned.is_ok() {
             self.save_check.0 = Some(SaveCheck { cancel, found });
         } else {
             // No thread to be had: the old way, on this one.
             for path in &paths {
                 if let Some(reason) = checked_save_problem(path) {
-                    self.errors.push(("Corrupted Save".to_owned(), crate::error_popup::corrupted_text(path, &reason)));
+                    self.errors.push((
+                        "Corrupted Save".to_owned(),
+                        crate::error_popup::corrupted_text(path, &reason),
+                    ));
                 }
             }
         }
@@ -2093,7 +2141,10 @@ impl MenuState {
         loop {
             match check.found.try_recv() {
                 Ok((path, reason)) => {
-                    self.errors.push(("Corrupted Save".to_owned(), crate::error_popup::corrupted_text(&path, &reason)));
+                    self.errors.push((
+                        "Corrupted Save".to_owned(),
+                        crate::error_popup::corrupted_text(&path, &reason),
+                    ));
                     raised = true;
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {
@@ -2130,7 +2181,9 @@ impl MenuState {
     /// The error popup that shows now, if any: (source, text).
     #[must_use]
     pub fn error_popup(&self) -> Option<(&str, &str)> {
-        self.errors.first().map(|(source, text)| (source.as_str(), text.as_str()))
+        self.errors
+            .first()
+            .map(|(source, text)| (source.as_str(), text.as_str()))
     }
 
     /// `LoadGamePanel.SelectSaveItem`: loads the details of one save.
@@ -2161,7 +2214,10 @@ impl MenuState {
     pub fn save_row(&self, index: usize) -> Option<(String, String)> {
         let path = self.saves.get(index)?;
         Some((
-            path.file_stem().and_then(|name| name.to_str()).unwrap_or("save").to_owned(),
+            path.file_stem()
+                .and_then(|name| name.to_str())
+                .unwrap_or("save")
+                .to_owned(),
             self.save_dates.get(index).cloned().unwrap_or_default(),
         ))
     }
@@ -2663,7 +2719,12 @@ impl MenuState {
             _ => return None,
         };
         // The view of another canvas: the bar stays on its right edge and as long as the view's change says (the content is what it was).
-        bar.track = [bar.track[0] + dx + dw, bar.track[1] + dy, bar.track[2], bar.track[3] + dh];
+        bar.track = [
+            bar.track[0] + dx + dw,
+            bar.track[1] + dy,
+            bar.track[2],
+            bar.track[3] + dh,
+        ];
         bar.view += dh;
         bar.visible().then_some(bar)
     }
@@ -2697,7 +2758,11 @@ impl MenuState {
         let scale = crate::ui::UiFrame::scaler(width, height).max(f32::EPSILON);
         let track = bar.track;
         let (x, y) = (point.x / scale, point.y / scale);
-        if x >= track[0] - 4.0 && x <= track[0] + track[2] + 4.0 && y >= track[1] && y <= track[1] + track[3] {
+        if x >= track[0] - 4.0
+            && x <= track[0] + track[2] + 4.0
+            && y >= track[1]
+            && y <= track[1] + track[3]
+        {
             return false;
         }
         self.inertia = 0.0;
@@ -2719,10 +2784,20 @@ impl MenuState {
         }
         let max = self.scroll_max();
         let wanted = start_scroll - dy;
-        let over = if wanted < 0.0 { wanted } else if wanted > max { wanted - max } else { 0.0 };
+        let over = if wanted < 0.0 {
+            wanted
+        } else if wanted > max {
+            wanted - max
+        } else {
+            0.0
+        };
         let view = 946.0 + self.list_delta()[3];
         let place = wanted.clamp(0.0, max)
-            + if over == 0.0 { 0.0 } else { (1.0 - 1.0 / (over.abs() * 0.55 / view + 1.0)) * view * over.signum() };
+            + if over == 0.0 {
+                0.0
+            } else {
+                (1.0 - 1.0 / (over.abs() * 0.55 / view + 1.0)) * view * over.signum()
+            };
         let before = self.list_scroll();
         *self.scroll_slot() = place;
         self.inertia = self.inertia * 0.5 + (place - before) / dt.max(1e-4) * 0.5;
@@ -2764,7 +2839,10 @@ impl MenuState {
         runtime: Option<&RuntimeUi>,
         point: Vec2,
     ) -> bool {
-        if matches!(self.view, MenuView::Main | MenuView::Loading) || self.dropdown.is_some() || self.editor.is_some() {
+        if matches!(self.view, MenuView::Main | MenuView::Loading)
+            || self.dropdown.is_some()
+            || self.editor.is_some()
+        {
             return false;
         }
         let frame = self.build_frame(ui, fonts, width, height, runtime);
@@ -2899,6 +2977,7 @@ impl MenuState {
     }
 
     /// Ends the elastic overshoot at once (the list rests at its end).
+    #[allow(dead_code)]
     pub fn settle_scroll(&mut self) {
         let max = self.scroll_max();
         let slot = self.scroll_slot();
@@ -3024,7 +3103,9 @@ impl MenuState {
             | DropdownTarget::Bibite(..)
             | DropdownTarget::AnimatorPreset
             | DropdownTarget::AnimatorBase(_)
-            | DropdownTarget::AnimatorInterpolation(_) => self.editor.as_deref()?.dropdown_choices(target),
+            | DropdownTarget::AnimatorInterpolation(_) => {
+                self.editor.as_deref()?.dropdown_choices(target)
+            }
             _ => None,
         }
     }
@@ -3470,6 +3551,12 @@ impl MenuState {
                 .to_owned();
                 MenuAction::None
             }
+            MenuCommand::ImportFiles => {
+                self.status =
+                    "Drop a .zip, .bb8 or .bb8template file onto the window to import it."
+                        .to_owned();
+                MenuAction::None
+            }
         }
     }
 }
@@ -3759,7 +3846,10 @@ sim_tps={}
 /// Scans `dir` for `*.zip` saves, newest first.
 #[must_use]
 pub fn scan_saves(dir: &Path) -> Vec<PathBuf> {
-    scan_saves_with_times(dir).into_iter().map(|(_, path)| path).collect()
+    scan_saves_with_times(dir)
+        .into_iter()
+        .map(|(_, path)| path)
+        .collect()
 }
 
 /// [`scan_saves`] with the time each save was written, which the directory listing already holds.
@@ -3810,7 +3900,8 @@ impl Drop for SaveCheck {
     /// A check that is dropped (replaced by a newer one, or its menu gone because the world it was started for is open) stops its thread at the
     /// next save, instead of reading the rest of 1,500 files beside the game.
     fn drop(&mut self) {
-        self.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.cancel
+            .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -3820,9 +3911,13 @@ type SaveVerdict = (u64, std::time::SystemTime, Option<String>);
 /// [`bibites_io::storage::save_problem`] for the Load list, remembering the verdict of a save that has not changed (the same size and time of
 /// writing) for as long as the program runs: the list of a player with 1,500 autosaves is looked at again and again, and a good file stays good.
 pub(crate) fn checked_save_problem(path: &Path) -> Option<String> {
-    static VERDICTS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<PathBuf, SaveVerdict>>> = std::sync::OnceLock::new();
+    static VERDICTS: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<PathBuf, SaveVerdict>>,
+    > = std::sync::OnceLock::new();
     let verdicts = VERDICTS.get_or_init(Default::default);
-    let stamp = std::fs::metadata(path).ok().and_then(|metadata| Some((metadata.len(), metadata.modified().ok()?)));
+    let stamp = std::fs::metadata(path)
+        .ok()
+        .and_then(|metadata| Some((metadata.len(), metadata.modified().ok()?)));
     if let Some((len, modified)) = stamp
         && let Ok(known) = verdicts.lock()
         && let Some((known_len, known_modified, problem)) = known.get(path)
@@ -3843,7 +3938,10 @@ pub(crate) fn checked_save_problem(path: &Path) -> Option<String> {
 /// size and stretched over the whole window, so this is where the pointer is on what is drawn.
 #[must_use]
 pub fn picture_point(pointer: Vec2, screen: Vec2, picture: Vec2) -> Vec2 {
-    Vec2::new(pointer.x * picture.x / screen.x, pointer.y * picture.y / screen.y)
+    Vec2::new(
+        pointer.x * picture.x / screen.x,
+        pointer.y * picture.y / screen.y,
+    )
 }
 
 /// Converts the menu draw list into the shared UI-overlay form.
@@ -3870,10 +3968,12 @@ mod tests {
     }
 
     #[test]
-    fn a_held_slider_of_the_settings_pages_or_the_tps_panel_follows_the_pointer_until_the_button_is_let_go() {
+    fn a_held_slider_of_the_settings_pages_or_the_tps_panel_follows_the_pointer_until_the_button_is_let_go()
+     {
         // A press on a slider sets it where it lands and holds it (`click_native` does both); from there the pointer moves it, wherever it
         // goes (the Settings pages used to ignore a drag: the value stayed where the button went down).
-        let dir = std::env::temp_dir().join(format!("rustibites-menuslider-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("rustibites-menuslider-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
         let mut menu = MenuState::new(None, &dir).with_private_settings(&dir.join("s.json"));
@@ -3881,7 +3981,10 @@ mod tests {
             .iter()
             .position(|def| def.key == "PheromonesStrength")
             .expect("a percent slider");
-        assert!(!menu.slider_dragging() && !menu.slider_drag_move(Vec2::new(900.0, 0.0)), "nothing is held");
+        assert!(
+            !menu.slider_dragging() && !menu.slider_drag_move(Vec2::new(900.0, 0.0)),
+            "nothing is held"
+        );
         menu.slider_drag = Some(HeldSlider::Setting(index as u16, 800, 1100, 0.0));
         assert!(menu.slider_dragging());
         assert!(menu.slider_drag_move(Vec2::new(875.0, 300.0)));
@@ -3891,7 +3994,10 @@ mod tests {
         assert!((menu.user_settings().fraction(index) - 0.7).abs() < 1e-4);
         assert!(menu.slider_drag_move(Vec2::new(5000.0, 0.0)));
         assert_eq!(menu.user_settings().fraction(index), 1.0);
-        assert!(!menu.slider_drag_move(Vec2::new(6000.0, 0.0)), "the value did not change: nothing to draw again");
+        assert!(
+            !menu.slider_drag_move(Vec2::new(6000.0, 0.0)),
+            "the value did not change: nothing to draw again"
+        );
         assert!(menu.slider_drag_move(Vec2::new(-5000.0, 0.0)));
         assert_eq!(menu.user_settings().fraction(index), 0.0);
         // Let go: the pointer moves nothing any more.
@@ -3908,11 +4014,19 @@ mod tests {
         assert_eq!(slider_grab(900.0, 910.0, 1.0), 10.0);
         assert_eq!(slider_grab(900.0, 890.0, 1.0), -10.0);
         assert_eq!(slider_grab(900.0, 930.0, 1.0), 0.0);
-        assert_eq!(slider_grab(900.0, 930.0, 2.0), 30.0, "the handle is 30 px half-wide on a 2x menu");
+        assert_eq!(
+            slider_grab(900.0, 930.0, 2.0),
+            30.0,
+            "the handle is 30 px half-wide on a 2x menu"
+        );
         // A slider grabbed by its handle 10 px off its middle keeps that offset: the value is where the HANDLE is, not the pointer.
         menu.slider_drag = Some(HeldSlider::Setting(index as u16, 800, 1100, 10.0));
         assert!(menu.slider_drag_move(Vec2::new(960.0, 0.0)));
-        assert!((menu.user_settings().fraction(index) - 150.0 / 300.0).abs() < 1e-4, "{}", menu.user_settings().fraction(index));
+        assert!(
+            (menu.user_settings().fraction(index) - 150.0 / 300.0).abs() < 1e-4,
+            "{}",
+            menu.user_settings().fraction(index)
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3939,7 +4053,11 @@ mod tests {
         for step in 1..=10 {
             menu.content_drag_move(Vec2::new(300.0, 600.0 - 30.0 * step as f32), w, h, 0.016);
         }
-        assert!((menu.list_scroll() - 300.0).abs() < 1e-3, "{}", menu.list_scroll());
+        assert!(
+            (menu.list_scroll() - 300.0).abs() < 1e-3,
+            "{}",
+            menu.list_scroll()
+        );
         assert_eq!(menu.content_release(w, h), None);
         for _ in 0..10 {
             menu.spring(0.016);
@@ -4306,7 +4424,8 @@ mod tests {
     }
 
     #[test]
-    fn opening_the_load_list_raises_a_corrupted_save_popup_for_each_unreadable_save_and_ok_dismisses_them() {
+    fn opening_the_load_list_raises_a_corrupted_save_popup_for_each_unreadable_save_and_ok_dismisses_them()
+     {
         use crate::ui::MenuCommand;
         let (mut menu, dir) = load_menu("corrupt");
         assert!(menu.error_popup().is_none());
@@ -4315,10 +4434,20 @@ mod tests {
         menu.finish_save_check();
         let (source, text) = menu.error_popup().expect("a popup");
         assert_eq!(source, "Corrupted Save");
-        assert!(text.starts_with("A corrupted save was found and couldn't ne displayed:
-"), "{text}");
-        assert!(text.contains(".zip
-Delete the file to stop this problem"), "{text}");
+        assert!(
+            text.starts_with(
+                "A corrupted save was found and couldn't ne displayed:
+"
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                ".zip
+Delete the file to stop this problem"
+            ),
+            "{text}"
+        );
         assert_eq!(menu.errors.len(), 3);
         menu.menu_command(MenuCommand::DismissError);
         menu.menu_command(MenuCommand::DismissError);
@@ -4333,12 +4462,19 @@ Delete the file to stop this problem"), "{text}");
         let (mut menu, dir) = load_menu("beside");
         // The call only starts the check: whatever it finds is taken in by the window loop's `poll_background`, never by the call itself.
         menu.report_corrupted_saves();
-        assert!(menu.error_popup().is_none(), "the call itself waited for the saves");
+        assert!(
+            menu.error_popup().is_none(),
+            "the call itself waited for the saves"
+        );
         // Opening the list again while the first check runs replaces it: the popups are not raised twice.
         menu.report_corrupted_saves();
         menu.finish_save_check();
         assert!(!menu.save_check_running());
-        assert_eq!(menu.errors.len(), 3, "one popup for each unreadable save, once");
+        assert_eq!(
+            menu.errors.len(),
+            3,
+            "one popup for each unreadable save, once"
+        );
         assert!(!menu.poll_background(), "nothing is left to take in");
         // A list with nothing in it starts no check.
         menu.saves.clear();
@@ -4354,18 +4490,44 @@ Delete the file to stop this problem"), "{text}");
         let (mut menu, dir) = load_menu("stops");
         // The player picked a save: the Loading screen starts, and the rest of the check would only slow the world's own read down.
         menu.report_corrupted_saves();
-        let cancel = std::sync::Arc::clone(&menu.save_check.0.as_ref().expect("a check is running").cancel);
+        let cancel = std::sync::Arc::clone(
+            &menu
+                .save_check
+                .0
+                .as_ref()
+                .expect("a check is running")
+                .cancel,
+        );
         assert!(!cancel.load(Ordering::Relaxed));
         menu.view = MenuView::Loading;
-        assert!(!menu.poll_background(), "no popups come up over the Loading screen");
-        assert!(!menu.save_check_running(), "the check goes on while a world is read");
-        assert!(cancel.load(Ordering::Relaxed), "its thread was not told to stop");
+        assert!(
+            !menu.poll_background(),
+            "no popups come up over the Loading screen"
+        );
+        assert!(
+            !menu.save_check_running(),
+            "the check goes on while a world is read"
+        );
+        assert!(
+            cancel.load(Ordering::Relaxed),
+            "its thread was not told to stop"
+        );
         // The menu goes away (the world is open): its check is told to stop too.
         menu.view = MenuView::LoadGame;
         menu.report_corrupted_saves();
-        let cancel = std::sync::Arc::clone(&menu.save_check.0.as_ref().expect("a check is running").cancel);
+        let cancel = std::sync::Arc::clone(
+            &menu
+                .save_check
+                .0
+                .as_ref()
+                .expect("a check is running")
+                .cancel,
+        );
         drop(menu);
-        assert!(cancel.load(Ordering::Relaxed), "a menu that is gone left its check running");
+        assert!(
+            cancel.load(Ordering::Relaxed),
+            "a menu that is gone left its check running"
+        );
         // A copy of a menu has no check of its own (and so cannot stop the original's).
         let (mut menu, other) = load_menu("stops-copy");
         menu.report_corrupted_saves();
@@ -4374,7 +4536,11 @@ Delete the file to stop this problem"), "{text}");
         drop(copy);
         assert!(menu.save_check_running());
         menu.finish_save_check();
-        assert_eq!(menu.errors.len(), 3, "the copy's end did not stop the original's check");
+        assert_eq!(
+            menu.errors.len(),
+            3,
+            "the copy's end did not stop the original's check"
+        );
         let _ = std::fs::remove_dir_all(dir);
         let _ = std::fs::remove_dir_all(other);
     }
@@ -4595,9 +4761,15 @@ Delete the file to stop this problem"), "{text}");
     fn the_librarys_folders_are_the_one_the_port_saves_to_and_the_games_when_it_is_another() {
         let (game, mine) = (PathBuf::from("game"), PathBuf::from("mine"));
         // The owner's setup: the port saves to the game's own folder.
-        assert_eq!(library_roots_of(game.clone(), Some(game.clone())), [game.clone()]);
+        assert_eq!(
+            library_roots_of(game.clone(), Some(game.clone())),
+            std::slice::from_ref(&game)
+        );
         // The alpha's `Play.bat`: a folder of its own, then the player's game.
-        assert_eq!(library_roots_of(mine.clone(), Some(game.clone())), [mine.clone(), game]);
+        assert_eq!(
+            library_roots_of(mine.clone(), Some(game.clone())),
+            [mine.clone(), game]
+        );
         // No game installed.
         assert_eq!(library_roots_of(mine.clone(), None), [mine]);
     }
@@ -4605,24 +4777,66 @@ Delete the file to stop this problem"), "{text}");
     #[test]
     fn the_library_lists_what_the_port_saved_in_its_own_folder_before_the_games_bibites() {
         use bibites_io::storage::TemplateKind;
-        let (mine, game) = (throwaway_library("library-mine"), throwaway_library("library-game"));
-        let template = |name: &str| format!(r#"{{"name":"{name}","description":"","version":"0.6.3.1","nodes":[],"synapses":[]}}"#);
-        std::fs::write(mine.join("Bibites").join("Templates").join("Saved here.bb8template"), template("Saved here")).expect("the port's template");
-        std::fs::write(game.join("Bibites").join("Templates").join("Players own.bb8template"), template("Players own")).expect("the game's template");
+        let (mine, game) = (
+            throwaway_library("library-mine"),
+            throwaway_library("library-game"),
+        );
+        let template = |name: &str| {
+            format!(
+                r#"{{"name":"{name}","description":"","version":"0.6.3.1","nodes":[],"synapses":[]}}"#
+            )
+        };
+        std::fs::write(
+            mine.join("Bibites")
+                .join("Templates")
+                .join("Saved here.bb8template"),
+            template("Saved here"),
+        )
+        .expect("the port's template");
+        std::fs::write(
+            game.join("Bibites")
+                .join("Templates")
+                .join("Players own.bb8template"),
+            template("Players own"),
+        )
+        .expect("the game's template");
         let mut menu = MenuState::new(None, &mine)
             .with_private_settings(&mine.join("s.json"))
-            .with_library_roots(&mine, &[game.clone()]);
+            .with_library_roots(&mine, std::slice::from_ref(&game));
         // Each folder lists its templates, then its saved bibites (3 of the helper's and the one added here); the port's folder is first.
         let place = |index: usize| usize::from(menu.templates[index].path.starts_with(&game));
         assert_eq!(menu.templates.len(), 8, "{:?}", menu.templates);
-        assert_eq!((0..8).map(place).collect::<Vec<_>>(), [0, 0, 0, 0, 1, 1, 1, 1]);
-        let named = |name: &str| menu.templates.iter().find(|entry| entry.name == name).map(|entry| (entry.kind, entry.path.clone()));
-        assert_eq!(named("Saved here").map(|found| found.0), Some(TemplateKind::Template));
-        assert!(named("Saved here").is_some_and(|found| found.1.starts_with(&mine)), "listed from the port's folder");
-        assert!(named("Players own").is_some_and(|found| found.1.starts_with(&game)), "and the player's own from the game's");
+        assert_eq!(
+            (0..8).map(place).collect::<Vec<_>>(),
+            [0, 0, 0, 0, 1, 1, 1, 1]
+        );
+        let named = |name: &str| {
+            menu.templates
+                .iter()
+                .find(|entry| entry.name == name)
+                .map(|entry| (entry.kind, entry.path.clone()))
+        };
+        assert_eq!(
+            named("Saved here").map(|found| found.0),
+            Some(TemplateKind::Template)
+        );
+        assert!(
+            named("Saved here").is_some_and(|found| found.1.starts_with(&mine)),
+            "listed from the port's folder"
+        );
+        assert!(
+            named("Players own").is_some_and(|found| found.1.starts_with(&game)),
+            "and the player's own from the game's"
+        );
         assert_eq!(menu.library_selected(), Some(0));
         // "Reload" reads both folders again.
-        std::fs::write(mine.join("Bibites").join("Templates").join("Later.bb8template"), template("Later")).expect("a later template");
+        std::fs::write(
+            mine.join("Bibites")
+                .join("Templates")
+                .join("Later.bb8template"),
+            template("Later"),
+        )
+        .expect("a later template");
         menu.menu_command(MenuCommand::LibraryReload);
         assert_eq!(menu.templates.len(), 9);
         assert!(menu.templates.iter().any(|entry| entry.name == "Later"));
@@ -4771,13 +4985,23 @@ Delete the file to stop this problem"), "{text}");
         menu.menu_command(MenuCommand::SelectTemplate(1));
         let previews = crate::preview::PreviewCache::default();
         menu.refresh_library_picture(None, &previews, 1.0);
-        assert_eq!(menu.library_genomes.len(), 1, "the selected file's genes are kept");
+        assert_eq!(
+            menu.library_genomes.len(),
+            1,
+            "the selected file's genes are kept"
+        );
         menu.refill_library(None);
-        assert!(menu.library_genomes.is_empty(), "the editor may have saved it again");
+        assert!(
+            menu.library_genomes.is_empty(),
+            "the editor may have saved it again"
+        );
         menu.refresh_library_picture(None, &previews, 1.0);
         assert_eq!(menu.library_genomes.len(), 1);
         menu.menu_command(MenuCommand::LibraryReload);
-        assert!(menu.library_genomes.is_empty(), "the Reload button fills the lists again");
+        assert!(
+            menu.library_genomes.is_empty(),
+            "the Reload button fills the lists again"
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -5012,7 +5236,13 @@ Delete the file to stop this problem"), "{text}");
             return;
         };
         let runtime = RuntimeUi::discover().ok().flatten();
-        for (scale, w, h) in [(1.0_f32, 1920_u32, 1080_u32), (0.75, 1920, 1080), (1.25, 1920, 1080), (1.0, 2560, 1080), (1.0, 1280, 800)] {
+        for (scale, w, h) in [
+            (1.0_f32, 1920_u32, 1080_u32),
+            (0.75, 1920, 1080),
+            (1.25, 1920, 1080),
+            (1.0, 2560, 1080),
+            (1.0, 1280, 800),
+        ] {
             for (name, view) in [
                 ("new", MenuView::NewGame),
                 ("load", MenuView::LoadGame),
@@ -5042,7 +5272,13 @@ Delete the file to stop this problem"), "{text}");
         let menu = menu();
         // (UI automatic, resolution factor, UI scale), the picture's pixels, the window's logical pixels (a display scaled to 150 %, a window
         // of another shape, a fixed resolution factor that does not follow the size).
-        for (automatic, resolution, scale) in [(true, 1.0, 1.0), (true, 1.0, 1.25), (true, 1.0, 0.5), (false, 1.0, 1.0), (false, 2.0, 1.15)] {
+        for (automatic, resolution, scale) in [
+            (true, 1.0, 1.0),
+            (true, 1.0, 1.25),
+            (true, 1.0, 0.5),
+            (false, 1.0, 1.0),
+            (false, 2.0, 1.15),
+        ] {
             for ((picture_w, picture_h), (screen_w, screen_h)) in [
                 ((1920.0, 1080.0), (1920.0, 1080.0)),
                 ((2560.0, 1440.0), (1706.7, 960.0)),
@@ -5059,10 +5295,17 @@ Delete the file to stop this problem"), "{text}");
                         (pos.x + size.x / 2.0) * screen_w / picture_w,
                         (pos.y + size.y / 2.0) * screen_h / picture_h,
                     );
-                    let point = picture_point(on_window, Vec2::new(screen_w, screen_h), Vec2::new(picture_w, picture_h));
-                    let old = menu.hit_row(on_window.x, on_window.y, screen_w, screen_h, Some(&runtime));
+                    let point = picture_point(
+                        on_window,
+                        Vec2::new(screen_w, screen_h),
+                        Vec2::new(picture_w, picture_h),
+                    );
+                    let old =
+                        menu.hit_row(on_window.x, on_window.y, screen_w, screen_h, Some(&runtime));
                     if old != Some(row) {
-                        eprintln!("(the old test in window pixels missed button {row}: scale {scale}, automatic {automatic}, picture {picture_w}x{picture_h}, window {screen_w}x{screen_h})");
+                        eprintln!(
+                            "(the old test in window pixels missed button {row}: scale {scale}, automatic {automatic}, picture {picture_w}x{picture_h}, window {screen_w}x{screen_h})"
+                        );
                     }
                     assert_eq!(
                         menu.hit_row(point.x, point.y, picture_w, picture_h, Some(&runtime)),
@@ -5204,11 +5447,21 @@ Delete the file to stop this problem"), "{text}");
         panels.open_once(PanelKind::ToolPanel);
         panels.open_once(PanelKind::BibitePlacer);
         assert!(panels.close_top());
-        assert!(!panels.is_open(PanelKind::WorldDynamics), "the panel whose X it was is closed");
-        for entry in [PanelKind::PelletPlacer, PanelKind::ToolPanel, PanelKind::BibitePlacer] {
+        assert!(
+            !panels.is_open(PanelKind::WorldDynamics),
+            "the panel whose X it was is closed"
+        );
+        for entry in [
+            PanelKind::PelletPlacer,
+            PanelKind::ToolPanel,
+            PanelKind::BibitePlacer,
+        ] {
             assert!(panels.is_open(entry), "{entry:?} stays");
         }
-        assert!(!panels.close_top(), "only the entries of the Escape stack are left: no panel to close");
+        assert!(
+            !panels.close_top(),
+            "only the entries of the Escape stack are left: no panel to close"
+        );
         // Escape pops them, newest first.
         assert_eq!(panels.pop_escape(), Some(PanelKind::BibitePlacer));
         assert_eq!(panels.pop_escape(), Some(PanelKind::ToolPanel));

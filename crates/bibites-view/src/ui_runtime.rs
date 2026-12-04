@@ -205,8 +205,7 @@ impl RuntimeControl {
     }
 
     /// Propose selecting a dropdown option by index.
-    #[allow(dead_code)] // TODO(bind): viewer chooses via App::pick_dropdown_choice
-    #[allow(dead_code)] // view-dev dropdown panel binding
+    #[allow(dead_code)] // Test/view-dev metadata helper; the live UI dispatches PickDropdownChoice.
     #[must_use]
     pub fn proposed_choice(&self, index: usize) -> Option<UiAction> {
         let options = &self.value.as_ref()?.options;
@@ -1004,7 +1003,10 @@ impl RuntimeUi {
         if let Some((file, _)) = lazy_sessions.get("main_menu_settings_gameplay") {
             let file = file.clone();
             for page in crate::settings_pages::PAGES {
-                lazy_sessions.insert(page.session.to_owned(), (file.clone(), std::sync::OnceLock::new()));
+                lazy_sessions.insert(
+                    page.session.to_owned(),
+                    (file.clone(), std::sync::OnceLock::new()),
+                );
             }
         }
         if extra_sessions.is_empty() && lazy_sessions.is_empty() {
@@ -1347,7 +1349,11 @@ impl RuntimeUi {
         // The Zones list holds the explicit zones (`ScenarioSettings.zones`); the groups' zones belong to their groups.
         let explicit = app.world.zones.explicit_count();
         // The settings an animator could take over (the Animation tab's base items name them).
-        let catalog = if app.dyn_panel.tab == 4 { app.animator_catalog() } else { Vec::new() };
+        let catalog = if app.dyn_panel.tab == 4 {
+            app.animator_catalog()
+        } else {
+            Vec::new()
+        };
         let input = crate::dyn_panel::DynInput {
             settings: &app.world.settings,
             state: &app.dyn_panel,
@@ -1825,9 +1831,7 @@ impl RuntimeUi {
         let mut rects = Vec::new();
         if let Some(holder) = find_mut(&mut dialog, &|n: &Node| n.name == "buttonHolder") {
             set_rect(holder, inner.0, holder_top, inner.1, holder_top + button.1);
-            let Some(template_button) = holder.children.first().cloned() else {
-                return None;
-            };
+            let template_button = holder.children.first().cloned()?;
             holder.children.clear();
             for (index, label) in buttons.iter().enumerate() {
                 let mut node = template_button.clone();
@@ -1874,7 +1878,10 @@ impl RuntimeUi {
         // window has them: in any other window "Cancel" and "YES" were drawn where they did not answer (a tester could not click "Removing half of all pellets"
         // away).
         let scale = UiFrame::scaler(width, height);
-        let (dx, dy) = ((width / scale - REFERENCE_WIDTH) * 0.5, (height / scale - REFERENCE_HEIGHT) * 0.5);
+        let (dx, dy) = (
+            (width / scale - REFERENCE_WIDTH) * 0.5,
+            (height / scale - REFERENCE_HEIGHT) * 0.5,
+        );
         for rect in &mut rects {
             rect[0] += dx;
             rect[1] += dy;
@@ -2058,12 +2065,19 @@ impl RuntimeUi {
         width: f32,
         height: f32,
     ) {
-        use crate::scenario_saver::{ACTION_CLOSE, ACTION_DESCRIPTION, ACTION_NAME, ACTION_SAVE, Field};
+        use crate::scenario_saver::{
+            ACTION_CLOSE, ACTION_DESCRIPTION, ACTION_NAME, ACTION_SAVE, Field,
+        };
         let Some(saver) = app.scenario_saver.as_ref() else {
             return;
         };
         frame.rect(Vec2::ZERO, Vec2::new(width, height), [0, 0, 28, 255]);
-        frame.hit(45_000, Vec2::ZERO, Vec2::new(width, height), UiAction::Consume);
+        frame.hit(
+            45_000,
+            Vec2::ZERO,
+            Vec2::new(width, height),
+            UiAction::Consume,
+        );
         let form = SaverForm {
             name: &saver.name,
             description: &saver.description,
@@ -2098,7 +2112,10 @@ impl RuntimeUi {
         let focus = form.focus;
         // The panel is centred in the canvas of the window, which has more than 1920 x 1080 reference px in a window of another shape: what the replay draws
         // moves by half of the difference and the click areas move with it.
-        let (dx, dy) = ((width / scale - REFERENCE_WIDTH) * 0.5, (height / scale - REFERENCE_HEIGHT) * 0.5);
+        let (dx, dy) = (
+            (width / scale - REFERENCE_WIDTH) * 0.5,
+            (height / scale - REFERENCE_HEIGHT) * 0.5,
+        );
         let Some(session) = self.session_by_name("main_menu_scenario_editor") else {
             return;
         };
@@ -2217,8 +2234,16 @@ impl RuntimeUi {
             ],
         );
         // The typed texts (the focused field shows a caret) and the placeholders.
-        let name_text = if focus == 0 { format!("{}|", form.name) } else { form.name.to_owned() };
-        let desc_text = if focus == 1 { format!("{}|", form.description) } else { form.description.to_owned() };
+        let name_text = if focus == 0 {
+            format!("{}|", form.name)
+        } else {
+            form.name.to_owned()
+        };
+        let desc_text = if focus == 1 {
+            format!("{}|", form.description)
+        } else {
+            form.description.to_owned()
+        };
         for (field, text) in [("Name Field", name_text), ("Description", desc_text)] {
             if let Some(node) = find_mut(&mut root, &|n: &Node| n.name == field) {
                 let empty = text.is_empty();
@@ -2275,7 +2300,10 @@ impl RuntimeUi {
         if let Some(texture) = form.picture.as_ref() {
             frame.draws.push(UiDraw::Pixels {
                 texture: std::sync::Arc::clone(texture),
-                pos: Vec2::new((preview_x + 10.0 + dx) * scale, (content_top + 38.1 + dy) * scale),
+                pos: Vec2::new(
+                    (preview_x + 10.0 + dx) * scale,
+                    (content_top + 38.1 + dy) * scale,
+                ),
                 size: Vec2::new(380.0 * scale, 380.0 * scale),
             });
         }
@@ -2288,7 +2316,12 @@ impl RuntimeUi {
             );
         };
         let first = form.first_hit;
-        hit(frame, first, [details_x, content_top + 28.1, details_w, 35.4], form.actions[0]);
+        hit(
+            frame,
+            first,
+            [details_x, content_top + 28.1, details_w, 35.4],
+            form.actions[0],
+        );
         hit(
             frame,
             first + 1,
@@ -2303,7 +2336,12 @@ impl RuntimeUi {
         if valid {
             hit(frame, first + 2, [px, py, 70.0, 70.0], form.actions[2]);
         }
-        hit(frame, first + 3, [px + 1030.0, py, 70.0, 70.0], form.actions[3]);
+        hit(
+            frame,
+            first + 3,
+            [px + 1030.0, py, 70.0, 70.0],
+            form.actions[3],
+        );
     }
 
     /// Builds the exact game title menu (or settings menu) without an in-world
@@ -2716,7 +2754,8 @@ impl RuntimeUi {
                     menu.set_list_delta(delta);
                 }
                 if menu.view() == crate::menu::MenuView::NewGame
-                    && let Some(delta) = node_delta(session, "/RightGroup/ParametersPanel", &relaid, reference)
+                    && let Some(delta) =
+                        node_delta(session, "/RightGroup/ParametersPanel", &relaid, reference)
                 {
                     menu.set_tps_delta(delta);
                 }
@@ -3429,7 +3468,8 @@ fn is_canvas(node: &Node) -> bool {
 
 /// The canvas a session is laid out in: the window's (over the UI scale) once the UI has been scaled for one, else the capture's own screen.
 fn canvas_reference(session: &RuntimeSession) -> Vec2 {
-    crate::ui::canvas_size().unwrap_or_else(|| Vec2::new(session.screen.width, session.screen.height))
+    crate::ui::canvas_size()
+        .unwrap_or_else(|| Vec2::new(session.screen.width, session.screen.height))
 }
 
 /// Composes a top-level canvas root (camera-centred ScreenSpaceCamera canvas).
@@ -3457,9 +3497,12 @@ pub fn compose_root(node: &Node, reference: Vec2, semantics: RectSemantics) -> C
     // not 16:9): the whole title menu was drawn, and clicked, off the screen.
     let centred_root = size.x >= reference.x * 0.9
         && size.y >= reference.y * 0.9
-        && [reference, Vec2::new(REFERENCE_WIDTH, REFERENCE_HEIGHT)].into_iter().any(|centre_of| {
-            (local_x - centre_of.x * 0.5).abs() < 1.0 && (local_y - centre_of.y * 0.5).abs() < 1.0
-        });
+        && [reference, Vec2::new(REFERENCE_WIDTH, REFERENCE_HEIGHT)]
+            .into_iter()
+            .any(|centre_of| {
+                (local_x - centre_of.x * 0.5).abs() < 1.0
+                    && (local_y - centre_of.y * 0.5).abs() < 1.0
+            });
     if centred_root {
         local_x = 0.0;
         local_y = 0.0;
@@ -3614,10 +3657,14 @@ fn node_shows(context: &FrameContext<'_>, node: &Node) -> bool {
         if node.path.ends_with("/HealthSliderHolder/Title (Dead)") {
             return true;
         }
-        if node.path.ends_with("/HealthSliderHolder/Health Title") || node.path.contains("/BodyInfoHolder/EnergySliderHolder") {
+        if node.path.ends_with("/HealthSliderHolder/Health Title")
+            || node.path.contains("/BodyInfoHolder/EnergySliderHolder")
+        {
             return false;
         }
-        if node.path.ends_with("/BiologyPanel/MainSection/Dead Line") || node.path.contains("/BiologyPanel/MainSection/Dead Line/") {
+        if node.path.ends_with("/BiologyPanel/MainSection/Dead Line")
+            || node.path.contains("/BiologyPanel/MainSection/Dead Line/")
+        {
             return true;
         }
     }
@@ -3680,9 +3727,18 @@ const BIBITE_BUTTON_STEP: f32 = 70.0;
 /// The time-speed slider while its number is typed: `OpenEditPanel` hides `NormalSecton` (the slider) and shows `EditSection`, whose `InputField (TMP)` takes the
 /// slider's place; its background is the sliced `InputFieldBackground`, its text `LiberationSans SDF` 20 in dark grey, with the selection highlight or the blinking caret
 /// and the `Enter value...` placeholder while empty.
-fn emit_time_speed_edit_field(context: &mut FrameContext<'_>, composed: ComposedRect, edit: &crate::value_edit::ValueEdit) {
+fn emit_time_speed_edit_field(
+    context: &mut FrameContext<'_>,
+    composed: ComposedRect,
+    edit: &crate::value_edit::ValueEdit,
+) {
     let s = context.scale;
-    let rect = [composed.pos.x * s, composed.pos.y * s, composed.size.x * s, composed.size.y * s];
+    let rect = [
+        composed.pos.x * s,
+        composed.pos.y * s,
+        composed.size.x * s,
+        composed.size.y * s,
+    ];
     match context.ui.texture_of_alias("InputFieldBackground") {
         Some(texture) => crate::lineage_graph::clip_nine_slice(
             context.frame,
@@ -3694,13 +3750,19 @@ fn emit_time_speed_edit_field(context: &mut FrameContext<'_>, composed: Composed
             [255, 255, 255, 255],
             [rect[0] - 1.0, rect[1] - 1.0, rect[2] + 2.0, rect[3] + 2.0],
         ),
-        None => context.frame.rect(Vec2::new(rect[0], rect[1]), Vec2::new(rect[2], rect[3]), [255, 255, 255, 255]),
+        None => context.frame.rect(
+            Vec2::new(rect[0], rect[1]),
+            Vec2::new(rect[2], rect[3]),
+            [255, 255, 255, 255],
+        ),
     }
     let size = 20.0 * s;
     let text_x = rect[0] + 12.0 * s;
     let middle = rect[1] + rect[3] / 2.0 + 0.5 * s;
     let line = 23.0 * s;
-    let before = |chars: usize| crate::value_edit::text_width(&edit.text.chars().take(chars).collect::<String>(), 20.0) * s;
+    let before = |chars: usize| {
+        crate::value_edit::text_width(&edit.text.chars().take(chars).collect::<String>(), 20.0) * s
+    };
     if let Some((from, to)) = edit.caret.selection() {
         context.frame.rect(
             Vec2::new(text_x + before(from), middle - line / 2.0),
@@ -3732,7 +3794,12 @@ fn emit_time_speed_edit_field(context: &mut FrameContext<'_>, composed: Composed
     // A press on the field keeps it open.
     let id = context.next_hit;
     context.next_hit += 1;
-    context.frame.hit(id, Vec2::new(rect[0], rect[1]), Vec2::new(rect[2], rect[3]), UiAction::ValueEditInside);
+    context.frame.hit(
+        id,
+        Vec2::new(rect[0], rect[1]),
+        Vec2::new(rect[2], rect[3]),
+        UiAction::ValueEditInside,
+    );
     context.emitted += 1;
 }
 
@@ -3753,7 +3820,9 @@ fn emit_node_inner(
     }
     // `DynamicSettingsPanel.onOpen` / `onClose`: `Right Panels/QuickStatsHolder` (the "Info +" button, the Challenge tab, the panels) is inactive while
     // the dynamic settings panel is open.
-    if context.app.is_some_and(App::quick_stats_hidden) && node.path.contains("/Right Panels/QuickStatsHolder") {
+    if context.app.is_some_and(App::quick_stats_hidden)
+        && node.path.contains("/Right Panels/QuickStatsHolder")
+    {
         return;
     }
     // `InformationPanel.onOpen` / `onClose`: the `OpenButtons` (the Info and challenge tabs) are inactive while the
@@ -3767,23 +3836,27 @@ fn emit_node_inner(
     }
     // Native v2 sessions carry final composed 1920-screen bboxes; use them
     // directly so Unity layout groups/canvas scalers are bypassed.
-    let composed = if let Some([x0, y0, x1, y1]) = context.relaid.and_then(|relaid| relaid.rect_of(node)) {
-        // The rectangle the node has in this canvas (`ui_layout`), in canvas units from the bottom left.
-        ComposedRect {
-            pos: Vec2::new(x0, context.reference.y - y1),
-            size: Vec2::new((x1 - x0).max(0.0), (y1 - y0).max(0.0)),
-            scale: Vec2::new(1.0, 1.0),
-        }
-    } else if let Some([x0, y0, x1, y1]) = node.native_rect {
-        // v2 screen_bbox is in Unity screen space (bottom-left origin).
-        ComposedRect {
-            pos: Vec2::new(x0 + context.shift[0].unwrap_or(0.0), REFERENCE_HEIGHT - y1 + context.shift[1].unwrap_or(0.0)),
-            size: Vec2::new((x1 - x0).max(0.0), (y1 - y0).max(0.0)),
-            scale: Vec2::new(1.0, 1.0),
-        }
-    } else {
-        composed
-    };
+    let composed =
+        if let Some([x0, y0, x1, y1]) = context.relaid.and_then(|relaid| relaid.rect_of(node)) {
+            // The rectangle the node has in this canvas (`ui_layout`), in canvas units from the bottom left.
+            ComposedRect {
+                pos: Vec2::new(x0, context.reference.y - y1),
+                size: Vec2::new((x1 - x0).max(0.0), (y1 - y0).max(0.0)),
+                scale: Vec2::new(1.0, 1.0),
+            }
+        } else if let Some([x0, y0, x1, y1]) = node.native_rect {
+            // v2 screen_bbox is in Unity screen space (bottom-left origin).
+            ComposedRect {
+                pos: Vec2::new(
+                    x0 + context.shift[0].unwrap_or(0.0),
+                    REFERENCE_HEIGHT - y1 + context.shift[1].unwrap_or(0.0),
+                ),
+                size: Vec2::new((x1 - x0).max(0.0), (y1 - y0).max(0.0)),
+                scale: Vec2::new(1.0, 1.0),
+            }
+        } else {
+            composed
+        };
     // The fills of the Biology panel's Flow bar grow from the centre of its track (the centre is 245, the track 24 high at 211.5 from the top).
     let composed = match (
         crate::biology_view::flow_part(&node.path),
@@ -3817,7 +3890,11 @@ fn emit_node_inner(
         context.app,
     ) {
         (Some(panel), Some(app)) if panel.internals.is_some() => {
-            match crate::biology_view::bar_edit(&node.path, panel, crate::biology_view::selection_seed(app)) {
+            match crate::biology_view::bar_edit(
+                &node.path,
+                panel,
+                crate::biology_view::selection_seed(app),
+            ) {
                 Some(crate::biology_view::BarEdit::Width(width)) => ComposedRect {
                     size: Vec2::new(width, composed.size.y),
                     ..composed
@@ -4030,7 +4107,9 @@ fn emit_node_inner(
     let composed = settings_slider_geometry(context, node, composed);
     let composed = speed_slider_geometry(context, node, composed);
     // The number of the time-speed slider is being typed: the slider (`NormalSecton`) is hidden and its field takes its place.
-    if node.path.ends_with("/Controls/TopCenter/sliderHolder/BasicSlider/NormalSecton")
+    if node
+        .path
+        .ends_with("/Controls/TopCenter/sliderHolder/BasicSlider/NormalSecton")
         && !crate::dyn_panel::is_generated(&context.session)
         && let Some(edit) = context
             .app
@@ -4163,7 +4242,9 @@ fn emit_node_inner(
     // Its number is the edit button (`SettingSlider.OpenEditPanel`): a click turns it into a field to type a speed in.
     if context.app.is_some()
         && !crate::dyn_panel::is_generated(&context.session)
-        && node.path.ends_with("/Controls/TopCenter/sliderHolder/BasicSlider/FloatInfoText")
+        && node
+            .path
+            .ends_with("/Controls/TopCenter/sliderHolder/BasicSlider/FloatInfoText")
     {
         let id = context.next_hit;
         context.next_hit += 1;
@@ -4242,12 +4323,22 @@ fn status_bar_placement(context: &FrameContext<'_>, node: &Node) -> Option<Statu
         centre.x,
         centre.y - STATUS_BARS_OFFSET * STATUS_BARS_CAPTURED_SCALE,
     );
-    // The window's own centre in reference px (the canvas fills the screen whatever its shape).
-    let window = screen / (2.0 * context.scale.max(1e-3));
+    // Project the selected bibite's or egg's actual world position to screen space so the status
+    // bars stay pinned to the target when panning the camera with arrow keys or dragging.
+    let target_screen = app
+        .selected
+        .and_then(|id| app.world.bibites.get(id).map(|record| record.pos))
+        .or_else(|| {
+            app.selected_egg
+                .and_then(|id| app.world.eggs.get(id).map(|egg| egg.pos))
+        })
+        .map(|pos| app.camera.world_to_screen(pos))
+        .unwrap_or(screen * 0.5);
+    let anchor = target_screen / context.scale.max(1e-3);
     Some(StatusBarPlacement {
         k: scale / STATUS_BARS_CAPTURED_SCALE,
         from,
-        to: Vec2::new(window.x, window.y - STATUS_BARS_OFFSET * scale),
+        to: Vec2::new(anchor.x, anchor.y - STATUS_BARS_OFFSET * scale),
     })
 }
 
@@ -4374,8 +4465,19 @@ fn emit_images(context: &mut FrameContext<'_>, node: &Node, composed: ComposedRe
                     seed,
                     running,
                 );
-                if let Some(organs) = context.app.and_then(|app| app.selection.as_ref()).and_then(|panel| panel.organs.as_ref()) {
-                    crate::biology_view::draw_eggs(context.frame, composed.pos * context.scale, composed.size * context.scale, &params, organs, seed);
+                if let Some(organs) = context
+                    .app
+                    .and_then(|app| app.selection.as_ref())
+                    .and_then(|panel| panel.organs.as_ref())
+                {
+                    crate::biology_view::draw_eggs(
+                        context.frame,
+                        composed.pos * context.scale,
+                        composed.size * context.scale,
+                        &params,
+                        organs,
+                        seed,
+                    );
                 }
             }
         }
@@ -4407,7 +4509,11 @@ fn emit_images(context: &mut FrameContext<'_>, node: &Node, composed: ComposedRe
         }
         // A scroll viewport's `UIMask` (white at 5 % alpha) is its `Mask`'s graphic, which the game does not show (a live dump of the dynamic panel has
         // its fill at (38, 38, 38), the `gray_panel`'s, not 11 levels lighter).
-        if image.sprite.as_ref().is_some_and(|sprite| sprite.name == "UIMask") {
+        if image
+            .sprite
+            .as_ref()
+            .is_some_and(|sprite| sprite.name == "UIMask")
+        {
             continue;
         }
         // A sprite-less `Image` is a flat coloured quad in Unity (the slider's default-value
@@ -4805,7 +4911,10 @@ fn emit_texts(context: &mut FrameContext<'_>, node: &Node, composed: ComposedRec
         let species_text = node.path.ends_with("/SpeciesHolder/SpeciesText")
             || node.path.contains("/StatsPanel/MainSection/TagHolder/");
         let tmp_bold_name = if species_text {
-            Some(format!("Roboto-Regular SDF{}", crate::text_sdf::BOLD_SUFFIX))
+            Some(format!(
+                "Roboto-Regular SDF{}",
+                crate::text_sdf::BOLD_SUFFIX
+            ))
         } else {
             tmp_bold_name
         };
@@ -4849,7 +4958,11 @@ fn emit_texts(context: &mut FrameContext<'_>, node: &Node, composed: ComposedRec
         };
         // The `LiberationSans SDF` material's face colour is black and the shader multiplies it by the vertex colour: the text is black
         // whatever colour the label carries (only its alpha counts).
-        let color = if liberation || species_text { [0, 0, 0, color[3]] } else { color };
+        let color = if liberation || species_text {
+            [0, 0, 0, color[3]]
+        } else {
+            color
+        };
         if color[3] == 0 {
             continue;
         }
@@ -4872,7 +4985,9 @@ fn emit_texts(context: &mut FrameContext<'_>, node: &Node, composed: ComposedRec
         };
         let line_height = context.metrics.map_or(px * 1.25, |metrics| {
             metrics.line_height_named(
-                tmp_bold_name.as_deref().or_else(|| text.font.as_ref().map(|font| font.name.as_str())),
+                tmp_bold_name
+                    .as_deref()
+                    .or_else(|| text.font.as_ref().map(|font| font.name.as_str())),
                 role,
                 px,
             )
@@ -4901,7 +5016,9 @@ fn emit_texts(context: &mut FrameContext<'_>, node: &Node, composed: ComposedRec
                     .metrics
                     .map_or(line.chars().count() as f32 * px * 0.52, |metrics| {
                         metrics.measure_named(
-                            tmp_bold_name.as_deref().or_else(|| text.font.as_ref().map(|font| font.name.as_str())),
+                            tmp_bold_name
+                                .as_deref()
+                                .or_else(|| text.font.as_ref().map(|font| font.name.as_str())),
                             role,
                             line,
                             px,
@@ -4947,14 +5064,20 @@ fn emit_texts(context: &mut FrameContext<'_>, node: &Node, composed: ComposedRec
         // with the Liberation atlas sit that much lower than a box centred on the line height would put them.
         let centring_gap = tmp_bold_name
             .as_deref()
-            .and_then(|name| context.metrics.map(|metrics| metrics.line_gap_named(Some(name), role, px)))
+            .and_then(|name| {
+                context
+                    .metrics
+                    .map(|metrics| metrics.line_gap_named(Some(name), role, px))
+            })
             .unwrap_or(0.0);
         let mut y = top;
         // Generated panels centre their labels, but a paragraph box (a description field) stays
         // top-aligned.
         // (The New Game screen's modifier names are middle aligned in boxes up to 123 high, as the game draws them beside their dropdowns.)
-        let option_name = node.path.contains("/ParametersPanel/Content/Options/") && node.name == "Name";
-        let alignment = if (height <= if generated { 6.0 } else { 3.0 } * line_height || option_name)
+        let option_name =
+            node.path.contains("/ParametersPanel/Content/Options/") && node.name == "Name";
+        let alignment = if (height <= if generated { 6.0 } else { 3.0 } * line_height
+            || option_name)
             && !alignment.contains("top")
             && !alignment.contains("bottom")
         {
@@ -4984,7 +5107,9 @@ fn emit_texts(context: &mut FrameContext<'_>, node: &Node, composed: ComposedRec
                     .metrics
                     .map_or(run.chars().count() as f32 * run_px * 0.52, |metrics| {
                         metrics.measure_named(
-                            tmp_bold_name.as_deref().or_else(|| text.font.as_ref().map(|font| font.name.as_str())),
+                            tmp_bold_name
+                                .as_deref()
+                                .or_else(|| text.font.as_ref().map(|font| font.name.as_str())),
                             role,
                             run,
                             run_px,
@@ -5031,7 +5156,11 @@ fn emit_texts(context: &mut FrameContext<'_>, node: &Node, composed: ComposedRec
                 continue;
             }
             let font_name = if heavy_label || species_text || spaced || tmp_bold_name.is_some() {
-                Some(tmp_bold_name.clone().unwrap_or_else(|| "Roboto-Bold SDF NoOutline".to_owned()))
+                Some(
+                    tmp_bold_name
+                        .clone()
+                        .unwrap_or_else(|| "Roboto-Bold SDF NoOutline".to_owned()),
+                )
             } else {
                 text.font.as_ref().map(|font| font.name.clone())
             };
@@ -5224,7 +5353,10 @@ fn live_text(
     }
     if path.contains("sliderHolder/BasicSlider/FloatInfoText") {
         // While the number is being typed, the text shows what the field means (`SettingSlider.UpdateValueDuringEdit`).
-        if let Some(edit) = app.value_edit.as_ref().filter(|edit| edit.field == crate::dyn_panel::FieldRef::TimeSpeed)
+        if let Some(edit) = app
+            .value_edit
+            .as_ref()
+            .filter(|edit| edit.field == crate::dyn_panel::FieldRef::TimeSpeed)
             && let Some((rules, _)) = app.typed_rules(edit.field)
             && let Some(value) = rules.preview(&edit.text)
         {
@@ -5330,7 +5462,9 @@ fn emit_hit(context: &mut FrameContext<'_>, node: &Node, composed: ComposedRect)
             // of its own, so a click beside the box is no click in the game. Its rectangle covered the gear of "Show Grid" and "Show Experimental
             // Background" (the box and the gear both toggled it).
             let command = match name {
-                "Background" if node.path.ends_with("/Toggle/Background") => crate::ui::MenuCommand::SettingToggle(index as u16),
+                "Background" if node.path.ends_with("/Toggle/Background") => {
+                    crate::ui::MenuCommand::SettingToggle(index as u16)
+                }
                 "ResetButton" => crate::ui::MenuCommand::SettingReset(index as u16),
                 "Slider" => crate::ui::MenuCommand::SettingSlide(index as u16, x0, x1),
                 "ColorDisplay" => crate::ui::MenuCommand::Unavailable(4),
@@ -6023,7 +6157,10 @@ fn load_session_file(path: &Path) -> Result<RuntimeSession, String> {
         node_count: parsed.node_count,
     };
     // The Settings pages get the Calibration button.
-    if path.file_name().is_some_and(|name| name.to_string_lossy().starts_with("main_menu_settings")) {
+    if path
+        .file_name()
+        .is_some_and(|name| name.to_string_lossy().starts_with("main_menu_settings"))
+    {
         crate::settings_pages::add_page_buttons(&mut session);
     }
     Ok(session)
@@ -6882,7 +7019,11 @@ mod tests {
             })
         };
         let mut problems = Vec::new();
-        for kind in [ConfirmKind::RemoveHalfPellets, ConfirmKind::KillHalf, ConfirmKind::ClearZones] {
+        for kind in [
+            ConfirmKind::RemoveHalfPellets,
+            ConfirmKind::KillHalf,
+            ConfirmKind::ClearZones,
+        ] {
             app.confirm_dialog = Some(kind.clone());
             for (width, height) in [
                 (1920.0_f32, 1080.0_f32),
@@ -6899,21 +7040,33 @@ mod tests {
                 let scale = UiFrame::scaler(width, height);
                 let mut frame = UiFrame::new(scale);
                 runtime.emit_confirm_dialog(&mut frame, &app, &atlas, None, width, height);
-                for (label, command) in [("Cancel", ControlCommand::Cancel), ("YES", ControlCommand::Confirm)] {
+                for (label, command) in [
+                    ("Cancel", ControlCommand::Cancel),
+                    ("YES", ControlCommand::Confirm),
+                ] {
                     let Some((pos, size)) = hit_of(&frame, UiAction::Invoke(command)) else {
-                        problems.push(format!("{kind:?} {width} x {height}: no click area for {label}"));
+                        problems.push(format!(
+                            "{kind:?} {width} x {height}: no click area for {label}"
+                        ));
                         continue;
                     };
                     let Some(at) = text_at(&frame, label) else {
                         problems.push(format!("{kind:?} {width} x {height}: {label} is not drawn"));
                         continue;
                     };
-                    let inside = at.x >= pos.x && at.x <= pos.x + size.x && at.y >= pos.y - 2.0 && at.y <= pos.y + size.y;
+                    let inside = at.x >= pos.x
+                        && at.x <= pos.x + size.x
+                        && at.y >= pos.y - 2.0
+                        && at.y <= pos.y + size.y;
                     if !inside {
                         problems.push(format!("{kind:?} {width} x {height}: {label} is drawn at {at:?} but its click area is {pos:?} {size:?}"));
                     }
                     // Both lie inside the window.
-                    if pos.x < 0.0 || pos.y < 0.0 || pos.x + size.x > width + 0.5 || pos.y + size.y > height + 0.5 {
+                    if pos.x < 0.0
+                        || pos.y < 0.0
+                        || pos.x + size.x > width + 0.5
+                        || pos.y + size.y > height + 0.5
+                    {
                         problems.push(format!("{kind:?} {width} x {height}: the click area of {label} {pos:?} {size:?} is outside the window"));
                     }
                 }
@@ -6926,7 +7079,9 @@ mod tests {
     /// buttons keep their places against the fields (the form is centred in the canvas of the window).
     #[test]
     fn the_scenario_saver_answers_clicks_where_its_form_is_drawn_in_any_window() {
-        use crate::scenario_saver::{ACTION_CLOSE, ACTION_DESCRIPTION, ACTION_NAME, ACTION_SAVE, Field, ScenarioSaver};
+        use crate::scenario_saver::{
+            ACTION_CLOSE, ACTION_DESCRIPTION, ACTION_NAME, ACTION_SAVE, Field, ScenarioSaver,
+        };
         let Some((runtime, mut app, atlas)) = native_fixture() else {
             return;
         };
@@ -6962,60 +7117,103 @@ mod tests {
             let mut frame = UiFrame::new(scale);
             runtime.emit_scenario_saver(&mut frame, &app, &atlas, None, width, height);
             let hit = |action: u8| hit_of(&frame, UiAction::ScenarioSaver(action));
-            let (Some(name), Some(description), Some(save), Some(close)) = (hit(ACTION_NAME), hit(ACTION_DESCRIPTION), hit(ACTION_SAVE), hit(ACTION_CLOSE)) else {
-                problems.push(format!("{width} x {height}: a control of the form has no click area"));
+            let (Some(name), Some(description), Some(save), Some(close)) = (
+                hit(ACTION_NAME),
+                hit(ACTION_DESCRIPTION),
+                hit(ACTION_SAVE),
+                hit(ACTION_CLOSE),
+            ) else {
+                problems.push(format!(
+                    "{width} x {height}: a control of the form has no click area"
+                ));
                 continue;
             };
-            for (label, (pos, size), wanted) in [("the name", name, "My desert|"), ("the description", description, "Dry")] {
+            for (label, (pos, size), wanted) in [
+                ("the name", name, "My desert|"),
+                ("the description", description, "Dry"),
+            ] {
                 let Some(at) = text_at(&frame, wanted) else {
-                    problems.push(format!("{width} x {height}: {label} ({wanted:?}) is not drawn"));
+                    problems.push(format!(
+                        "{width} x {height}: {label} ({wanted:?}) is not drawn"
+                    ));
                     continue;
                 };
-                if at.x < pos.x || at.x > pos.x + size.x || at.y < pos.y - 2.0 || at.y > pos.y + size.y {
+                if at.x < pos.x
+                    || at.x > pos.x + size.x
+                    || at.y < pos.y - 2.0
+                    || at.y > pos.y + size.y
+                {
                     problems.push(format!("{width} x {height}: {label} is drawn at {at:?}, outside its click area {pos:?} {size:?}"));
                 }
             }
             // The panel's left edge is 25 reference px left of the fields' (the Save button is its top-left corner), its right edge 1005 right of them.
-            if (name.0.x - save.0.x - 25.0 * scale).abs() > 1.0 || (close.0.x - name.0.x - 1005.0 * scale).abs() > 1.0 {
+            if (name.0.x - save.0.x - 25.0 * scale).abs() > 1.0
+                || (close.0.x - name.0.x - 1005.0 * scale).abs() > 1.0
+            {
                 problems.push(format!("{width} x {height}: the buttons are not where they sit against the name field ({:?} {:?} {:?})", save.0, name.0, close.0));
             }
-            for (label, (pos, size)) in [("the name field", name), ("Save", save), ("the exit button", close)] {
-                if pos.x < 0.0 || pos.y < 0.0 || pos.x + size.x > width + 0.5 || pos.y + size.y > height + 0.5 {
-                    problems.push(format!("{width} x {height}: {label} {pos:?} {size:?} is outside the window"));
+            for (label, (pos, size)) in [
+                ("the name field", name),
+                ("Save", save),
+                ("the exit button", close),
+            ] {
+                if pos.x < 0.0
+                    || pos.y < 0.0
+                    || pos.x + size.x > width + 0.5
+                    || pos.y + size.y > height + 0.5
+                {
+                    problems.push(format!(
+                        "{width} x {height}: {label} {pos:?} {size:?} is outside the window"
+                    ));
                 }
             }
         }
         assert!(problems.is_empty(), "{problems:#?}");
     }
 
-    /// The Load list's "Include autosaves" check box answers on its 40 x 40 box: the `Toggle` container round it is 463 wide and ran under the folder button
+    /// The Load list's "Include autosaves" check box answers on its 40 x 40 box: the `Toggle` container round it is 463 wide and ran under the import button
     /// beside it (a click on the button toggled the box).
     #[test]
-    fn the_load_lists_autosaves_box_does_not_cover_the_folder_button() {
+    fn the_load_lists_autosaves_box_does_not_cover_the_import_button() {
         use crate::ui::MenuCommand;
         let Some((runtime, _, atlas)) = window_fixture() else {
             return;
         };
-        let dir = std::env::temp_dir().join(format!("rustibites-loadtoggle-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("rustibites-loadtoggle-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
-        let mut menu = crate::menu::MenuState::new(None, &dir).with_private_settings(&dir.join("s.json"));
+        let mut menu =
+            crate::menu::MenuState::new(None, &dir).with_private_settings(&dir.join("s.json"));
         menu.move_selection(2);
         let _ = menu.activate();
         assert_eq!(menu.view(), crate::menu::MenuView::LoadGame);
         let mut problems = Vec::new();
-        for (width, height) in [(1920.0_f32, 1080.0_f32), (1900.0, 1000.0), (2560.0, 1080.0), (1600.0, 1200.0), (1280.0, 720.0)] {
-            let frame = runtime.build_menu_view_frame(&menu, &atlas, width, height, None).expect("the load game frame");
+        for (width, height) in [
+            (1920.0_f32, 1080.0_f32),
+            (1900.0, 1000.0),
+            (2560.0, 1080.0),
+            (1600.0, 1200.0),
+            (1280.0, 720.0),
+        ] {
+            let frame = runtime
+                .build_menu_view_frame(&menu, &atlas, width, height, None)
+                .expect("the load game frame");
             let scale = frame.scale;
-            let (Some((toggle, size)), Some((folder, _))) = (hit_of(&frame, UiAction::Menu(MenuCommand::ToggleAutosaves)), hit_of(&frame, UiAction::Menu(MenuCommand::Unavailable(3)))) else {
-                problems.push(format!("{width} x {height}: the check box or the folder button has no click area"));
+            let (Some((toggle, size)), Some((button, _))) = (
+                hit_of(&frame, UiAction::Menu(MenuCommand::ToggleAutosaves)),
+                hit_of(&frame, UiAction::Menu(MenuCommand::ImportFiles)),
+            ) else {
+                problems.push(format!(
+                    "{width} x {height}: the check box or the import button has no click area"
+                ));
                 continue;
             };
             if (size.x - 40.0 * scale).abs() > 1.5 || (size.y - 40.0 * scale).abs() > 1.5 {
                 problems.push(format!("{width} x {height}: the check box answers on {toggle:?} {size:?}, not on its {} px box", 40.0 * scale));
             }
-            if toggle.x + size.x > folder.x + 0.5 {
-                problems.push(format!("{width} x {height}: the check box ({toggle:?} {size:?}) reaches the folder button ({folder:?})"));
+            if toggle.x + size.x > button.x + 0.5 {
+                problems.push(format!("{width} x {height}: the check box ({toggle:?} {size:?}) reaches the import button ({button:?})"));
             }
         }
         let _ = std::fs::remove_dir_all(dir);
@@ -7933,16 +8131,33 @@ mod tests {
     fn a_nodes_half_and_quarter_turns_are_read_from_its_local_rotation() {
         let turned = |z: f32, w: f32| {
             let mut node = Node::default();
-            node.rect.local_rotation = Quaternion { x: 0.0, y: 0.0, z, w };
+            node.rect.local_rotation = Quaternion {
+                x: 0.0,
+                y: 0.0,
+                z,
+                w,
+            };
             quarter_turns(&node)
         };
         let half = std::f32::consts::FRAC_1_SQRT_2;
         assert_eq!(turned(0.0, 1.0), None, "upright");
-        assert_eq!(turned(half, half), Some(1), "+90 degrees (the Library's badges)");
-        assert_eq!(turned(1.0, 0.0), Some(2), "half a turn (a closed foldout's arrow)");
+        assert_eq!(
+            turned(half, half),
+            Some(1),
+            "+90 degrees (the Library's badges)"
+        );
+        assert_eq!(
+            turned(1.0, 0.0),
+            Some(2),
+            "half a turn (a closed foldout's arrow)"
+        );
         assert_eq!(turned(-1.0, 0.0), Some(2), "-z is the same half turn");
         assert_eq!(turned(-half, half), Some(3), "-90 degrees");
-        assert_eq!(turned(0.84, 0.54), None, "a spinner's arbitrary angle is not drawn turned");
+        assert_eq!(
+            turned(0.84, 0.54),
+            None,
+            "a spinner's arbitrary angle is not drawn turned"
+        );
     }
 
     #[test]
@@ -7964,12 +8179,21 @@ mod tests {
         // Captured in the game (the `Name` boxes are 562 x 40 at 228 and 288 from the top; `text_info` of TMP: Roboto-Bold 25 has a line of 29.297,
         // its baseline sits 8.545 under the box's middle, the line box is centred): the line's top is (40 - 29.297) / 2 under the box's.
         let corpses = label("Corpses").expect("the first toggle's label");
-        assert!((corpses.y - (228.0 + (40.0 - 29.296_877) / 2.0)).abs() < 0.05, "{corpses:?}");
+        assert!(
+            (corpses.y - (228.0 + (40.0 - 29.296_877) / 2.0)).abs() < 0.05,
+            "{corpses:?}"
+        );
         let mutations = label("Prevent Mutations").expect("the second toggle's label");
-        assert!((mutations.y - (288.0 + (40.0 - 29.296_877) / 2.0)).abs() < 0.05, "{mutations:?}");
+        assert!(
+            (mutations.y - (288.0 + (40.0 - 29.296_877) / 2.0)).abs() < 0.05,
+            "{mutations:?}"
+        );
         // The title (Boston Black 36, a 50 high box at 158): a line of 46.8.
         let title = label("Simulation Options").expect("the panel's title");
-        assert!((title.y - (158.0 + (50.0 - 46.8) / 2.0)).abs() < 0.05, "{title:?}");
+        assert!(
+            (title.y - (158.0 + (50.0 - 46.8) / 2.0)).abs() < 0.05,
+            "{title:?}"
+        );
     }
 
     #[test]
@@ -8077,7 +8301,8 @@ mod tests {
             eprintln!("skipping: UI atlas absent");
             return;
         };
-        let dir = std::env::temp_dir().join(format!("rustibites-editor-creator-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("rustibites-editor-creator-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
         let mut menu = crate::menu::MenuState::new(Some(default), &dir);
@@ -8085,11 +8310,25 @@ mod tests {
         menu.open_editor_for_capture();
         assert!(menu.editor_action(UiAction::DynTab(crate::scenario_editor::TAB_ANIMS)));
         let (width, height) = (1920.0, 1080.0);
-        let build = |menu: &crate::menu::MenuState| runtime.build_menu_view_frame(menu, &atlas, width, height, None).expect("the editor's frame");
-        let has = |frame: &UiFrame, wanted: UiAction| frame.actions.iter().any(|(_, action)| *action == wanted);
+        let build = |menu: &crate::menu::MenuState| {
+            runtime
+                .build_menu_view_frame(menu, &atlas, width, height, None)
+                .expect("the editor's frame")
+        };
+        let has = |frame: &UiFrame, wanted: UiAction| {
+            frame.actions.iter().any(|(_, action)| *action == wanted)
+        };
         let rect_of = |frame: &UiFrame, wanted: UiAction| -> (Vec2, Vec2) {
-            let (id, _) = frame.actions.iter().find(|(_, action)| *action == wanted).unwrap_or_else(|| panic!("{wanted:?} is not in the frame"));
-            let (_, pos, size) = frame.hits.iter().find(|hit| hit.0 == *id).expect("its rectangle");
+            let (id, _) = frame
+                .actions
+                .iter()
+                .find(|(_, action)| *action == wanted)
+                .unwrap_or_else(|| panic!("{wanted:?} is not in the frame"));
+            let (_, pos, size) = frame
+                .hits
+                .iter()
+                .find(|hit| hit.0 == *id)
+                .expect("its rectangle");
             (*pos, *size)
         };
         // One click on the centre of a control, the way the window routes it: what is on top there must be the control, and the editor takes the action.
@@ -8097,9 +8336,16 @@ mod tests {
             let frame = build(menu);
             let (pos, size) = rect_of(&frame, wanted);
             let at = pos + size * 0.5;
-            assert_eq!(frame.action_at(at), Some(wanted), "{wanted:?} is covered at {at:?}");
+            assert_eq!(
+                frame.action_at(at),
+                Some(wanted),
+                "{wanted:?} is covered at {at:?}"
+            );
             let actions = frame.interact(at, true, true, &mut crate::ui::UiInteraction::default());
-            assert!(actions.contains(&wanted), "the click did not fire {wanted:?}: {actions:?}");
+            assert!(
+                actions.contains(&wanted),
+                "the click did not fire {wanted:?}: {actions:?}"
+            );
             // The editor's `+` is a menu command, the rest are the editor's own actions (`MenuState::click_native`).
             let taken = match wanted {
                 UiAction::Menu(command) => {
@@ -8118,10 +8364,16 @@ mod tests {
         // Closed, the tab offers the `+` and nothing of the creator.
         let frame = build(&menu);
         assert!(has(&frame, open), "the + is there");
-        assert!(!has(&frame, submit) && !has(&frame, cancel), "no creator while it is closed");
+        assert!(
+            !has(&frame, submit) && !has(&frame, cancel),
+            "no creator while it is closed"
+        );
         // The `+` opens it: the panel is drawn, hangs from the header on the left of the editor, and its controls are all there on top.
         click_on(&mut menu, open);
-        assert!(menu.editor().expect("the editor").animator.creator.open, "the + opens the creator");
+        assert!(
+            menu.editor().expect("the editor").animator.creator.open,
+            "the + opens the creator"
+        );
         let frame = build(&menu);
         let preset = UiAction::DropdownOpen(crate::ui::DropdownTarget::AnimatorPreset);
         assert!(has(&frame, preset) && has(&frame, submit) && has(&frame, cancel));
@@ -8133,18 +8385,30 @@ mod tests {
         }
         let (ok_pos, ok_size) = rect_of(&frame, submit);
         let scale = frame.scale;
-        assert!(ok_pos.x >= 44.0 * scale && ok_pos.x + ok_size.x <= 650.0 * scale, "OK hangs inside the creator, at the left of the editor: {ok_pos:?}");
+        assert!(
+            ok_pos.x >= 44.0 * scale && ok_pos.x + ok_size.x <= 650.0 * scale,
+            "OK hangs inside the creator, at the left of the editor: {ok_pos:?}"
+        );
         assert!(ok_pos.y > 148.0 * scale, "below the header: {ok_pos:?}");
         // The panel swallows a click on its body, so the list under it is not clicked.
         let (cancel_pos, _) = rect_of(&frame, cancel);
-        assert_eq!(frame.action_at(Vec2::new(cancel_pos.x + 120.0 * scale, cancel_pos.y)), Some(UiAction::Consume));
+        assert_eq!(
+            frame.action_at(Vec2::new(cancel_pos.x + 120.0 * scale, cancel_pos.y)),
+            Some(UiAction::Consume)
+        );
         // Its tooltips are the rows'.
         assert!(!frame.tips.is_empty(), "the creator's rows have tooltips");
         // The preset list and a typed slider reach the creator; Cancel closes it.
         menu.editor_creator_preset_for_capture(1);
-        assert_eq!(menu.editor().expect("the editor").animator.creator.preset, crate::animators::Preset::ALL[1]);
+        assert_eq!(
+            menu.editor().expect("the editor").animator.creator.preset,
+            crate::animators::Preset::ALL[1]
+        );
         click_on(&mut menu, cancel);
-        assert!(!menu.editor().expect("the editor").animator.creator.open, "Cancel closes the creator");
+        assert!(
+            !menu.editor().expect("the editor").animator.creator.open,
+            "Cancel closes the creator"
+        );
         assert!(menu.editor().expect("the editor").changers().is_empty());
         assert!(!has(&build(&menu), submit));
         // OK makes the animator and its card opens, over the same draft that Start and Save take.
@@ -8154,12 +8418,21 @@ mod tests {
         assert!(!editor.animator.creator.open, "OK closes the creator");
         assert_eq!(editor.changers().len(), 1, "OK makes the animator");
         assert!(editor.open_items.contains(&(3, 0)));
-        assert!(has(&build(&menu), UiAction::Invoke(ControlCommand::DeleteAnimator(0))), "its card is in the list");
+        assert!(
+            has(
+                &build(&menu),
+                UiAction::Invoke(ControlCommand::DeleteAnimator(0))
+            ),
+            "its card is in the list"
+        );
         // Another tab closes an open creator.
         click_on(&mut menu, open);
         assert!(menu.editor().expect("the editor").animator.creator.open);
         assert!(menu.editor_action(UiAction::DynTab(crate::scenario_editor::TAB_SIM)));
-        assert!(!menu.editor().expect("the editor").animator.creator.open, "a tab switch closes the creator");
+        assert!(
+            !menu.editor().expect("the editor").animator.creator.open,
+            "a tab switch closes the creator"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -8176,18 +8449,38 @@ mod tests {
         };
         let frame = runtime.build_frame(&app, &atlas, 1920.0, 1080.0);
         // The header: `+` opens the creator; "remove all" is not offered while there are no animators.
-        assert!(has(&frame, UiAction::Invoke(ControlCommand::OpenAnimatorCreator)));
+        assert!(has(
+            &frame,
+            UiAction::Invoke(ControlCommand::OpenAnimatorCreator)
+        ));
         // A click on the `+` (the way the headless harness and the window route it) opens the creator.
-        let actions = frame.interact(Vec2::new(970.0, 268.0), true, true, &mut crate::ui::UiInteraction::default());
+        let actions = frame.interact(
+            Vec2::new(970.0, 268.0),
+            true,
+            true,
+            &mut crate::ui::UiInteraction::default(),
+        );
         app.apply_ui_actions(&actions);
-        assert!(app.animator.creator.open, "the + opens the creator: {actions:?}");
+        assert!(
+            app.animator.creator.open,
+            "the + opens the creator: {actions:?}"
+        );
         app.animator.creator.open = false;
         // The creator: its preset dropdown, its sliders, Cancel and OK.
         app.apply_ui_actions(&[UiAction::Invoke(ControlCommand::OpenAnimatorCreator)]);
         let frame = runtime.build_frame(&app, &atlas, 1920.0, 1080.0);
-        assert!(has(&frame, UiAction::DropdownOpen(crate::ui::DropdownTarget::AnimatorPreset)));
-        assert!(has(&frame, UiAction::Invoke(ControlCommand::SubmitAnimatorCreator)));
-        assert!(has(&frame, UiAction::Invoke(ControlCommand::CloseAnimatorCreator)));
+        assert!(has(
+            &frame,
+            UiAction::DropdownOpen(crate::ui::DropdownTarget::AnimatorPreset)
+        ));
+        assert!(has(
+            &frame,
+            UiAction::Invoke(ControlCommand::SubmitAnimatorCreator)
+        ));
+        assert!(has(
+            &frame,
+            UiAction::Invoke(ControlCommand::CloseAnimatorCreator)
+        ));
         for field in crate::animators::creator_fields(crate::animators::Preset::Linear) {
             assert!(
                 frame
@@ -8200,12 +8493,27 @@ mod tests {
         // OK makes the animator: its card is open with its controls.
         app.apply_ui_actions(&[UiAction::Invoke(ControlCommand::SubmitAnimatorCreator)]);
         let frame = runtime.build_frame(&app, &atlas, 1920.0, 1080.0);
-        assert!(has(&frame, UiAction::Invoke(ControlCommand::RequestClearAnimators)));
-        assert!(has(&frame, UiAction::Invoke(ControlCommand::DeleteAnimator(0))));
+        assert!(has(
+            &frame,
+            UiAction::Invoke(ControlCommand::RequestClearAnimators)
+        ));
+        assert!(has(
+            &frame,
+            UiAction::Invoke(ControlCommand::DeleteAnimator(0))
+        ));
         assert!(has(&frame, UiAction::ZoneNameEdit(ze::animator_ref(0))));
-        assert!(has(&frame, UiAction::ZoneToggle(ze::animator_ref(0), ze::ANIM_REPEAT)));
-        assert!(has(&frame, UiAction::ZoneReset(ze::animator_ref(0), ze::ANIM_START)));
-        assert!(has(&frame, UiAction::DropdownOpen(crate::ui::DropdownTarget::AnimatorBase(0))));
+        assert!(has(
+            &frame,
+            UiAction::ZoneToggle(ze::animator_ref(0), ze::ANIM_REPEAT)
+        ));
+        assert!(has(
+            &frame,
+            UiAction::ZoneReset(ze::animator_ref(0), ze::ANIM_START)
+        ));
+        assert!(has(
+            &frame,
+            UiAction::DropdownOpen(crate::ui::DropdownTarget::AnimatorBase(0))
+        ));
         assert!(
             frame
                 .actions
@@ -8214,16 +8522,31 @@ mod tests {
             "the start slider"
         );
         assert!(
-            frame.actions.iter().any(|(_, action)| matches!(action, UiAction::AnimGraph(0, ..))),
+            frame
+                .actions
+                .iter()
+                .any(|(_, action)| matches!(action, UiAction::AnimGraph(0, ..))),
             "the graph's plot"
         );
         // A base item and a picked point bring their controls.
         assert!(app.animator_dropdown_pick(crate::ui::DropdownTarget::AnimatorBase(0), 1));
         app.animator.point = Some((0, 1));
         let frame = runtime.build_frame(&app, &atlas, 1920.0, 1080.0);
-        assert!(has(&frame, UiAction::Invoke(ControlCommand::RemoveAnimatorBase(0, 0))));
-        assert!(has(&frame, UiAction::DropdownOpen(crate::ui::DropdownTarget::AnimatorInterpolation(0))));
-        assert!(has(&frame, UiAction::DynEditValue(crate::dyn_panel::FieldRef::Zone(ze::animator_ref(0), ze::ANIM_POINT_TIME))));
+        assert!(has(
+            &frame,
+            UiAction::Invoke(ControlCommand::RemoveAnimatorBase(0, 0))
+        ));
+        assert!(has(
+            &frame,
+            UiAction::DropdownOpen(crate::ui::DropdownTarget::AnimatorInterpolation(0))
+        ));
+        assert!(has(
+            &frame,
+            UiAction::DynEditValue(crate::dyn_panel::FieldRef::Zone(
+                ze::animator_ref(0),
+                ze::ANIM_POINT_TIME
+            ))
+        ));
     }
 
     /// The report "I can't create a settings animator", frame by frame the way the window runs it: a click is a press on one frame and the release on a LATER
@@ -8243,18 +8566,31 @@ mod tests {
             let mut frame = runtime.build_frame_with_fonts(app, &atlas, None, width, height);
             crate::hud::draw_extra_panels(&mut frame, app, &atlas, None, width, height, true);
             if let Some(open) = app.dropdown_open.as_ref() {
-                crate::dropdown::emit(&mut frame, &atlas, None, open, Vec2::new(width, height), app.cursor);
+                crate::dropdown::emit(
+                    &mut frame,
+                    &atlas,
+                    None,
+                    open,
+                    Vec2::new(width, height),
+                    app.cursor,
+                );
             }
             frame
         };
-        let has = |frame: &UiFrame, wanted: UiAction| frame.actions.iter().any(|(_, action)| *action == wanted);
+        let has = |frame: &UiFrame, wanted: UiAction| {
+            frame.actions.iter().any(|(_, action)| *action == wanted)
+        };
         let rect_of = |frame: &UiFrame, wanted: UiAction| -> (Vec2, Vec2) {
             let (id, _) = frame
                 .actions
                 .iter()
                 .find(|(_, action)| *action == wanted)
                 .unwrap_or_else(|| panic!("{wanted:?} is not in the frame"));
-            let (_, pos, size) = frame.hits.iter().find(|hit| hit.0 == *id).expect("its rectangle");
+            let (_, pos, size) = frame
+                .hits
+                .iter()
+                .find(|hit| hit.0 == *id)
+                .expect("its rectangle");
             (*pos, *size)
         };
         // One click on the centre of a control: what is on top there must be the control (else the click lands on what covers it).
@@ -8262,51 +8598,96 @@ mod tests {
             let pressed = build(app);
             let (pos, size) = rect_of(&pressed, wanted);
             let at = pos + size * 0.5;
-            assert_eq!(pressed.action_at(at), Some(wanted), "{wanted:?} is covered at {at:?}");
+            assert_eq!(
+                pressed.action_at(at),
+                Some(wanted),
+                "{wanted:?} is covered at {at:?}"
+            );
             // `remember_click_rect`: a dropdown's list hangs from the control that was clicked.
-            app.click_rect = [pos.x / pressed.scale, pos.y / pressed.scale, size.x / pressed.scale, size.y / pressed.scale];
+            app.click_rect = [
+                pos.x / pressed.scale,
+                pos.y / pressed.scale,
+                size.x / pressed.scale,
+                size.y / pressed.scale,
+            ];
             pressed.interact(at, true, false, &mut app.interaction);
             app.advance(1.0 / 60.0);
             let actions = build(app).interact(at, false, true, &mut app.interaction);
-            assert!(actions.contains(&wanted), "the release did not fire {wanted:?}: {actions:?}");
+            assert!(
+                actions.contains(&wanted),
+                "the release did not fire {wanted:?}: {actions:?}"
+            );
             app.apply_ui_actions(&actions);
         };
-        let (open_info, close_info) = (UiAction::Invoke(ControlCommand::OpenInformation), UiAction::Invoke(ControlCommand::InformationClose));
+        let (open_info, close_info) = (
+            UiAction::Invoke(ControlCommand::OpenInformation),
+            UiAction::Invoke(ControlCommand::InformationClose),
+        );
         let pen = UiAction::OpenPanel(PanelKind::WorldDynamics);
         let create = |app: &mut App, preset: usize| {
             click_on(app, UiAction::DynTab(4));
             click_on(app, UiAction::Invoke(ControlCommand::OpenAnimatorCreator));
             assert!(app.animator.creator.open, "the + opens the creator");
             if preset > 0 {
-                click_on(app, UiAction::DropdownOpen(crate::ui::DropdownTarget::AnimatorPreset));
+                click_on(
+                    app,
+                    UiAction::DropdownOpen(crate::ui::DropdownTarget::AnimatorPreset),
+                );
                 click_on(app, UiAction::DropdownPick(preset as u16));
-                assert_eq!(app.animator.creator.preset, crate::animators::Preset::ALL[preset], "the list's pick is the preset");
+                assert_eq!(
+                    app.animator.creator.preset,
+                    crate::animators::Preset::ALL[preset],
+                    "the list's pick is the preset"
+                );
             }
             let before = app.world.settings_changers.len();
             click_on(app, UiAction::Invoke(ControlCommand::SubmitAnimatorCreator));
             assert!(!app.animator.creator.open, "OK closes the creator");
-            assert_eq!(app.world.settings_changers.len(), before + 1, "OK creates the animator: {}", app.last_action);
+            assert_eq!(
+                app.world.settings_changers.len(),
+                before + 1,
+                "OK creates the animator: {}",
+                app.last_action
+            );
         };
         // The Info tab opens the Information panel; the pen then opens the settings panel, and `QuickStatsHolder` goes inactive with it.
         assert!(has(&build(&app), open_info), "the Info tab is there");
         click_on(&mut app, open_info);
-        assert!(app.panels.is_open(PanelKind::Information) && has(&build(&app), close_info), "the Information panel is up");
+        assert!(
+            app.panels.is_open(PanelKind::Information) && has(&build(&app), close_info),
+            "the Information panel is up"
+        );
         click_on(&mut app, pen);
         assert!(app.panels.is_open(PanelKind::WorldDynamics) && app.quick_stats_hidden());
         let with_pen = build(&app);
-        assert!(!has(&with_pen, close_info), "no Information panel over the settings panel");
-        assert!(!has(&with_pen, open_info), "no Info tab in the corner of the settings panel");
+        assert!(
+            !has(&with_pen, close_info),
+            "no Information panel over the settings panel"
+        );
+        assert!(
+            !has(&with_pen, open_info),
+            "no Info tab in the corner of the settings panel"
+        );
         // The first animator, the Linear preset, with the Information panel still open underneath (it was never dismissed).
         create(&mut app, 0);
-        assert!(app.panels.is_open(PanelKind::Information), "only inactive meanwhile");
+        assert!(
+            app.panels.is_open(PanelKind::Information),
+            "only inactive meanwhile"
+        );
         // The settings panel closes (its X): `QuickStatsHolder` is active again, the Information panel is as it was, and is dismissed with its X.
         click_on(&mut app, UiAction::ClosePanel);
         assert!(!app.panels.is_open(PanelKind::WorldDynamics) && !app.quick_stats_hidden());
         let without_pen = build(&app);
-        assert!(has(&without_pen, close_info) && !has(&without_pen, open_info), "the Information panel is back, the Info tab stays hidden");
+        assert!(
+            has(&without_pen, close_info) && !has(&without_pen, open_info),
+            "the Information panel is back, the Info tab stays hidden"
+        );
         click_on(&mut app, close_info);
         assert!(!app.panels.is_open(PanelKind::Information));
-        assert!(has(&build(&app), open_info), "the Info tab is back with the panel closed");
+        assert!(
+            has(&build(&app), open_info),
+            "the Info tab is back with the panel closed"
+        );
         // The other presets, with the dropdown in between, on the Information-free screen.
         click_on(&mut app, pen);
         create(&mut app, 1);
@@ -8327,7 +8708,14 @@ mod tests {
             let mut frame = runtime.build_frame_with_fonts(app, &atlas, None, width, height);
             crate::hud::draw_extra_panels(&mut frame, app, &atlas, None, width, height, true);
             if let Some(open) = app.dropdown_open.as_ref() {
-                crate::dropdown::emit(&mut frame, &atlas, None, open, Vec2::new(width, height), app.cursor);
+                crate::dropdown::emit(
+                    &mut frame,
+                    &atlas,
+                    None,
+                    open,
+                    Vec2::new(width, height),
+                    app.cursor,
+                );
             }
             frame
         };
@@ -8335,9 +8723,18 @@ mod tests {
         let mut check = |app: &App, what: &str| {
             let frame = build(app);
             let shared = frame.shared_ids();
-            eprintln!("IDS {what}: {} click areas, {} shared ids", frame.hits.len(), shared.len());
+            eprintln!(
+                "IDS {what}: {} click areas, {} shared ids",
+                frame.hits.len(),
+                shared.len()
+            );
             for id in shared {
-                let actions: Vec<String> = frame.actions.iter().filter(|(other, _)| *other == id).map(|(_, action)| format!("{action:?}")).collect();
+                let actions: Vec<String> = frame
+                    .actions
+                    .iter()
+                    .filter(|(other, _)| *other == id)
+                    .map(|(_, action)| format!("{action:?}"))
+                    .collect();
                 problems.push(format!("{what}: id {id} carries {actions:?}"));
             }
         };
@@ -8392,7 +8789,11 @@ mod tests {
                 .iter()
                 .find(|(_, action)| *action == wanted)
                 .unwrap_or_else(|| panic!("{wanted:?} is not in the frame"));
-            let (_, pos, size) = frame.hits.iter().find(|hit| hit.0 == *id).expect("its rectangle");
+            let (_, pos, size) = frame
+                .hits
+                .iter()
+                .find(|hit| hit.0 == *id)
+                .expect("its rectangle");
             (*pos, *size)
         };
         let text_at = |frame: &UiFrame, wanted: &str| -> Vec2 {
@@ -8405,21 +8806,50 @@ mod tests {
                 })
                 .unwrap_or_else(|| panic!("the text {wanted:?} is not drawn"))
         };
-        let near = |a: Vec2, b: Vec2, tolerance: f32| (a.x - b.x).abs() < tolerance && (a.y - b.y).abs() < tolerance;
+        let near = |a: Vec2, b: Vec2, tolerance: f32| {
+            (a.x - b.x).abs() < tolerance && (a.y - b.y).abs() < tolerance
+        };
         let buttons = [
             ("the first tab", UiAction::DynTab(0)),
             ("the Animation tab", UiAction::DynTab(4)),
             ("Save", UiAction::DynSaveScenario),
             ("Close", UiAction::ClosePanel),
-            ("the creator's OK", UiAction::Invoke(ControlCommand::SubmitAnimatorCreator)),
-            ("the creator's Cancel", UiAction::Invoke(ControlCommand::CloseAnimatorCreator)),
+            (
+                "the creator's OK",
+                UiAction::Invoke(ControlCommand::SubmitAnimatorCreator),
+            ),
+            (
+                "the creator's Cancel",
+                UiAction::Invoke(ControlCommand::CloseAnimatorCreator),
+            ),
         ];
-        let labels = ["Settings Animator", "Animator Presets", "Preset", "Start Time", "OK", "Cancel"];
+        let labels = [
+            "Settings Animator",
+            "Animator Presets",
+            "Preset",
+            "Start Time",
+            "OK",
+            "Cancel",
+        ];
         let reference = build(&mut app, 1920.0, 1080.0);
         assert_eq!(reference.scale, 1.0);
-        let button_rects: Vec<(Vec2, Vec2)> = buttons.iter().map(|(_, wanted)| rect_of(&reference, *wanted)).collect();
-        let label_places: Vec<Vec2> = labels.iter().map(|label| text_at(&reference, label)).collect();
-        for (width, height) in [(1920.0_f32, 1080.0_f32), (1900.0, 1000.0), (2560.0, 1080.0), (1280.0, 720.0), (1600.0, 1200.0), (1920.0, 1200.0), (1500.0, 900.0)] {
+        let button_rects: Vec<(Vec2, Vec2)> = buttons
+            .iter()
+            .map(|(_, wanted)| rect_of(&reference, *wanted))
+            .collect();
+        let label_places: Vec<Vec2> = labels
+            .iter()
+            .map(|label| text_at(&reference, label))
+            .collect();
+        for (width, height) in [
+            (1920.0_f32, 1080.0_f32),
+            (1900.0, 1000.0),
+            (2560.0, 1080.0),
+            (1280.0, 720.0),
+            (1600.0, 1200.0),
+            (1920.0, 1200.0),
+            (1500.0, 900.0),
+        ] {
             let frame = build(&mut app, width, height);
             let scale = frame.scale;
             let dx = width / scale - 1920.0;
@@ -8439,18 +8869,34 @@ mod tests {
                 let at = text_at(&frame, label);
                 // The header is centred: its left edge is half its measured width left of the middle, and a text measured at another size is not exactly
                 // that width scaled (the advances are laid out per size), so it is looser than the left-aligned texts.
-                let tolerance = if *label == "Settings Animator" { 10.0 } else { 6.0 };
+                let tolerance = if *label == "Settings Animator" {
+                    10.0
+                } else {
+                    6.0
+                };
                 if !near(at, moved(*ref_at), tolerance) {
                     misplaced.push(format!("the text {label:?} is drawn at {at:?} in a {width} x {height} window, not at {:?}", moved(*ref_at)));
                 }
             }
             assert!(misplaced.is_empty(), "{misplaced:#?}");
             // The OK and Cancel texts start on their buttons.
-            for (label, wanted) in [("OK", UiAction::Invoke(ControlCommand::SubmitAnimatorCreator)), ("Cancel", UiAction::Invoke(ControlCommand::CloseAnimatorCreator))] {
+            for (label, wanted) in [
+                (
+                    "OK",
+                    UiAction::Invoke(ControlCommand::SubmitAnimatorCreator),
+                ),
+                (
+                    "Cancel",
+                    UiAction::Invoke(ControlCommand::CloseAnimatorCreator),
+                ),
+            ] {
                 let (pos, size) = rect_of(&frame, wanted);
                 let at = text_at(&frame, label);
                 assert!(
-                    at.x >= pos.x && at.x < pos.x + size.x && at.y >= pos.y && at.y < pos.y + size.y,
+                    at.x >= pos.x
+                        && at.x < pos.x + size.x
+                        && at.y >= pos.y
+                        && at.y < pos.y + size.y,
                     "the text {label:?} is drawn at {at:?}, off its button ({pos:?}, {size:?}) in a {width} x {height} window"
                 );
             }
@@ -8459,14 +8905,20 @@ mod tests {
                 .actions
                 .iter()
                 .filter_map(|(_, action)| match action {
-                    UiAction::ZoneSlide(reference, _, x0, x1) if *reference == crate::zone_editor::CREATOR_REF => Some((*x0, *x1)),
+                    UiAction::ZoneSlide(reference, _, x0, x1)
+                        if *reference == crate::zone_editor::CREATOR_REF =>
+                    {
+                        Some((*x0, *x1))
+                    }
                     _ => None,
                 })
                 .collect();
             assert!(!tracks.is_empty(), "the creator has sliders");
             for (x0, x1) in tracks {
                 assert!(
-                    f32::from(x0) >= 954.0 + dx - 1.0 && f32::from(x1) <= 1559.0 + dx + 1.0 && x0 < x1,
+                    f32::from(x0) >= 954.0 + dx - 1.0
+                        && f32::from(x1) <= 1559.0 + dx + 1.0
+                        && x0 < x1,
                     "a creator slider's track {x0}..{x1} is not inside the creator ({} .. {}) in a {width} x {height} window",
                     954.0 + dx,
                     1559.0 + dx
@@ -8900,10 +9352,12 @@ mod tests {
         let Some((runtime, _, atlas)) = native_fixture() else {
             return;
         };
-        let dir = std::env::temp_dir().join(format!("rustibites-calibrationpage-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("rustibites-calibrationpage-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
-        let mut menu = crate::menu::MenuState::new(None, &dir).with_private_settings(&dir.join("s.json"));
+        let mut menu =
+            crate::menu::MenuState::new(None, &dir).with_private_settings(&dir.join("s.json"));
         menu.move_selection(4);
         let _ = menu.activate();
         assert_eq!(menu.view(), crate::menu::MenuView::Settings);
@@ -8911,28 +9365,80 @@ mod tests {
         // The column of every page has the Calibration button, and it opens the page.
         for other in 0..3 {
             menu.menu_command(MenuCommand::SettingsTab(other));
-            let frame = runtime.build_menu_view_frame(&menu, &atlas, 1920.0, 1080.0, None).expect("the settings frame");
-            assert!(hit_of(&frame, UiAction::Menu(MenuCommand::SettingsTab(tab))).is_some(), "page {other} has the Calibration button");
-            assert!(drawn_texts(&frame).iter().any(|text| text == "Calibration"), "page {other} names it");
+            let frame = runtime
+                .build_menu_view_frame(&menu, &atlas, 1920.0, 1080.0, None)
+                .expect("the settings frame");
+            assert!(
+                hit_of(&frame, UiAction::Menu(MenuCommand::SettingsTab(tab))).is_some(),
+                "page {other} has the Calibration button"
+            );
+            assert!(
+                drawn_texts(&frame).iter().any(|text| text == "Calibration"),
+                "page {other} names it"
+            );
         }
         menu.menu_command(MenuCommand::SettingsTab(tab));
         assert_eq!(menu.settings_tab(), tab);
-        let frame = runtime.build_menu_view_frame(&menu, &atlas, 1920.0, 1080.0, None).expect("the Calibration page");
-        let texts: Vec<String> = drawn_texts(&frame).iter().map(|text| text.to_lowercase()).collect();
-        for wanted in ["calibration", "use calibration", "calibration test", "run test", "status", "machine", "multi-core", "graphics", "not run yet", "not measured"] {
-            assert!(texts.iter().any(|text| text == wanted || (wanted == "machine" && text == "machine")), "{wanted}: {texts:?}");
+        let frame = runtime
+            .build_menu_view_frame(&menu, &atlas, 1920.0, 1080.0, None)
+            .expect("the Calibration page");
+        let texts: Vec<String> = drawn_texts(&frame)
+            .iter()
+            .map(|text| text.to_lowercase())
+            .collect();
+        for wanted in [
+            "calibration",
+            "use calibration",
+            "calibration test",
+            "run test",
+            "status",
+            "machine",
+            "multi-core",
+            "graphics",
+            "not run yet",
+            "not measured",
+        ] {
+            assert!(
+                texts
+                    .iter()
+                    .any(|text| text == wanted || (wanted == "machine" && text == "machine")),
+                "{wanted}: {texts:?}"
+            );
         }
-        assert!(!texts.iter().any(|text| text.contains("autosave") || text.contains("easter") || text.contains("shuffle")), "{texts:?}");
+        assert!(
+            !texts.iter().any(|text| text.contains("autosave")
+                || text.contains("easter")
+                || text.contains("shuffle")),
+            "{texts:?}"
+        );
         // The button runs the test; the check box is a setting, on from the start, with its help; the page fits its view.
-        assert!(hit_of(&frame, UiAction::Menu(MenuCommand::CalibrationRun)).is_some(), "the button");
-        let index = crate::user_settings::index_of(crate::machine_calibration::LABEL_USE).expect("the setting") as u16;
-        assert!(menu.user_settings().flag(crate::machine_calibration::LABEL_USE), "on from the start");
+        assert!(
+            hit_of(&frame, UiAction::Menu(MenuCommand::CalibrationRun)).is_some(),
+            "the button"
+        );
+        let index = crate::user_settings::index_of(crate::machine_calibration::LABEL_USE)
+            .expect("the setting") as u16;
+        assert!(
+            menu.user_settings()
+                .flag(crate::machine_calibration::LABEL_USE),
+            "on from the start"
+        );
         assert!(frame.actions.iter().any(|(_, action)| matches!(action, UiAction::Menu(MenuCommand::SettingToggle(row)) if *row == index)), "the check box is bound to its setting");
-        assert!(frame.tips.iter().any(|rect| rect.tip.title == crate::machine_calibration::LABEL_USE), "it has its help");
+        assert!(
+            frame
+                .tips
+                .iter()
+                .any(|rect| rect.tip.title == crate::machine_calibration::LABEL_USE),
+            "it has its help"
+        );
         assert!(menu.list_bar().is_none());
         for root in ["UI", "UICanvas/MainUI/TopLayer"] {
             let column = format!("{root}/SettingsPanel/SelectorPanel/List");
-            assert_eq!(image_multiplier(&format!("{column}/Calibration Button")), image_multiplier(&format!("{column}/Controls Button")), "{root}");
+            assert_eq!(
+                image_multiplier(&format!("{column}/Calibration Button")),
+                image_multiplier(&format!("{column}/Controls Button")),
+                "{root}"
+            );
         }
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -8941,23 +9447,38 @@ mod tests {
     /// "Show Grid" and over the Load list's folder button), and a slider's handle sits on its track whatever the window's shape does to the row (the handle
     /// was placed from the 1080p capture's numbers and slid off the bar).
     #[test]
-    fn a_settings_check_box_answers_on_its_box_and_a_slider_handle_sits_on_its_track_in_any_window() {
+    fn a_settings_check_box_answers_on_its_box_and_a_slider_handle_sits_on_its_track_in_any_window()
+    {
         use crate::ui::MenuCommand;
         let Some((runtime, _, atlas)) = window_fixture() else {
             return;
         };
-        let dir = std::env::temp_dir().join(format!("rustibites-settingshits-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("rustibites-settingshits-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
-        let mut menu = crate::menu::MenuState::new(None, &dir).with_private_settings(&dir.join("s.json"));
+        let mut menu =
+            crate::menu::MenuState::new(None, &dir).with_private_settings(&dir.join("s.json"));
         menu.move_selection(4);
         let _ = menu.activate();
         assert_eq!(menu.view(), crate::menu::MenuView::Settings);
-        let slider_row = crate::user_settings::index_of("Pheromones Strength").expect("the slider row");
+        let slider_row =
+            crate::user_settings::index_of("Pheromones Strength").expect("the slider row");
         let fraction = menu.user_settings().fraction(slider_row);
         let mut problems = Vec::new();
-        for (width, height) in [(1920.0_f32, 1080.0_f32), (1900.0, 1000.0), (2560.0, 1080.0), (1600.0, 1200.0), (1920.0, 1200.0), (1280.0, 720.0), (1366.0, 768.0), (1000.0, 1000.0)] {
-            let frame = runtime.build_menu_view_frame(&menu, &atlas, width, height, None).expect("the settings screen");
+        for (width, height) in [
+            (1920.0_f32, 1080.0_f32),
+            (1900.0, 1000.0),
+            (2560.0, 1080.0),
+            (1600.0, 1200.0),
+            (1920.0, 1200.0),
+            (1280.0, 720.0),
+            (1366.0, 768.0),
+            (1000.0, 1000.0),
+        ] {
+            let frame = runtime
+                .build_menu_view_frame(&menu, &atlas, width, height, None)
+                .expect("the settings screen");
             let scale = frame.scale;
             let mut boxes = 0;
             for (id, action) in &frame.actions {
@@ -8977,12 +9498,20 @@ mod tests {
             }
             // The handle of the slider row: a 30 x 30 picture centred on the track's left edge plus the value's fraction of its width.
             let Some((pos, size)) = frame.actions.iter().find_map(|(id, action)| match action {
-                UiAction::Menu(MenuCommand::SettingSlide(row, ..)) if usize::from(*row) == slider_row => {
-                    frame.hits.iter().find(|hit| hit.0 == *id).map(|(_, pos, size)| (*pos, *size))
+                UiAction::Menu(MenuCommand::SettingSlide(row, ..))
+                    if usize::from(*row) == slider_row =>
+                {
+                    frame
+                        .hits
+                        .iter()
+                        .find(|hit| hit.0 == *id)
+                        .map(|(_, pos, size)| (*pos, *size))
                 }
                 _ => None,
             }) else {
-                problems.push(format!("{width} x {height}: the slider row is not in the frame"));
+                problems.push(format!(
+                    "{width} x {height}: the slider row is not in the frame"
+                ));
                 continue;
             };
             let expected = pos.x + fraction * size.x;
@@ -8992,14 +9521,19 @@ mod tests {
                 .iter()
                 .filter_map(|draw| match draw {
                     UiDraw::Image { pos, size, .. } | UiDraw::NineSlice { pos, size, .. }
-                        if (size.x - 30.0 * scale).abs() < 1.5 && (size.y - 30.0 * scale).abs() < 1.5 && (pos.y + size.y * 0.5 - middle).abs() < 3.0 * scale =>
+                        if (size.x - 30.0 * scale).abs() < 1.5
+                            && (size.y - 30.0 * scale).abs() < 1.5
+                            && (pos.y + size.y * 0.5 - middle).abs() < 3.0 * scale =>
                     {
                         Some(pos.x + size.x * 0.5)
                     }
                     _ => None,
                 })
                 .collect();
-            if !handles.iter().any(|centre| (centre - expected).abs() < 2.0 * scale) {
+            if !handles
+                .iter()
+                .any(|centre| (centre - expected).abs() < 2.0 * scale)
+            {
                 problems.push(format!("{width} x {height}: the handle should be centred on x {expected} (track {pos:?} {size:?}, fraction {fraction}); handles drawn at {handles:?}"));
             }
         }
@@ -9018,26 +9552,52 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("rustibites-listdelta-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
-        let mut menu = crate::menu::MenuState::new(None, &dir).with_private_settings(&dir.join("s.json"));
+        let mut menu =
+            crate::menu::MenuState::new(None, &dir).with_private_settings(&dir.join("s.json"));
         menu.move_selection(4);
         let _ = menu.activate();
         assert_eq!(menu.view(), crate::menu::MenuView::Settings);
-        let build = |width: f32, height: f32| runtime.build_menu_view_frame(&menu, &atlas, width, height, None).expect("the settings screen");
+        let build = |width: f32, height: f32| {
+            runtime
+                .build_menu_view_frame(&menu, &atlas, width, height, None)
+                .expect("the settings screen")
+        };
         let _ = build(1920.0, 1080.0);
         assert_eq!(menu.list_delta(), [0.0; 4], "the capture's own canvas");
-        assert_eq!(menu.list_bar().expect("the page does not fit its view").track, [1254.3, 80.0, 20.0, 903.0]);
+        assert_eq!(
+            menu.list_bar()
+                .expect("the page does not fit its view")
+                .track,
+            [1254.3, 80.0, 20.0, 903.0]
+        );
         // 1920 x 1200: the view is 120 higher (the game: 80 .. 1120), the content (1035) fits it, the bar is gone.
         let _ = build(1920.0, 1200.0);
-        assert!((menu.list_delta()[3] - 120.0).abs() < 0.5, "{:?}", menu.list_delta());
-        assert!(menu.list_bar().is_none(), "the game hides the bar of a list that fits");
+        assert!(
+            (menu.list_delta()[3] - 120.0).abs() < 0.5,
+            "{:?}",
+            menu.list_delta()
+        );
+        assert!(
+            menu.list_bar().is_none(),
+            "the game hides the bar of a list that fits"
+        );
         // 2560 x 1080: the view is wider (the game: its bar at x 1711.43 .. 1731.43).
         let _ = build(2560.0, 1080.0);
-        let bar = menu.list_bar().expect("the page does not fit a view of the capture's height");
+        let bar = menu
+            .list_bar()
+            .expect("the page does not fit a view of the capture's height");
         assert!((bar.track[0] - 1711.43).abs() < 0.6, "{:?}", bar.track);
-        assert!((bar.track[1] - 80.0).abs() < 0.6 && (bar.track[3] - 903.0).abs() < 0.6, "{:?}", bar.track);
+        assert!(
+            (bar.track[1] - 80.0).abs() < 0.6 && (bar.track[3] - 903.0).abs() < 0.6,
+            "{:?}",
+            bar.track
+        );
         // Back in the capture's canvas everything is where it was.
         let _ = build(1920.0, 1080.0);
-        assert_eq!(menu.list_bar().expect("bar").track, [1254.3, 80.0, 20.0, 903.0]);
+        assert_eq!(
+            menu.list_bar().expect("bar").track,
+            [1254.3, 80.0, 20.0, 903.0]
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -9048,19 +9608,36 @@ mod tests {
         let Some((runtime, _, _)) = native_fixture() else {
             return;
         };
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/game/reference/layout_gt");
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/game/reference/layout_gt");
         // What the game draws at run time from the state of the world (graph ticks, the bars that follow a bibite, a slider's pointer) and its title screen's
         // own canvas are not part of the captured layout.
-        let dynamic = ["Title Screen", "BackGround", "xLine", "yLine", "stomachContentPellet", "Popuholder", "defaultvaluepointer", "/statusbars", "/Ruler", "/CreditsTab/Viewport/Content"];
+        let dynamic = [
+            "Title Screen",
+            "BackGround",
+            "xLine",
+            "yLine",
+            "stomachContentPellet",
+            "Popuholder",
+            "defaultvaluepointer",
+            "/statusbars",
+            "/Ruler",
+            "/CreditsTab/Viewport/Content",
+        ];
         let mut checked_sizes = 0;
         for size in ["2560x1080", "1920x1200"] {
             let Ok(file) = std::fs::File::open(dir.join(format!("{size}.json.gz"))) else {
                 continue;
             };
-            let truth: serde_json::Value = serde_json::from_reader(flate2::read::GzDecoder::new(file)).expect("the ground truth file");
+            let truth: serde_json::Value =
+                serde_json::from_reader(flate2::read::GzDecoder::new(file))
+                    .expect("the ground truth file");
             let (width, height) = {
                 let pair = &truth["size"];
-                (pair[0].as_f64().unwrap_or(0.0) as f32, pair[1].as_f64().unwrap_or(0.0) as f32)
+                (
+                    pair[0].as_f64().unwrap_or(0.0) as f32,
+                    pair[1].as_f64().unwrap_or(0.0) as f32,
+                )
             };
             checked_sizes += 1;
             let (mut total, mut within) = (0_usize, 0_usize);
@@ -9072,7 +9649,11 @@ mod tests {
                 let roots = active_canvas_roots(session);
                 let relaid = crate::ui_layout::relayout(&roots, [width, height]);
                 // The nodes of the tree in the order the capture walked them: a path that repeats is told apart by how many came before it.
-                fn walk<'a>(node: &'a Node, seen: &mut std::collections::HashMap<String, usize>, out: &mut std::collections::HashMap<(String, usize), &'a Node>) {
+                fn walk<'a>(
+                    node: &'a Node,
+                    seen: &mut std::collections::HashMap<String, usize>,
+                    out: &mut std::collections::HashMap<(String, usize), &'a Node>,
+                ) {
                     let count = seen.entry(node.path.clone()).or_insert(0);
                     out.insert((node.path.clone(), *count), node);
                     *count += 1;
@@ -9080,7 +9661,10 @@ mod tests {
                         walk(child, seen, out);
                     }
                 }
-                let (mut seen, mut by_key) = (std::collections::HashMap::new(), std::collections::HashMap::new());
+                let (mut seen, mut by_key) = (
+                    std::collections::HashMap::new(),
+                    std::collections::HashMap::new(),
+                );
                 for canvas in &session.canvases {
                     walk(canvas, &mut seen, &mut by_key);
                 }
@@ -9097,15 +9681,23 @@ mod tests {
                     };
                     // Only the nodes that are the same node in the capture the viewer holds and in the run the ground truth comes from (the captures were made on
                     // different days: a list the game fills at run time has other items in each).
-                    let captured: Vec<f32> = (6..10).map(|index| entry[index].as_f64().unwrap_or(0.0) as f32).collect();
-                    if node.native_rect.is_none_or(|rect| (0..4).any(|index| (rect[index] - captured[index]).abs() > 0.5)) {
+                    let captured: Vec<f32> = (6..10)
+                        .map(|index| entry[index].as_f64().unwrap_or(0.0) as f32)
+                        .collect();
+                    if node.native_rect.is_none_or(|rect| {
+                        (0..4).any(|index| (rect[index] - captured[index]).abs() > 0.5)
+                    }) {
                         continue;
                     }
                     let Some(solved) = relaid.rect_of(node) else {
                         continue;
                     };
-                    let game: Vec<f32> = (2..6).map(|index| entry[index].as_f64().unwrap_or(0.0) as f32).collect();
-                    let error = (0..4).map(|index| (game[index] - solved[index]).abs()).fold(0.0, f32::max);
+                    let game: Vec<f32> = (2..6)
+                        .map(|index| entry[index].as_f64().unwrap_or(0.0) as f32)
+                        .collect();
+                    let error = (0..4)
+                        .map(|index| (game[index] - solved[index]).abs())
+                        .fold(0.0, f32::max);
                     session_total += 1;
                     session_within += usize::from(error < 1.5);
                     if error > worst.0 {
@@ -9115,17 +9707,45 @@ mod tests {
                 total += session_total;
                 within += session_within;
                 if session_total > 0 {
-                    report.push((name.clone(), session_within as f32 / session_total as f32, worst));
+                    report.push((
+                        name.clone(),
+                        session_within as f32 / session_total as f32,
+                        worst,
+                    ));
                 }
             }
             assert!(total > 2_000, "{size}: only {total} nodes were compared");
             let share = within as f32 / total as f32;
             report.sort_by(|a, b| a.1.total_cmp(&b.1));
-            let weakest: Vec<String> = report.iter().take(6).map(|(name, share, worst)| format!("{name} {:.0} % (worst {:.0} at {})", share * 100.0, worst.0, worst.1)).collect();
-            assert!(share >= 0.93, "{size}: {within} of {total} nodes ({:.1} %) are within 1.5 px of the original game's; the weakest sessions: {weakest:#?}", share * 100.0);
+            let weakest: Vec<String> = report
+                .iter()
+                .take(6)
+                .map(|(name, share, worst)| {
+                    format!(
+                        "{name} {:.0} % (worst {:.0} at {})",
+                        share * 100.0,
+                        worst.0,
+                        worst.1
+                    )
+                })
+                .collect();
+            assert!(
+                share >= 0.93,
+                "{size}: {within} of {total} nodes ({:.1} %) are within 1.5 px of the original game's; the weakest sessions: {weakest:#?}",
+                share * 100.0
+            );
             // Every screen of the menu is laid out like the game's, not only most of them.
-            for (name, share, worst) in report.iter().filter(|(name, _, _)| name.starts_with("main_menu")) {
-                assert!(*share >= 0.75, "{size}: {name} only {:.0} % (worst {:.0} at {})", share * 100.0, worst.0, worst.1);
+            for (name, share, worst) in report
+                .iter()
+                .filter(|(name, _, _)| name.starts_with("main_menu"))
+            {
+                assert!(
+                    *share >= 0.75,
+                    "{size}: {name} only {:.0} % (worst {:.0} at {})",
+                    share * 100.0,
+                    worst.0,
+                    worst.1
+                );
             }
         }
         assert!(checked_sizes > 0, "no ground truth file found");
@@ -9244,7 +9864,11 @@ mod tests {
             "unexpected native registry size: {}",
             controls.len()
         );
-        assert_eq!(runtime.session_names().len(), 60 + crate::settings_pages::PAGES.len(), "the sixty captured sessions and the pages the port adds to the Settings screen");
+        assert_eq!(
+            runtime.session_names().len(),
+            60 + crate::settings_pages::PAGES.len(),
+            "the sixty captured sessions and the pages the port adds to the Settings screen"
+        );
         assert!(
             controls
                 .iter()
@@ -10289,8 +10913,9 @@ mod tests {
         let energy = atlas
             .texture_of_alias("energy_filled")
             .expect("energy_filled");
+        type BarRect = Option<(Vec2, Vec2, f32)>;
         // `(pos, size)` of a bar's filled part, and the part of the sprite it shows.
-        let bars = |app: &App| -> (Option<(Vec2, Vec2, f32)>, Option<(Vec2, Vec2, f32)>) {
+        let bars = |app: &App| -> (BarRect, BarRect) {
             let frame = runtime.build_frame(app, &atlas, 1920.0, 1080.0);
             let find = |slot: u16| {
                 frame.draws.iter().find_map(|draw| match draw {
@@ -10488,11 +11113,8 @@ mod tests {
         // `ExpandedViewerButton`: `GUIManager.OpenBibitePanel(ExpendedBrainPanel)`.
         let button = {
             let frame = runtime.build_frame(&app, &atlas, 1920.0, 1080.0);
-            let (pos, size) = hit_of(
-                &frame,
-                UiAction::Invoke(ControlCommand::OpenExpandedBrain),
-            )
-            .expect("the Expanded View button is a control of the Brain panel");
+            let (pos, size) = hit_of(&frame, UiAction::Invoke(ControlCommand::OpenExpandedBrain))
+                .expect("the Expanded View button is a control of the Brain panel");
             Vec2::new(pos.x + size.x / 2.0, pos.y + size.y / 2.0)
         };
         assert!(app.expanded_brain.is_none());
@@ -11330,7 +11952,9 @@ fn menu_hit_action(menu: &crate::menu::MenuState, node: &Node) -> Option<UiActio
                     "Gameplay Button" => MenuCommand::SettingsTab(1),
                     "Controls Button" => MenuCommand::SettingsTab(2),
                     // The Calibration page.
-                    "Calibration Button" => MenuCommand::SettingsTab(crate::settings_pages::CALIBRATION_TAB),
+                    "Calibration Button" => {
+                        MenuCommand::SettingsTab(crate::settings_pages::CALIBRATION_TAB)
+                    }
                     "CalibrationRun" => MenuCommand::CalibrationRun,
                     "Reset Warnings" => MenuCommand::ResetWarnings,
                     _ => return None,
@@ -11353,7 +11977,7 @@ fn menu_hit_action(menu: &crate::menu::MenuState, node: &Node) -> Option<UiActio
             } else if name == "Background" && path.ends_with("/SettingToggle/Toggle/Background") {
                 MenuCommand::ToggleAutosaves
             } else if name == "Button" && path.contains("/SettingToggle/") {
-                MenuCommand::Unavailable(3)
+                MenuCommand::ImportFiles
             } else {
                 return None;
             };
@@ -11383,17 +12007,29 @@ fn menu_scroll_view_suffix(menu: &crate::menu::MenuState) -> Option<&'static str
 
 /// How the node whose path ends with `suffix` differs in this canvas from the capture: `[dx, dy, dw, dh]` of its left edge, top edge, width and height
 /// (reference px, y down); `None` when this session does not hold it.
-fn node_delta(session: &RuntimeSession, suffix: &str, relaid: &crate::ui_layout::Relaid, reference: Vec2) -> Option<[f32; 4]> {
+fn node_delta(
+    session: &RuntimeSession,
+    suffix: &str,
+    relaid: &crate::ui_layout::Relaid,
+    reference: Vec2,
+) -> Option<[f32; 4]> {
     fn find<'a>(node: &'a Node, suffix: &str) -> Option<&'a Node> {
         if node.native_rect.is_some() && node.path.ends_with(suffix) {
             return Some(node);
         }
         node.children.iter().find_map(|child| find(child, suffix))
     }
-    let view = active_canvas_roots(session).into_iter().find_map(|root| find(root, suffix))?;
+    let view = active_canvas_roots(session)
+        .into_iter()
+        .find_map(|root| find(root, suffix))?;
     let ([nx0, ny0, nx1, ny1], [ox0, oy0, ox1, oy1]) = (relaid.rect_of(view)?, view.native_rect?);
     let (new_top, old_top) = (reference.y - ny1, REFERENCE_HEIGHT - oy1);
-    Some([nx0 - ox0, new_top - old_top, (nx1 - nx0) - (ox1 - ox0), (ny1 - ny0) - (oy1 - oy0)])
+    Some([
+        nx0 - ox0,
+        new_top - old_top,
+        (nx1 - nx0) - (ox1 - ox0),
+        (ny1 - ny0) - (oy1 - oy0),
+    ])
 }
 
 /// Draws the live save list into the (empty) captured list viewport: the prefab's `SaveItem` rows (`save_panel::draw_row`), 805 wide at x 90 and
@@ -11682,7 +12318,9 @@ impl RuntimeUi {
             MenuView::Settings => match menu.settings_tab() {
                 1 => "main_menu_settings_gameplay",
                 2 => "main_menu_settings_hotkeys",
-                crate::settings_pages::CALIBRATION_TAB => crate::settings_pages::CALIBRATION_SESSION,
+                crate::settings_pages::CALIBRATION_TAB => {
+                    crate::settings_pages::CALIBRATION_SESSION
+                }
                 _ => "main_menu_settings_graphics",
             },
             MenuView::Main | MenuView::Loading | MenuView::ScenarioEditor => return None,
@@ -12174,7 +12812,12 @@ fn emit_tps_panel(
     use crate::menu::{MenuState, TPS_SLIDERS};
     // Parameters panel (reference px, y down), where this canvas puts it.
     let [dx, dy, dw, dh] = menu.tps_delta();
-    let (px0, py0, pw, ph) = (777.0_f32 + dx, 587.0_f32 + dy, 1133.0_f32 + dw, 483.0_f32 + dh);
+    let (px0, py0, pw, ph) = (
+        777.0_f32 + dx,
+        587.0_f32 + dy,
+        1133.0_f32 + dw,
+        483.0_f32 + dh,
+    );
     let at = |x: f32, y: f32| Vec2::new(x * s, y * s);
     let dim = |w: f32, h: f32| Vec2::new(w * s, h * s);
     let white: Rgba = [245, 245, 245, 255];
@@ -12453,14 +13096,27 @@ mod title_hit_probe {
         let Ok(Some(ui)) = UiAssets::discover() else {
             return;
         };
-        for (scale, (w, h)) in [1.0_f32, 0.5, 0.75, 1.15, 1.25, 1.5].into_iter().flat_map(|scale| {
-            [(1280.0, 720.0), (1920.0, 1080.0), (2560.0, 1440.0), (2048.0, 1152.0), (1706.0, 960.0), (3840.0, 2160.0), (2560.0, 1080.0)]
+        for (scale, (w, h)) in [1.0_f32, 0.5, 0.75, 1.15, 1.25, 1.5]
+            .into_iter()
+            .flat_map(|scale| {
+                [
+                    (1280.0, 720.0),
+                    (1920.0, 1080.0),
+                    (2560.0, 1440.0),
+                    (2048.0, 1152.0),
+                    (1706.0, 960.0),
+                    (3840.0, 2160.0),
+                    (2560.0, 1080.0),
+                ]
                 .into_iter()
                 .map(move |size| (scale, size))
-        }) {
+            })
+        {
             crate::ui::set_ui_scale_settings(true, 1.0, scale);
             eprintln!("ui scale {scale}");
-            let frame = runtime.build_menu_frame(false, &ui, w, h, None).expect("title frame");
+            let frame = runtime
+                .build_menu_frame(false, &ui, w, h, None)
+                .expect("title frame");
             let hit_rects = runtime.menu_button_rects(w, h);
             assert_eq!(hit_rects.len(), 9);
             // The drawn buttons: the frame's hit rectangles that are button sized.
@@ -12469,13 +13125,23 @@ mod title_hit_probe {
                 let centre = Vec2::new(pos.x + size.x / 2.0, pos.y + size.y / 2.0);
                 // Some drawn hit rectangle must contain this centre and have about this size.
                 let found = frame.hits.iter().any(|(_, p, s)| {
-                    centre.x >= p.x && centre.x <= p.x + s.x && centre.y >= p.y && centre.y <= p.y + s.y
-                        && (s.x - size.x).abs() < 2.0 && (s.y - size.y).abs() < 2.0
+                    centre.x >= p.x
+                        && centre.x <= p.x + s.x
+                        && centre.y >= p.y
+                        && centre.y <= p.y + s.y
+                        && (s.x - size.x).abs() < 2.0
+                        && (s.y - size.y).abs() < 2.0
                 });
                 if !found {
-                    let nearest = frame.hits.iter().map(|(_, p, s)| ((p.x - pos.x).abs() + (p.y - pos.y).abs(), *p, *s)).min_by(|a, b| a.0.total_cmp(&b.0));
+                    let nearest = frame
+                        .hits
+                        .iter()
+                        .map(|(_, p, s)| ((p.x - pos.x).abs() + (p.y - pos.y).abs(), *p, *s))
+                        .min_by(|a, b| a.0.total_cmp(&b.0));
                     worst = worst.max(nearest.map_or(9999.0, |n| n.0));
-                    eprintln!("{w}x{h}: hit rect {pos:?} {size:?} has no drawn twin; nearest drawn {nearest:?}");
+                    eprintln!(
+                        "{w}x{h}: hit rect {pos:?} {size:?} has no drawn twin; nearest drawn {nearest:?}"
+                    );
                 }
             }
             eprintln!("{w}x{h}: worst offset {worst}");
@@ -12483,8 +13149,16 @@ mod title_hit_probe {
             let mut missing = 0;
             for (pos, size) in &hit_rects {
                 let drawn = frame.draws.iter().any(|draw| match draw {
-                    UiDraw::NineSlice { pos: p, size: s, .. } | UiDraw::Image { pos: p, size: s, .. } => {
-                        (p.x - pos.x).abs() < 3.0 && (p.y - pos.y).abs() < 3.0 && (s.x - size.x).abs() < 3.0 && (s.y - size.y).abs() < 3.0
+                    UiDraw::NineSlice {
+                        pos: p, size: s, ..
+                    }
+                    | UiDraw::Image {
+                        pos: p, size: s, ..
+                    } => {
+                        (p.x - pos.x).abs() < 3.0
+                            && (p.y - pos.y).abs() < 3.0
+                            && (s.x - size.x).abs() < 3.0
+                            && (s.y - size.y).abs() < 3.0
                     }
                     _ => false,
                 });
@@ -12495,7 +13169,12 @@ mod title_hit_probe {
                             .draws
                             .iter()
                             .filter_map(|draw| match draw {
-                                UiDraw::NineSlice { pos: p, size: s, .. } | UiDraw::Image { pos: p, size: s, .. } => {
+                                UiDraw::NineSlice {
+                                    pos: p, size: s, ..
+                                }
+                                | UiDraw::Image {
+                                    pos: p, size: s, ..
+                                } => {
                                     Some(((p.y - pos.y).abs() + (s.y - size.y).abs() * 0.2, *p, *s))
                                 }
                                 _ => None,
@@ -12506,25 +13185,37 @@ mod title_hit_probe {
                             .draws
                             .iter()
                             .filter_map(|draw| match draw {
-                                UiDraw::NineSlice { pos: p, size: s, .. } | UiDraw::Image { pos: p, size: s, .. }
-                                    if (s.x - size.x).abs() < 1.0 && (s.y - size.y).abs() < 1.0 =>
-                                {
+                                UiDraw::NineSlice {
+                                    pos: p, size: s, ..
+                                }
+                                | UiDraw::Image {
+                                    pos: p, size: s, ..
+                                } if (s.x - size.x).abs() < 1.0 && (s.y - size.y).abs() < 1.0 => {
                                     Some((*p, *s))
                                 }
                                 _ => None,
                             })
                             .collect();
                         eprintln!("   drawn images of the buttons' size: {same_size:?}");
-                        eprintln!("   rect {pos:?} {size:?}; nearest drawn images {:?}", &near[..near.len().min(3)]);
+                        eprintln!(
+                            "   rect {pos:?} {size:?}; nearest drawn images {:?}",
+                            &near[..near.len().min(3)]
+                        );
                     }
                 }
             }
             eprintln!("{w}x{h}: {missing} of 9 hit rectangles have no drawn image at them");
-            assert_eq!(missing, 0, "title buttons are drawn where they are clicked (UI scale {scale}, window {w}x{h})");
+            assert_eq!(
+                missing, 0,
+                "title buttons are drawn where they are clicked (UI scale {scale}, window {w}x{h})"
+            );
             // And they are on the screen (at another UI scale the whole menu was shifted by the capture's half canvas, off it).
             // (The game's UI scales are 0.5 to 1.25: at more the panel is taller than the canvas.)
             assert!(
-                scale > 1.25 || hit_rects.iter().all(|(pos, size)| pos.x >= 0.0 && pos.x + size.x <= w && pos.y >= 0.0),
+                scale > 1.25
+                    || hit_rects
+                        .iter()
+                        .all(|(pos, size)| pos.x >= 0.0 && pos.x + size.x <= w && pos.y >= 0.0),
                 "title buttons on screen (UI scale {scale}, window {w}x{h}): {hit_rects:?}"
             );
         }
@@ -12545,10 +13236,17 @@ mod title_hit_probe {
         let Ok(mut fonts) = crate::ui::FontSet::load(&ui) else {
             return;
         };
-        for (scale, w, h) in [(1.0_f32, 1920_u32, 1080_u32), (1.5, 1920, 1080), (0.75, 1920, 1080), (1.0, 2560, 1080)] {
+        for (scale, w, h) in [
+            (1.0_f32, 1920_u32, 1080_u32),
+            (1.5, 1920, 1080),
+            (0.75, 1920, 1080),
+            (1.0, 2560, 1080),
+        ] {
             crate::ui::set_ui_scale_settings(true, 1.0, scale);
             let sdf = fonts.sdf();
-            let frame = runtime.build_menu_frame(false, &ui, w as f32, h as f32, sdf).expect("frame");
+            let frame = runtime
+                .build_menu_frame(false, &ui, w as f32, h as f32, sdf)
+                .expect("frame");
             let rects = runtime.menu_button_rects(w as f32, h as f32);
             let overlay = crate::menu::menu_overlay(&ui, &frame, &mut fonts);
             let mut image = crate::render::render_ui_only(w, h, 1, Some(overlay));
@@ -12563,7 +13261,10 @@ mod title_hit_probe {
                 }
             }
             let _ = image.write_png(format!("{out}/title_{scale}_{w}x{h}.png"));
-            eprintln!("{scale} {w}x{h}: rects {:?}", rects.iter().take(2).collect::<Vec<_>>());
+            eprintln!(
+                "{scale} {w}x{h}: rects {:?}",
+                rects.iter().take(2).collect::<Vec<_>>()
+            );
         }
         crate::ui::set_ui_scale_settings(true, 1.0, 1.0);
     }
@@ -12585,13 +13286,18 @@ mod title_hit_probe {
             for _ in 0..4 {
                 let started = std::time::Instant::now();
                 let sdf = fonts.sdf();
-                let frame = runtime.build_menu_frame(false, &ui, w as f32, h as f32, sdf).expect("frame");
+                let frame = runtime
+                    .build_menu_frame(false, &ui, w as f32, h as f32, sdf)
+                    .expect("frame");
                 let built = started.elapsed().as_secs_f64() * 1000.0;
                 let overlay = crate::menu::menu_overlay(&ui, &frame, &mut fonts);
                 let _ = crate::render::render_ui_only(w, h, 1, Some(overlay));
                 last = (built, started.elapsed().as_secs_f64() * 1000.0);
             }
-            eprintln!("{w}x{h}: frame {:.0} ms, picture {:.0} ms in all", last.0, last.1);
+            eprintln!(
+                "{w}x{h}: frame {:.0} ms, picture {:.0} ms in all",
+                last.0, last.1
+            );
         }
     }
 }

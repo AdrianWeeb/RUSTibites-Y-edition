@@ -66,14 +66,15 @@ pub fn frame_pad() -> Option<std::time::Duration> {
 /// minimum-FPS rule takes the time scale down whenever the frames are slow, even when they are slow for the drawing and not for the ticks), to compare with.
 fn legacy_pacing() -> bool {
     static LEGACY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *LEGACY.get_or_init(|| std::env::var("RUSTIBITES_LEGACY_PACING").is_ok_and(|value| value != "0"))
+    *LEGACY
+        .get_or_init(|| std::env::var("RUSTIBITES_LEGACY_PACING").is_ok_and(|value| value != "0"))
 }
 /// Time-speed range of `TimeController.targetTimeScale` (0.1..100); keys `1`..`8`
 /// select presets inside it.
 pub const MAX_SPEED: f32 = 100.0;
 /// Lower bound of the time-speed slider.
 pub const MIN_SPEED: f32 = 0.1;
-/// Seconds between HUD population refreshes (the stats scan is O(population)).
+/// Seconds between HUD population refreshes.
 pub const HUD_REFRESH_SECS: f32 = 0.2;
 /// Frames in a row that only watch before the world moves to the simulation thread (so that a click or a hotkey that follows
 /// a moment of watching does not pay for the move and the move back).
@@ -317,18 +318,34 @@ fn resume_spawner_of_loaded_world(world: &mut World, storage: &bibites_io::stora
     }
     let mut sources: Vec<TemplateSource> = world.templates.clone();
     for row in world.bibite_spawns.clone() {
-        let file_name = row.path.rsplit(['/', '\\']).next().unwrap_or(&row.path).to_owned();
-        if file_name.is_empty() || sources.iter().any(|source| source.name == file_name || source.name == row.path) {
+        let file_name = row
+            .path
+            .rsplit(['/', '\\'])
+            .next()
+            .unwrap_or(&row.path)
+            .to_owned();
+        if file_name.is_empty()
+            || sources
+                .iter()
+                .any(|source| source.name == file_name || source.name == row.path)
+        {
             continue;
         }
-        let candidates = [PathBuf::from(&row.path), storage.templates_dir().join(&file_name), storage.bibites_dir().join(&file_name)];
+        let candidates = [
+            PathBuf::from(&row.path),
+            storage.templates_dir().join(&file_name),
+            storage.bibites_dir().join(&file_name),
+        ];
         let Some(path) = candidates.iter().find(|path| path.is_file()) else {
             continue;
         };
-        if let Ok(loaded) = bibites_io::load_template(path).or_else(|_| bibites_io::load_genome(path)) {
+        if let Ok(loaded) =
+            bibites_io::load_template(path).or_else(|_| bibites_io::load_genome(path))
+        {
             let species_name = loaded.game_species_name(&file_name);
             sources.push(
-                TemplateSource::new(file_name, loaded.genome, loaded.meta, loaded.brain).with_species_name(Some(species_name)),
+                TemplateSource::new(file_name, loaded.genome, loaded.meta, loaded.brain)
+                    .with_species_name(Some(species_name)),
             );
         }
     }
@@ -345,7 +362,10 @@ fn load_save(path: &Path, seed: u64) -> Result<LoadedWorld, String> {
     let spawned = contents.bibites.len();
     let mut world = World::from_contents(contents)
         .map_err(|error| format!("could not build world from save: {error}"))?;
-    resume_spawner_of_loaded_world(&mut world, &bibites_io::storage::StoragePaths::default_content());
+    resume_spawner_of_loaded_world(
+        &mut world,
+        &bibites_io::storage::StoragePaths::default_content(),
+    );
     Ok(LoadedWorld {
         world,
         label,
@@ -532,37 +552,24 @@ pub struct HudInfo {
 }
 
 impl HudInfo {
-    /// Scans the world stores. O(population); call at [`HUD_REFRESH_SECS`].
+    /// Reads population aggregates in constant time; the capped legend visits active species.
     #[must_use]
-    pub fn collect(world: &World) -> Self {
+    pub fn collect(world: &mut World) -> Self {
         let mut info = Self {
             eggs: world.eggs.len() as u32,
             species: world.species.active_species_count() as u32,
             ..Self::default()
         };
+        let (population, corpses, generation_mean, age_mean_hours) = world.hud_population_stats();
+        info.population = population;
+        info.corpses = corpses;
+        info.generation_mean = generation_mean;
+        info.age_mean_hours = age_mean_hours;
         let counts = world.pellets.counts();
         info.plant_pellets = counts.plant_count;
         info.meat_pellets = counts.meat_count;
         info.plant_biomass = counts.plant_biomass as f32;
         info.meat_biomass = counts.meat_biomass as f32;
-
-        let mut generation_sum = 0.0_f64;
-        let mut age_sum = 0.0_f64;
-        let mut generation_n = 0_u32;
-        for (_, record) in world.bibites.iter() {
-            if record.is_corpse {
-                info.corpses += 1;
-                continue;
-            }
-            info.population += 1;
-            generation_sum += f64::from(record.meta.generation);
-            age_sum += f64::from(record.clock.time_alive);
-            generation_n += 1;
-        }
-        if generation_n > 0 {
-            info.generation_mean = (generation_sum / f64::from(generation_n)) as f32;
-            info.age_mean_hours = (age_sum / f64::from(generation_n) / 3600.0) as f32;
-        }
 
         // Species legend: the game's template snapshot carries the founder's
         // genome, so its ColorR/G/B genes are the best available species swatch.
@@ -812,13 +819,20 @@ impl SelectionPanel {
             biology: biology_rows(record),
             internals: Some(crate::internals::params_of(record)),
             // With the world's clock: the picture digests by the simulated time that passed, as the game's does.
-            stomach_info: Some(crate::internals::StomachInfo { sim_time: world.clock.time_secs(), ..crate::internals::stomach_info_of(record) }),
-            organs: Some(crate::biology_popups::organ_info_of(record, &world.settings)),
+            stomach_info: Some(crate::internals::StomachInfo {
+                sim_time: world.clock.time_secs(),
+                ..crate::internals::stomach_info_of(record)
+            }),
+            organs: Some(crate::biology_popups::organ_info_of(
+                record,
+                &world.settings,
+            )),
             energy_flow: record.energy_flow_rate(),
             dead: record.body.dead,
             maturity: record.growth.maturity(&record.growth_genes),
             age_hours: record.clock.time_alive / 3600.0,
-            aging_threshold: world.settings.scenario.ageing_threshold / record.body.params.metabolic_rate,
+            aging_threshold: world.settings.scenario.ageing_threshold
+                / record.body.params.metabolic_rate,
             brain_rows: brain_rows(record),
         })
     }
@@ -1521,6 +1535,7 @@ impl UndoStack {
     }
 
     /// How many edits can still be undone.
+    #[allow(dead_code)]
     #[must_use]
     pub fn undoable(&self) -> usize {
         (self.index + 1).max(0) as usize
@@ -2171,7 +2186,8 @@ impl App {
         let viewport = Vec2::new(viewport.x.max(1.0), viewport.y.max(1.0));
         let seed = loaded.world.seed;
         let camera = bibite_view_camera(&loaded.world, viewport);
-        let hud = HudInfo::collect(&loaded.world);
+        let mut loaded = loaded;
+        let hud = HudInfo::collect(&mut loaded.world);
         let tail_states = initial_tail_states(&loaded.world);
         let graphs_curves = loaded
             .world
@@ -2443,8 +2459,11 @@ impl App {
             ViewMode::Manual => {
                 if previous_height > 0.0 {
                     let ratio = screen.y / previous_height;
-                    self.camera.zoom = (self.camera.zoom * ratio).clamp(Camera::MIN_ZOOM, Camera::MAX_ZOOM);
-                    self.zoom_target = self.zoom_target.map(|target| (target * ratio).clamp(Camera::MIN_ZOOM, Camera::MAX_ZOOM));
+                    self.camera.zoom =
+                        (self.camera.zoom * ratio).clamp(Camera::MIN_ZOOM, Camera::MAX_ZOOM);
+                    self.zoom_target = self
+                        .zoom_target
+                        .map(|target| (target * ratio).clamp(Camera::MIN_ZOOM, Camera::MAX_ZOOM));
                 }
             }
         }
@@ -2616,10 +2635,25 @@ impl App {
         self.edit_value(&raw_input);
         self.species_edit_typing(&raw_input);
         self.edit_species_tag(&raw_input);
-        if self.tag_edit.is_none() && self.zone_name_edit.is_none() && !self.species_ui.typing() && self.bibite_editor.as_ref().is_none_or(|session| session.view.focus.is_none() && !session.view.brain.label_focus && !session.view.brain.filter_focus) {
+        if self.tag_edit.is_none()
+            && self.zone_name_edit.is_none()
+            && !self.species_ui.typing()
+            && self.bibite_editor.as_ref().is_none_or(|session| {
+                session.view.focus.is_none()
+                    && !session.view.brain.label_focus
+                    && !session.view.brain.filter_focus
+            })
+        {
             self.edit_caret_owner = 0;
         }
-        crate::text_field::set_display_caret(if self.edit_caret_owner == 0 { crate::text_field::Caret { pos: usize::MAX, anchor: None } } else { self.edit_caret });
+        crate::text_field::set_display_caret(if self.edit_caret_owner == 0 {
+            crate::text_field::Caret {
+                pos: usize::MAX,
+                anchor: None,
+            }
+        } else {
+            self.edit_caret
+        });
         if input.copy_tag && self.target_is_bibite_or_egg() {
             // `GUIManager.CopyTagOfTarget`.
             self.clipboard_out = Some(self.target_tag().unwrap_or_default());
@@ -3608,13 +3642,19 @@ impl App {
                 // window loop, the other controls change the live zone at once.
                 UiAction::ZoneSlide(..) => {}
                 UiAction::ZoneToggle(index, field) => {
-                    if let crate::zone_editor::ZoneRef::Animator(changer) = crate::zone_editor::zone_ref(index) {
+                    if let crate::zone_editor::ZoneRef::Animator(changer) =
+                        crate::zone_editor::zone_ref(index)
+                    {
                         if field == crate::zone_editor::ANIM_REPEAT {
                             self.animator_toggle_repeat(changer);
                         }
-                    } else if let crate::zone_editor::ZoneRef::Group(group) = crate::zone_editor::zone_ref(index) {
+                    } else if let crate::zone_editor::ZoneRef::Group(group) =
+                        crate::zone_editor::zone_ref(index)
+                    {
                         if field == crate::zone_editor::GROUP_SCALE {
-                            self.edit_group(group, |group| group.scale_with_sim = !group.scale_with_sim);
+                            self.edit_group(group, |group| {
+                                group.scale_with_sim = !group.scale_with_sim
+                            });
                         }
                     } else {
                         let size = self.world.settings.independents.simulation_size;
@@ -3632,7 +3672,10 @@ impl App {
                     });
                 }
                 UiAction::ZoneReset(index, field) => {
-                    if matches!(crate::zone_editor::zone_ref(index), crate::zone_editor::ZoneRef::Animator(_)) {
+                    if matches!(
+                        crate::zone_editor::zone_ref(index),
+                        crate::zone_editor::ZoneRef::Animator(_)
+                    ) {
                         // The Start Time slider's reset button.
                         if let Some((info, _)) = self.animator_slider(index, field) {
                             self.animator_set_value(index, field, info.default, true);
@@ -3646,11 +3689,15 @@ impl App {
                 }
                 // `TextLineHandle.OpenEditSection`: the name becomes a text field.
                 UiAction::ZoneNameEdit(index) => {
-                    if let crate::zone_editor::ZoneRef::Animator(changer) = crate::zone_editor::zone_ref(index) {
+                    if let crate::zone_editor::ZoneRef::Animator(changer) =
+                        crate::zone_editor::zone_ref(index)
+                    {
                         if let Some(changer) = self.world.settings_changers.get(changer) {
                             self.zone_name_edit = Some((usize::from(index), changer.name.clone()));
                         }
-                    } else if let crate::zone_editor::ZoneRef::Group(group) = crate::zone_editor::zone_ref(index) {
+                    } else if let crate::zone_editor::ZoneRef::Group(group) =
+                        crate::zone_editor::zone_ref(index)
+                    {
                         if let Some(group) = self.world.zone_groups.get(group) {
                             self.zone_name_edit = Some((usize::from(index), group.name.clone()));
                         }
@@ -4147,7 +4194,8 @@ impl App {
             ControlCommand::AddZoneGroup => self.add_zone_group(),
             // The game wires this button to `ZonesEditorPanel.DeleteAllZoneGroups`, a method that does not exist: nothing happens there either.
             ControlCommand::ClearZoneGroups => {
-                self.last_action = "Remove All of the Zone Groups list does nothing in the game".to_owned();
+                self.last_action =
+                    "Remove All of the Zone Groups list does nothing in the game".to_owned();
             }
             ControlCommand::DeleteZoneGroup(index) => self.delete_zone_group(usize::from(index)),
             ControlCommand::RerollZoneGroup(index) => self.reroll_zone_group(usize::from(index)),
@@ -4607,7 +4655,9 @@ impl App {
             self.inspector_open = false;
             // (The Zones list holds the explicit zones: a zone a group generated has no item to open.)
             let item = (0, index as u16);
-            if index < self.world.zones.explicit_count() && !self.dyn_panel.open_items.contains(&item) {
+            if index < self.world.zones.explicit_count()
+                && !self.dyn_panel.open_items.contains(&item)
+            {
                 self.dyn_panel.open_items.push(item);
             }
             if self.dyn_panel.tab != 1 {
@@ -4692,12 +4742,17 @@ impl App {
     /// The settings a zone index of an action addresses: a zone of the world, or a zone group's template.
     fn zone_like(&self, index: u16) -> Option<bibites_core::settings::ZoneSettings> {
         match crate::zone_editor::zone_ref(index) {
-            crate::zone_editor::ZoneRef::Zone(zone) => {
-                self.world.zones.zones.get(zone).map(|zone| zone.config.0.clone())
-            }
-            crate::zone_editor::ZoneRef::Template(group) => {
-                self.world.zone_groups.get(group).map(|group| group.template.clone())
-            }
+            crate::zone_editor::ZoneRef::Zone(zone) => self
+                .world
+                .zones
+                .zones
+                .get(zone)
+                .map(|zone| zone.config.0.clone()),
+            crate::zone_editor::ZoneRef::Template(group) => self
+                .world
+                .zone_groups
+                .get(group)
+                .map(|group| group.template.clone()),
             crate::zone_editor::ZoneRef::Group(_)
             | crate::zone_editor::ZoneRef::Animator(_)
             | crate::zone_editor::ZoneRef::Creator => None,
@@ -4706,7 +4761,11 @@ impl App {
 
     /// Something about zone group `group` changed: the world follows as the game's group handle makes it (the zones are renamed, generated
     /// again when their number changed, or take the template's new settings).
-    fn edit_group(&mut self, group: usize, edit: impl FnOnce(&mut bibites_core::settings::ZoneGroupSettings)) {
+    fn edit_group(
+        &mut self,
+        group: usize,
+        edit: impl FnOnce(&mut bibites_core::settings::ZoneGroupSettings),
+    ) {
         match self.world.edit_zone_group(group, edit) {
             Ok(Some(mapping)) => self.remap_zone_state(&mapping),
             Ok(None) => {}
@@ -4719,7 +4778,11 @@ impl App {
     /// went) and what was typed or recorded about zones by their place is dropped.
     fn remap_zone_state(&mut self, mapping: &[Option<usize>]) {
         self.drop_zone_history();
-        if self.zone_name_edit.as_ref().is_some_and(|(index, _)| *index < usize::from(crate::zone_editor::TEMPLATE_BASE)) {
+        if self
+            .zone_name_edit
+            .as_ref()
+            .is_some_and(|(index, _)| *index < usize::from(crate::zone_editor::TEMPLATE_BASE))
+        {
             self.zone_name_edit = None;
         }
         if let Some(selected) = self.selected_zone {
@@ -4824,7 +4887,10 @@ impl App {
         let reference = Vec2::new(self.cursor.x / s, self.cursor.y / s);
         let active = self.inspector_open
             && self.inspector_tab == InspectorTab::Biology
-            && self.selection.as_ref().is_some_and(|panel| panel.organs.is_some())
+            && self
+                .selection
+                .as_ref()
+                .is_some_and(|panel| panel.organs.is_some())
             && self.confirm_dialog.is_none();
         let dead = self.selection.as_ref().is_some_and(|panel| panel.dead);
         self.bar_hover.update(reference, dead, active, dt);
@@ -4841,7 +4907,9 @@ impl App {
         dt: f32,
     ) {
         use crate::tooltip::Target;
-        let blocked = self.confirm_dialog.is_some() || self.save_dialog.is_some() || self.scenario_saver.is_some();
+        let blocked = self.confirm_dialog.is_some()
+            || self.save_dialog.is_some()
+            || self.scenario_saver.is_some();
         let control = frame.tips.iter().rev().find(|rect| rect.contains(cursor));
         // A live tooltip (the lineage mesh's: its path starts with '@') belongs to the rectangle its shape registered as
         // a hit: with a panel drawn over it, the pointer is not on the shape and the tooltip does not show.
@@ -4923,7 +4991,9 @@ impl App {
         let keys = self.edit_keys(input);
         if self.edit_caret_owner != 1 {
             self.edit_caret_owner = 1;
-            self.edit_caret = crate::text_field::Caret::at_end(self.zone_name_edit.as_ref().map_or("", |(_, text)| text));
+            self.edit_caret = crate::text_field::Caret::at_end(
+                self.zone_name_edit.as_ref().map_or("", |(_, text)| text),
+            );
         }
         let Some((_, text)) = self.zone_name_edit.as_mut() else {
             return;
@@ -4934,11 +5004,15 @@ impl App {
                 return;
             };
             if let Ok(reference) = u16::try_from(index)
-                && let crate::zone_editor::ZoneRef::Animator(changer) = crate::zone_editor::zone_ref(reference)
+                && let crate::zone_editor::ZoneRef::Animator(changer) =
+                    crate::zone_editor::zone_ref(reference)
             {
-                let _ = self.world.edit_settings_changer(changer, |changer| changer.name = name.clone());
+                let _ = self
+                    .world
+                    .edit_settings_changer(changer, |changer| changer.name = name.clone());
             } else if let Ok(reference) = u16::try_from(index)
-                && let crate::zone_editor::ZoneRef::Group(group) = crate::zone_editor::zone_ref(reference)
+                && let crate::zone_editor::ZoneRef::Group(group) =
+                    crate::zone_editor::zone_ref(reference)
             {
                 self.edit_group(group, |group| group.name = name.clone());
             } else {
@@ -4972,7 +5046,9 @@ impl App {
                     let (info, value) = self.animator_slider(index, field)?;
                     return Some((info_rules(&info, false), value));
                 }
-                if let crate::zone_editor::ZoneRef::Group(group) = crate::zone_editor::zone_ref(index) {
+                if let crate::zone_editor::ZoneRef::Group(group) =
+                    crate::zone_editor::zone_ref(index)
+                {
                     let group = self.world.zone_groups.get(group)?;
                     let info = crate::zone_editor::group_slider_info(field)?;
                     return Some((
@@ -5153,7 +5229,9 @@ impl App {
                     self.animator_set_value(index, field, value, false);
                     return;
                 }
-                if let crate::zone_editor::ZoneRef::Group(group) = crate::zone_editor::zone_ref(index) {
+                if let crate::zone_editor::ZoneRef::Group(group) =
+                    crate::zone_editor::zone_ref(index)
+                {
                     self.edit_group(group, |group| {
                         crate::zone_editor::set_group_value_unclamped(group, field, value);
                     });
@@ -5218,11 +5296,20 @@ impl App {
             return;
         }
         if let Ok(reference) = u16::try_from(index)
-            && let crate::zone_editor::ZoneRef::Group(group) = crate::zone_editor::zone_ref(reference)
+            && let crate::zone_editor::ZoneRef::Group(group) =
+                crate::zone_editor::zone_ref(reference)
         {
             if let Some(info) = crate::zone_editor::group_slider_info(field) {
-                let value = crate::dyn_panel::value_range(info.mode, info.min, info.max, info.default, fraction);
-                self.edit_group(group, |group| crate::zone_editor::set_group_value(group, field, value));
+                let value = crate::dyn_panel::value_range(
+                    info.mode,
+                    info.min,
+                    info.max,
+                    info.default,
+                    fraction,
+                );
+                self.edit_group(group, |group| {
+                    crate::zone_editor::set_group_value(group, field, value)
+                });
             }
             return;
         }
@@ -5353,7 +5440,8 @@ impl App {
         let keys = self.edit_keys(input);
         if self.edit_caret_owner != 2 {
             self.edit_caret_owner = 2;
-            self.edit_caret = crate::text_field::Caret::at_end(self.tag_edit.as_deref().unwrap_or(""));
+            self.edit_caret =
+                crate::text_field::Caret::at_end(self.tag_edit.as_deref().unwrap_or(""));
         }
         let Some(text) = self.tag_edit.as_mut() else {
             return;
@@ -5500,8 +5588,13 @@ impl App {
                 Ok(loaded) => {
                     let species_name = loaded.game_species_name(file_name);
                     self.world.templates.push(
-                        TemplateSource::new(file_name.to_owned(), loaded.genome, loaded.meta, loaded.brain)
-                            .with_species_name(Some(species_name)),
+                        TemplateSource::new(
+                            file_name.to_owned(),
+                            loaded.genome,
+                            loaded.meta,
+                            loaded.brain,
+                        )
+                        .with_species_name(Some(species_name)),
                     );
                 }
                 Err(error) => {
@@ -6469,7 +6562,13 @@ impl App {
     /// `SaveBibiteDialogHandle.OpenDialog(defaultText, defaultDescription, allowSaved)`: the dialog opens, the game pauses and every control is blocked. Without
     /// `allowSaved` (a species' template, `SaveController.SaveTemplateOfBibite`) "Save as template" is switched on and cannot be changed; switching it on
     /// stores the player's choice like a click on it does (`saveAsTemplate.onValueChanged`).
-    pub(crate) fn begin_save_dialog(&mut self, target: crate::save_dialog::Target, name: String, description: String, allow_saved: bool) {
+    pub(crate) fn begin_save_dialog(
+        &mut self,
+        target: crate::save_dialog::Target,
+        name: String,
+        description: String,
+        allow_saved: bool,
+    ) {
         use crate::save_dialog::{Field, SaveDialog};
         if !allow_saved && !self.save_as_template {
             self.save_as_template = true;
@@ -6484,7 +6583,10 @@ impl App {
             format_json: self.format_bibite_json,
             focus: Field::Name,
             previous_pause: self.paused,
-            caret: crate::text_field::Caret { pos: usize::MAX, anchor: None },
+            caret: crate::text_field::Caret {
+                pos: usize::MAX,
+                anchor: None,
+            },
         });
         self.paused = true;
         self.accumulator = 0.0;
@@ -6554,7 +6656,10 @@ impl App {
         if input.backspace {
             dialog.backspace();
         }
-        dialog.keys(crate::text_field::EditKeys { backspace: false, ..keys });
+        dialog.keys(crate::text_field::EditKeys {
+            backspace: false,
+            ..keys
+        });
         if input.enter {
             dialog.enter();
         }
@@ -7059,7 +7164,7 @@ impl App {
         for _ in 0..owed {
             self.step_autopan(fixed);
         }
-        self.hud = HudInfo::collect(&self.world);
+        self.hud = HudInfo::collect(&mut self.world);
     }
 
     /// Counts the ticks the simulation thread has run since the last count (for the ticks per second and the autosave).
@@ -7376,7 +7481,11 @@ impl App {
 
     /// Resets dynamic-panel settings to their defaults.
     fn dyn_reset(&mut self, indices: &[usize]) {
-        let indices: Vec<usize> = indices.iter().copied().filter(|index| !self.setting_is_animated(*index)).collect();
+        let indices: Vec<usize> = indices
+            .iter()
+            .copied()
+            .filter(|index| !self.setting_is_animated(*index))
+            .collect();
         let indices = &indices[..];
         let tps = self.tps_defaults;
         self.dyn_edit("settings", |settings| {
@@ -7420,7 +7529,8 @@ impl App {
         let (mode, _) = crate::dyn_panel::slider_info_or_default(row);
         let default = crate::dyn_panel::default_of(row, self.tps_defaults);
         let value = crate::dyn_panel::read_value(&self.world.settings, row);
-        let handle = track.0 + crate::dyn_panel::fraction_of(mode, row, default, value) * (track.1 - track.0);
+        let handle = track.0
+            + crate::dyn_panel::fraction_of(mode, row, default, value) * (track.1 - track.0);
         crate::menu::slider_grab_on(handle, cursor_x / scale, 1.0)
     }
 
@@ -7837,7 +7947,7 @@ impl App {
     }
 
     /// Current challenge status line for HUD/tests.
-    #[allow(dead_code)] // TODO(wire): HUD consumes session fields directly
+    #[cfg(test)]
     #[must_use]
     pub fn challenge_status(&self) -> Option<(u32, u8, f64, bool)> {
         let session = self.challenge.as_ref()?;
@@ -8274,14 +8384,28 @@ impl App {
         };
         let genome = session.model.genome();
         let size = crate::preview::editor_size(&genome, self.procedural_size);
-        let numbers = crate::preview::scale_of(assets, &genome, size, &crate::preview::EDITOR, crate::preview::ProceduralSize::Both);
-        let Some(bytes) = crate::sprite_export::png(assets, &genome, numbers.size_index, crate::sprite_export::PIXEL_RATIO) else {
+        let numbers = crate::preview::scale_of(
+            assets,
+            &genome,
+            size,
+            &crate::preview::EDITOR,
+            crate::preview::ProceduralSize::Both,
+        );
+        let Some(bytes) = crate::sprite_export::png(
+            assets,
+            &genome,
+            numbers.size_index,
+            crate::sprite_export::PIXEL_RATIO,
+        ) else {
             if let Some(session) = self.bibite_editor.as_mut() {
                 session.view.status = "The sprites of the bibite are not available".to_owned();
             }
             return;
         };
-        let path = self.storage.root.join(format!("bibite_{}.png", crate::menu::file_stamp(std::time::SystemTime::now())));
+        let path = self.storage.root.join(format!(
+            "bibite_{}.png",
+            crate::menu::file_stamp(std::time::SystemTime::now())
+        ));
         let status = match std::fs::write(&path, bytes) {
             Ok(()) => format!("Saved {}", path.display()),
             Err(error) => format!("System.IO: {error}"),
@@ -8916,7 +9040,7 @@ impl App {
     }
 
     /// Applies fertility/biomass to a zone by list index (re-read after edits).
-    #[allow(dead_code)] // TODO(wire): curated zone editor row uses this next
+    #[cfg(test)] // The live zone editor dispatches its fields through ZoneEdit actions.
     pub fn editor_apply_zone(&mut self, index: usize, fertility: f32, density: f32) -> bool {
         let Some(zone) = self.world.zones.zones.get(index) else {
             return false;
@@ -8999,6 +9123,15 @@ impl App {
         }
     }
 
+    /// Refreshes cached content lists after importing a save, bibite or template.
+    pub fn refresh_imported_content(&mut self) {
+        self.refresh_save_entries();
+        self.template_names = std::cell::OnceCell::new();
+        if self.panels.is_open(crate::ui::PanelKind::ChallengePicker) {
+            self.open_challenge_picker();
+        }
+    }
+
     /// Loads a save from the browser (panel row activation).
     pub fn load_save_path(&mut self, path: &std::path::Path) -> bool {
         let browser = bibites_io::storage::SaveBrowser::new(self.storage.clone());
@@ -9007,7 +9140,9 @@ impl App {
         // `LoadWorld`: a save older than the game can update from is refused with an error popup; one that needs updating is loaded with a warning.
         let version = bibites_io::storage::save_version(path);
         let compat = version.map(bibites_io::version::save_compat);
-        if let (Some(version), Some(bibites_io::version::SaveCompat::Incompatible)) = (version, compat) {
+        if let (Some(version), Some(bibites_io::version::SaveCompat::Incompatible)) =
+            (version, compat)
+        {
             self.error_popups.push((
                 "Save System".to_owned(),
                 format!(
@@ -9049,7 +9184,9 @@ impl App {
                 self.after_world_loaded();
                 self.refresh_overlay(1.0);
                 self.last_action = format!("loaded {}", path.display());
-                if let (Some(version), Some(bibites_io::version::SaveCompat::Updated)) = (version, compat) {
+                if let (Some(version), Some(bibites_io::version::SaveCompat::Updated)) =
+                    (version, compat)
+                {
                     // The game raises a dialog: "...changes were made to the save files structure since this version. However it seems like it might be compatible...".
                     self.last_action = format!(
                         "{}; saved by {version}: the files' structure changed since, so it was updated and might still run into issues",
@@ -9058,7 +9195,11 @@ impl App {
                 }
                 if !added.is_empty() {
                     // The game raises a dialog here ("This file contained one or more bibite templates that you did not posses...").
-                    self.last_action = format!("{}; templates added to your folder: {}", self.last_action, added.join(", "));
+                    self.last_action = format!(
+                        "{}; templates added to your folder: {}",
+                        self.last_action,
+                        added.join(", ")
+                    );
                 }
                 true
             }
@@ -9248,7 +9389,10 @@ impl App {
         } else if key.contains("tps") || key.contains("speed") {
             if let Some(number) = number {
                 // Through the world, which changes the tick's length with the setting (the clock and the bodies must agree).
-                if let Err(error) = self.world.set_sim_tps(number.round().clamp(1.0, 1000.0) as u32) {
+                if let Err(error) = self
+                    .world
+                    .set_sim_tps(number.round().clamp(1.0, 1000.0) as u32)
+                {
                     self.last_action = format!("{label}: {error}");
                     return;
                 }
@@ -9259,7 +9403,7 @@ impl App {
     }
 
     /// Quick-saves and restores through the local storage `saves` directory.
-    #[allow(dead_code)] // TODO(wire): used by the save-browser tests
+    #[cfg(test)]
     fn quick_save_path(&self) -> PathBuf {
         self.storage.saves_dir().join("quick.zip")
     }
@@ -9553,7 +9697,11 @@ impl App {
         // Real time passes whatever is simulated of it (`TimeKeeper` measures against it).
         self.wall_time += f64::from(frame_dt.max(0.0));
         // The pheromone particles follow the game's clock, frame by frame (the scene build does it too, for a world that runs elsewhere).
-        crate::phero_particles::advance(&self.world, self.scene_options.pheromones, self.prefs.pheromone_opacity);
+        crate::phero_particles::advance(
+            &self.world,
+            self.scene_options.pheromones,
+            self.prefs.pheromone_opacity,
+        );
         crate::blood_particles::advance(&self.world);
         // `ZoneManager.CountBiomass(1f)`: the Information panel's numbers, once a second of real time.
         self.information.frame(
@@ -9597,7 +9745,7 @@ impl App {
         self.hud_timer += dt;
         if self.hud_timer >= HUD_REFRESH_SECS {
             self.hud_timer = 0.0;
-            self.hud = HudInfo::collect(&self.world);
+            self.hud = HudInfo::collect(&mut self.world);
             self.selection = self.collect_selection();
         }
         self.sync_inspector_brain();
@@ -9684,7 +9832,7 @@ impl App {
         } else {
             1.0 / 15.0
         };
-        ((0.5 * frame / self.tick_cost) as u32).clamp(MAX_CATCHUP_TICKS, MAX_CHEAP_CATCHUP_TICKS)
+        ((0.9 * frame / self.tick_cost) as u32).clamp(MAX_CATCHUP_TICKS, MAX_CHEAP_CATCHUP_TICKS)
     }
 
     /// Whether this frame's owed ticks go to the tick helper: always, whatever the size of the world (a world of a few bibites
@@ -9740,7 +9888,11 @@ impl App {
         // hold nothing up, and a window that is slow to draw (4K) must not get the simulation less than a small one.
         let room = (self.prefs.min_fps >= 1).then(|| {
             (1.0 / f64::from(self.prefs.min_fps) - before)
-                .max(if legacy_pacing() { 0.0 } else { self.overlap_hidden })
+                .max(if legacy_pacing() {
+                    0.0
+                } else {
+                    self.overlap_hidden
+                })
                 .max(0.0)
         });
         let husk = self
@@ -9846,7 +9998,12 @@ impl App {
         let waited = std::mem::take(&mut self.overlap_wait_secs);
         self.govern_since = self.wall_time;
         let minimum = self.prefs.min_fps as f32;
-        if !legacy_pacing() && batches > 0 && minimum >= 1.0 && present_fps < minimum && waited < 0.05 * window {
+        if !legacy_pacing()
+            && batches > 0
+            && minimum >= 1.0
+            && present_fps < minimum
+            && waited < 0.05 * window
+        {
             return 2.0 * minimum;
         }
         present_fps
@@ -9905,11 +10062,9 @@ impl App {
     pub(crate) fn achievements_frame(&mut self, real_dt: f32, running: bool) {
         let scale = crate::ui::UiFrame::scaler(self.camera.screen.x, self.camera.screen.y);
         let (x, y) = (self.cursor.x / scale, self.cursor.y / scale);
-        let hovered = self
-            .achievements
-            .shown_at
-            .get()
-            .is_some_and(|rect| x >= rect[0] && x < rect[0] + rect[2] && y >= rect[1] && y < rect[1] + rect[3]);
+        let hovered = self.achievements.shown_at.get().is_some_and(|rect| {
+            x >= rect[0] && x < rect[0] + rect[2] && y >= rect[1] && y < rect[1] + rect[3]
+        });
         self.achievements.tick(real_dt, hovered);
         if !running {
             return;
@@ -9997,7 +10152,7 @@ impl App {
     pub fn refresh_overlay(&mut self, dt: f32) {
         self.join_overlapped_ticks();
         self.hud_timer += dt;
-        self.hud = HudInfo::collect(&self.world);
+        self.hud = HudInfo::collect(&mut self.world);
         self.selection = self.collect_selection();
         self.sync_inspector_brain();
     }
@@ -10034,7 +10189,9 @@ impl App {
             }
             state.last_health = health;
             if record.body.dead {
-                state.hurt = state.hurt.max((1.0 - record.body.health_ratio()).clamp(0.0, 1.0).powi(8));
+                state.hurt = state
+                    .hurt
+                    .max((1.0 - record.body.health_ratio()).clamp(0.0, 1.0).powi(8));
             }
             state.hurt = (state.hurt - dt / 0.5).max(0.0);
         }
@@ -10076,6 +10233,7 @@ impl App {
     /// Used by the `F12` screenshot hotkey (window mode) and by the CLI
     /// `--screenshot` path. When `path` is `None` the file is
     /// `target/viewer-<unix-seconds>.png`. Returns the written path.
+    #[allow(dead_code)]
     pub fn save_screenshot(&mut self, path: Option<&Path>) -> Result<PathBuf, String> {
         let width = self.camera.screen.x.round().max(1.0) as u32;
         let height = self.camera.screen.y.round().max(1.0) as u32;
@@ -10137,6 +10295,33 @@ mod tests {
     }
 
     #[test]
+    fn hud_population_means_follow_incremental_store_summaries() {
+        let mut loaded = synthetic(9_000, 3);
+        let ids: Vec<_> = loaded.world.bibites.iter().map(|(id, _)| id).collect();
+        for (id, generation, age, corpse) in [
+            (ids[0], 99, 99.0 * 3600.0, true),
+            (ids[1], 2, 2.0 * 3600.0, false),
+            (ids[2], 4, 3.0 * 3600.0, false),
+        ] {
+            let record = loaded.world.bibites.get_mut(id).expect("record");
+            record.meta.generation = generation;
+            record.clock.time_alive = age;
+            record.is_corpse = corpse;
+        }
+
+        let hud = HudInfo::collect(&mut loaded.world);
+        assert_eq!((hud.population, hud.corpses), (2, 1));
+        assert_eq!(hud.generation_mean, 3.0);
+        assert_eq!(hud.age_mean_hours, 2.5);
+
+        loaded.world.bibites.remove(ids[1]).expect("removed bibite");
+        let hud = HudInfo::collect(&mut loaded.world);
+        assert_eq!((hud.population, hud.corpses), (1, 1));
+        assert_eq!(hud.generation_mean, 4.0);
+        assert_eq!(hud.age_mean_hours, 3.0);
+    }
+
+    #[test]
     fn app_playback_matches_headless_execution() {
         // Two identical worlds: one driven through the viewer's accumulator, the
         // other ticked directly. Bit-identical fingerprints prove the viewer
@@ -10175,14 +10360,25 @@ mod tests {
         watched.speed = 3.0;
         assert!(watched.select_first());
         let target = watched.selected.expect("a selected bibite");
-        let energy_of = |app: &App| app.world.bibites.get(target).map(|record| record.body.energy.amount.to_bits());
-        assert!(energy_of(&plain).is_some(), "the same bibite lives in both worlds");
+        let energy_of = |app: &App| {
+            app.world
+                .bibites
+                .get(target)
+                .map(|record| record.body.energy.amount.to_bits())
+        };
+        assert!(
+            energy_of(&plain).is_some(),
+            "the same bibite lives in both worlds"
+        );
         for frame in 0..800_u32 {
             if frame % 100 == 0 {
                 watched.open_bibite_panel(InspectorTab::ALL[(frame / 100) as usize % 4], false);
             }
             let phase = frame as f32 * 0.05;
-            let cursor = Vec2::new(640.0 + 500.0 * phase.cos(), 400.0 + 300.0 * (phase * 1.3).sin());
+            let cursor = Vec2::new(
+                640.0 + 500.0 * phase.cos(),
+                400.0 + 300.0 * (phase * 1.3).sin(),
+            );
             for app in [&mut plain, &mut watched] {
                 app.handle_input(&FrameInput {
                     cursor,
@@ -10193,16 +10389,32 @@ mod tests {
             }
             if frame % 50 == 0 {
                 assert_eq!(plain.sim_ticks, watched.sim_ticks, "frame {frame}");
-                assert_eq!(energy_of(&plain), energy_of(&watched), "the selected bibite's energy, frame {frame}");
-                assert_eq!(state_fingerprint(&plain.world), state_fingerprint(&watched.world), "the world, frame {frame}");
+                assert_eq!(
+                    energy_of(&plain),
+                    energy_of(&watched),
+                    "the selected bibite's energy, frame {frame}"
+                );
+                assert_eq!(
+                    state_fingerprint(&plain.world),
+                    state_fingerprint(&watched.world),
+                    "the world, frame {frame}"
+                );
             }
         }
-        assert!(plain.sim_ticks > 500, "the worlds ran: {} ticks", plain.sim_ticks);
-        assert_eq!(state_fingerprint(&plain.world), state_fingerprint(&watched.world));
+        assert!(
+            plain.sim_ticks > 500,
+            "the worlds ran: {} ticks",
+            plain.sim_ticks
+        );
+        assert_eq!(
+            state_fingerprint(&plain.world),
+            state_fingerprint(&watched.world)
+        );
     }
 
     #[test]
-    fn a_press_on_a_sliders_handle_keeps_the_handle_where_it_was_and_one_on_the_track_moves_it_there() {
+    fn a_press_on_a_sliders_handle_keeps_the_handle_where_it_was_and_one_on_the_track_moves_it_there()
+     {
         // The game's sliders are Unity `Slider`s: `OnPointerDown` on the handle only records the pointer's offset from it (nothing moves until the
         // pointer does, then the handle follows the pointer's travel), and anywhere else on the track the handle jumps under the pointer. A 1080p
         // window: one screen px is one reference px.
@@ -10219,7 +10431,10 @@ mod tests {
         assert_eq!(app.speed, 1.0, "the press itself moves nothing");
         app.speed_slide(track, press + 23.0);
         let followed = (App::speed_fraction(app.speed) - (handle + 23.0 - track.0) / span).abs();
-        assert!(followed < 1e-3, "the handle moves by the pointer's travel, whatever the offset was: {followed}");
+        assert!(
+            followed < 1e-3,
+            "the handle moves by the pointer's travel, whatever the offset was: {followed}"
+        );
         // A press far from the handle is on the track: the handle goes under the pointer from the first call.
         let far = handle + 150.0;
         assert_eq!(app.speed_slider_grab(track, far), None);
@@ -10234,11 +10449,23 @@ mod tests {
         let index = (0..SETTING_UI.len())
             .find(|&index| {
                 SETTING_UI[index].kind != SettingUiKind::Bool
-                    && crate::dyn_panel::slide_value(&mut app.world.settings.clone(), index, (0.0, 100.0), 50.0, app.tps_defaults)
+                    && crate::dyn_panel::slide_value(
+                        &mut app.world.settings.clone(),
+                        index,
+                        (0.0, 100.0),
+                        50.0,
+                        app.tps_defaults,
+                    )
             })
             .expect("a slider row");
         let track = (0.0, 100.0);
-        assert!(crate::dyn_panel::slide_value(&mut app.world.settings, index, track, 40.0, app.tps_defaults));
+        assert!(crate::dyn_panel::slide_value(
+            &mut app.world.settings,
+            index,
+            track,
+            40.0,
+            app.tps_defaults
+        ));
         let original = app.world.settings.clone();
         let row = &SETTING_UI[index];
         let (mode, _) = crate::dyn_panel::slider_info_or_default(row);
@@ -10252,10 +10479,19 @@ mod tests {
         let press = handle + 6.0;
         app.begin_slider_hold(app.dyn_slider_grab(index, track, press), press);
         app.dyn_slide(index, track, press);
-        assert_eq!(app.world.settings, original, "a press on the handle moves nothing");
+        assert_eq!(
+            app.world.settings, original,
+            "a press on the handle moves nothing"
+        );
         app.dyn_slide(index, track, press + 20.0);
         let mut expected = original.clone();
-        assert!(crate::dyn_panel::slide_value(&mut expected, index, track, handle + 20.0, app.tps_defaults));
+        assert!(crate::dyn_panel::slide_value(
+            &mut expected,
+            index,
+            track,
+            handle + 20.0,
+            app.tps_defaults
+        ));
         let (got, want) = (
             crate::dyn_panel::read_value(&app.world.settings, row),
             crate::dyn_panel::read_value(&expected, row),
@@ -10264,18 +10500,41 @@ mod tests {
             (got - want).abs() <= 1e-3 * want.abs().max(1.0),
             "the setting follows the handle, which followed the pointer's travel: {got} against {want}"
         );
-        assert_ne!(got, crate::dyn_panel::read_value(&original, row), "and it did move");
+        assert_ne!(
+            got,
+            crate::dyn_panel::read_value(&original, row),
+            "and it did move"
+        );
     }
 
     #[test]
     fn a_hit_flashes_the_skin_and_the_flash_falls_two_a_second() {
         let mut app = App::new(synthetic(9_004, 6), Vec2::new(1280.0, 800.0), None);
         app.step_tails();
-        let id = app.world.bibites.iter().map(|(id, _)| id).next().expect("a bibite");
+        let id = app
+            .world
+            .bibites
+            .iter()
+            .map(|(id, _)| id)
+            .next()
+            .expect("a bibite");
         assert_eq!(app.tail_states[&id].hurt, 0.0);
         // A hit that takes a quarter of the health: the flash is twice that, then it falls by dt / 0.5 a tick.
-        let health = app.world.bibites.get(id).expect("record").body.health.amount;
-        app.world.bibites.get_mut(id).expect("record").body.health.amount = health * 0.75;
+        let health = app
+            .world
+            .bibites
+            .get(id)
+            .expect("record")
+            .body
+            .health
+            .amount;
+        app.world
+            .bibites
+            .get_mut(id)
+            .expect("record")
+            .body
+            .health
+            .amount = health * 0.75;
         app.step_tails();
         let dt = app.world.settings.fixed_dt();
         let flash = app.tail_states[&id].hurt;
@@ -10293,35 +10552,58 @@ mod tests {
             .iter()
             .position(|row| row.field == "simTPS")
             .expect("the Ticks Per Second row");
-        let field = crate::dyn_panel::FieldRef::Setting(u16::try_from(index).expect("a small index"));
+        let field =
+            crate::dyn_panel::FieldRef::Setting(u16::try_from(index).expect("a small index"));
         assert_eq!(app.world.clock.tps(), 30);
         // Two seconds at the world's 30 ticks a second, speed 1, 60 frames a second.
         for _ in 0..120 {
             app.advance(1.0 / 60.0);
         }
-        assert!((app.time_keeper.tps() - 30.0).abs() < 2.5, "tps {}", app.time_keeper.tps());
+        assert!(
+            (app.time_keeper.tps() - 30.0).abs() < 2.5,
+            "tps {}",
+            app.time_keeper.tps()
+        );
         let (tick, time) = (app.world.clock.tick(), app.world.simulated_time());
         // The number typed into the row (the game's slider has a number box too): 60.
         app.apply_typed_value(field, 60.0);
         assert!(app.last_action.contains("updated"), "{}", app.last_action);
-        assert_eq!((app.world.clock.tps(), app.world.settings.sim_tps), (60, 60));
-        assert_eq!((app.world.clock.tick(), app.world.simulated_time()), (tick, time), "the edit itself moves nothing");
+        assert_eq!(
+            (app.world.clock.tps(), app.world.settings.sim_tps),
+            (60, 60)
+        );
+        assert_eq!(
+            (app.world.clock.tick(), app.world.simulated_time()),
+            (tick, time),
+            "the edit itself moves nothing"
+        );
         // Two more seconds: twice the ticks a second and still one simulated second per real second (the time panel's `sim/real`).
         for _ in 0..120 {
             app.advance(1.0 / 60.0);
         }
         let keeper = &app.time_keeper;
         assert!((keeper.tps() - 60.0).abs() < 4.0, "tps {}", keeper.tps());
-        assert!((keeper.sim_seconds_per_second() - 1.0).abs() < 0.1, "sim/real {}", keeper.sim_seconds_per_second());
+        assert!(
+            (keeper.sim_seconds_per_second() - 1.0).abs() < 0.1,
+            "sim/real {}",
+            keeper.sim_seconds_per_second()
+        );
         let made = app.world.simulated_time() - time;
-        assert!((made - 2.0).abs() < 0.1, "{made} simulated seconds in two real ones");
+        assert!(
+            (made - 2.0).abs() < 0.1,
+            "{made} simulated seconds in two real ones"
+        );
         // Down to 15 (a slider drag or a reset lands in the same place): half the ticks a second.
         app.apply_typed_value(field, 15.0);
         for _ in 0..120 {
             app.advance(1.0 / 60.0);
         }
         assert_eq!(app.world.clock.tps(), 15);
-        assert!((app.time_keeper.tps() - 15.0).abs() < 2.0, "tps {}", app.time_keeper.tps());
+        assert!(
+            (app.time_keeper.tps() - 15.0).abs() < 2.0,
+            "tps {}",
+            app.time_keeper.tps()
+        );
     }
 
     #[test]
@@ -10475,7 +10757,10 @@ mod tests {
             beside.join_overlapped_ticks();
             assert_eq!(beside.sim_ticks, plain.sim_ticks, "frame {frame}");
         }
-        assert!(handed > 50, "only {handed} of the frames' ticks went to the helper");
+        assert!(
+            handed > 50,
+            "only {handed} of the frames' ticks went to the helper"
+        );
         assert!(beside.sim_ticks > 100, "{} ticks", beside.sim_ticks);
         // The same ticks, one after the other: the same world.
         assert_eq!(
@@ -10500,11 +10785,15 @@ mod tests {
         let ticks = app.sim_ticks;
         app.dispatch_overlapped_ticks();
         assert!(app.ticks_in_flight);
-        assert_eq!(app.world.bibites.len(), 0, "a husk stands in while the ticks run");
+        assert_eq!(
+            app.world.bibites.len(),
+            0,
+            "a husk stands in while the ticks run"
+        );
         // Whatever reads the world brings it home first: the scene build, the input, the next frame.
         app.rebuild_scene();
         assert!(!app.ticks_in_flight);
-        assert!(app.world.bibites.len() > 0);
+        assert!(!app.world.bibites.is_empty());
         assert!(app.sim_ticks > ticks);
         for read in 0..3 {
             app.advance(0.05);
@@ -10516,7 +10805,7 @@ mod tests {
                 _ => app.advance(0.05),
             }
             assert!(!app.ticks_in_flight, "read {read}");
-            assert!(app.world.bibites.len() > 0, "read {read}");
+            assert!(!app.world.bibites.is_empty(), "read {read}");
         }
     }
 
@@ -10596,7 +10885,10 @@ mod tests {
         }
         let fixed = f64::from(app.world.settings.fixed_dt());
         let seconds = time - time_then;
-        ((app.sim_ticks - ticks_then) as f64 * fixed / seconds, (frames - frames / 2) as f64 / seconds)
+        (
+            (app.sim_ticks - ticks_then) as f64 * fixed / seconds,
+            (frames - frames / 2) as f64 / seconds,
+        )
     }
 
     /// The testers' "at 4K it does not let you go fast, but as soon as the window is smaller it goes super fast (4,200 bibites at 3x)": the ticks run beside the drawing
@@ -10610,8 +10902,17 @@ mod tests {
             let mut app = overlap_app(9_020, 40, true, 0.004, 15);
             app.set_target_speed(3.0);
             let (speed, fps) = model_window_speed(&mut app, 1_200, beside);
-            assert!(speed > 2.85, "drawing and display {} ms ({fps:.1} frames a second): the simulation ran at x{speed:.2}", beside * 1000.0);
-            assert_eq!(app.engine_speed(), 3.0, "drawing and display {} ms: the time scale was lowered", beside * 1000.0);
+            assert!(
+                speed > 2.85,
+                "drawing and display {} ms ({fps:.1} frames a second): the simulation ran at x{speed:.2}",
+                beside * 1000.0
+            );
+            assert_eq!(
+                app.engine_speed(),
+                3.0,
+                "drawing and display {} ms: the time scale was lowered",
+                beside * 1000.0
+            );
         }
     }
 
@@ -10621,9 +10922,15 @@ mod tests {
         let mut app = overlap_app(9_021, 40, true, 0.020, 15);
         app.set_target_speed(10.0);
         let (speed, fps) = model_window_speed(&mut app, 1_200, 0.005);
-        assert!((12.0..=19.0).contains(&fps), "frames a second {fps:.1}: held near the minimum of 15");
+        assert!(
+            (12.0..=19.0).contains(&fps),
+            "frames a second {fps:.1}: held near the minimum of 15"
+        );
         // 20 ms a tick is at most 50 ticks a second, 1.7 simulated seconds a second at 30; the asked-for 10x is far out of reach.
-        assert!((0.9..=1.8).contains(&speed), "simulated seconds per second {speed:.2}");
+        assert!(
+            (0.9..=1.8).contains(&speed),
+            "simulated seconds per second {speed:.2}"
+        );
         assert_eq!(app.speed, 10.0, "the slider keeps what was asked for");
     }
 
@@ -10868,11 +11175,16 @@ mod sprite_renderer_tests {
     use crate::render::{BACKGROUND, Camera, Primitive, SceneOptions, build_scene, render_scene};
 
     fn fixture_root() -> PathBuf {
+        // These tests run in parallel; a shared directory lets one test delete another's files.
+        let test_name = std::thread::current()
+            .name()
+            .unwrap_or("sprite-test")
+            .replace("::", "-");
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")
             .join("..")
             .join("target")
-            .join("viewer-sprite-test-assets")
+            .join(format!("viewer-sprite-test-assets-{test_name}"))
     }
 
     fn write_text(path: &Path, text: &str) {
@@ -11055,16 +11367,41 @@ mod sprite_renderer_tests {
     }
 
     /// The display list of `world` seen at `zoom` pixels per world unit from `centre`, with `assets` (no pellets unless `pellets`).
-    fn lod_scene(world: &bibites_core::world::World, assets: &GameAssets, centre: Vec2, zoom: f32, selected: Option<bibites_core::ids::BibiteId>, pellets: bool) -> Scene {
+    fn lod_scene(
+        world: &bibites_core::world::World,
+        assets: &GameAssets,
+        centre: Vec2,
+        zoom: f32,
+        selected: Option<bibites_core::ids::BibiteId>,
+        pellets: bool,
+    ) -> Scene {
         let camera = Camera::new(centre, zoom, Vec2::new(640.0, 480.0));
         let mut scene = Scene::new();
-        let options = SceneOptions { pellets, grid: false, zones: false, fov: false, ..SceneOptions::default() };
-        build_scene(&mut scene, world, &camera, selected, &options, Some(assets), None);
+        let options = SceneOptions {
+            pellets,
+            grid: false,
+            zones: false,
+            fov: false,
+            ..SceneOptions::default()
+        };
+        build_scene(
+            &mut scene,
+            world,
+            &camera,
+            selected,
+            &options,
+            Some(assets),
+            None,
+        );
         scene
     }
 
     fn sprite_count(scene: &Scene) -> usize {
-        scene.primitives.iter().filter(|primitive| matches!(primitive, Primitive::Sprite { .. })).count()
+        scene
+            .primitives
+            .iter()
+            .filter(|primitive| matches!(primitive, Primitive::Sprite { .. }))
+            .count()
     }
 
     /// How much of a bibite is drawn follows how long it is on the screen: its parts when it is big enough for them to show, its body alone when it is a few
@@ -11074,10 +11411,14 @@ mod sprite_renderer_tests {
         let assets = build_fixture();
         let loaded = LoadedWorld::load(None, 4_242, 1, 1).expect("starter world");
         let (id, record) = loaded.world.bibites.iter().next().expect("one bibite");
-        let (centre, length) = (record.pos, crate::render::body_length(record).expect("a body"));
+        let (centre, length) = (
+            record.pos,
+            crate::render::body_length(record).expect("a body"),
+        );
         let expected_colour = {
             let tint = crate::sprites::skin_tint(record);
-            [tint[0], tint[1], tint[2]].map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8)
+            [tint[0], tint[1], tint[2]]
+                .map(|channel| (channel.clamp(0.0, 1.0) * 255.0).round() as u8)
         };
         // 12 pixels long: all its parts.
         let near = lod_scene(&loaded.world, &assets, centre, 12.0 / length, None, false);
@@ -11092,16 +11433,34 @@ mod sprite_renderer_tests {
         assert_eq!(sprite_count(&far), 0);
         assert_eq!(far.dots.len(), 1);
         assert_eq!(far.dots[0].color[..3], expected_colour, "{:?}", far.dots[0]);
-        assert!(far.dots[0].center.distance(centre) < length, "the dot is on the bibite");
+        assert!(
+            far.dots[0].center.distance(centre) < length,
+            "the dot is on the bibite"
+        );
         // The dot is in a run of the display list, and the run reaches it.
-        let runs: Vec<(u32, u32)> = far.primitives.iter().filter_map(|primitive| match primitive {
-            Primitive::Dots { first, count } => Some((*first, *count)),
-            _ => None,
-        }).collect();
+        let runs: Vec<(u32, u32)> = far
+            .primitives
+            .iter()
+            .filter_map(|primitive| match primitive {
+                Primitive::Dots { first, count } => Some((*first, *count)),
+                _ => None,
+            })
+            .collect();
         assert_eq!(runs.iter().map(|run| run.1).sum::<u32>(), 1, "{runs:?}");
-        assert_eq!(far.dots_of(0, 5).len(), 1, "a run that reaches past the list gets what there is");
+        assert_eq!(
+            far.dots_of(0, 5).len(),
+            1,
+            "a run that reaches past the list gets what there is"
+        );
         // The selected bibite keeps all its parts, whatever its size.
-        let selected = lod_scene(&loaded.world, &assets, centre, 1.5 / length, Some(id), false);
+        let selected = lod_scene(
+            &loaded.world,
+            &assets,
+            centre,
+            1.5 / length,
+            Some(id),
+            false,
+        );
         assert!(sprite_count(&selected) >= 5);
         assert!(selected.dots.is_empty());
     }
@@ -11116,24 +11475,48 @@ mod sprite_renderer_tests {
         for id in ids {
             loaded.world.pellets.remove(id);
         }
-        for (x, material) in [(0.0, MaterialKind::Plant), (10.0, MaterialKind::Meat), (20.0, MaterialKind::Plant)] {
-            loaded.world.pellets.spawn(PelletSpawn::new(material, 20.0, Vec2::new(x, 500.0)));
+        for (x, material) in [
+            (0.0, MaterialKind::Plant),
+            (10.0, MaterialKind::Meat),
+            (20.0, MaterialKind::Plant),
+        ] {
+            loaded
+                .world
+                .pellets
+                .spawn(PelletSpawn::new(material, 20.0, Vec2::new(x, 500.0)));
         }
         let centre = Vec2::new(10.0, 500.0);
         // (A bibite's sprites are in the scene too, if it is in view: only the pellets' atlases are counted.)
-        let atlases = [assets.plant_sprite(1.0).expect("a plant sprite").atlas, assets.meat_sprite(1.0).expect("a meat sprite").atlas];
+        let atlases = [
+            assets.plant_sprite(1.0).expect("a plant sprite").atlas,
+            assets.meat_sprite(1.0).expect("a meat sprite").atlas,
+        ];
         let pellet_sprites = |scene: &Scene| {
             scene.primitives.iter().filter(|primitive| matches!(primitive, Primitive::Sprite { sprite, .. } if atlases.contains(&sprite.atlas))).count()
         };
         // 20 pixels per 5 units across: sprites.
         let near = lod_scene(&loaded.world, &assets, centre, 4.0, None, true);
         assert_eq!(pellet_sprites(&near), 3);
-        assert!(near.dots.iter().all(|dot| dot.color != [70, 190, 90, 255] && dot.color != [200, 70, 60, 255]), "{:?}", near.dots);
+        assert!(
+            near.dots
+                .iter()
+                .all(|dot| dot.color != [70, 190, 90, 255] && dot.color != [200, 70, 60, 255]),
+            "{:?}",
+            near.dots
+        );
         // A third of a pixel per unit: 1.7 pixels across (the fixture's pellets are 5 units across at 20 u2).
         let far = lod_scene(&loaded.world, &assets, centre, 0.34, None, true);
         assert_eq!(pellet_sprites(&far), 0);
-        let plant = far.dots.iter().filter(|dot| dot.color == [70, 190, 90, 255]).count();
-        let meat = far.dots.iter().filter(|dot| dot.color == [200, 70, 60, 255]).count();
+        let plant = far
+            .dots
+            .iter()
+            .filter(|dot| dot.color == [70, 190, 90, 255])
+            .count();
+        let meat = far
+            .dots
+            .iter()
+            .filter(|dot| dot.color == [200, 70, 60, 255])
+            .count();
         assert_eq!((plant, meat), (2, 1), "{:?}", far.dots);
         // A scene is rebuilt from nothing: the dots of the last one are gone with it.
         let mut again = far.clone();
@@ -11147,17 +11530,37 @@ mod sprite_renderer_tests {
         let mut scene = Scene::new();
         scene.background = [0, 0, 0, 255];
         let run = scene.open_dots();
-        scene.dots.push(crate::render::Dot { center: Vec2::new(0.2, -0.3), half: 0.0, color: [200, 100, 50, 255] });
-        scene.dots.push(crate::render::Dot { center: Vec2::new(40.0, 40.0), half: 1.0, color: [1, 2, 3, 255] });
+        scene.dots.push(crate::render::Dot {
+            center: Vec2::new(0.2, -0.3),
+            half: 0.0,
+            color: [200, 100, 50, 255],
+        });
+        scene.dots.push(crate::render::Dot {
+            center: Vec2::new(40.0, 40.0),
+            half: 1.0,
+            color: [1, 2, 3, 255],
+        });
         scene.close_dots(run);
         let camera = Camera::new(Vec2::ZERO, 1.0, Vec2::new(8.0, 8.0));
         let image = render_scene(&scene, &camera, 8, 8, 1, &[]);
-        let lit: Vec<(usize, usize)> = (0..8).flat_map(|y| (0..8).map(move |x| (x, y))).filter(|&(x, y)| image.rgba[(y * 8 + x) * 4..(y * 8 + x) * 4 + 3] != [0, 0, 0]).collect();
-        assert_eq!(lit, vec![(4, 4)], "one pixel, where the centre is (the second dot is off the picture)");
-        assert_eq!(image.rgba[(4 * 8 + 4) * 4..(4 * 8 + 4) * 4 + 3], [200, 100, 50]);
+        let lit: Vec<(usize, usize)> = (0..8)
+            .flat_map(|y| (0..8).map(move |x| (x, y)))
+            .filter(|&(x, y)| image.rgba[(y * 8 + x) * 4..(y * 8 + x) * 4 + 3] != [0, 0, 0])
+            .collect();
+        assert_eq!(
+            lit,
+            vec![(4, 4)],
+            "one pixel, where the centre is (the second dot is off the picture)"
+        );
+        assert_eq!(
+            image.rgba[(4 * 8 + 4) * 4..(4 * 8 + 4) * 4 + 3],
+            [200, 100, 50]
+        );
         // Supersampled it is still a pixel of the output.
         let image = render_scene(&scene, &camera, 8, 8, 2, &[]);
-        let lit = (0..8 * 8).filter(|pixel| image.rgba[pixel * 4..pixel * 4 + 3] != [0, 0, 0]).count();
+        let lit = (0..8 * 8)
+            .filter(|pixel| image.rgba[pixel * 4..pixel * 4 + 3] != [0, 0, 0])
+            .count();
         assert_eq!(lit, 1);
     }
 
@@ -12177,9 +12580,15 @@ mod sprite_renderer_tests {
         let params = panel.internals.expect("a bibite has internals");
         // The pointer on the middle of the stomach opens the pop-up (`internsMap` 2); on the corner of the picture (outside the body) it does not.
         let shape = crate::internals::StomachShape::of(&params);
-        let on_stomach = Vec2::new(PICTURE[0] + (shape.offset[0] + 0.5) * 5.0, PICTURE[1] + PICTURE[3] / 2.0);
+        let on_stomach = Vec2::new(
+            PICTURE[0] + (shape.offset[0] + 0.5) * 5.0,
+            PICTURE[1] + PICTURE[3] / 2.0,
+        );
         assert!(popup_shows(&app, on_stomach), "{shape:?}");
-        assert!(!popup_shows(&app, Vec2::new(PICTURE[0] + 2.0, PICTURE[1] + 2.0)));
+        assert!(!popup_shows(
+            &app,
+            Vec2::new(PICTURE[0] + 2.0, PICTURE[1] + 2.0)
+        ));
         assert!(!popup_shows(&app, Vec2::new(900.0, 900.0)));
         // Another tab shows nothing.
         app.handle_input(&digit(2));
@@ -12214,7 +12623,8 @@ mod sprite_renderer_tests {
         assert!(app.select_first());
         let id = app.selected.expect("selected");
         app.world.run(7);
-        let panel = crate::app::SelectionPanel::collect(&app.world, id).expect("the selection panel");
+        let panel =
+            crate::app::SelectionPanel::collect(&app.world, id).expect("the selection panel");
         let info = panel.stomach_info.expect("a stomach");
         assert_eq!(info.sim_time, app.world.clock.time_secs());
         assert!(info.sim_time > 0.0);
@@ -12231,7 +12641,8 @@ mod sprite_renderer_tests {
         assert!(!crate::internals::stomach_info_of(record).dead);
         record.body.dead = true;
         assert!(crate::internals::stomach_info_of(record).dead);
-        let panel = crate::app::SelectionPanel::collect(&app.world, id).expect("the selection panel");
+        let panel =
+            crate::app::SelectionPanel::collect(&app.world, id).expect("the selection panel");
         assert!(panel.dead && panel.stomach_info.as_ref().is_some_and(|info| info.dead));
     }
 
@@ -12241,15 +12652,27 @@ mod sprite_renderer_tests {
         assert!(app.select_first());
         app.handle_input(&digit(3));
         let id = app.selected.expect("selected");
-        let info = app.selection.as_ref().and_then(|panel| panel.organs.clone()).expect("organ info");
+        let info = app
+            .selection
+            .as_ref()
+            .and_then(|panel| panel.organs.clone())
+            .expect("organ info");
         let record = app.world.bibites.get(id).expect("the bibite");
         // The body pop-up's masses are the parts of `body.mass`.
-        let sum = info.base_mass + info.armor_mass + info.stomach_mass + info.eggs_mass + info.fat_mass;
-        assert!((sum - info.mass).abs() < 1e-3 * info.mass.max(1.0), "{sum} vs {}", info.mass);
+        let sum =
+            info.base_mass + info.armor_mass + info.stomach_mass + info.eggs_mass + info.fat_mass;
+        assert!(
+            (sum - info.mass).abs() < 1e-3 * info.mass.max(1.0),
+            "{sum} vs {}",
+            info.mass
+        );
         assert!(info.total_energy > 0.0 && info.energy_density > 0.0);
         // The womb: `eggCapacity = floor(area / eggSize)`, and a bibite that is not mature shows no stored eggs yet.
         assert_eq!(info.egg_capacity, (info.womb_area / info.egg_size).floor());
-        assert_eq!(info.mature, record.growth.maturity(&record.growth_genes) >= 1.0);
+        assert_eq!(
+            info.mature,
+            record.growth.maturity(&record.growth_genes) >= 1.0
+        );
         // The mouth's answers need the brain's wish and a finished bite period.
         assert!(!info.can_swallow || info.swallow_output > 0.15);
         assert!(!info.can_attack || info.attack_output > 0.15);
@@ -12282,7 +12705,11 @@ mod sprite_renderer_tests {
         // The Flow bar's total leaves the pheromone cost out (`EnergyFlowRate`), so the ten rates add up to it plus that cost.
         let total: f32 = info.energy_flows.iter().sum();
         let pheromones = info.energy_flows[4];
-        assert!((total - pheromones - record.energy_flow_rate()).abs() < 1e-4, "{total} {pheromones} {}", record.energy_flow_rate());
+        assert!(
+            (total - pheromones - record.energy_flow_rate()).abs() < 1e-4,
+            "{total} {pheromones} {}",
+            record.energy_flow_rate()
+        );
         // A corpse shows only the metabolism and the fat upkeep.
         {
             let record = app.world.bibites.get_mut(id).expect("the bibite");
@@ -12291,7 +12718,10 @@ mod sprite_renderer_tests {
         let record = app.world.bibites.get(id).expect("the bibite");
         let corpse = crate::biology_popups::organ_info_of(record, &app.world.settings);
         for (index, rate) in corpse.energy_flows.iter().enumerate() {
-            assert!(index == 3 || index == 9 || *rate == 0.0, "row {index}: {rate}");
+            assert!(
+                index == 3 || index == 9 || *rate == 0.0,
+                "row {index}: {rate}"
+            );
         }
         // The pop-up shows with the pointer on the Flow row or on the pop-up, and nowhere else.
         let row = Vec2::new(212.0, 223.0);
@@ -12319,15 +12749,30 @@ mod sprite_renderer_tests {
     fn a_body_that_bursts_into_meat_sprays_blood_five_times_and_it_is_gone_after_half_a_second() {
         let mut app = App::new(synthetic(66, 6), Vec2::new(1920.0, 1080.0), None);
         app.paused = false;
-        let id = app.world.bibites.iter().next().map(|(id, _)| id).expect("a bibite");
+        let id = app
+            .world
+            .bibites
+            .iter()
+            .next()
+            .map(|(id, _)| id)
+            .expect("a bibite");
         let (pos, count) = {
             let record = app.world.bibites.get_mut(id).expect("the bibite");
             record.body.dead = true;
-            (record.pos, (record.body.geometry.base_body_area as i32) / 20)
+            (
+                record.pos,
+                (record.body.geometry.base_body_area as i32) / 20,
+            )
         };
         assert!(app.world.kill_or_explode_bibite(id));
         // The log has the burst, with the place and the count `ExplodeToMeat` gives.
-        let burst = app.world.bibites.blood_log().last().map(|(_, burst)| *burst).expect("a burst");
+        let burst = app
+            .world
+            .bibites
+            .blood_log()
+            .last()
+            .map(|(_, burst)| *burst)
+            .expect("a burst");
         assert_eq!(burst.pos, pos);
         assert_eq!(burst.count, count);
         // The first emission is at once; the next four follow every 0.05 s of game time.
@@ -12360,7 +12805,13 @@ mod sprite_renderer_tests {
             app.model_tick_secs = Some(0.001);
             app.overlap_ticks = overlap;
             app.set_target_speed(100.0);
-            let id = app.world.bibites.iter().next().map(|(id, _)| id).expect("a bibite");
+            let id = app
+                .world
+                .bibites
+                .iter()
+                .next()
+                .map(|(id, _)| id)
+                .expect("a bibite");
             let count = {
                 let record = app.world.bibites.get_mut(id).expect("the bibite");
                 record.body.dead = true;
@@ -12396,7 +12847,11 @@ mod sprite_renderer_tests {
         app.scene_options.pheromones = true;
         app.prefs.pheromone_opacity = 1.0;
         let at = app.camera.center;
-        app.world.pheromones.emit(PheroEmission::bibite(at, Vec2::new(0.0, 1.0), [5.0, 0.0, 5.0]));
+        app.world.pheromones.emit(PheroEmission::bibite(
+            at,
+            Vec2::new(0.0, 1.0),
+            [5.0, 0.0, 5.0],
+        ));
         for _ in 0..90 {
             app.advance(1.0 / 60.0);
         }
@@ -12419,25 +12874,50 @@ mod sprite_renderer_tests {
         app.prefs.pheromone_opacity = 1.0;
         let at = app.camera.center;
         // A spot with red and blue in it (the green is nothing, so no green particle may come of it).
-        app.world.pheromones.emit(PheroEmission::bibite(at, Vec2::new(0.0, 1.0), [5.0, 0.0, 5.0]));
+        app.world.pheromones.emit(PheroEmission::bibite(
+            at,
+            Vec2::new(0.0, 1.0),
+            [5.0, 0.0, 5.0],
+        ));
         for _ in 0..90 {
             app.advance(1.0 / 60.0);
         }
-        let seen = crate::phero_particles::drawn(Vec2::new(-1000.0, -1000.0), Vec2::new(1000.0, 1000.0));
-        assert!(!seen.is_empty(), "a spot with strength emits (time {}, spots {})", app.world.simulated_time(), app.world.pheromones.ids().count());
+        let seen =
+            crate::phero_particles::drawn(Vec2::new(-1000.0, -1000.0), Vec2::new(1000.0, 1000.0));
+        assert!(
+            !seen.is_empty(),
+            "a spot with strength emits (time {}, spots {})",
+            app.world.simulated_time(),
+            app.world.pheromones.ids().count()
+        );
         // Every particle is inside the cone's reach of the spot: at most 3 s at the sideways part of 25 m/s, plus the base disc.
-        assert!(seen.iter().all(|p| (p.pos - at).length() < 3.0 * 25.0 * 25.0_f32.to_radians().sin() + 1.5));
+        assert!(
+            seen.iter()
+                .all(|p| (p.pos - at).length() < 3.0 * 25.0 * 25.0_f32.to_radians().sin() + 1.5)
+        );
         // The scene holds them as diamonds.
         app.rebuild_scene();
-        assert!(app.scene.primitives.iter().any(|p| matches!(p, Primitive::Diamond { .. })));
+        assert!(
+            app.scene
+                .primitives
+                .iter()
+                .any(|p| matches!(p, Primitive::Diamond { .. }))
+        );
         // With the setting off nothing new comes.
         app.scene_options.pheromones = false;
-        let before = crate::phero_particles::drawn(Vec2::new(-1000.0, -1000.0), Vec2::new(1000.0, 1000.0)).len();
+        let before =
+            crate::phero_particles::drawn(Vec2::new(-1000.0, -1000.0), Vec2::new(1000.0, 1000.0))
+                .len();
         for _ in 0..600 {
             app.advance(1.0 / 60.0);
         }
-        let after = crate::phero_particles::drawn(Vec2::new(-1000.0, -1000.0), Vec2::new(1000.0, 1000.0)).len();
-        assert!(after <= before, "no emission while hidden ({before} -> {after})");
+        let after =
+            crate::phero_particles::drawn(Vec2::new(-1000.0, -1000.0), Vec2::new(1000.0, 1000.0))
+                .len();
+        assert!(
+            after <= before,
+            "no emission while hidden ({before} -> {after})"
+        );
     }
 
     /// `PHERO_DUMP=<dir>`: writes a picture of the three pheromone colours as particles (for looking at).
@@ -12453,9 +12933,19 @@ mod sprite_renderer_tests {
         app.prefs.pheromone_opacity = 1.0;
         app.camera.zoom = 8.0;
         let centre = app.camera.center;
-        for (k, strength) in [[3.0, 0.0, 0.0], [0.0, 3.0, 0.0], [0.0, 0.0, 3.0], [3.0, 3.0, 3.0]].into_iter().enumerate() {
+        for (k, strength) in [
+            [3.0, 0.0, 0.0],
+            [0.0, 3.0, 0.0],
+            [0.0, 0.0, 3.0],
+            [3.0, 3.0, 3.0],
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let at = centre + Vec2::new(-30.0 + 20.0 * k as f32, 0.0);
-            app.world.pheromones.emit(PheroEmission::bibite(at, Vec2::new(0.0, 1.0), strength));
+            app.world
+                .pheromones
+                .emit(PheroEmission::bibite(at, Vec2::new(0.0, 1.0), strength));
         }
         for _ in 0..240 {
             app.advance(1.0 / 60.0);
@@ -12466,7 +12956,11 @@ mod sprite_renderer_tests {
         let mut encoder = png::Encoder::new(file, image.width, image.height);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);
-        encoder.write_header().unwrap().write_image_data(&image.rgba).unwrap();
+        encoder
+            .write_header()
+            .unwrap()
+            .write_image_data(&image.rgba)
+            .unwrap();
     }
 
     #[test]
@@ -13338,7 +13832,10 @@ mod sprite_renderer_tests {
         app.apply_ui_actions(&[UiAction::OpenPanel(PanelKind::Graphs)]);
         assert!(app.panels.is_open(PanelKind::Graphs));
         assert!(!app.panels.is_open(PanelKind::WorldDynamics));
-        assert!(!app.quick_stats_hidden(), "closing the settings panel activates `QuickStatsHolder` again");
+        assert!(
+            !app.quick_stats_hidden(),
+            "closing the settings panel activates `QuickStatsHolder` again"
+        );
     }
 
     /// `DynamicSettingsPanel.onOpen` deactivates `Right Panels/QuickStatsHolder` and `onClose` activates it again: the Information panel lay over the
@@ -13349,10 +13846,20 @@ mod sprite_renderer_tests {
         let mut app = App::new(synthetic(47, 4), Vec2::new(1920.0, 1080.0), None);
         let draw = |app: &App| {
             let mut frame = UiFrame::new(1.0);
-            crate::hud::draw_extra_panels(&mut frame, app, &UiAssets::empty(), None, 1920.0, 1080.0, false);
+            crate::hud::draw_extra_panels(
+                &mut frame,
+                app,
+                &UiAssets::empty(),
+                None,
+                1920.0,
+                1080.0,
+                false,
+            );
             frame
         };
-        let has = |frame: &UiFrame, wanted: UiAction| frame.actions.iter().any(|(_, action)| *action == wanted);
+        let has = |frame: &UiFrame, wanted: UiAction| {
+            frame.actions.iter().any(|(_, action)| *action == wanted)
+        };
         let close = UiAction::Invoke(ControlCommand::InformationClose);
         // The panel is up and answers.
         app.apply_ui_actions(&[UiAction::Invoke(ControlCommand::OpenInformation)]);
@@ -13374,12 +13881,18 @@ mod sprite_renderer_tests {
         let hidden = draw(&app);
         assert!(!has(&hidden, close), "no close button");
         assert_eq!(hidden.action_at(inside), None, "no body to take the click");
-        assert!(hidden.draws.len() < shown.draws.len(), "nothing of it is drawn");
+        assert!(
+            hidden.draws.len() < shown.draws.len(),
+            "nothing of it is drawn"
+        );
         // It is only inactive: it comes back, as it was, with the settings panel closed.
         assert!(app.panels.is_open(PanelKind::Information));
         app.apply_ui_actions(&[UiAction::ClosePanel]);
         assert!(!app.panels.is_open(PanelKind::WorldDynamics));
-        assert!(app.panels.is_open(PanelKind::Information), "the settings panel closed, not the Information panel");
+        assert!(
+            app.panels.is_open(PanelKind::Information),
+            "the settings panel closed, not the Information panel"
+        );
         let back = draw(&app);
         assert!(has(&back, close));
         assert_eq!(back.action_at(inside), Some(UiAction::Consume));
@@ -13388,7 +13901,15 @@ mod sprite_renderer_tests {
     /// The panels' frame as the window builds it (the panels over the world's HUD), without the captured runtime frame.
     fn ids_frame(app: &App) -> crate::ui::UiFrame {
         let mut frame = crate::ui::UiFrame::new(1.0);
-        crate::hud::draw_extra_panels(&mut frame, app, &crate::ui::UiAssets::empty(), None, 1920.0, 1080.0, false);
+        crate::hud::draw_extra_panels(
+            &mut frame,
+            app,
+            &crate::ui::UiAssets::empty(),
+            None,
+            1920.0,
+            1080.0,
+            false,
+        );
         frame
     }
 
@@ -13399,8 +13920,18 @@ mod sprite_renderer_tests {
 
     /// The middle of the click area that carries `wanted` (the topmost one, when several panels have such an action: a close button).
     fn ids_centre(frame: &crate::ui::UiFrame, wanted: UiAction) -> Vec2 {
-        let (id, _) = frame.actions.iter().rev().find(|(_, action)| *action == wanted).unwrap_or_else(|| panic!("{wanted:?} is not in the frame"));
-        let (_, pos, size) = frame.hits.iter().rev().find(|(hit, ..)| hit == id).expect("its rectangle");
+        let (id, _) = frame
+            .actions
+            .iter()
+            .rev()
+            .find(|(_, action)| *action == wanted)
+            .unwrap_or_else(|| panic!("{wanted:?} is not in the frame"));
+        let (_, pos, size) = frame
+            .hits
+            .iter()
+            .rev()
+            .find(|(hit, ..)| hit == id)
+            .expect("its rectangle");
         *pos + *size * 0.5
     }
 
@@ -13415,10 +13946,23 @@ mod sprite_renderer_tests {
         app.apply_ui_actions(&[UiAction::Invoke(ControlCommand::OpenInformation)]);
         app.information.update(&app.world, 0.0);
         app.apply_ui_actions(&[UiAction::Invoke(ControlCommand::SaveSelected)]);
-        assert!(app.save_dialog.is_some(), "the dialog is open over the panel");
+        assert!(
+            app.save_dialog.is_some(),
+            "the dialog is open over the panel"
+        );
         let frame = ids_frame(&app);
-        assert!(frame.actions.iter().any(|(_, action)| *action == UiAction::Invoke(ControlCommand::InformationClose)), "the panel is still there under it");
-        assert_eq!(frame.shared_ids(), Vec::<u32>::new(), "no two click areas share an id");
+        assert!(
+            frame
+                .actions
+                .iter()
+                .any(|(_, action)| *action == UiAction::Invoke(ControlCommand::InformationClose)),
+            "the panel is still there under it"
+        );
+        assert_eq!(
+            frame.shared_ids(),
+            Vec::<u32>::new(),
+            "no two click areas share an id"
+        );
         // The dialog's panel is the smaller of the two areas that swallow a click at the middle of the screen (the blocker covers the screen).
         let middle = Vec2::new(960.0, 540.0);
         let panel = frame
@@ -13426,19 +13970,41 @@ mod sprite_renderer_tests {
             .iter()
             .zip(&frame.actions)
             .filter(|((_, pos, size), (_, action))| {
-                *action == UiAction::Consume && middle.x >= pos.x && middle.y >= pos.y && middle.x < pos.x + size.x && middle.y < pos.y + size.y
+                *action == UiAction::Consume
+                    && middle.x >= pos.x
+                    && middle.y >= pos.y
+                    && middle.x < pos.x + size.x
+                    && middle.y < pos.y + size.y
             })
             .map(|((_, pos, size), _)| (*pos, *size))
             .min_by(|a, b| (a.1.x * a.1.y).total_cmp(&(b.1.x * b.1.y)))
             .expect("the dialog's panel");
-        assert!(panel.1.x < 600.0, "that is the panel, not the blocker: {panel:?}");
-        assert_eq!(ids_click(&frame, panel.0 + Vec2::new(3.0, 3.0)), vec![UiAction::Consume], "its margin only swallows the click");
+        assert!(
+            panel.1.x < 600.0,
+            "that is the panel, not the blocker: {panel:?}"
+        );
+        assert_eq!(
+            ids_click(&frame, panel.0 + Vec2::new(3.0, 3.0)),
+            vec![UiAction::Consume],
+            "its margin only swallows the click"
+        );
         let name = ids_centre(&frame, UiAction::SaveDialogFocus(0));
-        assert_eq!(ids_click(&frame, name), vec![UiAction::SaveDialogFocus(0)], "the Name field only takes the focus");
-        assert_eq!(ids_click(&frame, Vec2::new(5.0, 5.0)), vec![UiAction::Consume], "the blocker");
+        assert_eq!(
+            ids_click(&frame, name),
+            vec![UiAction::SaveDialogFocus(0)],
+            "the Name field only takes the focus"
+        );
+        assert_eq!(
+            ids_click(&frame, Vec2::new(5.0, 5.0)),
+            vec![UiAction::Consume],
+            "the blocker"
+        );
         // The buttons of the dialog do their own thing alone.
         let cancel = ids_centre(&frame, UiAction::Invoke(ControlCommand::SaveDialogCancel));
-        assert_eq!(ids_click(&frame, cancel), vec![UiAction::Invoke(ControlCommand::SaveDialogCancel)]);
+        assert_eq!(
+            ids_click(&frame, cancel),
+            vec![UiAction::Invoke(ControlCommand::SaveDialogCancel)]
+        );
     }
 
     /// The Flow row's pop-up of the Biology tab hangs over the Information panel: a click on its Sort toggle toggled the sort and closed the panel (8801).
@@ -13451,9 +14017,27 @@ mod sprite_renderer_tests {
         app.apply_ui_actions(&[UiAction::Invoke(ControlCommand::OpenInformation)]);
         app.information.update(&app.world, 0.0);
         let mut frame = ids_frame(&app);
-        crate::biology_popups::draw_flow_popup(&mut frame, &app, &crate::ui::UiAssets::empty(), None, 1920.0, 1080.0, 223.0);
-        assert!(frame.actions.iter().any(|(_, action)| *action == UiAction::Invoke(ControlCommand::InformationClose)), "the panel is there");
-        assert_eq!(frame.shared_ids(), Vec::<u32>::new(), "no two click areas share an id");
+        crate::biology_popups::draw_flow_popup(
+            &mut frame,
+            &app,
+            &crate::ui::UiAssets::empty(),
+            None,
+            1920.0,
+            1080.0,
+            223.0,
+        );
+        assert!(
+            frame
+                .actions
+                .iter()
+                .any(|(_, action)| *action == UiAction::Invoke(ControlCommand::InformationClose)),
+            "the panel is there"
+        );
+        assert_eq!(
+            frame.shared_ids(),
+            Vec::<u32>::new(),
+            "no two click areas share an id"
+        );
         let sort = ids_centre(&frame, UiAction::ToggleEnergySort);
         assert_eq!(ids_click(&frame, sort), vec![UiAction::ToggleEnergySort]);
     }
@@ -13473,10 +14057,21 @@ mod sprite_renderer_tests {
         app.apply_ui_actions(&[UiAction::Invoke(ControlCommand::OpenEscapeMenu)]);
         assert_eq!(app.panels.top(), Some(PanelKind::Escape));
         let both = ids_frame(&app);
-        assert_eq!(both.shared_ids(), Vec::<u32>::new(), "no two click areas share an id");
-        assert_eq!(ids_click(&both, Vec2::new(40.0, 540.0)), vec![UiAction::Consume], "the veil outside the menu's section");
+        assert_eq!(
+            both.shared_ids(),
+            Vec::<u32>::new(),
+            "no two click areas share an id"
+        );
+        assert_eq!(
+            ids_click(&both, Vec2::new(40.0, 540.0)),
+            vec![UiAction::Consume],
+            "the veil outside the menu's section"
+        );
         // (The menu's own close button still closes it.)
-        assert_eq!(ids_click(&both, ids_centre(&both, UiAction::ClosePanel)), vec![UiAction::ClosePanel]);
+        assert_eq!(
+            ids_click(&both, ids_centre(&both, UiAction::ClosePanel)),
+            vec![UiAction::ClosePanel]
+        );
     }
 
     /// The Information panel's tags list has a row for every tag the world has, scrolled in a window of seven: a row on `8830 + its index` was on the id of
@@ -13487,7 +14082,12 @@ mod sprite_renderer_tests {
         let mut app = App::new(synthetic(47, 35), Vec2::new(1920.0, 1080.0), None);
         let ids: Vec<_> = app.world.bibites.iter().map(|(id, _)| id).collect();
         for (n, id) in ids.iter().enumerate() {
-            app.world.bibites.get_mut(*id).expect("record").meta.species_tag = Some(format!("tag {n}"));
+            app.world
+                .bibites
+                .get_mut(*id)
+                .expect("record")
+                .meta
+                .species_tag = Some(format!("tag {n}"));
         }
         app.apply_ui_actions(&[UiAction::Invoke(ControlCommand::OpenInformation)]);
         app.information.update(&app.world, 0.0);
@@ -13495,24 +14095,43 @@ mod sprite_renderer_tests {
         let tags = app.information.snapshot().expect("snapshot").tags.len();
         assert!(tags >= 35, "{tags} tags");
         // The wheel over the list takes it to its end (it needs the list's rectangle of a drawn frame).
-        let over_list = ids_centre(&first, UiAction::Invoke(ControlCommand::InformationSelectTag(0)));
+        let over_list = ids_centre(
+            &first,
+            UiAction::Invoke(ControlCommand::InformationSelectTag(0)),
+        );
         assert!(app.information.wheel(over_list, -10_000.0));
         let frame = ids_frame(&app);
         let late: Vec<(u32, UiAction)> = frame
             .actions
             .iter()
             .filter_map(|(_, action)| match action {
-                UiAction::Invoke(ControlCommand::InformationSelectTag(n)) if *n >= 30 => Some((*n, *action)),
+                UiAction::Invoke(ControlCommand::InformationSelectTag(n)) if *n >= 30 => {
+                    Some((*n, *action))
+                }
                 _ => None,
             })
             .collect();
-        assert!(late.len() >= 2, "rows past the 30th are on screen: {late:?}");
-        assert_eq!(frame.shared_ids(), Vec::<u32>::new(), "no two click areas share an id");
+        assert!(
+            late.len() >= 2,
+            "rows past the 30th are on screen: {late:?}"
+        );
+        assert_eq!(
+            frame.shared_ids(),
+            Vec::<u32>::new(),
+            "no two click areas share an id"
+        );
         for (n, action) in late {
-            assert_eq!(ids_click(&frame, ids_centre(&frame, action)), vec![action], "row {n} answers alone");
+            assert_eq!(
+                ids_click(&frame, ids_centre(&frame, action)),
+                vec![action],
+                "row {n} answers alone"
+            );
         }
         let handle = ids_centre(&frame, UiAction::InformationScroll(true));
-        assert_eq!(ids_click(&frame, handle), vec![UiAction::InformationScroll(true)]);
+        assert_eq!(
+            ids_click(&frame, handle),
+            vec![UiAction::InformationScroll(true)]
+        );
     }
 
     /// `SpeciesPanel.OpenPanel` calls `GlobalLineageManager.UpdateEffectiveSpeciesSpan()`: the used span takes the species that are active when the
@@ -13527,21 +14146,36 @@ mod sprite_renderer_tests {
             (record.genome.clone(), record.brain.clone())
         };
         let species: Vec<_> = (0..25)
-            .map(|n| app.world.species.add_template_species(&format!("Zz{} zzspecies", "a".repeat(n + 1)), "", &genome, &brain))
+            .map(|n| {
+                app.world.species.add_template_species(
+                    &format!("Zz{} zzspecies", "a".repeat(n + 1)),
+                    "",
+                    &genome,
+                    &brain,
+                )
+            })
             .collect();
         let (base, scaling) = (
             app.world.settings.independents.species_genetic_span,
             app.world.settings.independents.species_span_scaling_factor,
         );
         // 22 of the 25 species have a member; the log (five of them: the panel wants that many records) drops the three that have none.
-        app.world.species.reconcile_counts_by_species(species.iter().take(22).map(|id| (*id, 1_u32)));
+        app.world
+            .species
+            .reconcile_counts_by_species(species.iter().take(22).map(|id| (*id, 1_u32)));
         for _ in 0..5 {
             app.world.species.log_stats_with(&[]);
         }
         assert_eq!(app.world.species.active_species().len(), 22);
-        assert!((app.lineage_effective_span() - (base + 5.0 * scaling)).abs() < 1e-6, "the span still counts the 25 it was last computed with");
+        assert!(
+            (app.lineage_effective_span() - (base + 5.0 * scaling)).abs() < 1e-6,
+            "the span still counts the 25 it was last computed with"
+        );
         app.apply_ui_actions(&[UiAction::Invoke(crate::ui::ControlCommand::OpenLineage)]);
-        assert!((app.lineage_effective_span() - (base + 2.0 * scaling)).abs() < 1e-6, "the panel's opening recounts the active species: 22");
+        assert!(
+            (app.lineage_effective_span() - (base + 2.0 * scaling)).abs() < 1e-6,
+            "the panel's opening recounts the active species: 22"
+        );
     }
 
     #[test]
@@ -15569,14 +16203,26 @@ mod sprite_renderer_tests {
         let edit = app.value_edit.as_ref().expect("the field opens");
         assert_eq!(edit.text, crate::value_edit::dotnet_float_string(app.speed));
         type_into(&mut app, "7.5");
-        press_key(&mut app, FrameInput { enter: true, ..FrameInput::default() });
+        press_key(
+            &mut app,
+            FrameInput {
+                enter: true,
+                ..FrameInput::default()
+            },
+        );
         assert!(app.value_edit.is_none(), "Enter closes the field");
         assert_eq!(app.speed, 7.5);
         assert!(!app.paused, "a positive target time scale forces play");
         // A zero is a pause (`engineTimeScale` 0); the target keeps its place on the slider.
         app.apply_ui_actions(&[UiAction::DynEditValue(FieldRef::TimeSpeed)]);
         type_into(&mut app, "0");
-        press_key(&mut app, FrameInput { enter: true, ..FrameInput::default() });
+        press_key(
+            &mut app,
+            FrameInput {
+                enter: true,
+                ..FrameInput::default()
+            },
+        );
         assert!(app.paused);
         // Escape or a press elsewhere leaves it as it was.
         let speed = app.speed;
@@ -15599,12 +16245,22 @@ mod sprite_renderer_tests {
         for (field, typed) in [(PELLET_SIZE, "100"), (POS_X, "5")] {
             app.apply_ui_actions(&[UiAction::DynEditValue(FieldRef::Zone(index, field))]);
             type_into(&mut app, typed);
-            press_key(&mut app, FrameInput { enter: true, ..FrameInput::default() });
+            press_key(
+                &mut app,
+                FrameInput {
+                    enter: true,
+                    ..FrameInput::default()
+                },
+            );
         }
         let config = &app.world.zones.zones[usize::from(index)].config.0;
         assert_eq!(config.pellet_size, 100.0, "{}", app.last_action);
         // The position the game clamps to its range (and keeps the zone inside the area): a 5 is not kept.
-        assert!(config.pos_x <= 1.0 && config.pos_x > 0.0, "{}", config.pos_x);
+        assert!(
+            config.pos_x <= 1.0 && config.pos_x > 0.0,
+            "{}",
+            config.pos_x
+        );
     }
 
     /// A tester: "the bibites vibrate when you lock onto one". `CameraManager.LateUpdate` puts the camera on the followed bibite AFTER the frame's physics,
@@ -15625,12 +16281,22 @@ mod sprite_renderer_tests {
             let before = app.world.bibites.get(id).expect("alive").pos;
             let ticks = app.sim_ticks;
             app.advance(fixed);
-            assert_eq!(app.sim_ticks, ticks + 1, "a frame as long as a tick runs one tick");
+            assert_eq!(
+                app.sim_ticks,
+                ticks + 1,
+                "a frame as long as a tick runs one tick"
+            );
             let after = app.world.bibites.get(id).expect("alive").pos;
             moved += usize::from(after != before);
-            assert_eq!(app.camera.center, after, "the camera is where the bibite is after the tick, not where it was before it");
+            assert_eq!(
+                app.camera.center, after,
+                "the camera is where the bibite is after the tick, not where it was before it"
+            );
         }
-        assert!(moved > 0, "the bibite moved, or the test would not see the lag");
+        assert!(
+            moved > 0,
+            "the bibite moved, or the test would not see the lag"
+        );
         // Frames that run no tick (a display faster than the ticks) keep the bibite in the middle as well.
         for _ in 0..4 {
             app.advance(fixed / 4.0);
@@ -15954,11 +16620,17 @@ mod sprite_renderer_tests {
             .world
             .spawn_pellet_with_amount(PelletKind::Plant, Vec2::new(40.0, 40.0), 20.0)
             .expect("a plant pellet");
-        assert!(!app.world.pellets.is_decaying(plant), "plants do not decay by default");
+        assert!(
+            !app.world.pellets.is_decaying(plant),
+            "plants do not decay by default"
+        );
         // The Energy tab's Decay switch of the Plant block (`SettingsUpdater.UpdateDecay`): the plants that are already there start to decay,
         // with a fresh timer and no rot; switched off again they leave the decay processor.
         app.apply_ui_actions(&[UiAction::MaterialToggle(0)]);
-        assert!(app.world.pellets.is_decaying(plant), "the switch registered the plant that was already there");
+        assert!(
+            app.world.pellets.is_decaying(plant),
+            "the switch registered the plant that was already there"
+        );
         assert_eq!(app.world.pellets.rot_amount(plant), Some(0.0));
         app.apply_ui_actions(&[UiAction::MaterialToggle(0)]);
         assert!(!app.world.pellets.is_decaying(plant));
@@ -16238,7 +16910,12 @@ mod sprite_renderer_tests {
         let base = app.world.settings_changers[0].settings_bases[0].clone();
         assert_eq!(base.key, free[0].key);
         assert!(app.world.is_animated(&base.key));
-        assert!(!app.animator_available().iter().any(|entry| entry.key == base.key), "no second animator for it");
+        assert!(
+            !app.animator_available()
+                .iter()
+                .any(|entry| entry.key == base.key),
+            "no second animator for it"
+        );
         // An animated setting cannot be edited by hand.
         let index = crate::setting_ui_data::SETTING_UI
             .iter()
@@ -16247,7 +16924,10 @@ mod sprite_renderer_tests {
         let row = &crate::setting_ui_data::SETTING_UI[index];
         let before = crate::dyn_panel::read_value(&app.world.settings, row);
         app.dyn_slide(index, (0.0, 100.0), 10.0);
-        assert_eq!(crate::dyn_panel::read_value(&app.world.settings, row), before);
+        assert_eq!(
+            crate::dyn_panel::read_value(&app.world.settings, row),
+            before
+        );
         // The card's start slider, repeat toggle, base value (typed) and name.
         app.animator_set_value(ze::animator_ref(0), ANIM_START, 7200.0, true);
         assert_eq!(app.world.settings_changers[0].start, 7200.0);
@@ -16256,8 +16936,10 @@ mod sprite_renderer_tests {
         app.apply_typed_value(FieldRef::Zone(ze::animator_ref(0), ANIM_BASE_FIRST), 0.25);
         assert_eq!(app.world.settings_changers[0].settings_bases[0].base, 0.25);
         app.zone_name_edit = Some((usize::from(ze::animator_ref(0)), "Slow".to_owned()));
-        let mut enter = FrameInput::default();
-        enter.enter = true;
+        let enter = FrameInput {
+            enter: true,
+            ..Default::default()
+        };
         app.edit_zone_name(&enter);
         assert_eq!(app.world.settings_changers[0].name, "Slow");
         // The cross of the base lets the setting go.
@@ -16286,7 +16968,9 @@ mod sprite_renderer_tests {
             app.apply_ui_actions(&[UiAction::Invoke(ControlCommand::OpenAnimatorCreator)]);
             app.apply_ui_actions(&[UiAction::Invoke(ControlCommand::SubmitAnimatorCreator)]);
         }
-        let order = |app: &App| crate::dyn_panel::card_order(&app.dyn_panel.order, 3, app.world.settings_changers.len());
+        let order = |app: &App| {
+            crate::dyn_panel::card_order(&app.dyn_panel.order, 3, app.world.settings_changers.len())
+        };
         assert_eq!(order(&app), vec![0, 1, 2]);
         // The third card goes up one place; the first cannot go up; the data keeps its order.
         app.apply_ui_actions(&[UiAction::ListMove(3, 2, true)]);
@@ -16308,9 +16992,15 @@ mod sprite_renderer_tests {
         app.apply_ui_actions(&[UiAction::Invoke(ControlCommand::AddZoneGroup)]);
         app.apply_ui_actions(&[UiAction::Invoke(ControlCommand::AddZoneGroup)]);
         app.apply_ui_actions(&[UiAction::ListMove(1, 1, true)]);
-        assert_eq!(crate::dyn_panel::card_order(&app.dyn_panel.order, 1, 2), vec![1, 0]);
+        assert_eq!(
+            crate::dyn_panel::card_order(&app.dyn_panel.order, 1, 2),
+            vec![1, 0]
+        );
         app.delete_zone_group(1);
-        assert_eq!(crate::dyn_panel::card_order(&app.dyn_panel.order, 1, 1), vec![0]);
+        assert_eq!(
+            crate::dyn_panel::card_order(&app.dyn_panel.order, 1, 1),
+            vec![0]
+        );
     }
 
     #[test]
@@ -16339,7 +17029,10 @@ mod sprite_renderer_tests {
         let at = screen(&mut app, [20_000.0, 1.8]);
         app.animator_graph_drag(at);
         let moved = app.world.settings_changers[0].points[1];
-        assert!((moved.x - 20_000.0).abs() < 200.0 && (moved.y - 1.8).abs() < 0.02, "{moved:?}");
+        assert!(
+            (moved.x - 20_000.0).abs() < 200.0 && (moved.y - 1.8).abs() < 0.02,
+            "{moved:?}"
+        );
         app.animator_graph_release();
         assert!(app.animator.drag.is_none());
         // The point panel's typed time moves the selected point; the easing slider and the interpolation dropdown change it.
@@ -16382,12 +17075,18 @@ mod sprite_renderer_tests {
         // `+`: "Pockets<n>" with ten zones, its card open.
         app.apply_ui_actions(&[UiAction::Invoke(ControlCommand::AddZoneGroup)]);
         assert_eq!(app.world.zone_groups.len(), groups + 1);
-        assert_eq!(app.world.zone_groups[groups].name, format!("Pockets{groups}"));
+        assert_eq!(
+            app.world.zone_groups[groups].name,
+            format!("Pockets{groups}")
+        );
         assert_eq!(app.world.zones.zones.len(), zones + 10);
         assert!(app.dyn_panel.open_items.contains(&(1, groups as u16)));
         // The count slider's typed value regenerates the zones (a group is addressed by `group_ref`).
         let group = groups;
-        app.apply_typed_value(crate::dyn_panel::FieldRef::Zone(ze::group_ref(group), GROUP_COUNT), 4.0);
+        app.apply_typed_value(
+            crate::dyn_panel::FieldRef::Zone(ze::group_ref(group), GROUP_COUNT),
+            4.0,
+        );
         assert_eq!(app.world.zone_groups[group].zone_count, 4);
         assert_eq!(app.world.zones.zones.len(), zones + 4);
         // "Count scales with sim" keeps the zones' number and swaps the slider.
@@ -16395,28 +17094,39 @@ mod sprite_renderer_tests {
         assert!(app.world.zone_groups[group].scale_with_sim);
         assert_eq!(app.world.zones.zones.len(), zones + 4);
         // A template field reaches the group's zones.
-        app.edit_zone(usize::from(ze::template_ref(group)), |zone, _| zone.fertility = 7.0);
+        app.edit_zone(usize::from(ze::template_ref(group)), |zone, _| {
+            zone.fertility = 7.0
+        });
         let first = app.world.zones.group_span(group as u32).0;
         assert_eq!(app.world.zones.zones[first].config.fertility, 7.0);
         // The name is typed through the same field as a zone's.
         app.apply_ui_actions(&[UiAction::ZoneNameEdit(ze::group_ref(group))]);
-        assert_eq!(app.zone_name_edit.as_ref().map(|(_, text)| text.as_str()), Some(format!("Pockets{groups}").as_str()));
+        assert_eq!(
+            app.zone_name_edit.as_ref().map(|(_, text)| text.as_str()),
+            Some(format!("Pockets{groups}").as_str())
+        );
         app.zone_name_edit = Some((usize::from(ze::group_ref(group)), "Lakes".to_owned()));
-        let mut enter = FrameInput::default();
-        enter.enter = true;
+        let enter = FrameInput {
+            enter: true,
+            ..Default::default()
+        };
         app.edit_zone_name(&enter);
         assert_eq!(app.world.zone_groups[group].name, "Lakes");
         assert_eq!(app.world.zones.zones[first].config.name, "Lakes_0");
         // The reroll button moves the zones; the bar closes the card; "remove all" does nothing.
         let before = app.world.zones.zones[first].config.pos_x;
-        app.apply_ui_actions(&[UiAction::Invoke(ControlCommand::RerollZoneGroup(group as u16))]);
+        app.apply_ui_actions(&[UiAction::Invoke(ControlCommand::RerollZoneGroup(
+            group as u16,
+        ))]);
         assert_ne!(app.world.zones.zones[first].config.pos_x, before);
         app.apply_ui_actions(&[UiAction::ZoneOpen(1, group as u16)]);
         assert!(!app.dyn_panel.open_items.contains(&(1, group as u16)));
         app.apply_ui_actions(&[UiAction::Invoke(ControlCommand::ClearZoneGroups)]);
         assert_eq!(app.world.zone_groups.len(), groups + 1);
         // Delete: the group and its zones go at once.
-        app.apply_ui_actions(&[UiAction::Invoke(ControlCommand::DeleteZoneGroup(group as u16))]);
+        app.apply_ui_actions(&[UiAction::Invoke(ControlCommand::DeleteZoneGroup(
+            group as u16,
+        ))]);
         assert_eq!(app.world.zone_groups.len(), groups);
         assert_eq!(app.world.zones.zones.len(), zones);
     }
@@ -16874,8 +17584,15 @@ mod simulation_thread_tests {
         assert!((app.camera.zoom - 12.0).abs() < 1e-4);
         app.set_viewport(1920.0, 1080.0);
         assert_eq!(app.view_mode, ViewMode::Manual);
-        assert!((app.camera.zoom - 18.0).abs() < 1e-4, "720 px for 60 units is 12, 1080 px is 18 ({})", app.camera.zoom);
-        assert!((app.camera.screen.y / (2.0 * app.camera.zoom) - 30.0).abs() < 1e-3, "still 30 units to the edge");
+        assert!(
+            (app.camera.zoom - 18.0).abs() < 1e-4,
+            "720 px for 60 units is 12, 1080 px is 18 ({})",
+            app.camera.zoom
+        );
+        assert!(
+            (app.camera.screen.y / (2.0 * app.camera.zoom) - 30.0).abs() < 1e-3,
+            "still 30 units to the edge"
+        );
         // Only the height counts: a wider window shows more to the sides.
         app.set_viewport(2400.0, 1080.0);
         assert!((app.camera.zoom - 18.0).abs() < 1e-4);

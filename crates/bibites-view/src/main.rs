@@ -49,14 +49,17 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod achievements;
+mod animator_session;
+mod animators;
 mod app;
 mod assets;
 mod autopanner;
-mod kerning;
 mod bibite_editor;
 mod biology_popups;
 mod biology_popups_data;
 mod biology_view;
+mod blood_particles;
+mod blood_sheet;
 mod brain_editor;
 mod brain_editor_ui;
 mod brain_layout;
@@ -67,16 +70,19 @@ mod challenge_run;
 mod challenge_tracker;
 mod dropdown;
 mod dyn_panel;
+mod error_popup;
 mod expanded_brain;
 mod expanded_brain_ui;
 mod gene_analysis;
 mod gene_info_data;
 mod hud;
+mod importer;
 mod information_panel;
+mod inspector_brain;
 mod internals;
 mod internals_shaders;
-mod inspector_brain;
 mod item_help_data;
+mod kerning;
 mod lineage_graph;
 mod lineage_mesh;
 mod lineage_mesh_view;
@@ -87,40 +93,37 @@ mod machine_calibration;
 mod menu;
 mod menu_video;
 mod node_info_data;
-mod blood_particles;
-mod sprite_export;
-mod text_field;
-mod error_popup;
-mod blood_sheet;
 mod panel_layout;
 mod phero_particles;
 mod placer_panel;
 mod preview;
 mod render;
 mod save_dialog;
-mod scenario_saver;
 mod save_panel;
 mod scenario_editor;
+mod scenario_saver;
 mod scrollbar;
 mod selection;
 mod selection_ui;
 mod setting_ui_data;
 mod settings_pages;
 mod sim_thread;
-mod tick_overlap;
 mod skin;
 mod species_info_layout_data;
 mod species_panel;
+mod sprite_export;
 mod sprites;
 mod stats_layout_data;
 mod stats_states;
-mod stomach_sim;
 mod stats_values;
+mod stomach_sim;
 mod tail_mesh;
 mod target_weights;
 mod template_editor;
 mod template_editor_ui;
+mod text_field;
 mod text_sdf;
+mod tick_overlap;
 mod time_format;
 mod time_keeper;
 mod tooltip;
@@ -134,13 +137,13 @@ mod user_settings;
 mod value_edit;
 mod warning_popup;
 mod warnings;
-mod animator_session;
-mod animators;
 mod zone_cards;
 mod zone_editor;
 mod zone_preview;
 
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use bibites_core::brain::Output as BrainOutput;
 use bibites_core::math::Vec2;
@@ -615,9 +618,13 @@ fn run() -> Result<(), String> {
                 let _ = menu.editor_action(ui::UiAction::DynTab(tab));
             }
             for preset in &args.add_animators {
-                let _ = menu.editor_action(ui::UiAction::Invoke(ui::ControlCommand::OpenAnimatorCreator));
+                let _ = menu.editor_action(ui::UiAction::Invoke(
+                    ui::ControlCommand::OpenAnimatorCreator,
+                ));
                 menu.editor_creator_preset_for_capture(*preset);
-                let _ = menu.editor_action(ui::UiAction::Invoke(ui::ControlCommand::SubmitAnimatorCreator));
+                let _ = menu.editor_action(ui::UiAction::Invoke(
+                    ui::ControlCommand::SubmitAnimatorCreator,
+                ));
             }
             for _ in 0..args.add_zone_groups {
                 menu.editor_add_for_capture(1);
@@ -660,12 +667,16 @@ fn run() -> Result<(), String> {
             // A press on a slider, the pointer dragged to a second point and the button let go: the window's own calls, in a row.
             for (from, to) in args.menu_drags.iter().copied() {
                 let (w, h) = (args.width as f32, args.height as f32);
-                let under = menu.slider_under(&themed.ui, &mut fonts, w, h, themed.runtime.as_ref(), from);
-                let _ = menu.click_native(&themed.ui, &mut fonts, w, h, themed.runtime.as_ref(), from);
+                let under =
+                    menu.slider_under(&themed.ui, &mut fonts, w, h, themed.runtime.as_ref(), from);
+                let _ =
+                    menu.click_native(&themed.ui, &mut fonts, w, h, themed.runtime.as_ref(), from);
                 let held = menu.slider_dragging();
                 let moved = menu.slider_drag_move(to);
                 menu.slider_release();
-                println!("menu-drag: slider under the press: {under}, held after it: {held}, moved by the drag: {moved}");
+                println!(
+                    "menu-drag: slider under the press: {under}, held after it: {held}, moved by the drag: {moved}"
+                );
             }
             if let Some(path) = args.menu_champion.as_ref() {
                 menu.set_champion(path.clone());
@@ -767,7 +778,9 @@ fn apply_user_settings(app: &mut App, settings: &user_settings::UserSettings) {
         assets.background.zone_base = [fertility[0], fertility[1], fertility[2]];
         assets.background.color = settings.color("Background Color");
         settings.apply_grid(&mut assets.background);
-        assets.background.texture = settings.flag("Show Experimental Background").then(|| settings.color("Texture Color"));
+        assets.background.texture = settings
+            .flag("Show Experimental Background")
+            .then(|| settings.color("Texture Color"));
     }
     app.scene_options.grid = settings.flag("Show Grid");
     app.scene_options.pheromones = settings.flag("Show Pheromones");
@@ -816,7 +829,10 @@ fn time_load_list(args: &Args) {
     }
     let checked = started.elapsed();
     println!("saves in the list: {saves}");
-    println!("the click on Load returned after {:.0} ms", click.as_secs_f64() * 1000.0);
+    println!(
+        "the click on Load returned after {:.0} ms",
+        click.as_secs_f64() * 1000.0
+    );
     println!(
         "the check of every save ran beside the window for {:.0} ms more; {} unreadable (popups)",
         (checked - click).as_secs_f64() * 1000.0,
@@ -861,7 +877,9 @@ fn user_settings_file() -> PathBuf {
 /// `showBrainDifferences`): a change made in the window is stored.
 /// F12: the window's current picture (menu or world, UI included) as `screenshots/rustibites-<time>.png` next to the program.
 fn save_window_capture() {
-    let seconds = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |duration| duration.as_secs());
+    let seconds = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs());
     let dir = std::path::Path::new("screenshots");
     let path = dir.join(format!("rustibites-{seconds}.png"));
     if std::fs::create_dir_all(dir).is_ok() {
@@ -898,7 +916,10 @@ fn persist_view_toggles(app: &App) {
         return;
     }
     let mut settings = load_user_settings();
-    for (label, value, before) in [("Sort Biology Panel Energy Details", now.0, last.0), ("Show Difference", now.1, last.1)] {
+    for (label, value, before) in [
+        ("Sort Biology Panel Energy Details", now.0, last.0),
+        ("Show Difference", now.1, last.1),
+    ] {
         if value != before
             && let Some(index) = user_settings::index_of(label)
         {
@@ -925,6 +946,79 @@ fn use_game_storage(app: &mut App) {
         "storage: saves, scenarios and bibites go to {}",
         app.storage.root.display()
     );
+}
+
+/// Imports supported files dropped onto the window and refreshes every open library.
+fn handle_dropped_files(
+    files: Vec<macroquad::DroppedFile>,
+    app: &mut App,
+    menu: &mut Option<menu::MenuState>,
+    overlay_menu: &mut Option<menu::MenuState>,
+    menu_dirty: &mut bool,
+    overlay_dirty: &mut bool,
+) {
+    if files.is_empty() {
+        return;
+    }
+
+    let mut messages = Vec::new();
+    let mut imported = false;
+    for dropped in files {
+        let Some(path) = dropped.path else {
+            let message = "Import failed: the dropped file path is unavailable".to_owned();
+            app.error_popups
+                .push(("Import failed".to_owned(), message.clone()));
+            messages.push(message);
+            continue;
+        };
+        match importer::import_file(&path, &app.storage) {
+            Ok(file) => {
+                imported = true;
+                let kind = match file.kind {
+                    importer::ImportedFileKind::Save => "save",
+                    importer::ImportedFileKind::Bibite => "bibite",
+                    importer::ImportedFileKind::Template => "template",
+                };
+                messages.push(format!(
+                    "Imported {kind}: {}",
+                    file.path.file_name().unwrap_or_default().to_string_lossy()
+                ));
+            }
+            Err(error) => {
+                let message = format!(
+                    "Import failed for {}: {error}",
+                    path.file_name().unwrap_or_default().to_string_lossy()
+                );
+                app.error_popups
+                    .push(("Import failed".to_owned(), message.clone()));
+                messages.push(message);
+            }
+        }
+    }
+
+    let message = messages.join("; ");
+    if imported {
+        app.refresh_imported_content();
+        let root = app.storage.root.clone();
+        if let Some(menu) = menu {
+            menu.refresh_after_import(&root, message.clone());
+            *menu_dirty = true;
+        }
+        if let Some(menu) = overlay_menu {
+            menu.refresh_after_import(&root, message.clone());
+            *overlay_dirty = true;
+        }
+    } else {
+        if let Some(menu) = menu {
+            menu.report_import(&message);
+            *menu_dirty = true;
+        }
+        if let Some(menu) = overlay_menu {
+            menu.report_import(&message);
+            *overlay_dirty = true;
+        }
+    }
+    app.last_action = message;
 }
 
 /// Data roots the title menu reads scenarios/saves from, in priority order: the
@@ -1003,7 +1097,12 @@ fn run_menu_screenshot(
         );
         let built = started.elapsed();
         let overlay = menu::menu_overlay(&themed.ui, &frame, &mut themed.fonts);
-        picture = Some(render::render_ui_only(args.width, args.height, 1, Some(overlay)));
+        picture = Some(render::render_ui_only(
+            args.width,
+            args.height,
+            1,
+            Some(overlay),
+        ));
         passes.push((started.elapsed(), built));
     }
     let Some(image) = picture else {
@@ -1152,105 +1251,105 @@ fn load_themed_ui(args: &Args) -> Option<ThemedUi> {
     }
     let t0 = std::time::Instant::now();
     match ui::UiAssets::discover() {
-        Ok(Some(mut atlas)) => match {
+        Ok(Some(mut atlas)) => {
             eprintln!("timing: ui assets discovered {:?}", t0.elapsed());
-            ui::FontSet::load(&atlas)
-        } {
-            Ok(mut fonts) => {
-                let text_mode = match args.ui_text.as_deref() {
-                    Some("ttf") => ui::TextMode::Ttf,
-                    Some("sdf") => ui::TextMode::Sdf,
-                    _ => ui::TextMode::Auto,
-                };
-                fonts.set_text_mode(text_mode);
-                eprintln!(
-                    "ui: {} textures, fonts loaded (text {text_mode:?}, sdf {})",
-                    atlas.texture_count(),
-                    fonts.using_sdf(),
-                );
-                eprintln!("timing: fonts {:?}", t0.elapsed());
-                let use_runtime = args.runtime_ui || Path::new(NATIVE_ATLAS).is_file();
-                let runtime = if use_runtime {
-                    let native = Path::new(NATIVE_ATLAS);
-                    let (mut runtime, loaded) = if native.is_file() {
-                        match ui_runtime::RuntimeUi::load_native(native) {
-                            Ok(runtime) => (runtime, true),
-                            Err(error) => {
-                                eprintln!("ui: native runtime atlas failed ({error})");
-                                return None;
-                            }
-                        }
-                    } else {
-                        match ui_runtime::RuntimeUi::discover() {
-                            Ok(Some(runtime)) => (runtime, false),
-                            Ok(None) => return None,
-                            Err(error) => {
-                                eprintln!("ui: runtime atlas failed ({error})");
-                                return None;
-                            }
-                        }
+            match ui::FontSet::load(&atlas) {
+                Ok(mut fonts) => {
+                    let text_mode = match args.ui_text.as_deref() {
+                        Some("ttf") => ui::TextMode::Ttf,
+                        Some("sdf") => ui::TextMode::Sdf,
+                        _ => ui::TextMode::Auto,
                     };
-                    eprintln!("timing: runtime layout {:?}", t0.elapsed());
-                    if loaded {
-                        runtime.adopt_native_fixed_sessions();
-                        eprintln!(
-                            "ui: native runtime atlas {} ({} sessions; menu/HUD composition native)",
-                            runtime.source.display(),
-                            runtime.extra_sessions.len() + 7
-                        );
-                    }
-                    if loaded {
-                        let background = Path::new(
-                            "assets/game/reference/functional_ui_native/menu_background/menu_background_title_1920x1080.png",
-                        );
-                        if background.is_file() {
-                            match atlas.add_texture_alias("menu_background", background) {
-                                Ok(_) => eprintln!("ui: native menu background loaded"),
+                    fonts.set_text_mode(text_mode);
+                    eprintln!(
+                        "ui: {} textures, fonts loaded (text {text_mode:?}, sdf {})",
+                        atlas.texture_count(),
+                        fonts.using_sdf(),
+                    );
+                    eprintln!("timing: fonts {:?}", t0.elapsed());
+                    let use_runtime = args.runtime_ui || Path::new(NATIVE_ATLAS).is_file();
+                    let runtime = if use_runtime {
+                        let native = Path::new(NATIVE_ATLAS);
+                        let (mut runtime, loaded) = if native.is_file() {
+                            match ui_runtime::RuntimeUi::load_native(native) {
+                                Ok(runtime) => (runtime, true),
                                 Err(error) => {
-                                    eprintln!("ui: native menu background failed: {error}")
+                                    eprintln!("ui: native runtime atlas failed ({error})");
+                                    return None;
                                 }
                             }
-                        }
-                        eprintln!("timing: background {:?}", t0.elapsed());
-                        match load_native_sprite_manifest(&mut atlas) {
-                            Ok(count) => {
-                                eprintln!("ui: native sprite manifest {count} entries resolved")
+                        } else {
+                            match ui_runtime::RuntimeUi::discover() {
+                                Ok(Some(runtime)) => (runtime, false),
+                                Ok(None) => return None,
+                                Err(error) => {
+                                    eprintln!("ui: runtime atlas failed ({error})");
+                                    return None;
+                                }
                             }
-                            Err(error) => eprintln!("ui: native sprite manifest: {error}"),
+                        };
+                        eprintln!("timing: runtime layout {:?}", t0.elapsed());
+                        if loaded {
+                            runtime.adopt_native_fixed_sessions();
+                            eprintln!(
+                                "ui: native runtime atlas {} ({} sessions; menu/HUD composition native)",
+                                runtime.source.display(),
+                                runtime.extra_sessions.len() + 7
+                            );
                         }
+                        if loaded {
+                            let background = Path::new(
+                                "assets/game/reference/functional_ui_native/menu_background/menu_background_title_1920x1080.png",
+                            );
+                            if background.is_file() {
+                                match atlas.add_texture_alias("menu_background", background) {
+                                    Ok(_) => eprintln!("ui: native menu background loaded"),
+                                    Err(error) => {
+                                        eprintln!("ui: native menu background failed: {error}")
+                                    }
+                                }
+                            }
+                            eprintln!("timing: background {:?}", t0.elapsed());
+                            match load_native_sprite_manifest(&mut atlas) {
+                                Ok(count) => {
+                                    eprintln!("ui: native sprite manifest {count} entries resolved")
+                                }
+                                Err(error) => eprintln!("ui: native sprite manifest: {error}"),
+                            }
+                        }
+                        eprintln!("timing: sprite manifest {:?}", t0.elapsed());
+                        Some(runtime)
+                    } else {
+                        None
+                    };
+                    if let Some(runtime) = runtime.as_ref() {
+                        let stats = runtime.stats();
+                        let panels = runtime.core_panels();
+                        let inspector_nodes = runtime
+                            .inspector_session
+                            .as_ref()
+                            .map_or(0, |session| session.node_count);
+                        eprintln!(
+                            "ui: layout {} ({} nodes, {} core panels; capture {} core nodes, {} inspector nodes)",
+                            runtime.source.display(),
+                            stats.nodes,
+                            panels.len(),
+                            runtime.session.core_panel_count,
+                            inspector_nodes,
+                        );
                     }
-                    eprintln!("timing: sprite manifest {:?}", t0.elapsed());
-                    Some(runtime)
-                } else {
-                    None
-                };
-                if let Some(runtime) = runtime.as_ref() {
-                    let stats = runtime.stats();
-                    let panels = runtime.core_panels();
-                    let inspector_nodes = runtime
-                        .inspector_session
-                        .as_ref()
-                        .map_or(0, |session| session.node_count);
-                    eprintln!(
-                        "ui: layout {} ({} nodes, {} core panels; capture {} core nodes, {} inspector nodes)",
-                        runtime.source.display(),
-                        stats.nodes,
-                        panels.len(),
-                        runtime.session.core_panel_count,
-                        inspector_nodes,
-                    );
+                    Some(ThemedUi {
+                        ui: atlas,
+                        fonts,
+                        runtime,
+                    })
                 }
-                Some(ThemedUi {
-                    ui: atlas,
-                    fonts,
-                    runtime,
-                })
+                Err(error) => {
+                    eprintln!("warning: UI fonts unusable ({error}); using simple HUD");
+                    None
+                }
             }
-            Err(error) => {
-                eprintln!("warning: UI fonts unusable ({error}); using simple HUD");
-                None
-            }
-        },
+        }
         Ok(None) => None,
         Err(error) => {
             eprintln!("warning: UI atlas unusable ({error}); using simple HUD");
@@ -1390,7 +1489,14 @@ fn build_ui_frame(app: &App, themed: &ThemedUi, width: f32, height: f32) -> ui::
                 );
             }
             // The scenario saver (a form over the whole screen); the overwrite question goes over it.
-            runtime.emit_scenario_saver(&mut frame, app, &themed.ui, themed.fonts.sdf(), width, height);
+            runtime.emit_scenario_saver(
+                &mut frame,
+                app,
+                &themed.ui,
+                themed.fonts.sdf(),
+                width,
+                height,
+            );
             // The confirmation popup (game wording and look) goes over everything.
             runtime.emit_confirm_dialog(
                 &mut frame,
@@ -1400,7 +1506,14 @@ fn build_ui_frame(app: &App, themed: &ThemedUi, width: f32, height: f32) -> ui::
                 width,
                 height,
             );
-            error_popup::emit_world(&mut frame, app, &themed.ui, themed.fonts.sdf(), width, height);
+            error_popup::emit_world(
+                &mut frame,
+                app,
+                &themed.ui,
+                themed.fonts.sdf(),
+                width,
+                height,
+            );
             // The Zones tab's Preview panel hangs left of the dynamic panel.
             zone_preview::emit(
                 &mut frame,
@@ -1434,6 +1547,155 @@ fn build_ui_frame(app: &App, themed: &ThemedUi, width: f32, height: f32) -> ui::
         }
         None => hud::build(app, &themed.ui, width, height),
     }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct UiFrameCacheKey {
+    width: u32,
+    height: u32,
+    cursor_x: u32,
+    cursor_y: u32,
+    time_text: String,
+    hud_text: u64,
+    speed: u32,
+    flags: u32,
+    seed: u64,
+}
+
+struct CachedUiFrame {
+    key: UiFrameCacheKey,
+    frame: Arc<ui::UiFrame>,
+}
+
+/// Key the themed base HUD by the text and controls it actually shows. Panels,
+/// pointer interaction and hover tooltips use the ordinary per-frame builder.
+fn ui_frame_cache_key(
+    app: &App,
+    themed: &ThemedUi,
+    width: f32,
+    height: f32,
+    input: FrameInput,
+) -> Option<UiFrameCacheKey> {
+    let idle_world_hud = themed.runtime.is_some()
+        && app.panels.top().is_none()
+        && !app.inspector_visible()
+        && app.selection.is_none()
+        && app.selected.is_none()
+        && app.selected_egg.is_none()
+        && app.selected_tool.is_none()
+        && app.selected_zone.is_none()
+        && !app.selected_autopan
+        && app.expanded_brain.is_none()
+        && app.dropdown_open.is_none()
+        && app.dropdown.is_none()
+        && app.scenario_saver.is_none()
+        && app.save_dialog.is_none()
+        && app.save_panel.is_none()
+        && app.confirm_dialog.is_none()
+        && app.error_popups.is_empty()
+        && !app.zone_preview_open
+        && !app.tool_panel_open
+        && !app.lineage_gate_popup
+        && app.challenge.is_none()
+        && !app.challenge_end_shown
+        && app.achievements.popup.is_none()
+        && app.placer.is_none()
+        && app.toolbar.iter().all(|panel| !panel.open)
+        && app.tool == ui::ToolKind::Inspect
+        && app.interaction.active.is_none()
+        && !input.primary_down
+        && !input.primary_pressed
+        && !input.primary_released
+        && input.wheel == 0.0
+        && app.tooltip.shown().is_none();
+    if !idle_world_hud {
+        return None;
+    }
+
+    let mut hud = std::collections::hash_map::DefaultHasher::new();
+    app.hud.population.hash(&mut hud);
+    app.hud.corpses.hash(&mut hud);
+    app.hud.eggs.hash(&mut hud);
+    app.hud.species.hash(&mut hud);
+    app.hud.generation_mean.to_bits().hash(&mut hud);
+    app.hud.age_mean_hours.to_bits().hash(&mut hud);
+    app.hud.plant_pellets.hash(&mut hud);
+    app.hud.meat_pellets.hash(&mut hud);
+    app.hud.plant_biomass.to_bits().hash(&mut hud);
+    app.hud.meat_biomass.to_bits().hash(&mut hud);
+    for entry in &app.hud.species_legend {
+        entry.id.hash(&mut hud);
+        entry.name.hash(&mut hud);
+        entry.count.hash(&mut hud);
+        entry.color.hash(&mut hud);
+    }
+
+    let mut flags = 0_u32;
+    for (index, enabled) in [
+        app.show_hud,
+        app.paused,
+        app.scene_options.zones,
+        app.scene_options.pellets,
+        app.scene_options.pheromones,
+        app.scene_options.grid,
+        app.scene_options.fov,
+        app.scene_options.targets,
+        app.show_ruler,
+        app.show_status_bars,
+        app.show_targets,
+        app.show_brain_differences,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        flags |= u32::from(enabled) << index;
+    }
+    Some(UiFrameCacheKey {
+        width: width.to_bits(),
+        height: height.to_bits(),
+        cursor_x: app.cursor.x.to_bits(),
+        cursor_y: app.cursor.y.to_bits(),
+        time_text: time_keeper::time_panel_text(app.simulated_time(), &app.time_keeper),
+        hud_text: hud.finish(),
+        speed: app.speed.to_bits(),
+        flags,
+        seed: app.seed,
+    })
+}
+
+fn ui_frame_cacheable_at_pointer(frame: &ui::UiFrame, cursor: Vec2) -> bool {
+    !frame.over(cursor) && !frame.tips.iter().any(|tip| tip.contains(cursor))
+}
+
+fn build_or_reuse_ui_frame(
+    cache: &mut Option<CachedUiFrame>,
+    app: &App,
+    themed: &ThemedUi,
+    width: f32,
+    height: f32,
+    input: FrameInput,
+) -> Arc<ui::UiFrame> {
+    let Some(key) = ui_frame_cache_key(app, themed, width, height, input) else {
+        *cache = None;
+        return Arc::new(build_ui_frame(app, themed, width, height));
+    };
+    if let Some(cached) = cache.as_ref()
+        && cached.key == key
+        && ui_frame_cacheable_at_pointer(&cached.frame, app.cursor)
+    {
+        return Arc::clone(&cached.frame);
+    }
+
+    let frame = Arc::new(build_ui_frame(app, themed, width, height));
+    if ui_frame_cacheable_at_pointer(&frame, app.cursor) {
+        *cache = Some(CachedUiFrame {
+            key,
+            frame: Arc::clone(&frame),
+        });
+    } else {
+        *cache = None;
+    }
+    frame
 }
 
 /// The Bibite Editor alone (the title menu has no world HUD): its screen and its tooltips.
@@ -1637,14 +1899,21 @@ fn run_window(
         // start: a fullscreen setting switches it to the monitor's, and the UI is laid out for the size the click lands on); the real-window
         // captures of `tools/window_capture.ps1` then show a panel in the state those clicks leave it in. Points are window pixels.
         let mut scripted_clicks: Vec<Vec2> = if menu.is_none() {
-            args.click.into_iter().chain(args.extra_clicks.iter().copied()).collect()
+            args.click
+                .into_iter()
+                .chain(args.extra_clicks.iter().copied())
+                .collect()
         } else {
             Vec::new()
         };
         let mut world_frames = 0usize;
         let self_shot = self_shot_request();
         let textures = render::upload_atlases(app.assets.as_ref());
-        let hue_material = if args.gpu_hue_shader && machine_calibration::calibrator().graphics().is_none_or(|graphics| graphics.prefers_gpu_shader()) {
+        let hue_material = if args.gpu_hue_shader
+            && machine_calibration::calibrator()
+                .graphics()
+                .is_none_or(|graphics| graphics.prefers_gpu_shader())
+        {
             let skin_params = app
                 .assets
                 .as_ref()
@@ -1674,19 +1943,21 @@ fn run_window(
         let zone_material = match render::GpuZoneMaterial::load() {
             Ok(material) => Some(material),
             Err(error) => {
-                eprintln!("warning: {error}; the zones are drawn by the software rasteriser at a quarter of the resolution");
+                eprintln!(
+                    "warning: {error}; the zones are drawn by the software rasteriser at a quarter of the resolution"
+                );
                 None
             }
         };
-        let gpu_ui = themed
-            .as_ref()
-            .and_then(|themed| match ui::upload_macroquad(&themed.ui, themed.fonts.sdf_handle()) {
+        let gpu_ui = themed.as_ref().and_then(|themed| {
+            match ui::upload_macroquad(&themed.ui, themed.fonts.sdf_handle()) {
                 Ok(gpu) => Some(gpu),
                 Err(error) => {
                     eprintln!("warning: UI upload failed ({error}); using simple HUD");
                     None
                 }
-            });
+            }
+        });
         eprintln!(
             "renderer: {} ({} atlas textures)",
             if app.assets.is_some() {
@@ -1702,10 +1973,11 @@ fn run_window(
         let mut menu_tooltip = tooltip::State::default();
         let mut menu_dirty = true;
         let mut loading_waited = false;
+        type WorldLoadRx = std::sync::mpsc::Receiver<
+            Result<(LoadedWorld, Option<challenge_run::ChallengeSetup>), String>,
+        >;
         // The world the Loading screen is waiting for: it is read on a thread of its own so that the window keeps answering.
-        let mut world_loader: Option<
-            std::sync::mpsc::Receiver<Result<(LoadedWorld, Option<challenge_run::ChallengeSetup>), String>>,
-        > = None;
+        let mut world_loader: Option<WorldLoadRx> = None;
         let mut capture_window = false;
         // The title screen's animated background (the game's looping `showOff.webm`).
         let mut menu_video: Option<menu_video::MenuVideo> = None;
@@ -1720,6 +1992,7 @@ fn run_window(
         let mut overlay_texture: Option<Texture2D> = None;
         let mut overlay_dirty = true;
         let mut frame_log = FrameLog::from_env();
+        let mut ui_frame_cache: Option<CachedUiFrame> = None;
         let mut pool_switches_logged = 0_u32;
         // What the Calibration page said when it was last painted (it is painted again when this changes).
         let mut calibration_line = String::new();
@@ -1732,10 +2005,25 @@ fn run_window(
             app.join_overlapped_ticks();
             log_pool_switches(&mut app.world, &mut pool_switches_logged);
             app.begin_frame();
+            handle_dropped_files(
+                macroquad::input::get_dropped_files(),
+                &mut app,
+                &mut menu,
+                &mut overlay_menu,
+                &mut menu_dirty,
+                &mut overlay_dirty,
+            );
             // The machine's calibration (Settings > Calibration): a new result, or the check box, reaches the world that is open, and the test of the graphics
             // follows the processor's part of the test.
             let world_running = menu.is_none() && !app.paused;
-            calibration_frame(&mut app, &args, world_running, &textures, hue_material.as_ref(), zone_material.as_ref());
+            calibration_frame(
+                &mut app,
+                &args,
+                world_running,
+                &textures,
+                hue_material.as_ref(),
+                zone_material.as_ref(),
+            );
             // The title screen's background video is decoded by a process of its own: it stops while the test runs (the cores it takes would be measured) and starts again after.
             if machine_calibration::calibrator().running() {
                 if menu_video.take().is_some() {
@@ -1818,18 +2106,31 @@ fn run_window(
                         let challenge = state.pending_challenge().cloned();
                         let (seed, bibites, threads) = (args.seed, args.bibites, args.threads);
                         let (sender, receiver) = std::sync::mpsc::channel();
-                        let spawned = std::thread::Builder::new().name("world-loader".to_owned()).spawn(move || {
-                            let started = std::time::Instant::now();
-                            let loaded = match challenge {
-                                Some(start) => LoadedWorld::load_challenge_start(&start, seed, threads),
-                                None => LoadedWorld::load(Some(&path), seed, bibites, threads).map(|loaded| (loaded, None)),
-                            };
-                            eprintln!("load: {} took {:.1} s", path.display(), started.elapsed().as_secs_f32());
-                            let _ = sender.send(loaded);
-                        });
+                        let spawned = std::thread::Builder::new()
+                            .name("world-loader".to_owned())
+                            .spawn(move || {
+                                let started = std::time::Instant::now();
+                                let loaded = match challenge {
+                                    Some(start) => {
+                                        LoadedWorld::load_challenge_start(&start, seed, threads)
+                                    }
+                                    None => LoadedWorld::load(Some(&path), seed, bibites, threads)
+                                        .map(|loaded| (loaded, None)),
+                                };
+                                eprintln!(
+                                    "load: {} took {:.1} s",
+                                    path.display(),
+                                    started.elapsed().as_secs_f32()
+                                );
+                                let _ = sender.send(loaded);
+                            });
                         match spawned {
                             Ok(_) => world_loader = Some(receiver),
-                            Err(error) => loading = Some(Err(format!("could not start a thread to load the world: {error}"))),
+                            Err(error) => {
+                                loading = Some(Err(format!(
+                                    "could not start a thread to load the world: {error}"
+                                )))
+                            }
                         }
                     }
                     if let Some(receiver) = world_loader.as_ref() {
@@ -1841,7 +2142,9 @@ fn run_window(
                             Err(std::sync::mpsc::TryRecvError::Empty) => {}
                             Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                                 world_loader = None;
-                                loading = Some(Err("the loading thread stopped before it had the world".to_owned()));
+                                loading =
+                                    Some(Err("the loading thread stopped before it had the world"
+                                        .to_owned()));
                             }
                         }
                     }
@@ -1895,7 +2198,10 @@ fn run_window(
                             if loaded_save && user_settings.flag("Pause After Load") {
                                 app.paused = true;
                             }
-                            eprintln!("load: the world is open after {:.1} s more on the window's own thread", opening.elapsed().as_secs_f32());
+                            eprintln!(
+                                "load: the world is open after {:.1} s more on the window's own thread",
+                                opening.elapsed().as_secs_f32()
+                            );
                             menu = None;
                             menu_texture = None;
                             continue;
@@ -2007,8 +2313,10 @@ fn run_window(
                         mouse_x * args.width as f32 / screen_width(),
                         mouse_y * args.height as f32 / screen_height(),
                     );
-                    state.ctrl_down = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
-                    state.shift_down = is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
+                    state.ctrl_down =
+                        is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
+                    state.shift_down =
+                        is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
                     if let Some(result) = state.click_native(
                         &themed.ui,
                         &mut themed.fonts,
@@ -2052,7 +2360,8 @@ fn run_window(
                             themed
                                 .as_ref()
                                 .and_then(|themed| themed.runtime.as_ref())
-                                .map(|runtime| runtime.menu_button_rects(args.width as f32, args.height as f32))
+                                .map(|runtime| runtime
+                                    .menu_button_rects(args.width as f32, args.height as f32))
                         );
                     }
                     if let Some(row) = row {
@@ -2071,7 +2380,9 @@ fn run_window(
                     if is_mouse_button_down(MouseButton::Left) && state.slider_drag_move(point) {
                         menu_dirty = true;
                     }
-                    if is_mouse_button_released(MouseButton::Left) || !is_mouse_button_down(MouseButton::Left) {
+                    if is_mouse_button_released(MouseButton::Left)
+                        || !is_mouse_button_down(MouseButton::Left)
+                    {
                         state.slider_release();
                     }
                 }
@@ -2116,7 +2427,9 @@ fn run_window(
                             state.editor_backspace();
                             menu_dirty = true;
                         }
-                        if (is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl)) && is_key_pressed(KeyCode::V) {
+                        if (is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl))
+                            && is_key_pressed(KeyCode::V)
+                        {
                             if let Some(text) = miniquad::window::clipboard_get() {
                                 state.editor_paste(&text);
                                 menu_dirty = true;
@@ -2127,8 +2440,10 @@ fn run_window(
                         }
                         {
                             use value_edit::CaretKey;
-                            let shift = is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
-                            let ctrl = is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
+                            let shift =
+                                is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
+                            let ctrl = is_key_down(KeyCode::LeftControl)
+                                || is_key_down(KeyCode::RightControl);
                             let key = [
                                 (KeyCode::Left, CaretKey::Left),
                                 (KeyCode::Right, CaretKey::Right),
@@ -2138,7 +2453,9 @@ fn run_window(
                             .into_iter()
                             .find(|(code, _)| is_key_pressed(*code))
                             .map(|(_, key)| key)
-                            .or_else(|| (ctrl && is_key_pressed(KeyCode::A)).then_some(CaretKey::SelectAll));
+                            .or_else(|| {
+                                (ctrl && is_key_pressed(KeyCode::A)).then_some(CaretKey::SelectAll)
+                            });
                             let delete = is_key_pressed(KeyCode::Delete);
                             if key.is_some() || delete {
                                 state.editor_caret_key(key, delete, shift);
@@ -2161,10 +2478,13 @@ fn run_window(
                 }
                 // The Calibration page's check box reaches the calibrator at once (the title menu hands its settings to a world only when one opens).
                 if state.view() == menu::MenuView::Settings {
-                    machine_calibration::calibrator().set_use(state.user_settings().flag(machine_calibration::LABEL_USE));
+                    machine_calibration::calibrator()
+                        .set_use(state.user_settings().flag(machine_calibration::LABEL_USE));
                 }
                 // The Calibration page is painted again when what it says changes by itself (the test's progress, the hardware answering).
-                if state.view() == menu::MenuView::Settings && state.settings_tab() == settings_pages::CALIBRATION_TAB {
+                if state.view() == menu::MenuView::Settings
+                    && state.settings_tab() == settings_pages::CALIBRATION_TAB
+                {
                     let line = machine_calibration::page_signature();
                     if line != calibration_line {
                         calibration_line = line;
@@ -2242,7 +2562,10 @@ fn run_window(
             world_frames += 1;
             // The animated shaders (a radiation tower's area) run on the game's `Time.time`: the window's clock.
             render::set_effect_time(get_time() as f32);
-            if self_shot.as_ref().is_some_and(|(frame, _)| *frame == world_frames) {
+            if self_shot
+                .as_ref()
+                .is_some_and(|(frame, _)| *frame == world_frames)
+            {
                 capture_window = true;
             }
             if world_frames >= 8
@@ -2251,8 +2574,14 @@ fn run_window(
             {
                 for point in std::mem::take(&mut scripted_clicks) {
                     let frame = build_ui_frame(&app, themed, screen_width(), screen_height());
-                    let actions = frame.interact(point, true, true, &mut ui::UiInteraction::default());
-                    eprintln!("window: scripted click {point:?} on {}x{}: {} action(s)", screen_width(), screen_height(), actions.len());
+                    let actions =
+                        frame.interact(point, true, true, &mut ui::UiInteraction::default());
+                    eprintln!(
+                        "window: scripted click {point:?} on {}x{}: {} action(s)",
+                        screen_width(),
+                        screen_height(),
+                        actions.len()
+                    );
                     remember_click_rect(&mut app, &frame, point, &actions);
                     app.apply_ui_actions(&actions);
                 }
@@ -2346,33 +2675,56 @@ fn run_window(
                 let mut release_click: Option<Vec2> = None;
                 if is_mouse_button_pressed(MouseButton::Left) {
                     let (mouse_x, mouse_y) = mouse_position();
-                    let point = Vec2::new(mouse_x * args.width as f32 / screen_width(), mouse_y * args.height as f32 / screen_height());
+                    let point = Vec2::new(
+                        mouse_x * args.width as f32 / screen_width(),
+                        mouse_y * args.height as f32 / screen_height(),
+                    );
                     // A press on a slider is the slider's (`Slider.OnPointerDown`): it is not held back for a drag of the page.
                     let on_slider = themed.as_mut().is_some_and(|themed| {
-                        state.slider_under(&themed.ui, &mut themed.fonts, args.width as f32, args.height as f32, themed.runtime.as_ref(), point)
+                        state.slider_under(
+                            &themed.ui,
+                            &mut themed.fonts,
+                            args.width as f32,
+                            args.height as f32,
+                            themed.runtime.as_ref(),
+                            point,
+                        )
                     });
-                    if !on_slider && state.press_hold(point, args.width as f32, args.height as f32) {
+                    if !on_slider && state.press_hold(point, args.width as f32, args.height as f32)
+                    {
                         overlay_dirty = true;
                     }
                 }
                 if is_mouse_button_down(MouseButton::Left) {
                     let (mouse_x, mouse_y) = mouse_position();
-                    let point = Vec2::new(mouse_x * args.width as f32 / screen_width(), mouse_y * args.height as f32 / screen_height());
-                    if state.content_drag_move(point, args.width as f32, args.height as f32, get_frame_time()) {
+                    let point = Vec2::new(
+                        mouse_x * args.width as f32 / screen_width(),
+                        mouse_y * args.height as f32 / screen_height(),
+                    );
+                    if state.content_drag_move(
+                        point,
+                        args.width as f32,
+                        args.height as f32,
+                        get_frame_time(),
+                    ) {
                         overlay_dirty = true;
                     }
                 }
                 if is_mouse_button_released(MouseButton::Left) {
                     release_click = state.content_release(args.width as f32, args.height as f32);
                 }
-                if (is_mouse_button_pressed(MouseButton::Left) && !state.content_dragging() || release_click.is_some())
+                if (is_mouse_button_pressed(MouseButton::Left) && !state.content_dragging()
+                    || release_click.is_some())
                     && let Some(themed) = themed.as_mut()
                 {
                     // The panel is rendered by the software rasteriser at the window's
                     // creation size (like the title menu) and stretched to the window.
                     let (mouse_x, mouse_y) = mouse_position();
                     let point = release_click.unwrap_or_else(|| {
-                        Vec2::new(mouse_x * args.width as f32 / screen_width(), mouse_y * args.height as f32 / screen_height())
+                        Vec2::new(
+                            mouse_x * args.width as f32 / screen_width(),
+                            mouse_y * args.height as f32 / screen_height(),
+                        )
                     });
                     overlay_dirty = true;
                     let result = state.click_native(
@@ -2413,7 +2765,9 @@ fn run_window(
                         apply_user_settings(&mut app, state.user_settings());
                         overlay_dirty = true;
                     }
-                    if is_mouse_button_released(MouseButton::Left) || !is_mouse_button_down(MouseButton::Left) {
+                    if is_mouse_button_released(MouseButton::Left)
+                        || !is_mouse_button_down(MouseButton::Left)
+                    {
                         state.slider_release();
                     }
                 }
@@ -2471,7 +2825,14 @@ fn run_window(
                     ..FrameInput::default()
                 }
             } else if let Some(themed) = themed.as_ref() {
-                let frame = build_ui_frame(&app, themed, screen_width(), screen_height());
+                let frame = build_or_reuse_ui_frame(
+                    &mut ui_frame_cache,
+                    &app,
+                    themed,
+                    screen_width(),
+                    screen_height(),
+                    raw_input,
+                );
                 route_ui_frame(
                     &mut app,
                     &frame,
@@ -2536,7 +2897,8 @@ fn run_window(
             frame_log.advance += section.elapsed();
             // `RunChallenge` runs on scaled game time: feed the simulated
             // seconds actually stepped (zero while paused).
-            let stepped = (app.sim_ticks.saturating_sub(ticks_before) + u64::from(app.take_joined_ticks())) as f32;
+            let stepped = (app.sim_ticks.saturating_sub(ticks_before)
+                + u64::from(app.take_joined_ticks())) as f32;
             frame_log.ticks += stepped as u64;
             app.update_challenge(stepped * app.world.settings.fixed_dt());
             app.update_autosave(frame_dt, stepped * app.world.settings.fixed_dt());
@@ -2557,13 +2919,20 @@ fn run_window(
             let section = std::time::Instant::now();
             let ui_frame = match (&themed, &gpu_ui) {
                 (Some(themed), Some(_)) => {
-                    let mut frame = build_ui_frame(&app, themed, screen_width(), screen_height());
+                    let mut frame = build_or_reuse_ui_frame(
+                        &mut ui_frame_cache,
+                        &app,
+                        themed,
+                        screen_width(),
+                        screen_height(),
+                        raw_input,
+                    );
                     // A button held down is drawn in its pressed colour.
                     if let Some(id) = app.interaction.active
                         && is_mouse_button_down(MouseButton::Left)
                     {
                         let (x, y) = mouse_position();
-                        frame.tint_pressed(id, Vec2::new(x, y));
+                        Arc::make_mut(&mut frame).tint_pressed(id, Vec2::new(x, y));
                     }
                     Some(frame)
                 }
@@ -2580,7 +2949,9 @@ fn run_window(
                 &textures,
                 hue_material.as_ref(),
                 zone_material.as_ref(),
-                app.assets.as_ref().map_or(&[][..], |assets| &assets.atlases[..]),
+                app.assets
+                    .as_ref()
+                    .map_or(&[][..], |assets| &assets.atlases[..]),
             );
             frame_log.draw_scene += section.elapsed();
             let section = std::time::Instant::now();
@@ -2597,7 +2968,9 @@ fn run_window(
                 && let (Some(themed), Some(state)) = (themed.as_mut(), overlay_menu.as_mut())
             {
                 // The Calibration page is painted again when what it says changes by itself.
-                if state.view() == menu::MenuView::Settings && state.settings_tab() == settings_pages::CALIBRATION_TAB {
+                if state.view() == menu::MenuView::Settings
+                    && state.settings_tab() == settings_pages::CALIBRATION_TAB
+                {
                     let line = machine_calibration::page_signature();
                     if line != calibration_line {
                         calibration_line = line;
@@ -2698,7 +3071,9 @@ const OVERLAY_PANELS: [ui::PanelKind; 6] = [
 
 /// Whether one of them is anywhere on the Escape stack (not only on top of it: the Bibite Editor opens over the Library, which stays).
 fn overlay_panel_open(app: &App) -> bool {
-    OVERLAY_PANELS.iter().any(|panel| app.panels.is_open(*panel))
+    OVERLAY_PANELS
+        .iter()
+        .any(|panel| app.panels.is_open(*panel))
 }
 
 /// Fallback dispatch for audited controls that have no concrete `UiAction`.
@@ -2913,7 +3288,9 @@ fn calibration_frame(
         }
     }
     if calibrator.take_graphics_due() {
-        if let Some(found) = machine_calibration::graphics_test(textures, hue, zone, app.assets.as_ref()) {
+        if let Some(found) =
+            machine_calibration::graphics_test(textures, hue, zone, app.assets.as_ref())
+        {
             eprintln!("calibration: graphics {found:?}");
             calibrator.set_graphics(found, &machine_calibration::default_root());
         }
@@ -2998,16 +3375,26 @@ fn route_ui_frame(
         // A press on a row of the list waits for its release: a drag moves the list (with inertia), a click selects the row.
         let scale = ui::UiFrame::scaler(app.camera.screen.x, app.camera.screen.y);
         if input.primary_pressed
-            && let Some(ui::UiAction::SavePanel(action @ save_panel::SaveAction::Row(_))) = frame.action_at(input.cursor)
+            && let Some(ui::UiAction::SavePanel(action @ save_panel::SaveAction::Row(_))) =
+                frame.action_at(input.cursor)
         {
             let at = input.cursor / scale;
             let list = save_panel::layout(app.camera.screen.x / scale).view;
-            if at.x >= list[0] && at.x < list[0] + list[2] && at.y >= list[1] && at.y < list[1] + list[3] {
+            if at.x >= list[0]
+                && at.x < list[0] + list[2]
+                && at.y >= list[1]
+                && at.y < list[1] + list[3]
+            {
                 app.save_panel_hold_press(input.cursor, action);
                 input.primary_pressed = false;
             }
         }
-        if let Some(action) = app.save_panel_pointer(input.cursor, input.primary_pressed, input.primary_down, input.dt) {
+        if let Some(action) = app.save_panel_pointer(
+            input.cursor,
+            input.primary_pressed,
+            input.primary_down,
+            input.dt,
+        ) {
             app.apply_ui_actions(&[ui::UiAction::SavePanel(action)]);
         }
         if input.wheel != 0.0 {
@@ -3058,7 +3445,10 @@ fn route_ui_frame(
     {
         app.speed_drag = Some((x0, x1));
         // A press on the handle keeps the handle where the pointer found it; the speed moves only when the pointer does.
-        app.begin_slider_hold(app.speed_slider_grab((f32::from(x0), f32::from(x1)), input.cursor.x), input.cursor.x);
+        app.begin_slider_hold(
+            app.speed_slider_grab((f32::from(x0), f32::from(x1)), input.cursor.x),
+            input.cursor.x,
+        );
     }
     if let Some((x0, x1)) = app.speed_drag {
         if input.primary_down || input.primary_released {
@@ -3255,7 +3645,14 @@ fn route_ui_frame(
         {
             app.dyn_panel.drag = Some((index, x0, x1));
             // A press on the handle keeps the handle where the pointer found it; the setting moves only when the pointer does.
-            app.begin_slider_hold(app.dyn_slider_grab(usize::from(index), (f32::from(x0), f32::from(x1)), input.cursor.x), input.cursor.x);
+            app.begin_slider_hold(
+                app.dyn_slider_grab(
+                    usize::from(index),
+                    (f32::from(x0), f32::from(x1)),
+                    input.cursor.x,
+                ),
+                input.cursor.x,
+            );
         }
         if let Some((index, x0, x1)) = app.dyn_panel.drag {
             if input.primary_down || input.primary_released {
@@ -3282,7 +3679,14 @@ fn route_ui_frame(
         {
             app.dyn_panel.drag = Some((index, x0, x1));
             // A press on the handle keeps the handle where the pointer found it; the setting moves only when the pointer does.
-            app.begin_slider_hold(app.dyn_slider_grab(usize::from(index), (f32::from(x0), f32::from(x1)), input.cursor.x), input.cursor.x);
+            app.begin_slider_hold(
+                app.dyn_slider_grab(
+                    usize::from(index),
+                    (f32::from(x0), f32::from(x1)),
+                    input.cursor.x,
+                ),
+                input.cursor.x,
+            );
         }
         if let Some((index, x0, x1)) = app.dyn_panel.drag {
             if input.primary_down || input.primary_released {
@@ -3328,7 +3732,8 @@ fn route_ui_frame(
         }
         // The graph of a settings animator: a press picks a point (with Ctrl adds or removes one) and drags it.
         if input.primary_pressed
-            && let Some(ui::UiAction::AnimGraph(changer, x0, y0, x1, y1)) = frame.action_at(input.cursor)
+            && let Some(ui::UiAction::AnimGraph(changer, x0, y0, x1, y1)) =
+                frame.action_at(input.cursor)
         {
             app.animator_graph_press(
                 usize::from(changer),
@@ -4302,7 +4707,11 @@ fn load_native_sprite_manifest(ui: &mut ui::UiAssets) -> Result<usize, String> {
         loaded += 1;
     }
     // The blue outline of a selected neuron (the Brain tab's highlighted differences): `nodeActivation` samples the sprite two texels away.
-    if ui.add_outline_alias("small_circle_base_icon#selected", "small_circle_base_icon", 2) {
+    if ui.add_outline_alias(
+        "small_circle_base_icon#selected",
+        "small_circle_base_icon",
+        2,
+    ) {
         loaded += 1;
     }
     // The other sizes of the pellet sprites (the Biology panel's stomach shows the pellet of the size its amount asks for).
@@ -4596,10 +5005,16 @@ fn ui_session_path(base: &Path, session: &str, total: usize) -> PathBuf {
 /// bias|act|weight` a slider's typed-value field, `dropdown X,Y,W,H` the activation function dropdown hanging under that rectangle.
 fn run_editor_brain_script(app: &mut App, script: &str) {
     let point = |text: &str| -> Vec2 {
-        let mut parts = text.split(',').map(|part| part.trim().parse::<f32>().unwrap_or(0.0));
+        let mut parts = text
+            .split(',')
+            .map(|part| part.trim().parse::<f32>().unwrap_or(0.0));
         Vec2::new(parts.next().unwrap_or(0.0), parts.next().unwrap_or(0.0))
     };
-    for step in script.split(';').map(str::trim).filter(|step| !step.is_empty()) {
+    for step in script
+        .split(';')
+        .map(str::trim)
+        .filter(|step| !step.is_empty())
+    {
         let (word, rest) = step.split_once(' ').unwrap_or((step, ""));
         match word {
             "tab" => {
@@ -4615,7 +5030,10 @@ fn run_editor_brain_script(app: &mut App, script: &str) {
             }
             "rightdrag" => {
                 let mut ends = rest.split_whitespace();
-                let (from, to) = (point(ends.next().unwrap_or("0,0")), point(ends.next().unwrap_or("0,0")));
+                let (from, to) = (
+                    point(ends.next().unwrap_or("0,0")),
+                    point(ends.next().unwrap_or("0,0")),
+                );
                 app.editor_brain_press(from, true);
                 app.editor_brain_drag_to(to);
                 app.editor_brain_release(to);
@@ -4623,7 +5041,10 @@ fn run_editor_brain_script(app: &mut App, script: &str) {
             "wheel" => {
                 let mut parts = rest.split_whitespace();
                 let at = point(parts.next().unwrap_or("0,0"));
-                let notches = parts.next().and_then(|text| text.parse().ok()).unwrap_or(0.0);
+                let notches = parts
+                    .next()
+                    .and_then(|text| text.parse().ok())
+                    .unwrap_or(0.0);
                 app.cursor = at;
                 app.editor_brain_wheel(at, notches);
             }
@@ -4687,10 +5108,16 @@ fn run_editor_brain_script(app: &mut App, script: &str) {
 /// resting at a point, `edit N` the typed-value field of the Nth setting.
 fn run_expanded_brain_script(app: &mut App, script: &str) {
     let point = |text: &str| -> Vec2 {
-        let mut parts = text.split(',').map(|part| part.trim().parse::<f32>().unwrap_or(0.0));
+        let mut parts = text
+            .split(',')
+            .map(|part| part.trim().parse::<f32>().unwrap_or(0.0));
         Vec2::new(parts.next().unwrap_or(0.0), parts.next().unwrap_or(0.0))
     };
-    for step in script.split(';').map(str::trim).filter(|step| !step.is_empty()) {
+    for step in script
+        .split(';')
+        .map(str::trim)
+        .filter(|step| !step.is_empty())
+    {
         let (word, rest) = step.split_once(' ').unwrap_or((step, ""));
         match word {
             "settings" => app.apply_expanded_action(expanded_brain_ui::ExAction::Settings),
@@ -4706,7 +5133,9 @@ fn run_expanded_brain_script(app: &mut App, script: &str) {
                 }
             }
             "bfs" => {
-                if let (Ok(node), Some(session)) = (rest.trim().parse::<usize>(), app.expanded_brain.as_mut()) {
+                if let (Ok(node), Some(session)) =
+                    (rest.trim().parse::<usize>(), app.expanded_brain.as_mut())
+                {
                     session.model.bfs(node);
                 }
             }
@@ -4718,7 +5147,10 @@ fn run_expanded_brain_script(app: &mut App, script: &str) {
             "wheel" => {
                 let mut parts = rest.split_whitespace();
                 let at = point(parts.next().unwrap_or("0,0"));
-                let notches = parts.next().and_then(|text| text.parse().ok()).unwrap_or(0.0);
+                let notches = parts
+                    .next()
+                    .and_then(|text| text.parse().ok())
+                    .unwrap_or(0.0);
                 app.cursor = at;
                 app.expanded_brain_wheel(at, notches);
             }
@@ -4735,7 +5167,9 @@ fn run_expanded_brain_script(app: &mut App, script: &str) {
             "hover" => app.cursor = point(rest),
             "edit" => {
                 let index = rest.trim().parse().unwrap_or(0);
-                app.apply_ui_actions(&[ui::UiAction::DynEditValue(dyn_panel::FieldRef::Expanded(index))]);
+                app.apply_ui_actions(&[ui::UiAction::DynEditValue(dyn_panel::FieldRef::Expanded(
+                    index,
+                ))]);
             }
             other => eprintln!("--expanded-brain: unknown step {other:?}"),
         }
@@ -4752,7 +5186,10 @@ fn run_screenshot(
 ) -> Result<(), String> {
     let viewport = Vec2::new(args.width as f32, args.height as f32);
     // `RUSTIBITES_EFFECT_TIME=<seconds>`: the clock of the animated shaders in this picture (default 0).
-    if let Some(seconds) = std::env::var("RUSTIBITES_EFFECT_TIME").ok().and_then(|value| value.parse::<f32>().ok()) {
+    if let Some(seconds) = std::env::var("RUSTIBITES_EFFECT_TIME")
+        .ok()
+        .and_then(|value| value.parse::<f32>().ok())
+    {
         render::set_effect_time(seconds);
     }
     let mut app = App::new(loaded, viewport, assets);
@@ -4812,7 +5249,10 @@ fn run_screenshot(
         }
         app.apply_ui_actions(&[ui::UiAction::Invoke(ui::ControlCommand::OpenEscapeMenu)]);
         app.apply_ui_actions(&[ui::UiAction::Invoke(ui::ControlCommand::OpenSavePanel)]);
-        if let Some(row) = name.strip_prefix("row:").and_then(|row| row.parse::<u16>().ok()) {
+        if let Some(row) = name
+            .strip_prefix("row:")
+            .and_then(|row| row.parse::<u16>().ok())
+        {
             app.apply_ui_actions(&[ui::UiAction::SavePanel(save_panel::SaveAction::Row(row))]);
         } else if name != "-"
             && let Some(panel) = app.save_panel.as_mut()
@@ -4842,7 +5282,7 @@ fn run_screenshot(
         app.scene_options.pellets = false;
         app.scene_options.pheromones = false;
     }
-    apply_lineage_flags(&mut app, &args);
+    apply_lineage_flags(&mut app, args);
     // Deterministic HUD click for headless UI verification (button/toggle/tab
     // hit-testing goes through the same UI-first routing the window uses).
     if let (Some(first), Some(themed)) = (args.click, themed.as_ref()) {
@@ -4931,9 +5371,13 @@ fn run_screenshot(
         app.apply_ui_actions(&[ui::UiAction::Invoke(ui::ControlCommand::AddZoneGroup)]);
     }
     for preset in &args.add_animators {
-        app.apply_ui_actions(&[ui::UiAction::Invoke(ui::ControlCommand::OpenAnimatorCreator)]);
+        app.apply_ui_actions(&[ui::UiAction::Invoke(
+            ui::ControlCommand::OpenAnimatorCreator,
+        )]);
         app.animator.creator.preset = animators::Preset::ALL[(*preset).min(2)];
-        app.apply_ui_actions(&[ui::UiAction::Invoke(ui::ControlCommand::SubmitAnimatorCreator)]);
+        app.apply_ui_actions(&[ui::UiAction::Invoke(
+            ui::ControlCommand::SubmitAnimatorCreator,
+        )]);
     }
     for slot in 0..args.animator_bases {
         let _ = slot;
@@ -4943,7 +5387,9 @@ fn run_screenshot(
         app.animator.point = Some((0, point));
     }
     if let Some(preset) = args.animator_creator {
-        app.apply_ui_actions(&[ui::UiAction::Invoke(ui::ControlCommand::OpenAnimatorCreator)]);
+        app.apply_ui_actions(&[ui::UiAction::Invoke(
+            ui::ControlCommand::OpenAnimatorCreator,
+        )]);
         app.animator.creator.preset = animators::Preset::ALL[preset.min(2)];
     }
     if let Some((key, text)) = &args.dyn_edit
@@ -5416,6 +5862,9 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
                     .parse()
                     .map_err(invalid_number)?
             }
+            "--fast-math" => {
+                bibites_core::math::set_fast_math(true);
+            }
             "--screenshot" => {
                 parsed.screenshot = Some(PathBuf::from(next_value(&mut args, "--screenshot")?))
             }
@@ -5503,7 +5952,9 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--show-targets" => parsed.show_targets = true,
             "--select-tool" => parsed.select_tool = true,
             "--save-dialog" => parsed.save_dialog = true,
-            "--scenario-saver" => parsed.scenario_saver = Some(next_value(&mut args, "--scenario-saver")?),
+            "--scenario-saver" => {
+                parsed.scenario_saver = Some(next_value(&mut args, "--scenario-saver")?)
+            }
             "--dyn-tab" => {
                 let value = next_value(&mut args, "--dyn-tab")?;
                 parsed.dyn_tab = Some(
@@ -5710,12 +6161,18 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
                 let value = next_value(&mut args, "--menu-drag")?;
                 let numbers: Vec<f32> = value
                     .split(',')
-                    .map(|part| part.trim().parse::<f32>().map_err(|_| format!("--menu-drag expects x0,y0,x1,y1, got `{value}`")))
+                    .map(|part| {
+                        part.trim()
+                            .parse::<f32>()
+                            .map_err(|_| format!("--menu-drag expects x0,y0,x1,y1, got `{value}`"))
+                    })
                     .collect::<Result<_, _>>()?;
                 let [x0, y0, x1, y1] = numbers[..] else {
                     return Err(format!("--menu-drag expects x0,y0,x1,y1, got `{value}`"));
                 };
-                parsed.menu_drags.push((Vec2::new(x0, y0), Vec2::new(x1, y1)));
+                parsed
+                    .menu_drags
+                    .push((Vec2::new(x0, y0), Vec2::new(x1, y1)));
             }
             "--save-panel" => parsed.save_panel = Some(next_value(&mut args, "--save-panel")?),
             "--menu-champion" => {
@@ -5937,7 +6394,10 @@ mod tests {
             to: Arm::Inline,
             ..switch
         };
-        assert!(pool_switch_line(&back).starts_with("pool: ticks now run inline (it was on the pool (level 1);"));
+        assert!(
+            pool_switch_line(&back)
+                .starts_with("pool: ticks now run inline (it was on the pool (level 1);")
+        );
         // A world with nothing to report logs nothing, and the counter stays.
         let mut logged = 0;
         log_pool_switches(&mut loaded.world, &mut logged);
@@ -6122,8 +6582,8 @@ mod tests {
 
     #[test]
     fn the_brain_tab_works_through_the_windows_pointer_routing() {
-        use brain_editor_ui::{BrainAction, Canvas, Picked, Slider};
         use bibites_core::math::Vec2 as CoreVec2;
+        use brain_editor_ui::{BrainAction, Canvas, Picked, Slider};
         let loaded = LoadedWorld::load(None, 31, 8, 1).expect("starter world");
         let mut app = App::new(loaded, CoreVec2::new(1920.0, 1080.0), None);
         let dir =
@@ -6210,7 +6670,12 @@ mod tests {
                     BrainAction::Slide(slider, x0, x1),
                 )) => {
                     let (_, pos, size) = frame.hits.iter().find(|hit| hit.0 == *id)?;
-                    Some((*slider, *x0, *x1, CoreVec2::new(pos.x + size.x / 2.0, pos.y + size.y / 2.0)))
+                    Some((
+                        *slider,
+                        *x0,
+                        *x1,
+                        CoreVec2::new(pos.x + size.x / 2.0, pos.y + size.y / 2.0),
+                    ))
                 }
                 _ => None,
             })
@@ -6234,7 +6699,10 @@ mod tests {
                 ..FrameInput::default()
             },
         );
-        assert!(!routed.primary_down, "the held slider keeps the pointer from the world");
+        assert!(
+            !routed.primary_down,
+            "the held slider keeps the pointer from the world"
+        );
         let node = brain(&app).node(key).expect("node").clone();
         let (low, high, _) = brain_editor_ui::slider_range(slider, Some(&node));
         let expected = low + (high - low) * 0.75;
@@ -6243,7 +6711,10 @@ mod tests {
             Slider::Act => node.value,
             Slider::Weight => unreachable!("a node's panel"),
         };
-        assert!((value - expected).abs() < 0.05 * (high - low).max(1.0), "{value} vs {expected}");
+        assert!(
+            (value - expected).abs() < 0.05 * (high - low).max(1.0),
+            "{value} vs {expected}"
+        );
         route(
             &mut app,
             FrameInput {
@@ -6266,7 +6737,10 @@ mod tests {
                 ..FrameInput::default()
             },
         );
-        assert!(!routed.secondary_down, "the camera does not pan under the editor");
+        assert!(
+            !routed.secondary_down,
+            "the camera does not pan under the editor"
+        );
         for step in [20.0, 60.0] {
             route(
                 &mut app,
@@ -6280,7 +6754,10 @@ mod tests {
         route(&mut app, FrameInput::default());
         assert_ne!(view(&app).pan, before, "the canvas moved");
         assert_eq!(app.camera.center, camera_centre);
-        assert!(brain(&app).selected.is_none(), "moving the content takes the selection away");
+        assert!(
+            brain(&app).selected.is_none(),
+            "moving the content takes the selection away"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -6363,7 +6840,10 @@ mod tests {
         {
             let session = app.bibite_editor.as_mut().expect("open");
             session.brain.request_add_node(place);
-            session.brain.add_node(NodeType::Sigmoid as usize, bibites_brainsort::Archetype::Hidden);
+            session.brain.add_node(
+                NodeType::Sigmoid as usize,
+                bibites_brainsort::Archetype::Hidden,
+            );
             session.view.brain.panel_at = brain_editor_ui::to_editor_space([500.0, 450.0]);
         }
         let Some(brain_editor::Selected::Node(key)) = brain(&app).selected else {
@@ -6571,7 +7051,10 @@ mod tests {
             let (_, record) = app.world.bibites.iter().next().expect("a bibite");
             (record.genome.clone(), record.brain.clone())
         };
-        let species = app.world.species.add_template_species("Zzone zzspecies", "", &genome, &brain);
+        let species =
+            app.world
+                .species
+                .add_template_species("Zzone zzspecies", "", &genome, &brain);
         for (index, id) in ids.iter().enumerate() {
             let record = app.world.bibites.get_mut(*id).expect("record");
             record.meta.species = Some(species);
@@ -6579,22 +7062,44 @@ mod tests {
         }
         app.apply_ui_actions(&[ui::UiAction::OpenPanel(ui::PanelKind::Information)]);
         let mut frame = ui::UiFrame::new(1.0);
-        hud::draw_extra_panels(&mut frame, &app, &ui::UiAssets::empty(), None, 1920.0, 1080.0, false);
+        hud::draw_extra_panels(
+            &mut frame,
+            &app,
+            &ui::UiAssets::empty(),
+            None,
+            1920.0,
+            1080.0,
+            false,
+        );
         let list = {
             let id = frame
                 .actions
                 .iter()
-                .find(|(_, action)| *action == ui::UiAction::Invoke(ui::ControlCommand::InformationSelectTag(1)))
+                .find(|(_, action)| {
+                    *action == ui::UiAction::Invoke(ui::ControlCommand::InformationSelectTag(1))
+                })
                 .map(|(id, _)| *id)
                 .expect("a tag row is drawn");
-            let (_, pos, size) = frame.hits.iter().find(|hit| hit.0 == id).expect("its hit area");
+            let (_, pos, size) = frame
+                .hits
+                .iter()
+                .find(|hit| hit.0 == id)
+                .expect("its hit area");
             CoreVec2::new(pos.x + size.x / 2.0, pos.y + size.y / 2.0)
         };
         let wheel_at = |app: &mut App, frame: &ui::UiFrame| {
-            let input = FrameInput { cursor: list, wheel: -1.0, ..FrameInput::default() };
+            let input = FrameInput {
+                cursor: list,
+                wheel: -1.0,
+                ..FrameInput::default()
+            };
             route_ui_frame(app, frame, input, None, 1920.0, 1080.0).wheel
         };
-        assert_eq!(wheel_at(&mut app, &frame), 0.0, "over the list the wheel scrolls it");
+        assert_eq!(
+            wheel_at(&mut app, &frame),
+            0.0,
+            "over the list the wheel scrolls it"
+        );
         // H hides the whole HUD: the window's frame is empty, nothing of the panel is there, and the camera zooms over the place where its list was.
         app.show_hud = false;
         assert_eq!(wheel_at(&mut app, &ui::UiFrame::new(1.0)), -1.0);
@@ -6607,7 +7112,10 @@ mod tests {
         let mut app = App::new(loaded, CoreVec2::new(1920.0, 1080.0), None);
         assert!(!overlay_panel_open(&app));
         for panel in OVERLAY_PANELS {
-            assert!(overlay_view_of(Some(panel)).is_some(), "{panel:?} replays a title-menu screen");
+            assert!(
+                overlay_view_of(Some(panel)).is_some(),
+                "{panel:?} replays a title-menu screen"
+            );
             app.panels.open(panel);
             assert!(overlay_panel_open(&app), "{panel:?}");
             assert!(overlay_view_of(app.panels.top()).is_some());

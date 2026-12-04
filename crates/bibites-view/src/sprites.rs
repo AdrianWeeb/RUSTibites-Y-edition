@@ -112,7 +112,9 @@ pub fn set_procedural_size(choice: crate::preview::ProceduralSize) {
 }
 
 fn procedural_size() -> crate::preview::ProceduralSize {
-    crate::preview::ProceduralSize::of_choice(usize::from(PROCEDURAL_SIZE.load(std::sync::atomic::Ordering::Relaxed)))
+    crate::preview::ProceduralSize::of_choice(usize::from(
+        PROCEDURAL_SIZE.load(std::sync::atomic::Ordering::Relaxed),
+    ))
 }
 
 /// The debug environment switches of the sprite composition, read once. Every bibite asks for them in every frame, and an
@@ -138,7 +140,9 @@ fn debug_switches() -> &'static DebugSwitches {
             force_rain: forced.contains("rain"),
             force_source: forced.contains("source"),
             no_warp: std::env::var("RUSTIBITES_NO_WARP").is_ok(),
-            force_tail_degrees: std::env::var("RUSTIBITES_FORCE_TAIL").ok().and_then(|value| value.parse::<f32>().ok()),
+            force_tail_degrees: std::env::var("RUSTIBITES_FORCE_TAIL")
+                .ok()
+                .and_then(|value| value.parse::<f32>().ok()),
         }
     })
 }
@@ -153,17 +157,36 @@ pub fn bibite_sprites(
     record: &BibiteRecord,
     tail: Option<&TailState>,
 ) -> Vec<SpriteInstance> {
-    bibite_sprites_of(assets, record, tail, false)
+    let mut sprites = Vec::with_capacity(7);
+    bibite_sprites_of(assets, record, tail, false, |_, sprite| {
+        sprites.push(sprite)
+    });
+    sprites
 }
 
 /// [`bibite_sprites`] with the body alone (no mouth, eyes, arms or exoskeleton): a bibite a few pixels long, whose parts are a pixel across and cost a
 /// draw each.
+#[cfg(test)]
 pub fn bibite_body_sprite(
     assets: &GameAssets,
     record: &BibiteRecord,
     tail: Option<&TailState>,
 ) -> Vec<SpriteInstance> {
-    bibite_sprites_of(assets, record, tail, true)
+    let mut sprites = Vec::with_capacity(1);
+    bibite_sprites_of(assets, record, tail, true, |_, sprite| sprites.push(sprite));
+    sprites
+}
+
+/// Visits a bibite's composed sprites without allocating a temporary vector. `layer` is the part's
+/// authored draw order, shared by every bibite using this layout.
+pub(crate) fn for_each_bibite_sprite(
+    assets: &GameAssets,
+    record: &BibiteRecord,
+    tail: Option<&TailState>,
+    body_only: bool,
+    emit: impl FnMut(u8, SpriteInstance),
+) {
+    bibite_sprites_of(assets, record, tail, body_only, emit);
 }
 
 fn bibite_sprites_of(
@@ -171,11 +194,12 @@ fn bibite_sprites_of(
     record: &BibiteRecord,
     tail: Option<&TailState>,
     body_only: bool,
-) -> Vec<SpriteInstance> {
+    mut emit: impl FnMut(u8, SpriteInstance),
+) {
     let genes = record.genome.values();
     let d1 = record.body.geometry.d1_size;
     if !d1.is_finite() || d1 <= 0.0 {
-        return Vec::new();
+        return;
     }
     // `BibiteProceduralSpriter.SpriteChangeFromGrowth`: the tier follows the size gene (Genetic), the growth (Maturity) or both (their product is `d1`).
     let tier_size = match procedural_size() {
@@ -187,7 +211,7 @@ fn bibite_sprites_of(
     let inflate_index = assets.closest_inflate_index(size_index, record.fat.inflate_factor);
     let body_sprite = match assets.body_sprite(size_index, inflate_index) {
         Some(sprite) => sprite,
-        None => return Vec::new(),
+        None => return,
     };
 
     let total_wag = total_organ_wag(genes);
@@ -216,7 +240,9 @@ fn bibite_sprites_of(
         record.meta.is_source || switches.force_source,
     );
     let up = Vec2::Y.rotate(record.rot);
-    let arm_height = assets.arm_sprite(size_index, genes[4]).map_or(0.0, |arm| arm.rect[3] as f32);
+    let arm_height = assets
+        .arm_sprite(size_index, genes[4])
+        .map_or(0.0, |arm| arm.rect[3] as f32);
     let effects = crate::skin::SkinEffects {
         hurt: tail.map_or(0.0, |tail| tail.hurt),
         killer: if record.meta.is_killer { 1.0 } else { 0.0 },
@@ -232,11 +258,19 @@ fn bibite_sprites_of(
     };
 
     // A body drawn alone is far away: the virus, rainbow and producer patterns (each a software picture of the sprite, per frame) are not drawn then, only the colour.
-    let effects = if body_only { crate::skin::SkinEffects { infected: 0.0, rainbow: false, producer: false, ..effects } } else { effects };
+    let effects = if body_only {
+        crate::skin::SkinEffects {
+            infected: 0.0,
+            rainbow: false,
+            producer: false,
+            ..effects
+        }
+    } else {
+        effects
+    };
     let filter = only_layer();
     let mut arms_seen = 0_usize;
-    let mut sprites = Vec::with_capacity(7);
-    for (part, layout) in &assets.bibite_layout.layers {
+    for (layer, (part, layout)) in assets.bibite_layout.layers.iter().enumerate() {
         let selected = match filter {
             None => true,
             Some(OnlyLayer::Body) => *part == BibitePart::Body,
@@ -296,21 +330,34 @@ fn bibite_sprites_of(
         // The prefab's own placement and nothing else: the game has no extra offset on the Left Arm (the renderer bounds of the live dump's 11
         // bibites are the prefab's transforms, the sprite's pivot and Unity's flips, to 0.0001). What looked like one was the pivot: see
         // [`drawn_pivot`].
-        sprites.push(SpriteInstance {
-            sprite,
-            anchor: record.pos + layout.local_position.rotate(rotation) * d1,
-            size: sprite.world_size() * layout.local_scale * d1,
-            pivot: drawn_pivot(sprite.pivot, layout.flip_x, layout.flip_y),
-            rotation: rotation + layout.local_rotation,
-            tint: multiply_tint(tint, layout.color),
-            flip_x: layout.flip_x,
-            flip_y: layout.flip_y,
-            hue_shift,
-            warp,
-            effects: if hue_shift && matches!(part, BibitePart::Body | BibitePart::Arms | BibitePart::Mouth | BibitePart::Exoskeleton) { effects } else { crate::skin::SkinEffects::NONE },
-        });
+        emit(
+            u8::try_from(layer).unwrap_or(u8::MAX),
+            SpriteInstance {
+                sprite,
+                anchor: record.pos + layout.local_position.rotate(rotation) * d1,
+                size: sprite.world_size() * layout.local_scale * d1,
+                pivot: drawn_pivot(sprite.pivot, layout.flip_x, layout.flip_y),
+                rotation: rotation + layout.local_rotation,
+                tint: multiply_tint(tint, layout.color),
+                flip_x: layout.flip_x,
+                flip_y: layout.flip_y,
+                hue_shift,
+                warp,
+                effects: if hue_shift
+                    && matches!(
+                        part,
+                        BibitePart::Body
+                            | BibitePart::Arms
+                            | BibitePart::Mouth
+                            | BibitePart::Exoskeleton
+                    ) {
+                    effects
+                } else {
+                    crate::skin::SkinEffects::NONE
+                },
+            },
+        );
     }
-    sprites
 }
 
 /// The mean colour of the opaque texels of a sprite's cell (straight RGB in `0..=1`, weighted by alpha), kept for the life of the thread: what a sprite
@@ -328,13 +375,21 @@ fn mean_texel(assets: &GameAssets, sprite: SpriteRef) -> Option<[f32; 3]> {
     let mean = (|| {
         let atlas = assets.atlases.get(usize::from(sprite.atlas))?;
         let [x0, y0, width, height] = sprite.rect;
-        if width == 0 || height == 0 || x0.checked_add(width)? > atlas.width || y0.checked_add(height)? > atlas.height {
+        if width == 0
+            || height == 0
+            || x0.checked_add(width)? > atlas.width
+            || y0.checked_add(height)? > atlas.height
+        {
             return None;
         }
         let (mut sum, mut weight) = ([0.0_f64; 3], 0.0_f64);
         for y in y0..y0 + height {
             let start = ((y * atlas.width + x0) * 4) as usize;
-            for texel in atlas.rgba.get(start..start + (width * 4) as usize)?.chunks_exact(4) {
+            for texel in atlas
+                .rgba
+                .get(start..start + (width * 4) as usize)?
+                .chunks_exact(4)
+            {
                 let alpha = f64::from(texel[3]);
                 for channel in 0..3 {
                     sum[channel] += f64::from(texel[channel]) * alpha;
@@ -352,7 +407,11 @@ fn mean_texel(assets: &GameAssets, sprite: SpriteRef) -> Option<[f32; 3]> {
 /// (and the reaper's darkening and the hurt flash), as [`crate::render`]'s recoloured cells have it. Without a software atlas to take the mean from, the
 /// bibite's own colour. `None` for a bibite with no body sprite (the caller draws it in the ordinary way).
 #[must_use]
-pub fn bibite_dot_colour(assets: &GameAssets, record: &BibiteRecord, tail: Option<&TailState>) -> Option<Rgba> {
+pub fn bibite_dot_colour(
+    assets: &GameAssets,
+    record: &BibiteRecord,
+    tail: Option<&TailState>,
+) -> Option<Rgba> {
     let genes = record.genome.values();
     let d1 = record.body.geometry.d1_size;
     if !d1.is_finite() || d1 <= 0.0 {
@@ -367,13 +426,22 @@ pub fn bibite_dot_colour(assets: &GameAssets, record: &BibiteRecord, tail: Optio
     let inflate_index = assets.closest_inflate_index(size_index, record.fat.inflate_factor);
     let body_sprite = assets.body_sprite(size_index, inflate_index)?;
     let tint = skin_tint(record);
-    let (killer, hurt) = (if record.meta.is_killer { 1.0_f32 } else { 0.0 }, tail.map_or(0.0, |tail| tail.hurt).clamp(0.0, 1.0));
+    let (killer, hurt) = (
+        if record.meta.is_killer { 1.0_f32 } else { 0.0 },
+        tail.map_or(0.0, |tail| tail.hurt).clamp(0.0, 1.0),
+    );
     let rgb = match mean_texel(assets, body_sprite) {
         Some(texel) if assets.tint_mode == crate::assets::TintMode::HueShift => {
             let skin = crate::skin::SkinParams::from(&assets.parameters);
-            let shaded = crate::skin::SkinTint::new(tint.map(|channel| channel * (1.0 - killer)), skin).apply(texel);
+            let shaded =
+                crate::skin::SkinTint::new(tint.map(|channel| channel * (1.0 - killer)), skin)
+                    .apply(texel);
             let flash = 0.75 * hurt;
-            [shaded[0] + (1.0 - shaded[0]) * flash, shaded[1] + (0.1011 - shaded[1]) * flash, shaded[2] * (1.0 - flash)]
+            [
+                shaded[0] + (1.0 - shaded[0]) * flash,
+                shaded[1] + (0.1011 - shaded[1]) * flash,
+                shaded[2] * (1.0 - flash),
+            ]
         }
         Some(texel) => [texel[0] * tint[0], texel[1] * tint[1], texel[2] * tint[2]],
         None => tint,

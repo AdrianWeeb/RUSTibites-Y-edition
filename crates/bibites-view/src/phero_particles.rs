@@ -9,8 +9,8 @@
 //!
 //! The state is only for the eye: it lives here, advances with the game's own clock (so a pause stops it) and is not saved.
 
-use std::collections::HashMap;
 use std::cell::RefCell;
+use std::collections::HashMap;
 
 use bibites_core::ids::PheromoneId;
 use bibites_core::math::Vec2;
@@ -144,6 +144,12 @@ pub fn advance(world: &World, show: bool, strength: f32) {
 
 fn advance_field(field: &mut Field, world: &World, show: bool, strength: f32) {
     let now = world.simulated_time();
+    let jumped_back = field.last_time.is_some_and(|before| now < before);
+    if jumped_back || (now == 0.0 && world.pheromones.is_empty()) {
+        // World was reset or a different save was loaded: discard stale particles from the old world.
+        field.particles.clear();
+        field.spots.clear();
+    }
     let dt = match field.last_time {
         Some(before) if now >= before => (now - before) as f32,
         _ => 0.0,
@@ -160,8 +166,11 @@ fn advance_field(field: &mut Field, world: &World, show: bool, strength: f32) {
         field.particles.retain(|p| p.age < p.life);
     }
     // The spots that are gone take their counters with them.
-    if !show {
+    if !show || world.pheromones.is_empty() {
         field.spots.clear();
+        if world.pheromones.is_empty() && dt == 0.0 {
+            field.particles.clear();
+        }
         return;
     }
     let ids: Vec<PheromoneId> = world.pheromones.ids().collect();
@@ -179,7 +188,13 @@ fn advance_field(field: &mut Field, world: &World, show: bool, strength: f32) {
                     *counter = strength.sqrt() * (0.5 + field.random());
                 }
             }
-            field.spots.insert(id, SpotState { progress: 0.0, counters });
+            field.spots.insert(
+                id,
+                SpotState {
+                    progress: 0.0,
+                    counters,
+                },
+            );
         }
         let Some(state) = field.spots.get_mut(&id) else {
             continue;
@@ -229,7 +244,11 @@ fn alpha_of(keys: &[(f32, f32); 4], t: f32) -> f32 {
     for pair in keys.windows(2) {
         let ((t0, a0), (t1, a1)) = (pair[0], pair[1]);
         if t <= t1 {
-            return if t1 > t0 { a0 + (a1 - a0) * ((t - t0) / (t1 - t0)).clamp(0.0, 1.0) } else { a1 };
+            return if t1 > t0 {
+                a0 + (a1 - a0) * ((t - t0) / (t1 - t0)).clamp(0.0, 1.0)
+            } else {
+                a1
+            };
         }
     }
     keys[3].1
@@ -246,7 +265,11 @@ fn look(particle: &Particle) -> ([u8; 4], f32) {
         mix(system.colors[0][2], system.colors[1][2]),
     ];
     let alpha = alpha_of(&system.alpha, t);
-    let size = if system.shrinks { particle.size * (1.0 - t) } else { particle.size };
+    let size = if system.shrinks {
+        particle.size * (1.0 - t)
+    } else {
+        particle.size
+    };
     (
         [
             (rgb[0] * 255.0).round() as u8,

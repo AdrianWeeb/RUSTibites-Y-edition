@@ -448,6 +448,8 @@ pub enum MenuCommand {
     LoadSelected,
     /// Toggle "include autosaves" in the Load Game panel.
     ToggleAutosaves,
+    /// Import a save, bibite or template by dropping its file onto the window.
+    ImportFiles,
     /// Ask to delete the selected save (the game shows a confirmation).
     DeleteSave,
     /// Answer the delete confirmation.
@@ -877,14 +879,20 @@ impl PanelKind {
     /// drawn as panels by the overlay machinery.
     #[must_use]
     pub fn is_escape_marker(self) -> bool {
-        matches!(self, Self::Target | Self::Inspector | Self::Multi | Self::ExpandedSettings)
+        matches!(
+            self,
+            Self::Target | Self::Inspector | Self::Multi | Self::ExpandedSettings
+        )
     }
 
     /// The entries [`crate::app::App`] keeps on the Escape stack for a placer or a tower's panel (`sync_escape_stack`): Escape pops them, and a panel's own
     /// close button does not (it closes the panel it is on, whatever opened after it; the placers have close buttons of their own).
     #[must_use]
     pub fn is_tool_entry(self) -> bool {
-        matches!(self, Self::ToolPanel | Self::BibitePlacer | Self::PelletPlacer)
+        matches!(
+            self,
+            Self::ToolPanel | Self::BibitePlacer | Self::PelletPlacer
+        )
     }
 }
 
@@ -1503,7 +1511,18 @@ impl UiFrame {
         }
         let near = |a: Vec2, b: Vec2| (a.x - b.x).abs() < 0.75 && (a.y - b.y).abs() < 0.75;
         for draw in &mut self.draws {
-            if let UiDraw::NineSlice { pos: p, size: s, tint, .. } | UiDraw::Image { pos: p, size: s, tint, .. } = draw
+            if let UiDraw::NineSlice {
+                pos: p,
+                size: s,
+                tint,
+                ..
+            }
+            | UiDraw::Image {
+                pos: p,
+                size: s,
+                tint,
+                ..
+            } = draw
                 && near(*p, pos)
                 && near(*s, size)
             {
@@ -1546,7 +1565,11 @@ impl UiFrame {
     #[must_use]
     pub fn scaler(width: f32, height: f32) -> f32 {
         let (automatic, factor, scale) = ui_scale_settings();
-        let resolution = if automatic { (height / 1080.0).min(width / 1920.0).max(0.5) } else { factor };
+        let resolution = if automatic {
+            (height / 1080.0).min(width / 1920.0).max(0.5)
+        } else {
+            factor
+        };
         let total = resolution * scale;
         if width >= 100.0 && height >= 100.0 {
             LAST_CANVAS.with(|cell| cell.set(Some(Vec2::new(width / total, height / total))));
@@ -1860,7 +1883,8 @@ impl TextTextures {
 
     fn end_frame(&mut self) {
         let tick = self.tick;
-        self.map.retain(|_, entry| entry.1 + Self::KEEP_CALLS >= tick);
+        self.map
+            .retain(|_, entry| entry.1 + Self::KEEP_CALLS >= tick);
         self.tick += 1;
     }
 
@@ -1878,12 +1902,18 @@ impl TextTextures {
         px: f32,
         color: Rgba,
     ) {
-        use macroquad::prelude::{DrawTextureParams, FilterMode, Texture2D, WHITE, draw_texture_ex, screen_dpi_scale, vec2};
+        use macroquad::prelude::{
+            DrawTextureParams, FilterMode, Texture2D, WHITE, draw_texture_ex, screen_dpi_scale,
+            vec2,
+        };
         let dpi = screen_dpi_scale().max(1.0);
         let (pos, px) = (pos * dpi, px * dpi);
         let quantise = |value: f32| -> (i64, u8) {
             let steps = (value * Self::PHASES).round() as i64;
-            (steps.div_euclid(Self::PHASES as i64), steps.rem_euclid(Self::PHASES as i64) as u8)
+            (
+                steps.div_euclid(Self::PHASES as i64),
+                steps.rem_euclid(Self::PHASES as i64) as u8,
+            )
         };
         let ((ix, phase_x), (iy, phase_y)) = (quantise(pos.x), quantise(pos.y));
         let key = TextKey {
@@ -1900,17 +1930,32 @@ impl TextTextures {
         };
         let tick = self.tick;
         let entry = self.map.entry(key).or_insert_with(|| {
-            let (_, bold, italic, spacing) = font.map_or(("", false, false, 0.0), crate::text_sdf::split_style_full);
-            let face = font.and_then(|name| sdf.font_named(name)).unwrap_or_else(|| sdf.font(role));
+            let (_, bold, italic, spacing) =
+                font.map_or(("", false, false, 0.0), crate::text_sdf::split_style_full);
+            let face = font
+                .and_then(|name| sdf.font_named(name))
+                .unwrap_or_else(|| sdf.font(role));
             let origin = (
                 f32::from(phase_x) / Self::PHASES + Self::PAD as f32,
                 f32::from(phase_y) / Self::PHASES + Self::PAD as f32,
             );
             let mut writes: Vec<(i64, i64, Rgba)> = Vec::new();
-            face.draw_line_styled(text, origin, px, color, (bold, spacing), italic, |x, y, rgba| writes.push((x, y, rgba)));
-            let bounds = writes.iter().fold(None, |bounds: Option<[i64; 4]>, &(x, y, _)| {
-                Some(bounds.map_or([x, y, x, y], |b| [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)]))
-            });
+            face.draw_line_styled(
+                text,
+                origin,
+                px,
+                color,
+                (bold, spacing),
+                italic,
+                |x, y, rgba| writes.push((x, y, rgba)),
+            );
+            let bounds = writes
+                .iter()
+                .fold(None, |bounds: Option<[i64; 4]>, &(x, y, _)| {
+                    Some(bounds.map_or([x, y, x, y], |b| {
+                        [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)]
+                    }))
+                });
             let texture = bounds.and_then(|[x0, y0, x1, y1]| {
                 let (w, h) = ((x1 - x0 + 1) as usize, (y1 - y0 + 1) as usize);
                 if w == 0 || h == 0 || w > usize::from(u16::MAX) || h > usize::from(u16::MAX) {
@@ -1936,7 +1981,8 @@ impl TextTextures {
                         continue;
                     }
                     for channel in 0..3 {
-                        let numerator = u32::from(src[channel]) * src_alpha * 255 + u32::from(dst[channel]) * dst_alpha * inverse;
+                        let numerator = u32::from(src[channel]) * src_alpha * 255
+                            + u32::from(dst[channel]) * dst_alpha * inverse;
                         dst[channel] = (numerator / (255 * out_alpha)).min(255) as u8;
                     }
                     dst[3] = out_alpha as u8;
@@ -2015,7 +2061,10 @@ impl PixelTextures {
 /// Uploads UI textures and fonts for the window renderer.
 ///
 /// Must run with a live macroquad context (inside the window loop).
-pub fn upload_macroquad(ui: &UiAssets, sdf: Option<std::sync::Arc<crate::text_sdf::SdfFonts>>) -> Result<UiGpu, String> {
+pub fn upload_macroquad(
+    ui: &UiAssets,
+    sdf: Option<std::sync::Arc<crate::text_sdf::SdfFonts>>,
+) -> Result<UiGpu, String> {
     let mut textures = Vec::with_capacity(ui.textures.len());
     for texture in &ui.textures {
         let image = macroquad::prelude::Texture2D::from_rgba8(
@@ -2207,7 +2256,15 @@ pub fn draw_frame_macroquad(frame: &UiFrame, gpu: &UiGpu) {
                 font,
             } => {
                 if let Some(sdf) = gpu.sdf.as_deref() {
-                    gpu.texts.borrow_mut().draw(sdf, text, font.as_deref(), *role, *pos, *px, *color);
+                    gpu.texts.borrow_mut().draw(
+                        sdf,
+                        text,
+                        font.as_deref(),
+                        *role,
+                        *pos,
+                        *px,
+                        *color,
+                    );
                     continue;
                 }
                 let font = match role {
@@ -2468,9 +2525,21 @@ mod tests {
     fn a_held_button_is_drawn_in_its_pressed_colour_while_the_pointer_is_on_it() {
         let mut frame = UiFrame::new(1.0);
         let (pos, size) = (Vec2::new(100.0, 50.0), Vec2::new(60.0, 40.0));
-        frame.draws.push(UiDraw::NineSlice { texture: 0, border: [4.0; 4], dest_scale: 1.0, pos, size, tint: [255, 255, 255, 255] });
+        frame.draws.push(UiDraw::NineSlice {
+            texture: 0,
+            border: [4.0; 4],
+            dest_scale: 1.0,
+            pos,
+            size,
+            tint: [255, 255, 255, 255],
+        });
         // The button's icon is smaller than it and keeps its colour.
-        frame.draws.push(UiDraw::Image { texture: 1, pos: pos + Vec2::new(10.0, 10.0), size: Vec2::new(20.0, 20.0), tint: [255, 255, 255, 255] });
+        frame.draws.push(UiDraw::Image {
+            texture: 1,
+            pos: pos + Vec2::new(10.0, 10.0),
+            size: Vec2::new(20.0, 20.0),
+            tint: [255, 255, 255, 255],
+        });
         frame.hit(7, pos, size, UiAction::Quit);
         let tint_of = |frame: &UiFrame, index: usize| match &frame.draws[index] {
             UiDraw::NineSlice { tint, .. } | UiDraw::Image { tint, .. } => *tint,
@@ -2478,9 +2547,17 @@ mod tests {
         };
         let mut away = frame.clone();
         away.tint_pressed(7, Vec2::new(10.0, 10.0));
-        assert_eq!(tint_of(&away, 0), [255, 255, 255, 255], "the pointer left the button");
+        assert_eq!(
+            tint_of(&away, 0),
+            [255, 255, 255, 255],
+            "the pointer left the button"
+        );
         frame.tint_pressed(7, Vec2::new(120.0, 70.0));
-        assert_eq!(tint_of(&frame, 0), [200, 200, 200, 255], "`ColorBlock.pressedColor` of the default colour block");
+        assert_eq!(
+            tint_of(&frame, 0),
+            [200, 200, 200, 255],
+            "`ColorBlock.pressedColor` of the default colour block"
+        );
         assert_eq!(tint_of(&frame, 1), [255, 255, 255, 255]);
         // An id that is not on the frame changes nothing.
         let mut other = frame.clone();
@@ -2502,13 +2579,21 @@ mod tests {
         // `UIScaler.totalScale = ScreenResolutionFactor * UIScale` (this thread's own settings).
         set_ui_scale_settings(true, 1.0, 0.5);
         assert!((UiFrame::scaler(1920.0, 1080.0) - 0.5).abs() < 1e-6);
-        assert_eq!(canvas_size(), Some(Vec2::new(3840.0, 2160.0)), "half the scale: twice the canvas");
+        assert_eq!(
+            canvas_size(),
+            Some(Vec2::new(3840.0, 2160.0)),
+            "half the scale: twice the canvas"
+        );
         // Without the automatic detection the setting's own resolution factor is used, whatever the window is.
         set_ui_scale_settings(false, 2.0, 1.25);
         assert!((UiFrame::scaler(1280.0, 720.0) - 2.5).abs() < 1e-6);
         set_ui_scale_settings(true, 1.0, 1.0);
         assert!((UiFrame::scaler(1280.0, 800.0) - 1280.0 / 1920.0).abs() < 1e-6);
-        assert_eq!(canvas_size(), Some(Vec2::new(1920.0, 1200.0)), "a window that is not 16:9 has a taller canvas");
+        assert_eq!(
+            canvas_size(),
+            Some(Vec2::new(1920.0, 1200.0)),
+            "a window that is not 16:9 has a taller canvas"
+        );
     }
 
     #[test]
@@ -2553,15 +2638,36 @@ mod tests {
     #[test]
     fn areas_that_share_an_id_answer_together_and_shared_ids_lists_them() {
         let mut frame = UiFrame::new(1.0);
-        frame.hit(5, Vec2::new(0.0, 0.0), Vec2::new(10.0, 10.0), UiAction::TogglePause);
-        frame.hit(6, Vec2::new(20.0, 0.0), Vec2::new(10.0, 10.0), UiAction::Quit);
+        frame.hit(
+            5,
+            Vec2::new(0.0, 0.0),
+            Vec2::new(10.0, 10.0),
+            UiAction::TogglePause,
+        );
+        frame.hit(
+            6,
+            Vec2::new(20.0, 0.0),
+            Vec2::new(10.0, 10.0),
+            UiAction::Quit,
+        );
         assert!(frame.shared_ids().is_empty());
         let mut state = UiInteraction::default();
-        assert_eq!(frame.interact(Vec2::new(5.0, 5.0), true, true, &mut state), vec![UiAction::TogglePause]);
+        assert_eq!(
+            frame.interact(Vec2::new(5.0, 5.0), true, true, &mut state),
+            vec![UiAction::TogglePause]
+        );
         // Another panel's area on id 5, far from the first one: a click on it fires both actions.
-        frame.hit(5, Vec2::new(100.0, 100.0), Vec2::new(10.0, 10.0), UiAction::Consume);
+        frame.hit(
+            5,
+            Vec2::new(100.0, 100.0),
+            Vec2::new(10.0, 10.0),
+            UiAction::Consume,
+        );
         assert_eq!(frame.shared_ids(), vec![5]);
-        assert_eq!(frame.interact(Vec2::new(105.0, 105.0), true, true, &mut state), vec![UiAction::TogglePause, UiAction::Consume]);
+        assert_eq!(
+            frame.interact(Vec2::new(105.0, 105.0), true, true, &mut state),
+            vec![UiAction::TogglePause, UiAction::Consume]
+        );
     }
 
     #[test]
@@ -2571,7 +2677,9 @@ mod tests {
             return;
         };
         if !ui.root.join("assets").join("game").join("ui").is_dir() {
-            eprintln!("UI pictures not present (the repository holds the atlas metadata only); skipping");
+            eprintln!(
+                "UI pictures not present (the repository holds the atlas metadata only); skipping"
+            );
             return;
         }
         assert!(ui.records.len() > 200, "records: {}", ui.records.len());
@@ -2608,5 +2716,11 @@ pub fn ui_scale_settings() -> (bool, f32, f32) {
 
 /// Sets them (the start-up read of the player's user settings and a change on the settings screens do).
 pub fn set_ui_scale_settings(automatic: bool, resolution: f32, scale: f32) {
-    UI_SCALE_SETTINGS.with(|cell| cell.set((automatic, resolution.clamp(0.25, 4.0), scale.clamp(0.25, 3.0))));
+    UI_SCALE_SETTINGS.with(|cell| {
+        cell.set((
+            automatic,
+            resolution.clamp(0.25, 4.0),
+            scale.clamp(0.25, 3.0),
+        ))
+    });
 }

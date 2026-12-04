@@ -27,7 +27,7 @@
 //! (the tint's hue, the art's saturation times the tint's, the art's value): the
 //! software rasteriser on the CPU, the window with [`GpuHueMaterial`].
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use bibites_core::body::BibiteRecord;
 use bibites_core::ids::BibiteId;
@@ -107,6 +107,7 @@ pub const PARTICLE_DOT_PIXELS: f32 = 1.5;
 pub const EGG_RADIUS_PER_SIZE_GENE: f32 = 3.0;
 /// Pheromone spot radius in world units. The simulation stores a sensed
 /// strength, not a geometry radius, so this is a visual approximation.
+#[allow(dead_code)]
 pub const PHEROMONE_RADIUS: f32 = 6.0;
 
 // ---------------------------------------------------------------------------
@@ -280,6 +281,15 @@ pub struct Dot {
     pub half: f32,
     /// Fill colour (alpha blended).
     pub color: Rgba,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct BibiteDrawItem {
+    layer: u8,
+    class: u8,
+    atlas: u16,
+    primitive: Primitive,
+    sprite: bool,
 }
 
 /// One filled/stroked shape in world coordinates.
@@ -573,6 +583,11 @@ pub struct Scene {
     pub tool_view: ToolView,
     /// Reused by [`group_sprites_by_atlas`].
     pub(crate) sort_scratch: Vec<Primitive>,
+    /// Reused while composing all bibites, then drained into painter order.
+    pub(crate) bibite_draw_items: Vec<BibiteDrawItem>,
+    /// Counting-sort scratch for bibite batch keys.
+    pub(crate) bibite_sort_scratch: Vec<BibiteDrawItem>,
+    pub(crate) bibite_bucket_counts: Vec<usize>,
     /// The skin shader's globals: how the `hue_shift` sprites are recoloured (set by [`build_scene`] from the game's
     /// `parameters.csv`).
     pub skin: SkinParams,
@@ -588,6 +603,9 @@ impl Scene {
             dots: self.dots.clone(),
             tool_view: self.tool_view,
             sort_scratch: Vec::new(),
+            bibite_draw_items: Vec::new(),
+            bibite_sort_scratch: Vec::new(),
+            bibite_bucket_counts: Vec::new(),
             skin: self.skin,
         }
     }
@@ -601,6 +619,9 @@ impl Scene {
             dots: Vec::new(),
             tool_view: ToolView::default(),
             sort_scratch: Vec::new(),
+            bibite_draw_items: Vec::new(),
+            bibite_sort_scratch: Vec::new(),
+            bibite_bucket_counts: Vec::new(),
             skin: SkinParams::default(),
         }
     }
@@ -610,12 +631,93 @@ impl Scene {
     pub fn clear(&mut self) {
         self.primitives.clear();
         self.dots.clear();
+        self.bibite_draw_items.clear();
         self.background = BACKGROUND;
     }
 
     /// Appends a primitive.
     pub fn push(&mut self, primitive: Primitive) {
         self.primitives.push(primitive);
+    }
+
+    fn push_bibite_sprite(&mut self, layer: u8, sprite: crate::sprites::SpriteInstance) {
+        let class = if sprite.effects.needs_program() {
+            0
+        } else if sprite.hue_shift {
+            1
+        } else {
+            2
+        };
+        self.bibite_draw_items.push(BibiteDrawItem {
+            layer,
+            class,
+            atlas: sprite.sprite.atlas,
+            primitive: sprite_primitive(sprite),
+            sprite: true,
+        });
+    }
+
+    fn push_bibite_primitive(&mut self, layer: u8, primitive: Primitive) {
+        self.bibite_draw_items.push(BibiteDrawItem {
+            layer,
+            class: 3,
+            atlas: 0,
+            primitive,
+            sprite: false,
+        });
+    }
+
+    fn finish_bibite_draw_items(&mut self) {
+        if !self.bibite_draw_items.is_empty()
+            && self.bibite_draw_items.iter().all(|item| item.sprite)
+        {
+            let max_layer = self
+                .bibite_draw_items
+                .iter()
+                .map(|item| usize::from(item.layer))
+                .max()
+                .unwrap_or(0);
+            let max_atlas = self
+                .bibite_draw_items
+                .iter()
+                .map(|item| usize::from(item.atlas))
+                .max()
+                .unwrap_or(0);
+            let atlas_slots = max_atlas + 1;
+            let bucket_count = (max_layer + 1)
+                .saturating_mul(4)
+                .saturating_mul(atlas_slots);
+            if bucket_count <= 4096 {
+                self.bibite_bucket_counts.clear();
+                self.bibite_bucket_counts.resize(bucket_count + 1, 0);
+                let bucket = |item: &BibiteDrawItem| {
+                    (usize::from(item.layer) * 4 + usize::from(item.class)) * atlas_slots
+                        + usize::from(item.atlas)
+                };
+                for item in &self.bibite_draw_items {
+                    self.bibite_bucket_counts[bucket(item) + 1] += 1;
+                }
+                for index in 1..=bucket_count {
+                    self.bibite_bucket_counts[index] += self.bibite_bucket_counts[index - 1];
+                }
+                self.bibite_sort_scratch.clear();
+                self.bibite_sort_scratch
+                    .resize(self.bibite_draw_items.len(), self.bibite_draw_items[0]);
+                for item in &self.bibite_draw_items {
+                    let slot = &mut self.bibite_bucket_counts[bucket(item)];
+                    self.bibite_sort_scratch[*slot] = *item;
+                    *slot += 1;
+                }
+                self.bibite_draw_items
+                    .copy_from_slice(&self.bibite_sort_scratch);
+            } else {
+                self.bibite_draw_items
+                    .sort_unstable_by_key(|item| (item.layer, item.class, item.atlas));
+            }
+        }
+        self.primitives
+            .extend(self.bibite_draw_items.iter().map(|item| item.primitive));
+        self.bibite_draw_items.clear();
     }
 
     /// Reserves a place in the draw order for a run of dots: the dots pushed to [`Scene::dots`] from now on (between other primitives too) are the run's
@@ -688,7 +790,12 @@ pub fn build_scene(
             color: assets.background.color,
         });
         if let Some(cell) = assets.background.texture {
-            scene.push(Primitive::BackgroundCells { min: bounds_min, max: bounds_max, color: assets.background.color, cell });
+            scene.push(Primitive::BackgroundCells {
+                min: bounds_min,
+                max: bounds_max,
+                color: assets.background.color,
+                cell,
+            });
         }
         // The grid is a part of the background sprite (sorting layer `BackGround`, order 0): the zones (order 1), the Red Death bloom (order 10) and the
         // microscope shade (the `Default` layer, over everything in the world) are all drawn over it, so the shade and the bloom hide its lines (the grid
@@ -732,7 +839,9 @@ pub fn build_scene(
                     * 0.5;
                 // `Zone.UpdateMaterial`: `_PelletSpawnCoefficient` is 0 for Flat / FlatRing / Rect, -1 for ExteriorGradual, +1 otherwise.
                 let coefficient = match zone.config.distribution {
-                    SpawnDistribution::Flat | SpawnDistribution::FlatRing | SpawnDistribution::Rect => 0.0,
+                    SpawnDistribution::Flat
+                    | SpawnDistribution::FlatRing
+                    | SpawnDistribution::Rect => 0.0,
                     SpawnDistribution::ExteriorGradual => -1.0,
                     _ => 1.0,
                 };
@@ -746,7 +855,12 @@ pub fn build_scene(
                         scene.push(Primitive::Rect {
                             min,
                             max,
-                            color: [base[0], base[1], base[2], (alpha * 255.0).round().clamp(0.0, 255.0) as u8],
+                            color: [
+                                base[0],
+                                base[1],
+                                base[2],
+                                (alpha * 255.0).round().clamp(0.0, 255.0) as u8,
+                            ],
                         });
                     }
                 } else if circle_visible(zone.pos, zone.radius, view_min, view_max) {
@@ -837,7 +951,10 @@ pub fn build_scene(
     // and bibites - and under the shade, so at a fill of 0 it is behind the opaque part of the shade and creeps in through its fade.
     if assets.is_some() && world.red_death().enabled {
         let fill = world.red_death().fill.clamp(0.0, 1.0);
-        scene.push(Primitive::RedBloom { fill: 1.0 - (1.0 - fill).sqrt(), shade_end: 1.5 * world.settings.independents.simulation_size + 1000.0 });
+        scene.push(Primitive::RedBloom {
+            fill: 1.0 - (1.0 - fill).sqrt(),
+            shade_end: 1.5 * world.settings.independents.simulation_size + 1000.0,
+        });
     }
 
     // 3b. The selected bibite's field of view (`FieldOfViewDisplay`, shown when `ShowBibiteFOW` is on - the default - and the
@@ -846,7 +963,7 @@ pub fn build_scene(
     // The game draws a shader cone; it is approximated by its translucent fill and its border (two rays and an arc).
     if options.fov {
         if let Some(record) = selected.and_then(|id| world.bibites.get(id)) {
-            if !record.body.dead {
+            if !record.body.dead && !record.is_corpse {
                 push_view_cone(scene, camera, record);
             }
         }
@@ -858,8 +975,20 @@ pub fn build_scene(
         let dots_at = scene.open_dots();
         for particle in crate::phero_particles::drawn(view_min, view_max) {
             // A diamond under a pixel and a half across is a pixel (its area is that of a square with 0.707 of the half diagonal).
-            if particle.half_diagonal * 2.0 * camera.zoom < PARTICLE_DOT_PIXELS {
-                scene.dots.push(Dot { center: particle.pos, half: particle.half_diagonal * std::f32::consts::FRAC_1_SQRT_2, color: particle.color });
+            // Attenuate alpha smoothly as screen size drops below `PARTICLE_DOT_PIXELS` so zoomed-out sub-pixel particles fade out
+            // instead of pulsing as full-opacity 1x1 dots.
+            let px = particle.half_diagonal * 2.0 * camera.zoom;
+            if px < PARTICLE_DOT_PIXELS {
+                let mut color = particle.color;
+                let fade = (px / PARTICLE_DOT_PIXELS).clamp(0.0, 1.0);
+                color[3] = (f32::from(color[3]) * fade * fade).round() as u8;
+                if color[3] > 0 {
+                    scene.dots.push(Dot {
+                        center: particle.pos,
+                        half: particle.half_diagonal * std::f32::consts::FRAC_1_SQRT_2,
+                        color,
+                    });
+                }
                 continue;
             }
             scene.push(Primitive::Diamond {
@@ -880,43 +1009,47 @@ pub fn build_scene(
         let first_pellet = scene.primitives.len();
         // Pellets too small to be anything but a pixel are dots (a run at the head of the layer: under the sprites, which are grouped by atlas below).
         let dots_at = scene.open_dots();
-        let dot_colours = assets.map(|assets| (crate::sprites::pellet_dot_colour(assets, MaterialKind::Plant), crate::sprites::pellet_dot_colour(assets, MaterialKind::Meat)));
-        for id in world.pellets.ids() {
-            let Some(pellet) = world.pellets.get(id) else {
-                continue;
-            };
-            if !circle_visible(pellet.pos, pellet.radius, view_min, view_max) {
-                continue;
-            }
-            if let Some((plant, meat)) = dot_colours
-                && pellet.radius * 2.0 * camera.zoom < PELLET_DOT_PIXELS
-                && let Some(color) = match pellet.material {
-                    MaterialKind::Plant => plant,
-                    MaterialKind::Meat => meat,
-                    _ => None,
+        let dot_colours = assets.map(|assets| {
+            (
+                crate::sprites::pellet_dot_colour(assets, MaterialKind::Plant),
+                crate::sprites::pellet_dot_colour(assets, MaterialKind::Meat),
+            )
+        });
+        world
+            .pellets
+            .for_each_visible_render(view_min, view_max, |pellet, rotation| {
+                if let Some((plant, meat)) = dot_colours
+                    && pellet.radius * 2.0 * camera.zoom < PELLET_DOT_PIXELS
+                    && let Some(color) = match pellet.material {
+                        MaterialKind::Plant => plant,
+                        MaterialKind::Meat => meat,
+                        _ => None,
+                    }
+                {
+                    scene.dots.push(Dot {
+                        center: pellet.pos,
+                        half: pellet.radius,
+                        color,
+                    });
+                    return;
                 }
-            {
-                scene.dots.push(Dot { center: pellet.pos, half: pellet.radius, color });
-                continue;
-            }
-            if let Some(assets) = assets {
-                let rotation = world.pellets.rotation(id).unwrap_or(0.0);
-                if let Some(sprite) = crate::sprites::pellet_sprite(assets, &pellet, rotation) {
-                    scene.push(sprite_primitive(sprite));
-                    continue;
+                if let Some(assets) = assets {
+                    if let Some(sprite) = crate::sprites::pellet_sprite(assets, &pellet, rotation) {
+                        scene.push(sprite_primitive(sprite));
+                        return;
+                    }
                 }
-            }
-            let color = match pellet.material {
-                MaterialKind::Plant => PLANT,
-                MaterialKind::Meat => MEAT,
-                MaterialKind::Fat | MaterialKind::Armor => continue,
-            };
-            scene.push(Primitive::Circle {
-                center: pellet.pos,
-                radius: pellet.radius,
-                color,
+                let color = match pellet.material {
+                    MaterialKind::Plant => PLANT,
+                    MaterialKind::Meat => MEAT,
+                    MaterialKind::Fat | MaterialKind::Armor => return,
+                };
+                scene.push(Primitive::Circle {
+                    center: pellet.pos,
+                    radius: pellet.radius,
+                    color,
+                });
             });
-        }
         scene.close_dots(dots_at);
         group_sprites_by_atlas(&mut scene.primitives, first_pellet, &mut scene.sort_scratch);
     }
@@ -972,27 +1105,34 @@ pub fn build_scene(
     //    population stays cheap when zoomed out.
     // (The bibites that are only a few pixels long are dots, one run at the head of the layer; the selected one is always drawn in full.)
     let dots_at = scene.open_dots();
-    for (id, record) in world.bibites.iter() {
-        push_bibite(
-            scene,
-            camera,
-            id,
-            record,
-            view_min,
-            view_max,
-            assets,
-            tails.and_then(|tails| tails.get(&id)),
-            selected == Some(id),
-        );
-    }
+    world
+        .bibites
+        .for_each_visible_render(view_min, view_max, 20.0, |id, record| {
+            push_bibite(
+                scene,
+                camera,
+                id,
+                record,
+                view_min,
+                view_max,
+                assets,
+                tails,
+                selected == Some(id),
+            );
+        });
     scene.close_dots(dots_at);
+    scene.finish_bibite_draw_items();
 
     // 7b. The blood of the bodies that burst into meat (`ParticlesMaster.BloodSplatterAtPosition`), sorting order 10: over the bodies.
     crate::blood_particles::advance(world);
     let dots_at = scene.open_dots();
     for pixel in crate::blood_particles::drawn(view_min, view_max) {
         if (pixel.max.x - pixel.min.x) * camera.zoom < PARTICLE_DOT_PIXELS {
-            scene.dots.push(Dot { center: (pixel.min + pixel.max) * 0.5, half: (pixel.max.x - pixel.min.x) * 0.5, color: pixel.color });
+            scene.dots.push(Dot {
+                center: (pixel.min + pixel.max) * 0.5,
+                half: (pixel.max.x - pixel.min.x) * 0.5,
+                color: pixel.color,
+            });
             continue;
         }
         scene.push(Primitive::Rect {
@@ -1007,7 +1147,10 @@ pub fn build_scene(
     // 0 to 10 of that layer) and over everything under it (the towers and eggs, the zones, the bloom, the grid), not under them as it was drawn.
     if assets.is_some() && world.settings.scenario.shade_outside_of_bounds {
         // `BackgroundManager.shadeStart`: 1.5 x the simulation size; the fade is 1000.
-        scene.push(Primitive::MicroscopeShade { start: 1.5 * world.settings.independents.simulation_size, fade: 1000.0 });
+        scene.push(Primitive::MicroscopeShade {
+            start: 1.5 * world.settings.independents.simulation_size,
+            fade: 1000.0,
+        });
     }
 
     // 8. A selected corpse gets a ring on top (the game has no selection ring for a living bibite; its field of view is drawn
@@ -1045,6 +1188,7 @@ pub const PHERO_TOWER_SIZE: f32 = 45.0;
 /// Size of the colour killer's crystal (`laser_crystal`, 15 px).
 pub const CRYSTAL_SIZE: f32 = 15.0;
 /// `RadioArea.color`: (176, 255, 0, 128).
+#[allow(dead_code)]
 const RADIO_AREA: Rgba = [176, 255, 0, 128];
 /// Colour of the `radioactive` icon on the radiation tower (the prefab's (0.50, 0.58, 0.00)).
 const RAD_ICON_TINT: Rgba = [127, 148, 0, 255];
@@ -1056,9 +1200,15 @@ const LOADED_TOWER_ALPHA: u8 = 197;
 #[derive(Clone, Copy)]
 enum ToolShape {
     /// The radius of its `RadioArea`.
-    Rad { radius: f32 },
-    Phero { heading: f32 },
-    Killer { hue: f32 },
+    Rad {
+        radius: f32,
+    },
+    Phero {
+        heading: f32,
+    },
+    Killer {
+        hue: f32,
+    },
 }
 
 /// Draws the placed towers and colour killers, the placement ghost and the radius of the selected
@@ -1099,7 +1249,13 @@ fn push_tools(
     }
     for tool in world.tools.tools() {
         let (at, shape, loaded) = match tool {
-            Tool::Rad(tower) => (tower.base.pos, ToolShape::Rad { radius: tower.radius }, tower.base.loaded),
+            Tool::Rad(tower) => (
+                tower.base.pos,
+                ToolShape::Rad {
+                    radius: tower.radius,
+                },
+                tower.base.loaded,
+            ),
             Tool::Phero(tower) => (
                 tower.base.pos,
                 ToolShape::Phero {
@@ -1107,7 +1263,11 @@ fn push_tools(
                 },
                 tower.base.loaded,
             ),
-            Tool::Killer(killer) => (killer.base.pos, ToolShape::Killer { hue: killer.hue }, false),
+            Tool::Killer(killer) => (
+                killer.base.pos,
+                ToolShape::Killer { hue: killer.hue },
+                false,
+            ),
         };
         // The towers' prefabs are 0.7725 opaque and `Place()` makes them 1: one that comes from a save keeps the prefab's.
         let alpha = if loaded { LOADED_TOWER_ALPHA } else { 255 };
@@ -1117,7 +1277,9 @@ fn push_tools(
     // children keep their own colour).
     if let Some((kind, at)) = view.ghost {
         let shape = match kind {
-            GhostKind::Rad => ToolShape::Rad { radius: RadTower::new(0, at, sim_size).radius },
+            GhostKind::Rad => ToolShape::Rad {
+                radius: RadTower::new(0, at, sim_size).radius,
+            },
             GhostKind::Phero => ToolShape::Phero { heading: 0.0 },
             GhostKind::Killer => ToolShape::Killer { hue: 0.0 },
         };
@@ -1370,7 +1532,12 @@ fn push_game_grid(
     let screen_side = camera.screen.x.min(camera.screen.y);
     let faded = |color: Rgba, width: f32| {
         let alpha = grid_lines_alpha(camera_size, screen_side * width / 2.0);
-        [color[0], color[1], color[2], (f32::from(color[3]) * alpha).round() as u8]
+        [
+            color[0],
+            color[1],
+            color[2],
+            (f32::from(color[3]) * alpha).round() as u8,
+        ]
     };
     // The grid fills the whole view, outside the simulation square too (a live screenshot at the world's corner has its lines out to the screen's edges).
     scene.push(Primitive::GridLines {
@@ -1386,6 +1553,7 @@ fn push_game_grid(
 /// `BackgroundManager.UpdateLinesAlpha` for one set of lines: fully drawn while the camera's size is under half of `threshold` (`min(screen width,
 /// height) x line width / 2` in px), fading to nothing at the threshold, gone beyond it.
 fn grid_lines_alpha(camera_size: f32, threshold: f32) -> f32 {
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
     if !(threshold > 0.0) {
         return 0.0;
     }
@@ -1433,7 +1601,7 @@ fn push_bibite(
     view_min: Vec2,
     view_max: Vec2,
     assets: Option<&GameAssets>,
-    tail: Option<&TailState>,
+    tails: Option<&HashMap<BibiteId, TailState>>,
     full_detail: bool,
 ) {
     let Some((a, b, radius)) = body_capsule(record) else {
@@ -1442,6 +1610,7 @@ fn push_bibite(
     if !capsule_visible(a, b, radius, view_min, view_max) {
         return;
     }
+    let tail = tails.and_then(|tails| tails.get(&id));
     if let Some(assets) = assets {
         // How long the body is on the screen decides how much of it is drawn: its mouth, eyes and arms are a pixel each from far away and cost a draw each
         // (a dot for a body of a couple of pixels, the body sprite alone for one of a few).
@@ -1450,28 +1619,33 @@ fn push_bibite(
             && length_px < BIBITE_DOT_PIXELS
             && let Some(color) = crate::sprites::bibite_dot_colour(assets, record, tail)
         {
-            scene.dots.push(Dot { center: (a + b) * 0.5, half: radius, color });
+            scene.dots.push(Dot {
+                center: (a + b) * 0.5,
+                half: radius,
+                color,
+            });
             return;
         }
-        let sprites = if !full_detail && length_px < BIBITE_BODY_ONLY_PIXELS {
-            crate::sprites::bibite_body_sprite(assets, record, tail)
-        } else {
-            crate::sprites::bibite_sprites(assets, record, tail)
-        };
-        if !sprites.is_empty() {
-            for sprite in sprites {
-                scene.push(sprite_primitive(sprite));
-            }
+        let body_only = !full_detail && length_px < BIBITE_BODY_ONLY_PIXELS;
+        let mut has_sprites = false;
+        crate::sprites::for_each_bibite_sprite(assets, record, tail, body_only, |layer, sprite| {
+            has_sprites = true;
+            scene.push_bibite_sprite(layer, sprite);
+        });
+        if has_sprites {
             return;
         }
     }
     let body_color = skin_color(id, record);
-    scene.push(Primitive::Capsule {
-        a,
-        b,
-        radius,
-        color: body_color,
-    });
+    scene.push_bibite_primitive(
+        0,
+        Primitive::Capsule {
+            a,
+            b,
+            radius,
+            color: body_color,
+        },
+    );
 
     // Organ detail only matters when a body is a few pixels wide; when zoomed
     // out the capsule alone (and the backend's LOD dot) is enough.
@@ -1485,32 +1659,41 @@ fn push_bibite(
     // Mouth: a short bright bar across the head end of the capsule.
     let head = b + forward * (radius * 0.72);
     let mouth_color = [236, 206, 172, 230];
-    scene.push(Primitive::Line {
-        a: head - side * (radius * 0.42),
-        b: head + side * (radius * 0.42),
-        thickness: (radius * 0.30).max(1.0 / camera.zoom),
-        color: mouth_color,
-    });
+    scene.push_bibite_primitive(
+        1,
+        Primitive::Line {
+            a: head - side * (radius * 0.42),
+            b: head + side * (radius * 0.42),
+            thickness: (radius * 0.30).max(1.0 / camera.zoom),
+            color: mouth_color,
+        },
+    );
 
     // Health: a thin ring around wounded bodies (green -> red as health drops).
     let health = record.body.health.fullness().clamp(0.0, 1.0);
     if health < 0.995 {
-        scene.push(Primitive::CircleOutline {
-            center: record.pos,
-            radius: radius * 1.45,
-            thickness: 1.2 / camera.zoom,
-            color: mix([80, 210, 120, 200], [235, 64, 52, 210], 1.0 - health),
-        });
+        scene.push_bibite_primitive(
+            2,
+            Primitive::CircleOutline {
+                center: record.pos,
+                radius: radius * 1.45,
+                thickness: 1.2 / camera.zoom,
+                color: mix([80, 210, 120, 200], [235, 64, 52, 210], 1.0 - health),
+            },
+        );
     }
 
     // Fat: a warm ring when the fat organ has inflated the body.
     if record.fat.inflate_factor > 0.05 {
-        scene.push(Primitive::CircleOutline {
-            center: record.pos,
-            radius: radius * 1.2,
-            thickness: 1.0 / camera.zoom,
-            color: [222, 180, 64, 170],
-        });
+        scene.push_bibite_primitive(
+            3,
+            Primitive::CircleOutline {
+                center: record.pos,
+                radius: radius * 1.2,
+                thickness: 1.0 / camera.zoom,
+                color: [222, 180, 64, 170],
+            },
+        );
     }
 }
 
@@ -1679,9 +1862,11 @@ const HUE_VERTEX_SHADER: &str = r#"#version 100
 attribute vec3 position;
 attribute vec2 texcoord;
 attribute vec4 color0;
+attribute vec4 normal;
 
 varying mediump vec2 uv;
 varying mediump vec4 vcolor;
+varying mediump vec2 v_effects;
 
 uniform mat4 Model;
 uniform mat4 Projection;
@@ -1690,6 +1875,7 @@ void main() {
     gl_Position = Projection * Model * vec4(position, 1.0);
     uv = texcoord;
     vcolor = color0 / 255.0;
+    v_effects = normal.xy;
 }"#;
 
 /// Fragment shader of the hue material: the game's skin shader (`crate::skin`) on the art texel and the tint. The tint is the
@@ -1700,10 +1886,10 @@ precision mediump float;
 
 varying mediump vec2 uv;
 varying mediump vec4 vcolor;
+varying mediump vec2 v_effects;
 
 uniform sampler2D Texture;
 uniform vec3 skin_params;
-uniform vec2 effects;
 
 vec3 rgb2hsv(vec3 c) {
     vec4 K = vec4(0.0, -1.0 / 3.0, 2.0 / 3.0, -1.0);
@@ -1727,18 +1913,18 @@ vec3 hsv2rgb(vec3 c) {
 
 void main() {
     vec4 tex = texture2D(Texture, uv);
-    float alpha = tex.a - 0.75 * effects.y;
+    float alpha = tex.a - 0.75 * v_effects.y;
     if (tex.a <= 0.0 || vcolor.a <= 0.0 || alpha <= 0.0) {
         discard;
     }
     vec3 art = rgb2hsv(tex.rgb);
-    vec3 color = rgb2hsv(vcolor.rgb * (1.0 - effects.y));
+    vec3 color = rgb2hsv(vcolor.rgb * (1.0 - v_effects.y));
     float widened = skin_params.z + color.y * (1.0 - skin_params.z);
     float lifted = color.z * (widened - skin_params.y) + skin_params.y;
     float shade = clamp(lifted, min(widened, skin_params.y), max(widened, skin_params.y));
     vec3 hsv = vec3(art.x - skin_params.x + color.x, color.y * art.y, art.z * (1.0 - art.y * (1.0 - shade)));
     vec3 skin = hsv2rgb(hsv);
-    skin = mix(skin, vec3(1.0, 0.1011, 0.0), 0.75 * effects.x);
+    skin = mix(skin, vec3(1.0, 0.1011, 0.0), 0.75 * v_effects.x);
     gl_FragColor = vec4(skin, alpha * vcolor.a);
 }"#;
 
@@ -1779,7 +1965,7 @@ impl GpuHueMaterial {
             },
             MaterialParams {
                 pipeline_params,
-                uniforms: vec![UniformDesc::new("skin_params", UniformType::Float3), UniformDesc::new("effects", UniformType::Float2)],
+                uniforms: vec![UniformDesc::new("skin_params", UniformType::Float3)],
                 ..Default::default()
             },
         )
@@ -1787,11 +1973,6 @@ impl GpuHueMaterial {
         let loaded = Self { material };
         loaded.set_params(params);
         Ok(loaded)
-    }
-
-    /// Sets the per-sprite `[_HurtAmount, _IsKiller]`.
-    pub fn set_effects(&self, effects: [f32; 2]) {
-        self.material.set_uniform("effects", effects);
     }
 
     /// Sets the shader globals (`_FromHue`, `_VminAtS0`, `_VmaxAtS0`).
@@ -1822,7 +2003,15 @@ fn sprite_primitive(sprite: crate::sprites::SpriteInstance) -> Primitive {
 
 /// A [`Primitive::Spinner`] as the sprite it is at this moment.
 fn spinner_sprite(primitive: Primitive) -> Primitive {
-    let Primitive::Spinner { sprite, anchor, size, pivot, tint, turns } = primitive else {
+    let Primitive::Spinner {
+        sprite,
+        anchor,
+        size,
+        pivot,
+        tint,
+        turns,
+    } = primitive
+    else {
         return primitive;
     };
     sprite_primitive(crate::sprites::SpriteInstance {
@@ -1870,7 +2059,9 @@ fn group_sprites_by_atlas(
     }
     // Counting sort: bucket 0 holds everything that is not a sprite, bucket 1 + atlas the sprites of that atlas.
     let bucket = |primitive: &Primitive| match primitive {
-        Primitive::Sprite { sprite, .. } | Primitive::Spinner { sprite, .. } => 1 + usize::from(sprite.atlas),
+        Primitive::Sprite { sprite, .. } | Primitive::Spinner { sprite, .. } => {
+            1 + usize::from(sprite.atlas)
+        }
         _ => 0,
     };
     let mut starts = vec![0_usize; max_atlas + 3];
@@ -1919,15 +2110,19 @@ enum Painting {
     Default,
 }
 
-/// How the window paints `primitive`: the special skins (virus, rainbow, producer: the game's whole pixel program) and a bent body or tail (`warp`: the game's
-/// `_MiddleSegmentAngle` / `_TailAngle`) seen big enough for the bend to show come from a picture the software rasteriser makes, when there are software atlases to
-/// make it with; the other `hue_shift` sprites go through the hue material, or, without it, come from a recoloured copy of their cell ([`Painting::Recoloured`]; without
-/// software atlases they are multiplied with their tint, as before).
+/// How the window paints `primitive`: special skins (virus, rainbow, producer: the game's whole pixel program) still need a rasterised picture. A large bent body
+/// uses that picture only when the GPU hue material is unavailable; with the material it is drawn from a subdivided atlas mesh. Other `hue_shift` sprites use the
+/// hue material, or, without it, a recoloured copy of their cell ([`Painting::Recoloured`]; without software atlases they are multiplied with their tint).
 ///
 /// One decision for the material binding and the sprite itself: a finished picture drawn while the hue material was bound had its colour taken away again (its
 /// white vertex colour is a saturation of 0), so a coloured body turned grey while its arms, mouth and eyes, which carry their own tint, kept theirs.
-fn painting_of(primitive: &Primitive, camera: &Camera, has_hue_material: bool, has_atlases: bool) -> Painting {
-    if has_atlases && drawn_from_picture(primitive, camera) {
+fn painting_of(
+    primitive: &Primitive,
+    camera: &Camera,
+    has_hue_material: bool,
+    has_atlases: bool,
+) -> Painting {
+    if has_atlases && drawn_from_picture(primitive, camera, has_hue_material) {
         Painting::Picture
     } else if wants_hue_material(primitive) {
         match (has_hue_material, has_atlases) {
@@ -1940,13 +2135,43 @@ fn painting_of(primitive: &Primitive, camera: &Camera, has_hue_material: bool, h
     }
 }
 
+fn bind_painting_material(
+    painting: Painting,
+    material: Option<&GpuHueMaterial>,
+    bound: &mut bool,
+    skin: SkinParams,
+) {
+    use macroquad::material::{gl_use_default_material, gl_use_material};
+
+    let Some(material) = material else {
+        return;
+    };
+    let wants_hue = painting == Painting::HueMaterial;
+    if wants_hue != *bound {
+        if wants_hue {
+            gl_use_material(&material.material);
+            material.set_params(skin);
+        } else {
+            gl_use_default_material();
+        }
+        *bound = wants_hue;
+    }
+}
+
 /// See [`painting_of`]: a sprite with a pixel-program skin, or a bent one that is more than 24 pixels across.
-fn drawn_from_picture(primitive: &Primitive, camera: &Camera) -> bool {
-    let Primitive::Sprite { size, effects, warp, .. } = *primitive else {
+fn drawn_from_picture(primitive: &Primitive, camera: &Camera, has_hue_material: bool) -> bool {
+    let Primitive::Sprite {
+        size,
+        effects,
+        warp,
+        ..
+    } = *primitive
+    else {
         return false;
     };
-    let bent_and_big = warp.is_some_and(|warp| warp.angle0.abs().max(warp.angle1.abs()) > 0.01) && size.x.max(size.y) * camera.zoom > 24.0;
-    effects.needs_program() || bent_and_big
+    let bent_and_big = warp.is_some_and(|warp| warp.angle0.abs().max(warp.angle1.abs()) > 0.01)
+        && size.x.max(size.y) * camera.zoom > 24.0;
+    effects.needs_program() || (bent_and_big && !has_hue_material)
 }
 
 /// How far in from the border of its cell the window keeps the rectangle it samples for an atlas sprite, in screen pixels.
@@ -1997,8 +2222,16 @@ fn inset_rect(rect: [u32; 4], destination: [f32; 2], inset_pixels: f32) -> [f32;
             0.0
         }
     };
-    let (inset_x, inset_y) = (inset(rect[2], destination[0]), inset(rect[3], destination[1]));
-    [rect[0] + inset_x, rect[1] + inset_y, rect[2] - 2.0 * inset_x, rect[3] - 2.0 * inset_y]
+    let (inset_x, inset_y) = (
+        inset(rect[2], destination[0]),
+        inset(rect[3], destination[1]),
+    );
+    [
+        rect[0] + inset_x,
+        rect[1] + inset_y,
+        rect[2] - 2.0 * inset_x,
+        rect[3] - 2.0 * inset_y,
+    ]
 }
 
 /// The clock of the animated shaders that run on the game's `Time.time` (a paused world goes on animating: the game's time scale stays 1), in seconds:
@@ -2031,11 +2264,18 @@ const RADIO_MAX_CELLS: i64 = 40_000;
 /// The cells of a radiation area inside `view` (world corners) that the game's pixel program draws: `emit(min, max, colour)` for each one that is not discarded,
 /// the colour straight RGBA. The program only reads `floor(uv * cells)`, so a cell is one evaluation (at its middle); the picture is the pixel-art grid
 /// of the game.
-fn radio_cells(center: Vec2, radius: f32, time: f32, view: (Vec2, Vec2), mut emit: impl FnMut(Vec2, Vec2, Rgba)) {
+fn radio_cells(
+    center: Vec2,
+    radius: f32,
+    time: f32,
+    view: (Vec2, Vec2),
+    mut emit: impl FnMut(Vec2, Vec2, Rgba),
+) {
     // The glow moves by 1 / 48 of an alpha at a time: the clock is kept to 30 steps a second and the cells of the last frames are kept, so a window at
     // 144 frames a second runs the program for a fifth of them (and a paused picture for none after the first).
+    type RadioCells = Vec<(Vec2, Vec2, Rgba)>;
     thread_local! {
-        static CACHE: std::cell::RefCell<Vec<(RadioKey, Vec<(Vec2, Vec2, Rgba)>)>> = const { std::cell::RefCell::new(Vec::new()) };
+        static CACHE: std::cell::RefCell<Vec<(RadioKey, RadioCells)>> = const { std::cell::RefCell::new(Vec::new()) };
     }
     const RADIO_HZ: f32 = 30.0;
     let step = (time * RADIO_HZ).floor();
@@ -2043,22 +2283,32 @@ fn radio_cells(center: Vec2, radius: f32, time: f32, view: (Vec2, Vec2), mut emi
         center: [center.x.to_bits(), center.y.to_bits()],
         radius: radius.to_bits(),
         step: step as i64,
-        view: [view.0.x.to_bits(), view.0.y.to_bits(), view.1.x.to_bits(), view.1.y.to_bits()],
+        view: [
+            view.0.x.to_bits(),
+            view.0.y.to_bits(),
+            view.1.x.to_bits(),
+            view.1.y.to_bits(),
+        ],
     };
     let hit = CACHE.with(|cache| {
         let cache = cache.borrow();
-        cache.iter().find(|(known, _)| *known == key).is_some_and(|(_, cells)| {
-            for &(a, b, rgba) in cells {
-                emit(a, b, rgba);
-            }
-            true
-        })
+        cache
+            .iter()
+            .find(|(known, _)| *known == key)
+            .is_some_and(|(_, cells)| {
+                for &(a, b, rgba) in cells {
+                    emit(a, b, rgba);
+                }
+                true
+            })
     });
     if hit {
         return;
     }
     let mut cells = Vec::new();
-    radio_cells_uncached(center, radius, step / RADIO_HZ, view, |a, b, rgba| cells.push((a, b, rgba)));
+    radio_cells_uncached(center, radius, step / RADIO_HZ, view, |a, b, rgba| {
+        cells.push((a, b, rgba))
+    });
     for &(a, b, rgba) in &cells {
         emit(a, b, rgba);
     }
@@ -2081,8 +2331,15 @@ struct RadioKey {
 }
 
 /// [`radio_cells`] without the cache: one evaluation of the game's program per cell.
-fn radio_cells_uncached(center: Vec2, radius: f32, time: f32, view: (Vec2, Vec2), mut emit: impl FnMut(Vec2, Vec2, Rgba)) {
+fn radio_cells_uncached(
+    center: Vec2,
+    radius: f32,
+    time: f32,
+    view: (Vec2, Vec2),
+    mut emit: impl FnMut(Vec2, Vec2, Rgba),
+) {
     let size = 2.0 * radius;
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
     if !(size > 0.0) {
         return;
     }
@@ -2094,12 +2351,18 @@ fn radio_cells_uncached(center: Vec2, radius: f32, time: f32, view: (Vec2, Vec2)
         let b = (((hi - from) / size * cells).ceil() as i64).min(last);
         (a, b)
     };
-    let ((i0, i1), (j0, j1)) = (range(view.0.x, view.1.x, origin.x), range(view.0.y, view.1.y, origin.y));
+    let ((i0, i1), (j0, j1)) = (
+        range(view.0.x, view.1.x, origin.x),
+        range(view.0.y, view.1.y, origin.y),
+    );
     if i1 <= i0 || j1 <= j0 {
         return;
     }
     // Far out each step of the loop covers several cells.
-    let stride = (((i1 - i0) * (j1 - j0)) as f32 / RADIO_MAX_CELLS as f32).sqrt().ceil().max(1.0) as i64;
+    let stride = (((i1 - i0) * (j1 - j0)) as f32 / RADIO_MAX_CELLS as f32)
+        .sqrt()
+        .ceil()
+        .max(1.0) as i64;
     let mut cb0 = vec![[0.0f32; 4]; 131];
     cb0[130][0] = time;
     let f = |c: u8| f32::from(c) / 255.0;
@@ -2116,11 +2379,22 @@ fn radio_cells_uncached(center: Vec2, radius: f32, time: f32, view: (Vec2, Vec2)
             // The middle of the part of the step that lies on the quad (the last cell of a size that is not a whole number of cells is short).
             let middle = |i: i64| (i as f32 + 0.5 * (cells - i as f32).min(stride as f32)) / cells;
             let uv = [middle(i), middle(j)];
-            if let Some(out) = crate::internals_shaders::radio_pixel(uv, [1.0; 4], &cb0, &cb1, &|_| [1.0; 4])
+            if let Some(out) =
+                crate::internals_shaders::radio_pixel(uv, [1.0; 4], &cb0, &cb1, &|_| [1.0; 4])
                 && out[3] > 0.0
             {
-                let corner = |i: i64, j: i64| origin + Vec2::new((i as f32).min(cells) / cells * size, (j as f32).min(cells) / cells * size);
-                emit(corner(i, j), corner(i + stride, j + stride), [byte(out[0]), byte(out[1]), byte(out[2]), byte(out[3])]);
+                let corner = |i: i64, j: i64| {
+                    origin
+                        + Vec2::new(
+                            (i as f32).min(cells) / cells * size,
+                            (j as f32).min(cells) / cells * size,
+                        )
+                };
+                emit(
+                    corner(i, j),
+                    corner(i + stride, j + stride),
+                    [byte(out[0]), byte(out[1]), byte(out[2]), byte(out[3])],
+                );
             }
             i += stride;
         }
@@ -2130,9 +2404,18 @@ fn radio_cells_uncached(center: Vec2, radius: f32, time: f32, view: (Vec2, Vec2)
 
 /// The experimental background at a world point: the shader's own program with its grid switched off (`_showGrid` 0, both line alphas 0), cells from
 /// the game's material values. The camera globals are guessed from the program (`cb0[21]` the camera's place, `cb0[25]` the orthographic half sizes).
-fn background_cells(world: Vec2, camera: &Camera, time: f32, color: Rgba, cell: Rgba) -> Option<[f32; 4]> {
+fn background_cells(
+    world: Vec2,
+    camera: &Camera,
+    time: f32,
+    color: Rgba,
+    cell: Rgba,
+) -> Option<[f32; 4]> {
     let f = |c: u8| f32::from(c) / 255.0;
-    let half = Vec2::new(camera.screen.x / camera.zoom * 0.5, camera.screen.y / camera.zoom * 0.5);
+    let half = Vec2::new(
+        camera.screen.x / camera.zoom * 0.5,
+        camera.screen.y / camera.zoom * 0.5,
+    );
     let cb0: Vec<[f32; 4]> = (0..26)
         .map(|slot| match slot {
             19 => [time, 0.0, 0.0, 0.0],
@@ -2156,7 +2439,14 @@ fn background_cells(world: Vec2, camera: &Camera, time: f32, color: Rgba, cell: 
         [100.0, 200.0, 500.0, 1000.0],
         [0.1, 0.05, 1.0, 0.0],
     ];
-    crate::internals_shaders::bg_pixel([0.5, 0.5], [1.0; 4], [world.x, world.y], &cb0, &cb1, &|_| [1.0; 4])
+    crate::internals_shaders::bg_pixel(
+        [0.5, 0.5],
+        [1.0; 4],
+        [world.x, world.y],
+        &cb0,
+        &cb1,
+        &|_| [1.0; 4],
+    )
 }
 
 /// Where the Red Death bloom is, from the program's own ring maths (`Shader Graphs/algeaBloom`): `(inner, outer)` radii in world units. The bloom is clear
@@ -2179,8 +2469,17 @@ fn red_bloom_ring(fill: f32, shade_end: f32) -> (f32, f32) {
 /// components of each per-cell slot hold cells 3, 4, 1 and 2 (found by fitting the program's picture to the original game's, a world at several zooms and
 /// places: of the 24 orders this one's red coverage, contrast and cell size match every view; the property order 1, 2, 3, 4 gave a fifth too little red and
 /// cells that were too smooth). `None` where the program discards (no bloom).
-fn red_bloom_cells(world: Vec2, camera: &Camera, time: f32, fill: f32, shade_end: f32) -> Option<[f32; 4]> {
-    let half = Vec2::new(camera.screen.x / camera.zoom * 0.5, camera.screen.y / camera.zoom * 0.5);
+fn red_bloom_cells(
+    world: Vec2,
+    camera: &Camera,
+    time: f32,
+    fill: f32,
+    shade_end: f32,
+) -> Option<[f32; 4]> {
+    let half = Vec2::new(
+        camera.screen.x / camera.zoom * 0.5,
+        camera.screen.y / camera.zoom * 0.5,
+    );
     let cb0: Vec<[f32; 4]> = (0..131)
         .map(|slot| match slot {
             19 => [time, 0.0, 0.0, 0.0],
@@ -2191,7 +2490,7 @@ fn red_bloom_cells(world: Vec2, camera: &Camera, time: f32, fill: f32, shade_end
         })
         .collect();
     let cb1 = [
-        [0.278_431_39, 0.0, 0.211_764_71, 1.0],
+        [0.278_431_4, 0.0, 0.211_764_71, 1.0],
         [1000.0, 0.0, 0.0, 0.0],
         [1.0, 0.0, 0.166_115_76, 1.0],
         [1.26, 1.6, 1.31, 0.87],
@@ -2202,25 +2501,53 @@ fn red_bloom_cells(world: Vec2, camera: &Camera, time: f32, fill: f32, shade_end
         [0.25, 0.15, fill, 16.0],
         [1.0, 10.0, 0.0, 0.0],
     ];
-    crate::internals_shaders::algea_pixel([0.5, 0.5], [1.0; 4], [world.x, world.y, 0.0], &cb0, &cb1, &|_| [1.0; 4])
+    crate::internals_shaders::algea_pixel(
+        [0.5, 0.5],
+        [1.0; 4],
+        [world.x, world.y, 0.0],
+        &cb0,
+        &cb1,
+        &|_| [1.0; 4],
+    )
 }
 
 /// Draws the grid with the GPU material (see [`GRID_FRAGMENT_SHADER`]): one quad over the window, the shader's maths at every pixel.
 fn draw_grid_gpu(material: &macroquad::material::Material, camera: &Camera, primitive: Primitive) {
     use macroquad::material::{gl_use_default_material, gl_use_material};
     use macroquad::prelude::{WHITE, draw_rectangle};
-    let Primitive::GridLines { fine_step, fine_width, fine_color, coarse_step, coarse_width, coarse_color } = primitive else {
+    let Primitive::GridLines {
+        fine_step,
+        fine_width,
+        fine_color,
+        coarse_step,
+        coarse_width,
+        coarse_color,
+    } = primitive
+    else {
         return;
     };
     // Both sets faded out (the camera is too far for them): nothing to draw.
     if (fine_color[3] == 0 || fine_step <= 0.0) && (coarse_color[3] == 0 || coarse_step <= 0.0) {
         return;
     }
-    let unit = |color: Rgba| [f32::from(color[0]) / 255.0, f32::from(color[1]) / 255.0, f32::from(color[2]) / 255.0, f32::from(color[3]) / 255.0];
+    let unit = |color: Rgba| {
+        [
+            f32::from(color[0]) / 255.0,
+            f32::from(color[1]) / 255.0,
+            f32::from(color[2]) / 255.0,
+            f32::from(color[3]) / 255.0,
+        ]
+    };
     gl_use_material(material);
     // `_LineFuziness` is 0.1 in the game's material.
-    material.set_uniform("grid_cam", [camera.center.x, camera.center.y, camera.zoom, 0.1]);
-    material.set_uniform("grid_size", [camera.screen.x, camera.screen.y, fine_step, coarse_step]);
+    material.set_uniform(
+        "grid_cam",
+        [camera.center.x, camera.center.y, camera.zoom, 0.1],
+    );
+    material.set_uniform(
+        "grid_size",
+        [camera.screen.x, camera.screen.y, fine_step, coarse_step],
+    );
     material.set_uniform("grid_width", [fine_width, coarse_width]);
     material.set_uniform("grid_fine", unit(fine_color));
     material.set_uniform("grid_coarse", unit(coarse_color));
@@ -2230,7 +2557,13 @@ fn draw_grid_gpu(material: &macroquad::material::Material, camera: &Camera, prim
 
 /// Draws the Red Death bloom in the window: with the GPU material one quad over the window runs the program at every pixel; without it the program runs at a quarter of
 /// the resolution (software) and the picture is stretched, like the background cells.
-fn draw_red_bloom(camera: &Camera, time: f32, fill: f32, shade_end: f32, gpu: Option<&GpuZoneMaterial>) {
+fn draw_red_bloom(
+    camera: &Camera,
+    time: f32,
+    fill: f32,
+    shade_end: f32,
+    gpu: Option<&GpuZoneMaterial>,
+) {
     use macroquad::prelude::{DrawTextureParams, FilterMode, Texture2D, WHITE, draw_texture_ex};
     // Nothing of the bloom is on the screen while the whole view lies inside its clear disc.
     let corner = Vec2::new(camera.screen.x * 0.5, camera.screen.y * 0.5) / camera.zoom;
@@ -2243,14 +2576,27 @@ fn draw_red_bloom(camera: &Camera, time: f32, fill: f32, shade_end: f32, gpu: Op
         gl_use_material(&bloom.material);
         bloom.material.set_texture("hash_a", bloom.hash_a.clone());
         bloom.material.set_texture("hash_b", bloom.hash_b.clone());
-        bloom.material.set_uniform("bloom_cam", [camera.center.x, camera.center.y, camera.zoom, time]);
-        bloom.material.set_uniform("bloom_size", [camera.screen.x, camera.screen.y, shade_end, fill]);
+        bloom.material.set_uniform(
+            "bloom_cam",
+            [camera.center.x, camera.center.y, camera.zoom, time],
+        );
+        bloom.material.set_uniform(
+            "bloom_size",
+            [camera.screen.x, camera.screen.y, shade_end, fill],
+        );
         draw_rectangle(0.0, 0.0, camera.screen.x, camera.screen.y, WHITE);
         gl_use_default_material();
         return;
     }
-    let (w, h) = ((camera.screen.x / 4.0).ceil().max(1.0), (camera.screen.y / 4.0).ceil().max(1.0));
-    let mini = Camera { center: camera.center, zoom: camera.zoom / 4.0, screen: Vec2::new(w, h) };
+    let (w, h) = (
+        (camera.screen.x / 4.0).ceil().max(1.0),
+        (camera.screen.y / 4.0).ceil().max(1.0),
+    );
+    let mini = Camera {
+        center: camera.center,
+        zoom: camera.zoom / 4.0,
+        screen: Vec2::new(w, h),
+    };
     let mut scene = Scene::new();
     scene.background = [0, 0, 0, 0];
     scene.skin.time = time;
@@ -2258,7 +2604,16 @@ fn draw_red_bloom(camera: &Camera, time: f32, fill: f32, shade_end: f32, gpu: Op
     let image = render_scene(&scene, &mini, w as u32, h as u32, 1, &[]);
     let texture = Texture2D::from_rgba8(w as u16, h as u16, &image.rgba);
     texture.set_filter(FilterMode::Linear);
-    draw_texture_ex(&texture, 0.0, 0.0, WHITE, DrawTextureParams { dest_size: Some(macroquad::prelude::vec2(camera.screen.x, camera.screen.y)), ..Default::default() });
+    draw_texture_ex(
+        &texture,
+        0.0,
+        0.0,
+        WHITE,
+        DrawTextureParams {
+            dest_size: Some(macroquad::prelude::vec2(camera.screen.x, camera.screen.y)),
+            ..Default::default()
+        },
+    );
 }
 
 /// Draws the microscope shade in the window: the ring is computed at a quarter of the resolution and stretched (it is a smooth gradient).
@@ -2273,21 +2628,40 @@ fn draw_microscope_shade(camera: &Camera, start: f32, fade: f32, gpu: Option<&Gp
     if let Some(shade) = gpu.and_then(|gpu| gpu.shade.as_ref()) {
         use macroquad::material::{gl_use_default_material, gl_use_material};
         gl_use_material(shade);
-        shade.set_uniform("shade_cam", [camera.center.x, camera.center.y, camera.zoom, start]);
+        shade.set_uniform(
+            "shade_cam",
+            [camera.center.x, camera.center.y, camera.zoom, start],
+        );
         shade.set_uniform("shade_size", [camera.screen.x, camera.screen.y, fade]);
         macroquad::prelude::draw_rectangle(0.0, 0.0, camera.screen.x, camera.screen.y, WHITE);
         gl_use_default_material();
         return;
     }
-    let (w, h) = ((camera.screen.x / 4.0).ceil().max(1.0), (camera.screen.y / 4.0).ceil().max(1.0));
-    let mini = Camera { center: camera.center, zoom: camera.zoom / 4.0, screen: Vec2::new(w, h) };
+    let (w, h) = (
+        (camera.screen.x / 4.0).ceil().max(1.0),
+        (camera.screen.y / 4.0).ceil().max(1.0),
+    );
+    let mini = Camera {
+        center: camera.center,
+        zoom: camera.zoom / 4.0,
+        screen: Vec2::new(w, h),
+    };
     let mut scene = Scene::new();
     scene.background = [0, 0, 0, 0];
     scene.push(Primitive::MicroscopeShade { start, fade });
     let image = render_scene(&scene, &mini, w as u32, h as u32, 1, &[]);
     let texture = Texture2D::from_rgba8(w as u16, h as u16, &image.rgba);
     texture.set_filter(FilterMode::Linear);
-    draw_texture_ex(&texture, 0.0, 0.0, WHITE, DrawTextureParams { dest_size: Some(macroquad::prelude::vec2(camera.screen.x, camera.screen.y)), ..Default::default() });
+    draw_texture_ex(
+        &texture,
+        0.0,
+        0.0,
+        WHITE,
+        DrawTextureParams {
+            dest_size: Some(macroquad::prelude::vec2(camera.screen.x, camera.screen.y)),
+            ..Default::default()
+        },
+    );
 }
 
 /// One grid line's mask at the world coordinate `coordinate` (`Shader Graphs/background`): 1 within a solid core, falling to 0 over the outer tenth
@@ -2306,18 +2680,38 @@ fn grid_line_mask(coordinate: f32, step: f32, width: f32) -> f32 {
 
 /// The window's grid: the lines of [`Primitive::GridLines`] as strokes (fine lines are left out under a coarse one).
 fn grid_strokes(camera: &Camera, primitive: Primitive) -> Vec<(Vec2, Vec2, f32, Rgba)> {
-    let Primitive::GridLines { fine_step, fine_width, fine_color, coarse_step, coarse_width, coarse_color } = primitive else {
+    let Primitive::GridLines {
+        fine_step,
+        fine_width,
+        fine_color,
+        coarse_step,
+        coarse_width,
+        coarse_color,
+    } = primitive
+    else {
         return Vec::new();
     };
-    let corners = [camera.screen_to_world(Vec2::ZERO), camera.screen_to_world(camera.screen)];
+    let corners = [
+        camera.screen_to_world(Vec2::ZERO),
+        camera.screen_to_world(camera.screen),
+    ];
     let (min, max) = (corners[0].min(corners[1]), corners[0].max(corners[1]));
     let mut strokes = Vec::new();
-    for (index, (step, color, width)) in [(fine_step, fine_color, fine_width), (coarse_step, coarse_color, coarse_width)].into_iter().enumerate() {
+    for (index, (step, color, width)) in [
+        (fine_step, fine_color, fine_width),
+        (coarse_step, coarse_color, coarse_width),
+    ]
+    .into_iter()
+    .enumerate()
+    {
         if step <= 0.0 || color[3] == 0 {
             continue;
         }
         let under_coarse = |at: f32| {
-            index == 0 && coarse_step > 0.0 && coarse_color[3] >= color[3] && ((at / coarse_step).round() * coarse_step - at).abs() < 1e-3 * coarse_step
+            index == 0
+                && coarse_step > 0.0
+                && coarse_color[3] >= color[3]
+                && ((at / coarse_step).round() * coarse_step - at).abs() < 1e-3 * coarse_step
         };
         let start_x = (min.x / step).floor() * step;
         let start_y = (min.y / step).floor() * step;
@@ -2361,7 +2755,8 @@ fn blend_over(dst: &mut Rgba, src: Rgba) {
         // Over an opaque pixel the result's alpha is `src_alpha + 255 * inv / 255 = 255` and the numerator below is `255 * (src * src_alpha + dst * inv)`,
         // so each channel is `(src * src_alpha + dst * inv) / 255`: the same integers without a division by a value only known at run time.
         for channel in 0..3 {
-            dst[channel] = ((u32::from(src[channel]) * src_alpha + u32::from(dst[channel]) * inv) / 255) as u8;
+            dst[channel] =
+                ((u32::from(src[channel]) * src_alpha + u32::from(dst[channel]) * inv) / 255) as u8;
         }
         dst[3] = 255;
         return;
@@ -2372,7 +2767,8 @@ fn blend_over(dst: &mut Rgba, src: Rgba) {
         return;
     }
     for channel in 0..3 {
-        let numerator = u32::from(src[channel]) * src_alpha * 255 + u32::from(dst[channel]) * dst_alpha * inv;
+        let numerator =
+            u32::from(src[channel]) * src_alpha * 255 + u32::from(dst[channel]) * dst_alpha * inv;
         dst[channel] = (numerator / (255 * out_alpha)).min(255) as u8;
     }
     dst[3] = out_alpha as u8;
@@ -2421,7 +2817,12 @@ impl FilterAxis {
         let f = (point - 0.5).clamp(0.0, (extent - 1) as f32);
         let first = f.floor() as u32;
         let weight = f - first as f32;
-        Self { first, second: (first + 1).min(extent - 1), weight, rest: 1.0 - weight }
+        Self {
+            first,
+            second: (first + 1).min(extent - 1),
+            weight,
+            rest: 1.0 - weight,
+        }
     }
 }
 
@@ -2429,14 +2830,22 @@ impl FilterAxis {
 /// order, so the same bytes.
 #[inline]
 fn filter_texels(rgba: &[u8], width: u32, x: &FilterAxis, y: &FilterAxis) -> [u8; 4] {
-    let (top, bottom) = ((y.first * width) as usize * 4, (y.second * width) as usize * 4);
+    let (top, bottom) = (
+        (y.first * width) as usize * 4,
+        (y.second * width) as usize * 4,
+    );
     let (a, b) = (top + x.first as usize * 4, top + x.second as usize * 4);
-    let (c, d) = (bottom + x.first as usize * 4, bottom + x.second as usize * 4);
+    let (c, d) = (
+        bottom + x.first as usize * 4,
+        bottom + x.second as usize * 4,
+    );
     let mut out = [0_u8; 4];
     for channel in 0..4 {
         let upper = f32::from(rgba[a + channel]) * x.rest + f32::from(rgba[b + channel]) * x.weight;
         let lower = f32::from(rgba[c + channel]) * x.rest + f32::from(rgba[d + channel]) * x.weight;
-        out[channel] = (upper * y.rest + lower * y.weight).round().clamp(0.0, 255.0) as u8;
+        out[channel] = (upper * y.rest + lower * y.weight)
+            .round()
+            .clamp(0.0, 255.0) as u8;
     }
     out
 }
@@ -2450,7 +2859,14 @@ fn sample_bilinear(source: &crate::ui::UiTexture, u: f32, v: f32) -> [u8; 4] {
     let (wx, wy) = (fx - x0 as f32, fy - y0 as f32);
     let texel = |x: u32, y: u32| -> [f32; 4] {
         let at = ((y * width + x) * 4) as usize;
-        source.rgba.get(at..at + 4).map_or([0.0; 4], |p| [f32::from(p[0]), f32::from(p[1]), f32::from(p[2]), f32::from(p[3])])
+        source.rgba.get(at..at + 4).map_or([0.0; 4], |p| {
+            [
+                f32::from(p[0]),
+                f32::from(p[1]),
+                f32::from(p[2]),
+                f32::from(p[3]),
+            ]
+        })
     };
     let (a, b, c, d) = (texel(x0, y0), texel(x1, y0), texel(x0, y1), texel(x1, y1));
     let mut out = [0_u8; 4];
@@ -2534,6 +2950,8 @@ pub struct GpuZoneMaterial {
     shade: Option<macroquad::material::Material>,
     /// The background grid's program (the end of `Shader Graphs/background`), per pixel at the window's resolution; `None` when it was refused (the lines are strokes then).
     grid: Option<macroquad::material::Material>,
+    /// The animated background cells' program; `None` when refused (the software picture is the fallback).
+    background: Option<GpuBackground>,
     /// The Red Death bloom's program (`Shader Graphs/algeaBloom`); `None` when it was refused (a quarter-size software picture then).
     bloom: Option<GpuBloom>,
 }
@@ -2542,6 +2960,13 @@ pub struct GpuZoneMaterial {
 /// window's GLSL 1.00 cannot do, so the two 24-bit hashes of every cell of a 1024 x 1024 block of cells are made here with the program's own integer maths and
 /// read from two textures (a cell that is further than 512 cells from the origin - 51,200 units at the densest layer - reads the table wrapped).
 struct GpuBloom {
+    material: macroquad::material::Material,
+    hash_a: macroquad::prelude::Texture2D,
+    hash_b: macroquad::prelude::Texture2D,
+}
+
+/// The animated background material and its shared cell-hash textures.
+struct GpuBackground {
     material: macroquad::material::Material,
     hash_a: macroquad::prelude::Texture2D,
     hash_b: macroquad::prelude::Texture2D,
@@ -2624,6 +3049,69 @@ void main() {
     }
     vec3 colour = (grid_fine.rgb * af * (1.0 - ac) + grid_coarse.rgb * ac) / alpha;
     gl_FragColor = vec4(colour, alpha);
+}"#;
+
+/// Fragment shader for the animated cells in `Shader Graphs/background`.
+/// The hash textures are built once with the same integer cell hash used by
+/// the game's background and bloom programs; the layered cellular field is
+/// evaluated directly on the GPU instead of rasterising a quarter-size CPU
+/// image and uploading it every frame.
+const BACKGROUND_FRAGMENT_SHADER: &str = r#"#version 100
+precision highp float;
+
+varying highp vec2 uv;
+
+uniform sampler2D hash_a;
+uniform sampler2D hash_b;
+// Camera centre, pixels per world unit, and animated time.
+uniform vec4 bg_cam;
+uniform vec2 bg_size;
+// World bounds and the two material colours.
+uniform vec4 bg_bounds;
+uniform vec4 bg_color;
+uniform vec4 bg_cell;
+
+vec2 cell_hash(vec2 cell) {
+    vec2 at = (mod(cell + 512.0, 1024.0) + 0.5) / 1024.0;
+    vec3 a = floor(texture2D(hash_a, at).rgb * 255.0 + 0.5);
+    vec3 b = floor(texture2D(hash_b, at).rgb * 255.0 + 0.5);
+    return vec2(dot(a, vec3(65536.0, 256.0, 1.0)), dot(b, vec3(65536.0, 256.0, 1.0))) / 16777215.0;
+}
+
+float cell_distance(vec2 p, float speed) {
+    vec2 base = floor(p);
+    vec2 local = fract(p);
+    float nearest = 2.0;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            vec2 offset = vec2(float(x), float(y));
+            vec2 random = cell_hash(base + offset);
+            float phase = bg_cam.w * speed * 0.01;
+            vec2 drift = 0.025 * vec2(sin(phase + random.x * 6.2831853), cos(phase + random.y * 6.2831853));
+            vec2 point = offset + vec2(0.2) + 0.6 * random + drift;
+            nearest = min(nearest, length(point - local));
+        }
+    }
+    return nearest;
+}
+
+void main() {
+    vec2 pixel = uv * bg_size;
+    vec2 world = vec2(bg_cam.x + (pixel.x - bg_size.x * 0.5) / bg_cam.z,
+                      bg_cam.y - (pixel.y - bg_size.y * 0.5) / bg_cam.z);
+    if (world.x < bg_bounds.x || world.y < bg_bounds.y || world.x >= bg_bounds.z || world.y >= bg_bounds.w) {
+        discard;
+    }
+
+    float d0 = cell_distance(world * 0.020, 100.0);
+    float d1 = cell_distance(world * 0.015, 200.0);
+    float d2 = cell_distance(world * 0.010, 500.0);
+    float d3 = cell_distance(world * 0.0075, 1000.0);
+    float cells = 0.38 * (1.0 - smoothstep(0.18, 0.62, d0))
+                + 0.29 * (1.0 - smoothstep(0.18, 0.62, d1))
+                + 0.20 * (1.0 - smoothstep(0.18, 0.62, d2))
+                + 0.13 * (1.0 - smoothstep(0.18, 0.62, d3));
+    gl_FragColor = mix(bg_color, bg_cell, clamp(cells, 0.0, 1.0));
 }"#;
 
 /// Fragment shader of the bloom material: `Shader Graphs/algeaBloom`'s pixel program read from its compiled form (`algea_pixel`), with the material's values
@@ -2811,7 +3299,9 @@ impl GpuZoneMaterial {
                 ..Default::default()
             },
         )
-        .map_err(|error| eprintln!("warning: GPU grid material failed: {error}; the grid is drawn as strokes"))
+        .map_err(|error| {
+            eprintln!("warning: GPU grid material failed: {error}; the grid is drawn as strokes")
+        })
         .ok();
         let bloom = load_material(
             ShaderSource::Glsl {
@@ -2822,7 +3312,6 @@ impl GpuZoneMaterial {
                 pipeline_params: blend(),
                 uniforms: vec![UniformDesc::new("bloom_cam", UniformType::Float4), UniformDesc::new("bloom_size", UniformType::Float4)],
                 textures: vec!["hash_a".to_owned(), "hash_b".to_owned()],
-                ..Default::default()
             },
         )
         .map_err(|error| eprintln!("warning: GPU bloom material failed: {error}; the Red Death bloom is drawn by the software rasteriser"))
@@ -2831,7 +3320,36 @@ impl GpuZoneMaterial {
             let (hash_a, hash_b) = cell_hash_textures();
             GpuBloom { material, hash_a, hash_b }
         });
-        Ok(Self { material, shade, grid, bloom })
+        let background = load_material(
+            ShaderSource::Glsl {
+                vertex: ZONE_VERTEX_SHADER,
+                fragment: BACKGROUND_FRAGMENT_SHADER,
+            },
+            MaterialParams {
+                pipeline_params: blend(),
+                uniforms: vec![
+                    UniformDesc::new("bg_cam", UniformType::Float4),
+                    UniformDesc::new("bg_size", UniformType::Float2),
+                    UniformDesc::new("bg_bounds", UniformType::Float4),
+                    UniformDesc::new("bg_color", UniformType::Float4),
+                    UniformDesc::new("bg_cell", UniformType::Float4),
+                ],
+                textures: vec!["hash_a".to_owned(), "hash_b".to_owned()],
+            },
+        )
+        .map_err(|error| eprintln!("warning: GPU background material failed: {error}; background cells use the software rasteriser"))
+        .ok()
+        .map(|material| {
+            let (hash_a, hash_b) = bloom.as_ref().map_or_else(cell_hash_textures, |bloom| (bloom.hash_a.clone(), bloom.hash_b.clone()));
+            GpuBackground { material, hash_a, hash_b }
+        });
+        Ok(Self {
+            material,
+            shade,
+            grid,
+            background,
+            bloom,
+        })
     }
 }
 
@@ -2844,8 +3362,14 @@ fn zone_quad(camera: &Camera, center: Vec2, radius: f32) -> Option<(f32, f32, f3
         return None;
     }
     let reach = r.ceil() + 1.0;
-    let (x0, x1) = ((p.x - reach).floor().max(0.0), (p.x + reach).ceil().min(camera.screen.x));
-    let (y0, y1) = ((p.y - reach).floor().max(0.0), (p.y + reach).ceil().min(camera.screen.y));
+    let (x0, x1) = (
+        (p.x - reach).floor().max(0.0),
+        (p.x + reach).ceil().min(camera.screen.x),
+    );
+    let (y0, y1) = (
+        (p.y - reach).floor().max(0.0),
+        (p.y + reach).ceil().min(camera.screen.y),
+    );
     (x1 > x0 && y1 > y0).then_some((x0, y0, x1, y1))
 }
 
@@ -2853,7 +3377,15 @@ fn zone_quad(camera: &Camera, center: Vec2, radius: f32) -> Option<(f32, f32, f3
 fn draw_zone_gpu(material: &GpuZoneMaterial, camera: &Camera, primitive: Primitive) {
     use macroquad::material::{gl_use_default_material, gl_use_material};
     use macroquad::prelude::{WHITE, draw_rectangle};
-    let Primitive::ZoneDisc { center, radius, rgb, opacity, coefficient, inside } = primitive else {
+    let Primitive::ZoneDisc {
+        center,
+        radius,
+        rgb,
+        opacity,
+        coefficient,
+        inside,
+    } = primitive
+    else {
         return;
     };
     let Some((x0, y0, x1, y1)) = zone_quad(camera, center, radius) else {
@@ -2861,12 +3393,22 @@ fn draw_zone_gpu(material: &GpuZoneMaterial, camera: &Camera, primitive: Primiti
     };
     let p = camera.world_to_screen(center);
     gl_use_material(&material.material);
-    material.material.set_uniform("zone_geom", [p.x, p.y, radius * camera.zoom, opacity]);
-    material.material.set_uniform("zone_shape", [coefficient, inside.unwrap_or(-1.0), x0, y0]);
-    material.material.set_uniform("zone_size", [x1 - x0, y1 - y0]);
+    material
+        .material
+        .set_uniform("zone_geom", [p.x, p.y, radius * camera.zoom, opacity]);
+    material
+        .material
+        .set_uniform("zone_shape", [coefficient, inside.unwrap_or(-1.0), x0, y0]);
+    material
+        .material
+        .set_uniform("zone_size", [x1 - x0, y1 - y0]);
     material.material.set_uniform(
         "zone_rgb",
-        [f32::from(rgb[0]) / 255.0, f32::from(rgb[1]) / 255.0, f32::from(rgb[2]) / 255.0],
+        [
+            f32::from(rgb[0]) / 255.0,
+            f32::from(rgb[1]) / 255.0,
+            f32::from(rgb[2]) / 255.0,
+        ],
     );
     draw_rectangle(x0, y0, x1 - x0, y1 - y0, WHITE);
     gl_use_default_material();
@@ -2883,55 +3425,158 @@ fn draw_zone_disc(camera: &Camera, primitive: Primitive) {
     if camera.center.distance(center) > radius + corner.length() {
         return;
     }
-    let (w, h) = ((camera.screen.x / 4.0).ceil().max(1.0), (camera.screen.y / 4.0).ceil().max(1.0));
-    let mini = Camera { center: camera.center, zoom: camera.zoom / 4.0, screen: Vec2::new(w, h) };
+    let (w, h) = (
+        (camera.screen.x / 4.0).ceil().max(1.0),
+        (camera.screen.y / 4.0).ceil().max(1.0),
+    );
+    let mini = Camera {
+        center: camera.center,
+        zoom: camera.zoom / 4.0,
+        screen: Vec2::new(w, h),
+    };
     let mut scene = Scene::new();
     scene.background = [0, 0, 0, 0];
     scene.push(primitive);
     let image = render_scene(&scene, &mini, w as u32, h as u32, 1, &[]);
     let texture = Texture2D::from_rgba8(w as u16, h as u16, &image.rgba);
     texture.set_filter(FilterMode::Linear);
-    draw_texture_ex(&texture, 0.0, 0.0, WHITE, DrawTextureParams { dest_size: Some(macroquad::prelude::vec2(camera.screen.x, camera.screen.y)), ..Default::default() });
+    draw_texture_ex(
+        &texture,
+        0.0,
+        0.0,
+        WHITE,
+        DrawTextureParams {
+            dest_size: Some(macroquad::prelude::vec2(camera.screen.x, camera.screen.y)),
+            ..Default::default()
+        },
+    );
 }
 
 /// Draws the background cells in the window: the program runs at a quarter of the resolution (software) and the picture is stretched.
-fn draw_background_cells(camera: &Camera, time: f32, min: Vec2, max: Vec2, color: Rgba, cell: Rgba) {
-    use macroquad::prelude::{FilterMode, Texture2D, WHITE, draw_texture_ex, DrawTextureParams};
-    let (w, h) = ((camera.screen.x / 4.0).ceil().max(1.0), (camera.screen.y / 4.0).ceil().max(1.0));
-    let mini = Camera { center: camera.center, zoom: camera.zoom / 4.0, screen: Vec2::new(w, h) };
+fn draw_background_cells(
+    camera: &Camera,
+    time: f32,
+    min: Vec2,
+    max: Vec2,
+    color: Rgba,
+    cell: Rgba,
+) {
+    use macroquad::prelude::{DrawTextureParams, FilterMode, Texture2D, WHITE, draw_texture_ex};
+    let (w, h) = (
+        (camera.screen.x / 4.0).ceil().max(1.0),
+        (camera.screen.y / 4.0).ceil().max(1.0),
+    );
+    let mini = Camera {
+        center: camera.center,
+        zoom: camera.zoom / 4.0,
+        screen: Vec2::new(w, h),
+    };
     let mut scene = Scene::new();
     scene.background = [0, 0, 0, 0];
     scene.skin.time = time;
-    scene.push(Primitive::BackgroundCells { min, max, color, cell });
+    scene.push(Primitive::BackgroundCells {
+        min,
+        max,
+        color,
+        cell,
+    });
     let image = render_scene(&scene, &mini, w as u32, h as u32, 1, &[]);
     let texture = Texture2D::from_rgba8(w as u16, h as u16, &image.rgba);
     texture.set_filter(FilterMode::Linear);
-    draw_texture_ex(&texture, 0.0, 0.0, WHITE, DrawTextureParams { dest_size: Some(macroquad::prelude::vec2(camera.screen.x, camera.screen.y)), ..Default::default() });
+    draw_texture_ex(
+        &texture,
+        0.0,
+        0.0,
+        WHITE,
+        DrawTextureParams {
+            dest_size: Some(macroquad::prelude::vec2(camera.screen.x, camera.screen.y)),
+            ..Default::default()
+        },
+    );
+}
+
+/// Draws the animated background cells with their persistent GPU material.
+fn draw_background_gpu(
+    material: &GpuBackground,
+    camera: &Camera,
+    time: f32,
+    min: Vec2,
+    max: Vec2,
+    color: Rgba,
+    cell: Rgba,
+) {
+    use macroquad::material::{gl_use_default_material, gl_use_material};
+    use macroquad::prelude::{WHITE, draw_rectangle};
+    let unit = |rgba: Rgba| rgba.map(|channel| f32::from(channel) / 255.0);
+    gl_use_material(&material.material);
+    material
+        .material
+        .set_texture("hash_a", material.hash_a.clone());
+    material
+        .material
+        .set_texture("hash_b", material.hash_b.clone());
+    material.material.set_uniform(
+        "bg_cam",
+        [camera.center.x, camera.center.y, camera.zoom, time],
+    );
+    material
+        .material
+        .set_uniform("bg_size", [camera.screen.x, camera.screen.y]);
+    material
+        .material
+        .set_uniform("bg_bounds", [min.x, min.y, max.x, max.y]);
+    material.material.set_uniform("bg_color", unit(color));
+    material.material.set_uniform("bg_cell", unit(cell));
+    draw_rectangle(0.0, 0.0, camera.screen.x, camera.screen.y, WHITE);
+    gl_use_default_material();
 }
 
 /// A copy of a sprite's cell of its atlas with the skin shader's maths applied, for [`Painting::Recoloured`]: `(width, height, RGBA8 texels with straight alpha)`; `None`
 /// when the cell is not inside the atlas. The colours are `fill_sprite`'s: a reaper takes its colour times `1 - killer` and loses `0.75 killer` of its alpha, a hurt
 /// bibite is mixed toward (1, 0.1011, 0) by `0.75 hurt` after the recolour, and the byte is the rounded, clamped channel.
-fn recoloured_cell(atlas: &Atlas, rect: [u32; 4], tint: [u8; 3], killer: f32, hurt: f32, skin: SkinParams) -> Option<(u32, u32, Vec<u8>)> {
+fn recoloured_cell(
+    atlas: &Atlas,
+    rect: [u32; 4],
+    tint: [u8; 3],
+    killer: f32,
+    hurt: f32,
+    skin: SkinParams,
+) -> Option<(u32, u32, Vec<u8>)> {
     let [x0, y0, width, height] = rect;
-    if width == 0 || height == 0 || x0.checked_add(width)? > atlas.width || y0.checked_add(height)? > atlas.height {
+    if width == 0
+        || height == 0
+        || x0.checked_add(width)? > atlas.width
+        || y0.checked_add(height)? > atlas.height
+    {
         return None;
     }
     let (killer, hurt) = (killer.clamp(0.0, 1.0), hurt.clamp(0.0, 1.0));
-    let skin_tint = SkinTint::new(tint.map(|channel| f32::from(channel) / 255.0 * (1.0 - killer)), skin);
+    let skin_tint = SkinTint::new(
+        tint.map(|channel| f32::from(channel) / 255.0 * (1.0 - killer)),
+        skin,
+    );
     let flash = 0.75 * hurt;
     let mut rgba = Vec::with_capacity((width * height * 4) as usize);
     for y in y0..y0 + height {
         for x in x0..x0 + width {
             let offset = ((y * atlas.width + x) * 4) as usize;
             let pixel = atlas.rgba.get(offset..offset + 4)?;
-            let alpha = if killer > 0.0 { (f32::from(pixel[3]) - 191.25 * killer).max(0.0).round() as u8 } else { pixel[3] };
+            let alpha = if killer > 0.0 {
+                (f32::from(pixel[3]) - 191.25 * killer).max(0.0).round() as u8
+            } else {
+                pixel[3]
+            };
             if alpha == 0 {
                 rgba.extend_from_slice(&[0, 0, 0, 0]);
                 continue;
             }
-            let rgb = skin_tint.apply([pixel[0], pixel[1], pixel[2]].map(|channel| f32::from(channel) / 255.0));
-            let rgb = [rgb[0] + (1.0 - rgb[0]) * flash, rgb[1] + (0.1011 - rgb[1]) * flash, rgb[2] + (0.0 - rgb[2]) * flash];
+            let rgb = skin_tint
+                .apply([pixel[0], pixel[1], pixel[2]].map(|channel| f32::from(channel) / 255.0));
+            let rgb = [
+                rgb[0] + (1.0 - rgb[0]) * flash,
+                rgb[1] + (0.1011 - rgb[1]) * flash,
+                rgb[2] + (0.0 - rgb[2]) * flash,
+            ];
             rgba.extend(rgb.map(|channel| (channel * 255.0).round().clamp(0.0, 255.0) as u8));
             rgba.push(alpha);
         }
@@ -2960,20 +3605,103 @@ struct RecolourCache<T> {
 
 impl<T> RecolourCache<T> {
     fn new() -> Self {
-        Self { skin: [f32::NAN; 3], cells: std::collections::HashMap::new() }
+        Self {
+            skin: [f32::NAN; 3],
+            cells: std::collections::HashMap::new(),
+        }
     }
 
     /// The copy for `key` (made by `make` when there is none yet, `None` when `make` has none to give) for the shader globals `skin`.
-    fn get_or_make(&mut self, skin: [f32; 3], key: RecolourKey, make: impl FnOnce() -> Option<T>) -> Option<&T> {
+    fn get_or_make(
+        &mut self,
+        skin: [f32; 3],
+        key: RecolourKey,
+        make: impl FnOnce() -> Option<T>,
+    ) -> Option<&T> {
         if self.skin != skin || self.cells.len() >= RECOLOUR_CACHE_LIMIT {
             self.cells.clear();
             self.skin = skin;
         }
-        if !self.cells.contains_key(&key) {
+        if let std::collections::hash_map::Entry::Vacant(entry) = self.cells.entry(key) {
             let cell = make()?;
-            self.cells.insert(key, cell);
+            entry.insert(cell);
         }
         self.cells.get(&key)
+    }
+}
+
+/// A procedural sprite picture depends on every value the pixel program reads,
+/// including the camera (the program is anchored in world space) and its
+/// quantised animation time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct ProgramPictureKey {
+    atlas: u16,
+    rect: [u32; 4],
+    tint: Rgba,
+    float_bits: [u32; 30],
+    time_step: i32,
+    flags: u8,
+    warp_size_scale: u32,
+}
+
+const PROGRAM_PICTURE_TIME_HZ: f32 = 30.0;
+const PROGRAM_TEXTURE_CACHE_MAX_ENTRIES: usize = 64;
+const PROGRAM_TEXTURE_CACHE_MAX_BYTES: usize = 64 * 1024 * 1024;
+
+fn quantized_program_time(time: f32) -> i32 {
+    (time * PROGRAM_PICTURE_TIME_HZ).round() as i32
+}
+
+/// Bounded least-recently-used cache for the few sprite skins that still need
+/// the CPU pixel program. The byte limit matters more than the entry count:
+/// a zoomed-in sprite picture can be several megabytes.
+struct ProgramPictureCache<T> {
+    entries: VecDeque<(ProgramPictureKey, usize, T)>,
+    bytes: usize,
+    max_entries: usize,
+    max_bytes: usize,
+}
+
+impl<T> ProgramPictureCache<T> {
+    fn new(max_entries: usize, max_bytes: usize) -> Self {
+        Self {
+            entries: VecDeque::new(),
+            bytes: 0,
+            max_entries,
+            max_bytes,
+        }
+    }
+
+    fn get_or_make(
+        &mut self,
+        key: ProgramPictureKey,
+        bytes: usize,
+        make: impl FnOnce() -> Option<T>,
+    ) -> Option<&T> {
+        if let Some(index) = self
+            .entries
+            .iter()
+            .position(|(cached, _, _)| *cached == key)
+        {
+            let entry = self.entries.remove(index)?;
+            self.entries.push_back(entry);
+            return self.entries.back().map(|(_, _, value)| value);
+        }
+        if self.max_entries == 0 || bytes > self.max_bytes {
+            return None;
+        }
+        let value = make()?;
+        while self.entries.len() >= self.max_entries
+            || self.bytes.saturating_add(bytes) > self.max_bytes
+        {
+            let Some((_, removed_bytes, _)) = self.entries.pop_front() else {
+                break;
+            };
+            self.bytes = self.bytes.saturating_sub(removed_bytes);
+        }
+        self.bytes = self.bytes.saturating_add(bytes);
+        self.entries.push_back((key, bytes, value));
+        self.entries.back().map(|(_, _, value)| value)
     }
 }
 
@@ -2994,7 +3722,9 @@ fn draw_recoloured_sprite(
     flip_y: bool,
     effects: crate::skin::SkinEffects,
 ) {
-    use macroquad::prelude::{Color, DrawTextureParams, FilterMode, Rect, Texture2D, draw_texture_ex, vec2};
+    use macroquad::prelude::{
+        Color, DrawTextureParams, FilterMode, Rect, Texture2D, draw_texture_ex, vec2,
+    };
     thread_local! {
         // Never dropped: a macroquad texture must not be deleted after the window's context is gone.
         static CELLS: std::mem::ManuallyDrop<std::cell::RefCell<RecolourCache<Texture2D>>> = std::mem::ManuallyDrop::new(std::cell::RefCell::new(RecolourCache::new()));
@@ -3010,20 +3740,39 @@ fn draw_recoloured_sprite(
         hurt: (effects.hurt.clamp(0.0, 1.0) * 8.0).round() as u8,
     };
     let anchor_screen = camera.world_to_screen(anchor);
-    let destination = vec2((size.x * camera.zoom).max(1.0), (size.y * camera.zoom).max(1.0));
+    let destination = vec2(
+        (size.x * camera.zoom).max(1.0),
+        (size.y * camera.zoom).max(1.0),
+    );
     CELLS.with(|cells| {
         let mut cells = cells.borrow_mut();
         let make = || {
-            let (width, height, rgba) = recoloured_cell(atlas, key.rect, key.tint, f32::from(key.killer) / 255.0, f32::from(key.hurt) / 8.0, skin)?;
-            let texture = Texture2D::from_rgba8(u16::try_from(width).ok()?, u16::try_from(height).ok()?, &rgba);
+            let (width, height, rgba) = recoloured_cell(
+                atlas,
+                key.rect,
+                key.tint,
+                f32::from(key.killer) / 255.0,
+                f32::from(key.hurt) / 8.0,
+                skin,
+            )?;
+            let texture = Texture2D::from_rgba8(
+                u16::try_from(width).ok()?,
+                u16::try_from(height).ok()?,
+                &rgba,
+            );
             texture.set_filter(FilterMode::Nearest);
             Some(texture)
         };
-        let Some(texture) = cells.get_or_make([skin.from_hue, skin.vmin_at_s0, skin.vmax_at_s0], key, make) else {
+        let Some(texture) =
+            cells.get_or_make([skin.from_hue, skin.vmin_at_s0, skin.vmax_at_s0], key, make)
+        else {
             return;
         };
         // The copy is the cell and nothing else: its own rectangle, a little inset (see `SPRITE_INSET_PIXELS`).
-        let source = inset_sprite_source([0, 0, sprite.rect[2], sprite.rect[3]], [destination.x, destination.y]);
+        let source = inset_sprite_source(
+            [0, 0, sprite.rect[2], sprite.rect[3]],
+            [destination.x, destination.y],
+        );
         let params = DrawTextureParams {
             dest_size: Some(destination),
             source: Some(Rect::new(source[0], source[1], source[2], source[3])),
@@ -3046,6 +3795,74 @@ fn draw_recoloured_sprite(
 /// Draws a sprite with a pattern (virus, rainbow, producer) in the window: the software rasteriser runs the game's pixel program on a picture of just
 /// that sprite (its screen box), and the picture is drawn as it is.
 #[allow(clippy::too_many_arguments)]
+fn program_picture_key(
+    camera: &Camera,
+    scene_skin: SkinParams,
+    sprite: crate::assets::SpriteRef,
+    anchor: Vec2,
+    size: Vec2,
+    pivot: Vec2,
+    rotation: f32,
+    tint: Rgba,
+    flip_x: bool,
+    flip_y: bool,
+    effects: crate::skin::SkinEffects,
+    warp: Option<TailWarp>,
+    time_step: i32,
+) -> ProgramPictureKey {
+    let warp_values = warp.unwrap_or(TailWarp {
+        angle0: 0.0,
+        angle1: 0.0,
+        bend_row: 0.0,
+        size_scale: 0,
+    });
+    ProgramPictureKey {
+        atlas: sprite.atlas,
+        rect: sprite.rect,
+        tint,
+        float_bits: [
+            camera.center.x.to_bits(),
+            camera.center.y.to_bits(),
+            camera.zoom.to_bits(),
+            camera.screen.x.to_bits(),
+            camera.screen.y.to_bits(),
+            anchor.x.to_bits(),
+            anchor.y.to_bits(),
+            size.x.to_bits(),
+            size.y.to_bits(),
+            pivot.x.to_bits(),
+            pivot.y.to_bits(),
+            rotation.to_bits(),
+            effects.hurt.to_bits(),
+            effects.killer.to_bits(),
+            effects.infected.to_bits(),
+            effects.virus[0].to_bits(),
+            effects.virus[1].to_bits(),
+            effects.virus[2].to_bits(),
+            effects.root[0].to_bits(),
+            effects.root[1].to_bits(),
+            effects.dir[0].to_bits(),
+            effects.dir[1].to_bits(),
+            effects.upp.to_bits(),
+            effects.body_width.to_bits(),
+            scene_skin.from_hue.to_bits(),
+            scene_skin.vmin_at_s0.to_bits(),
+            scene_skin.vmax_at_s0.to_bits(),
+            warp_values.angle0.to_bits(),
+            warp_values.angle1.to_bits(),
+            warp_values.bend_row.to_bits(),
+        ],
+        time_step,
+        flags: u8::from(flip_x)
+            | (u8::from(flip_y) << 1)
+            | (u8::from(effects.rainbow) << 2)
+            | (u8::from(effects.producer) << 3)
+            | (u8::from(warp.is_some()) << 4),
+        warp_size_scale: warp_values.size_scale,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn draw_program_sprite(
     camera: &Camera,
     scene_skin: SkinParams,
@@ -3062,6 +3879,14 @@ fn draw_program_sprite(
     warp: Option<TailWarp>,
 ) {
     use macroquad::prelude::{FilterMode, Texture2D, WHITE, draw_texture};
+    thread_local! {
+        // Macroquad textures must not be dropped after the window context is gone.
+        static PROGRAM_PICTURES: std::mem::ManuallyDrop<std::cell::RefCell<ProgramPictureCache<Texture2D>>> =
+            std::mem::ManuallyDrop::new(std::cell::RefCell::new(ProgramPictureCache::new(
+                PROGRAM_TEXTURE_CACHE_MAX_ENTRIES,
+                PROGRAM_TEXTURE_CACHE_MAX_BYTES,
+            )));
+    }
     let anchor_screen = camera.world_to_screen(anchor);
     let size_screen = Vec2::new(size.x * camera.zoom, size.y * camera.zoom);
     if size_screen.x <= 0.0 || size_screen.y <= 0.0 {
@@ -3070,7 +3895,12 @@ fn draw_program_sprite(
     let (sin, cos) = (-rotation).sin_cos();
     let warp_margin = if warp.is_some() { 0.3 } else { 0.0 };
     let (mut min_x, mut max_x, mut min_y, mut max_y) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
-    for (u, v) in [(0.0, -warp_margin), (1.0, -warp_margin), (0.0, 1.0 + warp_margin), (1.0, 1.0 + warp_margin)] {
+    for (u, v) in [
+        (0.0, -warp_margin),
+        (1.0, -warp_margin),
+        (0.0, 1.0 + warp_margin),
+        (1.0, 1.0 + warp_margin),
+    ] {
         let local_x = (u - pivot.x) * size_screen.x;
         let local_y = (v - pivot.y) * size_screen.y;
         let dx = cos * local_x - sin * local_y;
@@ -3084,20 +3914,225 @@ fn draw_program_sprite(
     let y0 = (anchor_screen.y + min_y - 1.0).floor();
     let x1 = (anchor_screen.x + max_x + 1.0).ceil();
     let y1 = (anchor_screen.y + max_y + 1.0).ceil();
-    let (w, h) = ((x1 - x0).max(1.0).min(2048.0), (y1 - y0).max(1.0).min(2048.0));
-    let mini = Camera {
-        center: camera.screen_to_world(Vec2::new(x0 + w * 0.5, y0 + h * 0.5)),
-        zoom: camera.zoom,
-        screen: Vec2::new(w, h),
+    let (w, h) = ((x1 - x0).clamp(1.0, 2048.0), (y1 - y0).clamp(1.0, 2048.0));
+    let time_step = quantized_program_time(scene_skin.time);
+    let mut picture_skin = scene_skin;
+    picture_skin.time = time_step as f32 / PROGRAM_PICTURE_TIME_HZ;
+    let key = program_picture_key(
+        camera,
+        picture_skin,
+        sprite,
+        anchor,
+        size,
+        pivot,
+        rotation,
+        tint,
+        flip_x,
+        flip_y,
+        effects,
+        warp,
+        time_step,
+    );
+    let bytes = (w as usize).saturating_mul(h as usize).saturating_mul(4);
+    PROGRAM_PICTURES.with(|pictures| {
+        let mut pictures = pictures.borrow_mut();
+        let make = || {
+            let mini = Camera {
+                center: camera.screen_to_world(Vec2::new(x0 + w * 0.5, y0 + h * 0.5)),
+                zoom: camera.zoom,
+                screen: Vec2::new(w, h),
+            };
+            let mut scene = Scene::new();
+            scene.background = [0, 0, 0, 0];
+            scene.skin = picture_skin;
+            scene.push(Primitive::Sprite {
+                sprite,
+                anchor,
+                size,
+                pivot,
+                rotation,
+                tint,
+                flip_x,
+                flip_y,
+                hue_shift: true,
+                effects,
+                warp,
+            });
+            let image = render_scene(&scene, &mini, w as u32, h as u32, 1, atlases);
+            let texture = Texture2D::from_rgba8(w as u16, h as u16, &image.rgba);
+            texture.set_filter(FilterMode::Nearest);
+            Some(texture)
+        };
+        if let Some(texture) = pictures.get_or_make(key, bytes, make) {
+            draw_texture(texture, x0, y0, WHITE);
+        }
+    });
+}
+
+const TAIL_WARP_MESH_SEGMENTS: usize = 6;
+const BIBITE_BATCH_MAX_VERTICES: usize = 60_000;
+const DOT_BATCH_MAX_POINTS: usize = 16_000;
+const DOT_BATCH_MAX_VERTICES: usize = DOT_BATCH_MAX_POINTS * 4;
+
+thread_local! {
+    static BIBITE_SPRITE_BATCH: std::mem::ManuallyDrop<std::cell::RefCell<macroquad::models::Mesh>> =
+        std::mem::ManuallyDrop::new(std::cell::RefCell::new(macroquad::models::Mesh {
+            vertices: Vec::with_capacity(BIBITE_BATCH_MAX_VERTICES),
+            indices: Vec::with_capacity(BIBITE_BATCH_MAX_VERTICES * 3 / 2),
+            texture: None,
+        }));
+    static DOT_BATCH: std::mem::ManuallyDrop<std::cell::RefCell<macroquad::models::Mesh>> =
+        std::mem::ManuallyDrop::new(std::cell::RefCell::new(macroquad::models::Mesh {
+            vertices: Vec::with_capacity(DOT_BATCH_MAX_VERTICES),
+            indices: Vec::with_capacity(DOT_BATCH_MAX_POINTS * 6),
+            texture: None,
+        }));
+}
+
+/// Appends one pixel-aligned square to a screen-space mesh. Returns false for a non-finite centre,
+/// as the old rectangle path did.
+fn append_dot_mesh(mesh: &mut macroquad::models::Mesh, camera: &Camera, dot: Dot) -> bool {
+    use macroquad::models::Vertex;
+
+    let centre = camera.world_to_screen(dot.center);
+    if !centre.x.is_finite() || !centre.y.is_finite() {
+        return false;
+    }
+    let side = (dot.half * 2.0 * camera.zoom).round().max(1.0);
+    let left = (centre.x - side * 0.5).round();
+    let top = (centre.y - side * 0.5).round();
+    let right = left + side;
+    let bottom = top + side;
+    let base = mesh.vertices.len() as u16;
+    let color = to_macroquad(dot.color);
+    for (x, y) in [(left, top), (right, top), (right, bottom), (left, bottom)] {
+        mesh.vertices.push(Vertex::new(x, y, 0.0, 0.0, 0.0, color));
+    }
+    mesh.indices
+        .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+    true
+}
+
+/// Draws dots as reusable mesh batches, keeping each chunk within u16 index range.
+fn draw_dots_mesh(camera: &Camera, dots: &[Dot]) {
+    use macroquad::models::draw_mesh;
+
+    for chunk in dots.chunks(DOT_BATCH_MAX_POINTS) {
+        DOT_BATCH.with(|batch| {
+            let mut mesh = batch.borrow_mut();
+            debug_assert!(mesh.vertices.is_empty() && mesh.indices.is_empty());
+            for &dot in chunk {
+                append_dot_mesh(&mut mesh, camera, dot);
+            }
+            if !mesh.indices.is_empty() {
+                draw_mesh(&mesh);
+                mesh.vertices.clear();
+                mesh.indices.clear();
+            }
+        });
+    }
+}
+
+fn bent_and_big(warp: Option<TailWarp>, size: Vec2, camera: &Camera) -> bool {
+    warp.is_some_and(|warp| warp.angle0.abs().max(warp.angle1.abs()) > 0.01)
+        && size.x.max(size.y) * camera.zoom > 24.0
+}
+
+/// Output-space displacement for one source row of the body sprite. `fill_sprite` samples the source at
+/// `v - displacement`; the GPU mesh applies the inverse mapping by moving that source row by `displacement`.
+fn tail_warp_output_offset(u: f32, sprite: crate::assets::SpriteRef, warp: TailWarp) -> f32 {
+    let along = 1.0 - u;
+    if along <= warp.bend_row {
+        return 0.0;
+    }
+    let t = ((along - warp.bend_row) / (1.0 - warp.bend_row).max(1e-4)).clamp(0.0, 1.0);
+    let angle = warp.angle0 + (warp.angle1 - warp.angle0) * t;
+    angle.tan() * (along - warp.bend_row) * sprite.rect[2] as f32 / (sprite.rect[3] as f32).max(1.0)
+}
+
+/// Appends a sprite quad (or the six tail strips) to the current atlas batch. Hurt and reaper values travel
+/// in the otherwise unused vertex normal, so different bibites keep the same draw call.
+#[allow(clippy::too_many_arguments)]
+fn append_bibite_sprite_mesh(
+    camera: &Camera,
+    texture: &macroquad::prelude::Texture2D,
+    sprite: crate::assets::SpriteRef,
+    anchor: Vec2,
+    size: Vec2,
+    pivot: Vec2,
+    rotation: f32,
+    tint: Rgba,
+    flip_x: bool,
+    flip_y: bool,
+    warp: Option<TailWarp>,
+    effects: [f32; 2],
+) {
+    use macroquad::models::{Vertex, draw_mesh};
+    use macroquad::prelude::vec4;
+
+    let destination = Vec2::new(
+        (size.x * camera.zoom).max(1.0),
+        (size.y * camera.zoom).max(1.0),
+    );
+    let anchor_screen = camera.world_to_screen(anchor);
+    let (sin, cos) = (-rotation).sin_cos();
+    let source = inset_sprite_source(sprite.rect, [destination.x, destination.y]);
+    let tex_size = [texture.width().max(1.0), texture.height().max(1.0)];
+    let color = to_macroquad(tint);
+    let warp = warp.filter(|warp| bent_and_big(Some(*warp), size, camera));
+    let segments = if warp.is_some() {
+        TAIL_WARP_MESH_SEGMENTS
+    } else {
+        1
     };
-    let mut scene = Scene::new();
-    scene.background = [0, 0, 0, 0];
-    scene.skin = scene_skin;
-    scene.push(Primitive::Sprite { sprite, anchor, size, pivot, rotation, tint, flip_x, flip_y, hue_shift: true, effects, warp });
-    let image = render_scene(&scene, &mini, w as u32, h as u32, 1, atlases);
-    let texture = Texture2D::from_rgba8(w as u16, h as u16, &image.rgba);
-    texture.set_filter(FilterMode::Nearest);
-    draw_texture(&texture, x0, y0, WHITE);
+
+    BIBITE_SPRITE_BATCH.with(|batch| {
+        let mut mesh = batch.borrow_mut();
+        if mesh.vertices.len() + segments * 4 > BIBITE_BATCH_MAX_VERTICES {
+            draw_mesh(&mesh);
+            mesh.vertices.clear();
+            mesh.indices.clear();
+        }
+        if mesh.vertices.is_empty() {
+            mesh.texture = Some(texture.clone());
+        }
+
+        for segment in 0..segments {
+            let u0 = segment as f32 / segments as f32;
+            let u1 = (segment + 1) as f32 / segments as f32;
+            let base = mesh.vertices.len() as u16;
+            for (u, v) in [(u0, 0.0), (u1, 0.0), (u1, 1.0), (u0, 1.0)] {
+                let deformed_v =
+                    warp.map_or(v, |warp| v + tail_warp_output_offset(u, sprite, warp));
+                let local_x = (u - pivot.x) * destination.x;
+                let local_y = (deformed_v - pivot.y) * destination.y;
+                let screen_x = anchor_screen.x + cos * local_x - sin * local_y;
+                let screen_y = anchor_screen.y + sin * local_x + cos * local_y;
+                let sample_u = if flip_x { 1.0 - u } else { u };
+                let sample_v = if flip_y { 1.0 - v } else { v };
+                let atlas_u = (source[0] + sample_u * source[2]) / tex_size[0];
+                let atlas_v = (source[1] + sample_v * source[3]) / tex_size[1];
+                let mut vertex = Vertex::new(screen_x, screen_y, 0.0, atlas_u, atlas_v, color);
+                vertex.normal = vec4(effects[0], effects[1], 0.0, 0.0);
+                mesh.vertices.push(vertex);
+            }
+            mesh.indices
+                .extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        }
+    });
+}
+
+fn flush_bibite_sprite_mesh() {
+    use macroquad::models::draw_mesh;
+
+    BIBITE_SPRITE_BATCH.with(|batch| {
+        let mut mesh = batch.borrow_mut();
+        if !mesh.indices.is_empty() {
+            draw_mesh(&mesh);
+            mesh.vertices.clear();
+            mesh.indices.clear();
+        }
+    });
 }
 
 /// Draws the scene with macroquad. Call once per frame between
@@ -3115,14 +4150,13 @@ pub fn draw_scene(
     zone_material: Option<&GpuZoneMaterial>,
     atlases: &[Atlas],
 ) {
-    use macroquad::material::{gl_use_default_material, gl_use_material};
+    use macroquad::material::gl_use_default_material;
     use macroquad::prelude::*;
 
     clear_background(to_macroquad(scene.background));
-    // Whether the hue material is bound. It is switched only where a run of hue-shifted sprites starts or ends, so macroquad
-    // still batches a run into one draw call per texture.
+    // Hue effects are per vertex; consecutive sprites with the same atlas and material share one mesh draw.
     let mut hue_bound = false;
-    let mut last_effects = [-1.0f32; 2];
+    let mut sprite_batch_key: Option<(Painting, u16)> = None;
     for primitive in &scene.primitives {
         let spun;
         let primitive = if let Primitive::Spinner { .. } = primitive {
@@ -3131,31 +4165,74 @@ pub fn draw_scene(
         } else {
             primitive
         };
-        let painting = painting_of(primitive, camera, hue_material.is_some(), !atlases.is_empty());
-        if let Some(material) = hue_material {
-            let wants_hue = painting == Painting::HueMaterial;
-            if wants_hue != hue_bound {
-                if wants_hue {
-                    gl_use_material(&material.material);
-                    material.set_params(scene.skin);
-                } else {
-                    gl_use_default_material();
+        let painting = painting_of(
+            primitive,
+            camera,
+            hue_material.is_some(),
+            !atlases.is_empty(),
+        );
+        if let Primitive::Sprite {
+            sprite,
+            anchor,
+            size,
+            pivot,
+            rotation,
+            tint,
+            flip_x,
+            flip_y,
+            effects,
+            warp,
+            ..
+        } = primitive
+            && matches!(painting, Painting::HueMaterial | Painting::Default)
+        {
+            let Some(texture) = textures.get(sprite.atlas as usize) else {
+                if sprite_batch_key.is_some() {
+                    flush_bibite_sprite_mesh();
+                    sprite_batch_key = None;
                 }
-                hue_bound = wants_hue;
+                continue;
+            };
+            let key = (painting, sprite.atlas);
+            if sprite_batch_key != Some(key) {
+                if sprite_batch_key.is_some() {
+                    flush_bibite_sprite_mesh();
+                }
+                bind_painting_material(painting, hue_material, &mut hue_bound, scene.skin);
+                sprite_batch_key = Some(key);
             }
+            let vertex_effects = if painting == Painting::HueMaterial {
+                [effects.hurt, effects.killer]
+            } else {
+                [0.0, 0.0]
+            };
+            append_bibite_sprite_mesh(
+                camera,
+                texture,
+                *sprite,
+                *anchor,
+                *size,
+                *pivot,
+                *rotation,
+                *tint,
+                *flip_x,
+                *flip_y,
+                *warp,
+                vertex_effects,
+            );
+            continue;
         }
+        if sprite_batch_key.is_some() {
+            flush_bibite_sprite_mesh();
+            sprite_batch_key = None;
+        }
+        bind_painting_material(painting, hue_material, &mut hue_bound, scene.skin);
         match *primitive {
             // Turned into the sprite it is (above) before it gets here.
             Primitive::Spinner { .. } => {}
             // Squares a pixel across at the least, on the pixel grid (the software rasteriser's `draw_dots` does the same).
             Primitive::Dots { first, count } => {
-                for dot in scene.dots_of(first, count) {
-                    let centre = camera.world_to_screen(dot.center);
-                    let side = (dot.half * 2.0 * camera.zoom).round().max(1.0);
-                    if centre.x.is_finite() && centre.y.is_finite() {
-                        draw_rectangle((centre.x - side * 0.5).round(), (centre.y - side * 0.5).round(), side, side, to_macroquad(dot.color));
-                    }
-                }
+                draw_dots_mesh(camera, scene.dots_of(first, count));
             }
             Primitive::Rect { min, max, color } => {
                 let (x, y, w, h) = rect_screen(camera, min, max);
@@ -3174,7 +4251,14 @@ pub fn draw_scene(
                 }
                 for (a, b, thickness, color) in grid_strokes(camera, *primitive) {
                     let (sa, sb) = (camera.world_to_screen(a), camera.world_to_screen(b));
-                    draw_line(sa.x, sa.y, sb.x, sb.y, screen_thickness(camera, thickness), to_macroquad(color));
+                    draw_line(
+                        sa.x,
+                        sa.y,
+                        sb.x,
+                        sb.y,
+                        screen_thickness(camera, thickness),
+                        to_macroquad(color),
+                    );
                 }
             }
             Primitive::ZoneDisc { .. } => {
@@ -3184,8 +4268,17 @@ pub fn draw_scene(
                     draw_zone_disc(camera, *primitive);
                 }
             }
-            Primitive::BackgroundCells { color, cell, min, max } => {
-                draw_background_cells(camera, scene.skin.time, min, max, color, cell);
+            Primitive::BackgroundCells {
+                color,
+                cell,
+                min,
+                max,
+            } => {
+                if let Some(material) = zone_material.and_then(|gpu| gpu.background.as_ref()) {
+                    draw_background_gpu(material, camera, scene.skin.time, min, max, color, cell);
+                } else {
+                    draw_background_cells(camera, scene.skin.time, min, max, color, cell);
+                }
             }
             Primitive::RadioField { center, radius } => {
                 let view = camera.visible_world(0.0);
@@ -3330,12 +4423,18 @@ pub fn draw_scene(
                 };
                 // The special skins and a bent body seen big are drawn from the software picture (see `painting_of`), with the default material.
                 if painting == Painting::Picture {
-                    draw_program_sprite(camera, scene.skin, atlases, sprite, anchor, size, pivot, rotation, tint, flip_x, flip_y, effects, warp);
+                    draw_program_sprite(
+                        camera, scene.skin, atlases, sprite, anchor, size, pivot, rotation, tint,
+                        flip_x, flip_y, effects, warp,
+                    );
                     continue;
                 }
                 // Without the hue material a skin, eye or egg sprite comes from a recoloured copy of its cell (see `Painting::Recoloured`).
                 if painting == Painting::Recoloured {
-                    draw_recoloured_sprite(camera, scene.skin, atlases, sprite, anchor, size, pivot, rotation, tint, flip_x, flip_y, effects);
+                    draw_recoloured_sprite(
+                        camera, scene.skin, atlases, sprite, anchor, size, pivot, rotation, tint,
+                        flip_x, flip_y, effects,
+                    );
                     continue;
                 }
                 let anchor_screen = camera.world_to_screen(anchor);
@@ -3355,15 +4454,7 @@ pub fn draw_scene(
                     flip_y,
                     pivot: Some(anchor_glam),
                 };
-                // The tint is the vertex colour for both materials: the default one multiplies it with the
-                // texel, the hue material takes its hue and saturation. The skin shader's hurt flash and reaper darkening go in a uniform.
-                if let Some(material) = hue_material {
-                    let pair = [effects.hurt, effects.killer];
-                    if pair != last_effects {
-                        material.set_effects(pair);
-                        last_effects = pair;
-                    }
-                }
+                // Batched sprite classes are emitted above; this path is only a defensive fallback.
                 draw_texture_ex(
                     texture,
                     anchor_glam.x - pivot.x * destination.x,
@@ -3390,6 +4481,9 @@ pub fn draw_scene(
                 );
             }
         }
+    }
+    if sprite_batch_key.is_some() {
+        flush_bibite_sprite_mesh();
     }
     // The HUD that follows draws with macroquad's default material.
     if hue_bound {
@@ -3613,7 +4707,9 @@ pub fn render_scene(
     };
     for primitive in &scene.primitives {
         match *primitive {
-            Primitive::Dots { first, count } => raster.draw_dots(&internal_camera, scene.dots_of(first, count)),
+            Primitive::Dots { first, count } => {
+                raster.draw_dots(&internal_camera, scene.dots_of(first, count))
+            }
             _ => raster.draw(&internal_camera, *primitive),
         }
     }
@@ -3653,7 +4749,9 @@ pub fn render_scene_with_ui(
     };
     for primitive in &scene.primitives {
         match *primitive {
-            Primitive::Dots { first, count } => raster.draw_dots(&internal_camera, scene.dots_of(first, count)),
+            Primitive::Dots { first, count } => {
+                raster.draw_dots(&internal_camera, scene.dots_of(first, count))
+            }
             _ => raster.draw(&internal_camera, *primitive),
         }
     }
@@ -3742,7 +4840,10 @@ impl<'a> Raster<'a> {
     /// The pixels of `x0..x1` x `y0..y1` that a draw can change: the ones inside the image and the clip (what [`Self::blend`] checks for each).
     fn visible(&self, x0: i64, y0: i64, x1: i64, y1: i64) -> (i64, i64, i64, i64) {
         let (mut xa, mut ya) = (x0.max(0), y0.max(0));
-        let (mut xb, mut yb) = (x1.min(i64::from(self.width)), y1.min(i64::from(self.height)));
+        let (mut xb, mut yb) = (
+            x1.min(i64::from(self.width)),
+            y1.min(i64::from(self.height)),
+        );
         if let Some([cx0, cy0, cx1, cy1]) = self.clip {
             xa = xa.max(cx0);
             ya = ya.max(cy0);
@@ -3777,7 +4878,16 @@ impl<'a> Raster<'a> {
     /// `(xa, ya)`, tinted and blended: what every nearest-neighbour UI draw does for each pixel, with the sampling worked out once per column
     /// and per row, the clip applied once, and a region of one colour (the middle of a panel's nine-slice) drawn as the flat fill it is.
     #[allow(clippy::too_many_arguments)] // raster inputs stay explicit
-    fn blit_texels(&mut self, texels: &[u8], width: u32, us: &[u32], vs: &[u32], xa: i64, ya: i64, tint: Rgba) {
+    fn blit_texels(
+        &mut self,
+        texels: &[u8],
+        width: u32,
+        us: &[u32],
+        vs: &[u32],
+        xa: i64,
+        ya: i64,
+        tint: Rgba,
+    ) {
         if let Some(pixel) = uniform_texel(texels, width, us, vs) {
             let color = tinted(pixel, tint);
             self.fill_visible(xa, ya, xa + us.len() as i64, ya + vs.len() as i64, color);
@@ -3810,8 +4920,17 @@ impl<'a> Raster<'a> {
             if !(centre.x.is_finite() && centre.y.is_finite() && side.is_finite()) {
                 continue;
             }
-            let (x0, y0) = ((centre.x / scale - side * 0.5).round(), (centre.y / scale - side * 0.5).round());
-            self.fill_rect_px((x0 * scale) as i64, (y0 * scale) as i64, ((x0 + side) * scale) as i64, ((y0 + side) * scale) as i64, dot.color);
+            let (x0, y0) = (
+                (centre.x / scale - side * 0.5).round(),
+                (centre.y / scale - side * 0.5).round(),
+            );
+            self.fill_rect_px(
+                (x0 * scale) as i64,
+                (y0 * scale) as i64,
+                ((x0 + side) * scale) as i64,
+                ((y0 + side) * scale) as i64,
+                dot.color,
+            );
         }
     }
 
@@ -3847,7 +4966,10 @@ impl<'a> Raster<'a> {
                 while y < h {
                     let mut x = 0;
                     while x < w {
-                        let world = camera.screen_to_world(Vec2::new(x as f32 + block as f32 * 0.5, y as f32 + block as f32 * 0.5));
+                        let world = camera.screen_to_world(Vec2::new(
+                            x as f32 + block as f32 * 0.5,
+                            y as f32 + block as f32 * 0.5,
+                        ));
                         if world.length() + block_reach >= inner
                             && let Some(out) = red_bloom_cells(world, camera, time, fill, shade_end)
                         {
@@ -3864,45 +4986,90 @@ impl<'a> Raster<'a> {
                     y += block;
                 }
             }
-            Primitive::GridLines { fine_step, fine_width, fine_color, coarse_step, coarse_width, coarse_color } => {
+            Primitive::GridLines {
+                fine_step,
+                fine_width,
+                fine_color,
+                coarse_step,
+                coarse_width,
+                coarse_color,
+            } => {
                 let (w, h) = (self.width as i64, self.height as i64);
                 for y in 0..h {
                     for x in 0..w {
                         let p = camera.screen_to_world(Vec2::new(x as f32 + 0.5, y as f32 + 0.5));
                         let coarse = if coarse_step > 0.0 {
-                            grid_line_mask(p.x, coarse_step, coarse_width).max(grid_line_mask(p.y, coarse_step, coarse_width))
+                            grid_line_mask(p.x, coarse_step, coarse_width).max(grid_line_mask(
+                                p.y,
+                                coarse_step,
+                                coarse_width,
+                            ))
                         } else {
                             0.0
                         };
                         let fine = if fine_step > 0.0 {
-                            (grid_line_mask(p.x, fine_step, fine_width).max(grid_line_mask(p.y, fine_step, fine_width)) - coarse).max(0.0)
+                            (grid_line_mask(p.x, fine_step, fine_width)
+                                .max(grid_line_mask(p.y, fine_step, fine_width))
+                                - coarse)
+                                .max(0.0)
                         } else {
                             0.0
                         };
                         for (mask, color) in [(fine, fine_color), (coarse, coarse_color)] {
                             let alpha = mask * f32::from(color[3]);
                             if alpha >= 0.5 {
-                                self.blend(x, y, [color[0], color[1], color[2], alpha.round().min(255.0) as u8]);
+                                self.blend(
+                                    x,
+                                    y,
+                                    [color[0], color[1], color[2], alpha.round().min(255.0) as u8],
+                                );
                             }
                         }
                     }
                 }
             }
-            Primitive::ZoneDisc { center, radius, rgb, opacity, coefficient, inside } => {
+            Primitive::ZoneDisc {
+                center,
+                radius,
+                rgb,
+                opacity,
+                coefficient,
+                inside,
+            } => {
                 let p = camera.world_to_screen(center);
                 let r = radius * camera.zoom;
                 if !r.is_finite() || r <= 0.0 {
                     return;
                 }
                 let reach = r.ceil() + 1.0;
-                let (x0, x1) = (((p.x - reach).floor() as i64).max(0), ((p.x + reach).ceil() as i64).min(i64::from(self.width)));
-                let (y0, y1) = (((p.y - reach).floor() as i64).max(0), ((p.y + reach).ceil() as i64).min(i64::from(self.height)));
+                let (x0, x1) = (
+                    ((p.x - reach).floor() as i64).max(0),
+                    ((p.x + reach).ceil() as i64).min(i64::from(self.width)),
+                );
+                let (y0, y1) = (
+                    ((p.y - reach).floor() as i64).max(0),
+                    ((p.y + reach).ceil() as i64).min(i64::from(self.height)),
+                );
                 for y in y0..y1 {
                     for x in x0..x1 {
                         let (dx, dy) = (x as f32 + 0.5 - p.x, y as f32 + 0.5 - p.y);
-                        let alpha = zone_alpha((dx * dx + dy * dy).sqrt() / r, opacity, coefficient, inside);
+                        let alpha = zone_alpha(
+                            (dx * dx + dy * dy).sqrt() / r,
+                            opacity,
+                            coefficient,
+                            inside,
+                        );
                         if alpha > 0.0 {
-                            self.blend(x, y, [rgb[0], rgb[1], rgb[2], (alpha.min(1.0) * 255.0).round() as u8]);
+                            self.blend(
+                                x,
+                                y,
+                                [
+                                    rgb[0],
+                                    rgb[1],
+                                    rgb[2],
+                                    (alpha.min(1.0) * 255.0).round() as u8,
+                                ],
+                            );
                         }
                     }
                 }
@@ -3917,10 +5084,18 @@ impl<'a> Raster<'a> {
                     self.fill_rect_px(x0, y0, x1, y1, paint);
                 });
             }
-            Primitive::BackgroundCells { min, max, color, cell } => {
+            Primitive::BackgroundCells {
+                min,
+                max,
+                color,
+                cell,
+            } => {
                 let (x0, y0, x1, y1) = screen_box(camera, min, max);
                 let (x0, y0) = (x0.max(0), y0.max(0));
-                let (x1, y1) = (x1.min(i64::from(self.width)), y1.min(i64::from(self.height)));
+                let (x1, y1) = (
+                    x1.min(i64::from(self.width)),
+                    y1.min(i64::from(self.height)),
+                );
                 // The program is slow and the cells are soft: one evaluation per block of pixels.
                 let block = (self.scale.round() as i64 * 2).max(2);
                 let time = self.skin.time;
@@ -3928,7 +5103,10 @@ impl<'a> Raster<'a> {
                 while y < y1 {
                     let mut x = x0;
                     while x < x1 {
-                        let world = camera.screen_to_world(Vec2::new(x as f32 + block as f32 * 0.5, y as f32 + block as f32 * 0.5));
+                        let world = camera.screen_to_world(Vec2::new(
+                            x as f32 + block as f32 * 0.5,
+                            y as f32 + block as f32 * 0.5,
+                        ));
                         if let Some(out) = background_cells(world, camera, time, color, cell) {
                             let paint = [
                                 (out[0].clamp(0.0, 1.0) * 255.0).round() as u8,
@@ -3936,7 +5114,13 @@ impl<'a> Raster<'a> {
                                 (out[2].clamp(0.0, 1.0) * 255.0).round() as u8,
                                 (out[3].clamp(0.0, 1.0) * 255.0).round() as u8,
                             ];
-                            self.fill_rect_px(x, y, (x + block).min(x1), (y + block).min(y1), paint);
+                            self.fill_rect_px(
+                                x,
+                                y,
+                                (x + block).min(x1),
+                                (y + block).min(y1),
+                                paint,
+                            );
                         }
                         x += block;
                     }
@@ -4108,7 +5292,12 @@ impl<'a> Raster<'a> {
         // The sprite's rectangle runs from -pivot to 1 - pivot of its size round the anchor (not centred on
         // it: a body hangs left of its joint), so the covered pixels are those of its four rotated corners.
         let (mut min_x, mut max_x, mut min_y, mut max_y) = (f32::MAX, f32::MIN, f32::MAX, f32::MIN);
-        for (u, v) in [(0.0, -warp_margin), (1.0, -warp_margin), (0.0, 1.0 + warp_margin), (1.0, 1.0 + warp_margin)] {
+        for (u, v) in [
+            (0.0, -warp_margin),
+            (1.0, -warp_margin),
+            (0.0, 1.0 + warp_margin),
+            (1.0, 1.0 + warp_margin),
+        ] {
             let local_x = (u - pivot.x) * size_screen.x;
             let local_y = (v - pivot.y) * size_screen.y;
             let dx = cos * local_x - sin * local_y;
@@ -4134,18 +5323,44 @@ impl<'a> Raster<'a> {
         let program = hue_shift && effects.needs_program();
         let time = self.skin.time;
         let cb0: Vec<[f32; 4]> = if program {
-            (0..131).map(|slot| match slot { 19 => [time, 0.0, 0.0, 0.0], 130 => [self.skin.from_hue, self.skin.vmin_at_s0, self.skin.vmax_at_s0, time], _ => [0.0; 4] }).collect()
+            (0..131)
+                .map(|slot| match slot {
+                    19 => [time, 0.0, 0.0, 0.0],
+                    130 => [
+                        self.skin.from_hue,
+                        self.skin.vmin_at_s0,
+                        self.skin.vmax_at_s0,
+                        time,
+                    ],
+                    _ => [0.0; 4],
+                })
+                .collect()
         } else {
             Vec::new()
         };
         let cb1 = [
             [0.0; 4],
             [effects.upp, 2.0, 0.5, 0.0],
-            [f32::from(tint[0]) / 255.0, f32::from(tint[1]) / 255.0, f32::from(tint[2]) / 255.0, 1.0],
+            [
+                f32::from(tint[0]) / 255.0,
+                f32::from(tint[1]) / 255.0,
+                f32::from(tint[2]) / 255.0,
+                1.0,
+            ],
             [hurt, effects.infected, 0.0, 0.0],
             [effects.virus[0], effects.virus[1], effects.virus[2], 1.0],
-            [f32::from(u8::from(effects.rainbow)), f32::from(u8::from(effects.producer)), killer, 0.0],
-            [effects.root[0], effects.root[1], effects.dir[0], effects.dir[1]],
+            [
+                f32::from(u8::from(effects.rainbow)),
+                f32::from(u8::from(effects.producer)),
+                killer,
+                0.0,
+            ],
+            [
+                effects.root[0],
+                effects.root[1],
+                effects.dir[0],
+                effects.dir[1],
+            ],
             [3.0, effects.body_width, 0.0, 0.0],
         ];
         let skin_tint = hue_shift.then(|| {
@@ -4175,7 +5390,8 @@ impl<'a> Raster<'a> {
                     // `a` runs from the head (0) to the tail's end (1); past the bend row the tail swings sideways by its angle.
                     let along = 1.0 - u;
                     if along > warp.bend_row {
-                        let t = ((along - warp.bend_row) / (1.0 - warp.bend_row).max(1e-4)).clamp(0.0, 1.0);
+                        let t = ((along - warp.bend_row) / (1.0 - warp.bend_row).max(1e-4))
+                            .clamp(0.0, 1.0);
                         let angle = warp.angle0 + (warp.angle1 - warp.angle0) * t;
                         let aspect = sprite.rect[2] as f32 / (sprite.rect[3] as f32).max(1.0);
                         v -= angle.tan() * (along - warp.bend_row) * aspect;
@@ -4198,7 +5414,11 @@ impl<'a> Raster<'a> {
                 let Some(pixel) = atlas.rgba.get(offset..offset + 4) else {
                     continue;
                 };
-                let texel_alpha = if killer > 0.0 { (f32::from(pixel[3]) - 191.25 * killer).max(0.0).round() as u32 } else { u32::from(pixel[3]) };
+                let texel_alpha = if killer > 0.0 {
+                    (f32::from(pixel[3]) - 191.25 * killer).max(0.0).round() as u32
+                } else {
+                    u32::from(pixel[3])
+                };
                 let alpha = (texel_alpha * tint_alpha / 255) as u8;
                 if alpha == 0 {
                     continue;
@@ -4206,7 +5426,12 @@ impl<'a> Raster<'a> {
                 let color = if program {
                     // The game's pixel program: the sprite's texel, the vertex colour (white with the tint's alpha) and the pixel's world position.
                     let world = camera.screen_to_world(Vec2::new(x as f32 + 0.5, y as f32 + 0.5));
-                    let texel = [f32::from(pixel[0]) / 255.0, f32::from(pixel[1]) / 255.0, f32::from(pixel[2]) / 255.0, f32::from(pixel[3]) / 255.0];
+                    let texel = [
+                        f32::from(pixel[0]) / 255.0,
+                        f32::from(pixel[1]) / 255.0,
+                        f32::from(pixel[2]) / 255.0,
+                        f32::from(pixel[3]) / 255.0,
+                    ];
                     let fetch = |_: [f32; 2]| texel;
                     let Some(out) = crate::internals_shaders::skin_pixel(
                         [u, v],
@@ -4231,7 +5456,11 @@ impl<'a> Raster<'a> {
                         f32::from(pixel[2]) / 255.0,
                     ]);
                     let flash = 0.75 * hurt;
-                    let rgb = [rgb[0] + (1.0 - rgb[0]) * flash, rgb[1] + (0.1011 - rgb[1]) * flash, rgb[2] + (0.0 - rgb[2]) * flash];
+                    let rgb = [
+                        rgb[0] + (1.0 - rgb[0]) * flash,
+                        rgb[1] + (0.1011 - rgb[1]) * flash,
+                        rgb[2] + (0.0 - rgb[2]) * flash,
+                    ];
                     [
                         (rgb[0] * 255.0).round().clamp(0.0, 255.0) as u8,
                         (rgb[1] * 255.0).round().clamp(0.0, 255.0) as u8,
@@ -4521,14 +5750,31 @@ impl<'a> Raster<'a> {
             }
         }
         if profile {
-            const KINDS: [&str; 9] = ["clip", "rect", "image", "image-turned", "image-region", "pixels", "pixels-region", "nine-slice", "text"];
+            const KINDS: [&str; 9] = [
+                "clip",
+                "rect",
+                "image",
+                "image-turned",
+                "image-region",
+                "pixels",
+                "pixels-region",
+                "nine-slice",
+                "text",
+            ];
             let line: Vec<String> = KINDS
                 .iter()
                 .zip(spent)
                 .filter(|(_, (count, _))| *count > 0)
-                .map(|(name, (count, time))| format!("{name} x{count} {:.1} ms", time.as_secs_f64() * 1000.0))
+                .map(|(name, (count, time))| {
+                    format!("{name} x{count} {:.1} ms", time.as_secs_f64() * 1000.0)
+                })
                 .collect();
-            eprintln!("ui draw profile ({} x {}): {}", self.width, self.height, line.join(", "));
+            eprintln!(
+                "ui draw profile ({} x {}): {}",
+                self.width,
+                self.height,
+                line.join(", ")
+            );
         }
     }
 
@@ -4536,9 +5782,16 @@ impl<'a> Raster<'a> {
         // A pixel is the rectangle's when its middle is inside it (the GPU's rule for the game's UI quads): a 1 px line at a fractional height
         // is one row, not the two it touches.
         let edge = |from: f32, length: f32| -> (i64, i64) {
-            let (a, b) = ((from - 0.5).ceil() as i64, (from + length - 0.5).ceil() as i64);
+            let (a, b) = (
+                (from - 0.5).ceil() as i64,
+                (from + length - 0.5).ceil() as i64,
+            );
             // A sliver thinner than a pixel that falls between two middles still shows as one.
-            if b <= a && length > 0.0 { (a, a + 1) } else { (a, b) }
+            if b <= a && length > 0.0 {
+                (a, a + 1)
+            } else {
+                (a, b)
+            }
         };
         let (x0, x1) = edge(pos.x, size.x);
         let (y0, y1) = edge(pos.y, size.y);
@@ -4570,10 +5823,14 @@ impl<'a> Raster<'a> {
             return;
         }
         let us: Vec<u32> = (xa..xb)
-            .map(|x| (((x as f32 + 0.5 - pos.x) * sx).floor().max(0.0) as u32).min(texture.width - 1))
+            .map(|x| {
+                (((x as f32 + 0.5 - pos.x) * sx).floor().max(0.0) as u32).min(texture.width - 1)
+            })
             .collect();
         let vs: Vec<u32> = (ya..yb)
-            .map(|y| (((y as f32 + 0.5 - pos.y) * sy).floor().max(0.0) as u32).min(texture.height - 1))
+            .map(|y| {
+                (((y as f32 + 0.5 - pos.y) * sy).floor().max(0.0) as u32).min(texture.height - 1)
+            })
             .collect();
         self.blit_texels(&texture.rgba, texture.width, &us, &vs, xa, ya, tint);
     }
@@ -4753,8 +6010,14 @@ impl<'a> Raster<'a> {
             .map(|y| region[1] + ((y as f32 + 0.5 - pos.y) / size.y).clamp(0.0, 0.999) * region[3])
             .collect();
         if !smooth {
-            let columns: Vec<u32> = us.iter().map(|u| (*u as u32).min(source.width - 1)).collect();
-            let rows: Vec<u32> = vs.iter().map(|v| (*v as u32).min(source.height - 1)).collect();
+            let columns: Vec<u32> = us
+                .iter()
+                .map(|u| (*u as u32).min(source.width - 1))
+                .collect();
+            let rows: Vec<u32> = vs
+                .iter()
+                .map(|v| (*v as u32).min(source.height - 1))
+                .collect();
             self.blit_texels(&source.rgba, source.width, &columns, &rows, xa, ya, tint);
             return;
         }
@@ -4765,7 +6028,16 @@ impl<'a> Raster<'a> {
     /// Where a pixel's four texels all lie in a block of one colour (the middle of a panel's nine-slice, drawn below its native size), the filter
     /// gives that colour whatever the weights (they add up to 1 and the result is rounded), so only the pixels near the block's edge are filtered.
     #[allow(clippy::too_many_arguments)] // raster inputs stay explicit
-    fn blit_filtered(&mut self, source: &crate::ui::UiTexture, region: [f32; 4], us: &[f32], vs: &[f32], xa: i64, ya: i64, tint: Rgba) {
+    fn blit_filtered(
+        &mut self,
+        source: &crate::ui::UiTexture,
+        region: [f32; 4],
+        us: &[f32],
+        vs: &[f32],
+        xa: i64,
+        ya: i64,
+        tint: Rgba,
+    ) {
         let (width, height) = (source.width.max(1), source.height.max(1));
         // The texels the region covers, and their colour when they are all one.
         let covered = |from: f32, length: f32, extent: u32| -> (u32, u32) {
@@ -4775,14 +6047,21 @@ impl<'a> Raster<'a> {
         };
         let (u0, u1) = covered(region[0], region[2], width);
         let (v0, v1) = covered(region[1], region[3], height);
-        let flat = uniform_texel(&source.rgba, width, &[u0, u1], &[v0, v1]).map(|texel| tinted(texel, tint));
+        let flat = uniform_texel(&source.rgba, width, &[u0, u1], &[v0, v1])
+            .map(|texel| tinted(texel, tint));
         // The four texels a point is filtered from, along one axis (the first and the one after it).
         let footprint_inside = |point: f32, extent: u32, first: u32, last: u32| -> bool {
             let at = (point - 0.5).clamp(0.0, (extent - 1) as f32).floor() as u32;
             at >= first && (at + 1).min(extent - 1) <= last
         };
-        let columns_in: Vec<bool> = us.iter().map(|&u| flat.is_some() && footprint_inside(u, width, u0, u1)).collect();
-        let rows_in: Vec<bool> = vs.iter().map(|&v| flat.is_some() && footprint_inside(v, height, v0, v1)).collect();
+        let columns_in: Vec<bool> = us
+            .iter()
+            .map(|&u| flat.is_some() && footprint_inside(u, width, u0, u1))
+            .collect();
+        let rows_in: Vec<bool> = vs
+            .iter()
+            .map(|&v| flat.is_some() && footprint_inside(v, height, v0, v1))
+            .collect();
         // The terms of `sample_bilinear` that depend on one axis only, worked out once per column and per row (the same float operations, so the
         // same results). A texture with texels missing from its data goes through `sample_bilinear` itself.
         let complete = source.rgba.len() >= width as usize * height as usize * 4;
@@ -4794,7 +6073,9 @@ impl<'a> Raster<'a> {
             for (col, (&u, x_axis)) in us.iter().zip(&columns).enumerate() {
                 let color = match flat {
                     Some(color) if columns_in[col] && rows_in[row] => color,
-                    _ if complete => tinted(filter_texels(&source.rgba, width, x_axis, y_axis), tint),
+                    _ if complete => {
+                        tinted(filter_texels(&source.rgba, width, x_axis, y_axis), tint)
+                    }
                     _ => tinted(sample_bilinear(source, u, v), tint),
                 };
                 if color[3] != 0 {
@@ -4828,12 +6109,14 @@ impl<'a> Raster<'a> {
         }
         let us: Vec<u32> = (xa..xb)
             .map(|x| {
-                (rx + ((x as f32 + 0.5 - pos.x) / size.x).clamp(0.0, 0.999) * rw).clamp(0.0, source.width as f32 - 1.0) as u32
+                (rx + ((x as f32 + 0.5 - pos.x) / size.x).clamp(0.0, 0.999) * rw)
+                    .clamp(0.0, source.width as f32 - 1.0) as u32
             })
             .collect();
         let vs: Vec<u32> = (ya..yb)
             .map(|y| {
-                (ry + ((y as f32 + 0.5 - pos.y) / size.y).clamp(0.0, 0.999) * rh).clamp(0.0, source.height as f32 - 1.0) as u32
+                (ry + ((y as f32 + 0.5 - pos.y) / size.y).clamp(0.0, 0.999) * rh)
+                    .clamp(0.0, source.height as f32 - 1.0) as u32
             })
             .collect();
         // No tint: `texel * 255 / 255` is the texel.
@@ -4852,13 +6135,22 @@ impl<'a> Raster<'a> {
         fonts: &mut crate::ui::FontSet,
     ) {
         if let Some(sdf) = fonts.sdf() {
-            let (_, bold, italic, spacing) = font_name.map_or(("", false, false, 0.0), crate::text_sdf::split_style_full);
+            let (_, bold, italic, spacing) =
+                font_name.map_or(("", false, false, 0.0), crate::text_sdf::split_style_full);
             let sdf = font_name
                 .and_then(|name| sdf.font_named(name))
                 .unwrap_or_else(|| sdf.font(role));
-            sdf.draw_line_styled(text, (pos.x, pos.y), px, color, (bold, spacing), italic, |x, y, rgba| {
-                self.blend(x, y, rgba);
-            });
+            sdf.draw_line_styled(
+                text,
+                (pos.x, pos.y),
+                px,
+                color,
+                (bold, spacing),
+                italic,
+                |x, y, rgba| {
+                    self.blend(x, y, rgba);
+                },
+            );
             return;
         }
         // TMP uses a 1.25x line box with a slightly larger ascender offset than
@@ -4927,7 +6219,11 @@ impl<'a> Raster<'a> {
             for pixel in &self.pixels {
                 rgba.extend_from_slice(pixel);
             }
-            return Image { width, height, rgba };
+            return Image {
+                width,
+                height,
+                rgba,
+            };
         }
         for y in 0..height {
             for x in 0..width {
@@ -4986,11 +6282,69 @@ fn distance_to_segment_sq(point: Vec2, a: Vec2, b: Vec2) -> f32 {
 mod tests {
     use super::*;
 
+    #[test]
+    fn dot_mesh_keeps_pixel_alignment_and_u16_indices_within_each_batch() {
+        let camera = Camera::new(Vec2::ZERO, 2.0, Vec2::new(100.0, 100.0));
+        let mut mesh = macroquad::models::Mesh {
+            vertices: Vec::with_capacity(DOT_BATCH_MAX_VERTICES),
+            indices: Vec::with_capacity(DOT_BATCH_MAX_POINTS * 6),
+            texture: None,
+        };
+        let dot = Dot {
+            center: Vec2::new(1.0, 2.0),
+            half: 0.1,
+            color: [10, 20, 30, 40],
+        };
+        assert!(append_dot_mesh(&mut mesh, &camera, dot));
+        assert_eq!(mesh.vertices.len(), 4);
+        assert_eq!(mesh.indices, [0, 1, 2, 0, 2, 3]);
+        assert_eq!(
+            (mesh.vertices[0].position.x, mesh.vertices[0].position.y),
+            (52.0, 46.0)
+        );
+        assert_eq!(
+            (mesh.vertices[2].position.x, mesh.vertices[2].position.y),
+            (53.0, 47.0)
+        );
+
+        mesh.vertices.clear();
+        mesh.indices.clear();
+        for _ in 0..DOT_BATCH_MAX_POINTS {
+            assert!(append_dot_mesh(&mut mesh, &camera, dot));
+        }
+        assert_eq!(mesh.vertices.len(), DOT_BATCH_MAX_VERTICES);
+        assert_eq!(mesh.indices.len(), DOT_BATCH_MAX_POINTS * 6);
+        assert_eq!(
+            mesh.indices.iter().copied().max(),
+            Some((DOT_BATCH_MAX_VERTICES - 1) as u16)
+        );
+        assert!(DOT_BATCH_MAX_VERTICES <= usize::from(u16::MAX) + 1);
+    }
+
+    #[test]
+    fn dot_mesh_skips_non_finite_centres_without_changing_the_batch() {
+        let camera = Camera::new(Vec2::ZERO, 1.0, Vec2::new(100.0, 100.0));
+        let mut mesh = macroquad::models::Mesh {
+            vertices: Vec::new(),
+            indices: Vec::new(),
+            texture: None,
+        };
+        let dot = Dot {
+            center: Vec2::new(f32::NAN, 0.0),
+            half: 1.0,
+            color: [255; 4],
+        };
+        assert!(!append_dot_mesh(&mut mesh, &camera, dot));
+        assert!(mesh.vertices.is_empty() && mesh.indices.is_empty());
+    }
+
     /// All the cells `radio_cells` draws for a whole area at `time`: `(centre distance over the radius, rgba)`.
     fn radio_field(radius: f32, time: f32) -> Vec<(f32, Rgba)> {
         let everything = (Vec2::new(-1.0e6, -1.0e6), Vec2::new(1.0e6, 1.0e6));
         let mut out = Vec::new();
-        radio_cells(Vec2::ZERO, radius, time, everything, |a, b, rgba| out.push((((a + b) * 0.5).length() / radius, rgba)));
+        radio_cells(Vec2::ZERO, radius, time, everything, |a, b, rgba| {
+            out.push((((a + b) * 0.5).length() / radius, rgba))
+        });
         out
     }
 
@@ -5001,18 +6355,37 @@ mod tests {
         assert!(peak.len() > 5_000, "{} cells", peak.len());
         for (distance, rgba) in &peak {
             // `_Color` (176, 255, 0, 128): the program multiplies it, the alpha is a multiple of 1 / 48 of at most 128 / 255.
-            assert!(*distance <= 1.0 + 0.02, "a cell at {distance} of the radius");
+            assert!(
+                *distance <= 1.0 + 0.02,
+                "a cell at {distance} of the radius"
+            );
             assert_eq!((rgba[0], rgba[1], rgba[2]), (176, 255, 0));
             let steps = f32::from(rgba[3]) / 255.0 * 48.0;
-            assert!((steps - steps.round()).abs() < 0.2 && rgba[3] <= 128, "alpha {}", rgba[3]);
+            assert!(
+                (steps - steps.round()).abs() < 0.2 && rgba[3] <= 128,
+                "alpha {}",
+                rgba[3]
+            );
         }
         let mean = |from: f32, to: f32| {
-            let cells: Vec<f32> = peak.iter().filter(|(d, _)| *d >= from && *d < to).map(|(_, c)| f32::from(c[3])).collect();
+            let cells: Vec<f32> = peak
+                .iter()
+                .filter(|(d, _)| *d >= from && *d < to)
+                .map(|(_, c)| f32::from(c[3]))
+                .collect();
             cells.iter().sum::<f32>() / cells.len().max(1) as f32
         };
-        assert!(mean(0.0, 0.3) > 50.0 && mean(0.0, 0.3) > 2.0 * mean(0.6, 0.9), "centre {} rim {}", mean(0.0, 0.3), mean(0.6, 0.9));
+        assert!(
+            mean(0.0, 0.3) > 50.0 && mean(0.0, 0.3) > 2.0 * mean(0.6, 0.9),
+            "centre {} rim {}",
+            mean(0.0, 0.3),
+            mean(0.6, 0.9)
+        );
         // Three quarters of a period later (sin = -1) only the faintest ring is left (one step of 1 / 48), and the cells are 5 units across whatever the radius.
-        assert!(radio_field(400.0, 3.0).iter().all(|(_, rgba)| rgba[3] <= 6), "the glow is gone at the trough");
+        assert!(
+            radio_field(400.0, 3.0).iter().all(|(_, rgba)| rgba[3] <= 6),
+            "the glow is gone at the trough"
+        );
         assert!(peak.iter().any(|(_, rgba)| rgba[3] >= 60));
         let cells = |radius: f32| (2.0 * radius / RADIO_UPP).ceil() as usize;
         assert!(radio_field(250.0, 1.0).len() <= cells(250.0) * cells(250.0));
@@ -5021,11 +6394,19 @@ mod tests {
     #[test]
     fn a_radiation_area_draws_only_the_cells_in_view() {
         let mut inside = 0;
-        radio_cells(Vec2::ZERO, 400.0, 1.0, (Vec2::new(-20.0, -20.0), Vec2::new(20.0, 20.0)), |a, b, _| {
-            inside += 1;
-            assert!((b.x - a.x - RADIO_UPP).abs() < 1e-3 && (b.y - a.y - RADIO_UPP).abs() < 1e-3);
-            assert!(a.x >= -25.0 && b.x <= 25.0 && a.y >= -25.0 && b.y <= 25.0);
-        });
+        radio_cells(
+            Vec2::ZERO,
+            400.0,
+            1.0,
+            (Vec2::new(-20.0, -20.0), Vec2::new(20.0, 20.0)),
+            |a, b, _| {
+                inside += 1;
+                assert!(
+                    (b.x - a.x - RADIO_UPP).abs() < 1e-3 && (b.y - a.y - RADIO_UPP).abs() < 1e-3
+                );
+                assert!(a.x >= -25.0 && b.x <= 25.0 && a.y >= -25.0 && b.y <= 25.0);
+            },
+        );
         assert!(inside > 0 && inside <= 81, "{inside}");
     }
 
@@ -5084,24 +6465,44 @@ mod tests {
     fn the_red_death_bloom_creeps_in_from_the_shade_and_is_the_games_pixel_program() {
         // Nothing is claimed at fill 0: the ring lies outside the shade's end (a world of 2000: the shade ends at 4000), 1000 wide.
         let (inner, outer) = red_bloom_ring(0.0, 4000.0);
-        assert!((inner - 4000.0).abs() < 1e-3 && (outer - 5000.0).abs() < 1e-3, "{inner} {outer}");
+        assert!(
+            (inner - 4000.0).abs() < 1e-3 && (outer - 5000.0).abs() < 1e-3,
+            "{inner} {outer}"
+        );
         // The outer edge falls with the fill (the fade narrows from 1000 toward 10 as it goes) and reaches the middle at a full fill.
         let (_, half) = red_bloom_ring(0.5, 4000.0);
-        assert!((half - 0.5 * (0.25 * 10.0 + 0.75 * 1000.0 + 4000.0)).abs() < 1e-2, "{half}");
+        assert!(
+            (half - 0.5 * (0.25 * 10.0 + 0.75 * 1000.0 + 4000.0)).abs() < 1e-2,
+            "{half}"
+        );
         assert!(red_bloom_ring(1.0, 4000.0).1.abs() < 1e-3);
         // The program itself: nothing at the middle of the world, solid purple and red cells beyond the ring.
         let camera = Camera::new(Vec2::ZERO, 1.0, Vec2::new(1920.0, 1080.0));
         assert!(red_bloom_cells(Vec2::ZERO, &camera, 0.0, 0.0, 4000.0).is_none());
-        let beyond = red_bloom_cells(Vec2::new(5200.0, 100.0), &camera, 12.0, 0.0, 4000.0).expect("bloom beyond the shade");
+        let beyond = red_bloom_cells(Vec2::new(5200.0, 100.0), &camera, 12.0, 0.0, 4000.0)
+            .expect("bloom beyond the shade");
         assert!((beyond[3] - 1.0).abs() < 1e-4, "solid: {beyond:?}");
-        assert!(beyond[0] >= 0.27 && beyond[0] <= 1.0 && beyond[1] == 0.0 && beyond[2] >= 0.16 && beyond[2] <= 0.22, "between the two colours: {beyond:?}");
+        assert!(
+            beyond[0] >= 0.27
+                && beyond[0] <= 1.0
+                && beyond[1] == 0.0
+                && beyond[2] >= 0.16
+                && beyond[2] <= 0.22,
+            "between the two colours: {beyond:?}"
+        );
         // A fill moves the edge in: a point inside the old ring is bloom now (the ring at 0.5 runs from 1623 to 2376).
         assert!(red_bloom_cells(Vec2::new(2000.0, 0.0), &camera, 0.0, 0.5, 4000.0).is_some());
         assert!(red_bloom_cells(Vec2::new(1500.0, 0.0), &camera, 0.0, 0.5, 4000.0).is_none());
     }
 
     /// `BLOOM_FRAGMENT_SHADER` written out in Rust over the same hash function ([`cell_hashes`]): the window's GLSL program is a line for line copy of this.
-    fn bloom_reference(world: Vec2, camera: &Camera, time: f32, fill: f32, shade_end: f32) -> Option<[f32; 4]> {
+    fn bloom_reference(
+        world: Vec2,
+        camera: &Camera,
+        time: f32,
+        fill: f32,
+        shade_end: f32,
+    ) -> Option<[f32; 4]> {
         let (s3, s4, s5, s6, s7) = (
             [1.26_f32, 1.6, 1.31, 0.87],
             [0.0075_f32, 0.01, 0.01, 0.01],
@@ -5112,15 +6513,29 @@ mod tests {
         let s8 = [0.25_f32, 0.15, 0.0, 16.0];
         let fill2 = fill * fill;
         let spread = fill2 * 10.0 + (1.0 - fill2) * 1000.0;
-        let ring = ((world.length() - (1.0 - fill) * (spread + shade_end)) / spread + 1.0).clamp(0.0, 1.0);
+        let ring =
+            ((world.length() - (1.0 - fill) * (spread + shade_end)) / spread + 1.0).clamp(0.0, 1.0);
         if ring <= 0.0 {
             return None;
         }
-        let half = Vec2::new(camera.screen.x / camera.zoom * 0.5, camera.screen.y / camera.zoom * 0.5);
+        let half = Vec2::new(
+            camera.screen.x / camera.zoom * 0.5,
+            camera.screen.y / camera.zoom * 0.5,
+        );
         let p = Vec2::new(world.x.floor(), world.y.floor());
-        let to_camera = [camera.center.x - p.x, camera.center.y - p.y, (half.x + half.y) * 0.5];
-        let length = (to_camera[0] * to_camera[0] + to_camera[1] * to_camera[1] + to_camera[2] * to_camera[2]).sqrt();
-        let slope = [to_camera[0] / length / (to_camera[2] / length), to_camera[1] / length / (to_camera[2] / length)];
+        let to_camera = [
+            camera.center.x - p.x,
+            camera.center.y - p.y,
+            (half.x + half.y) * 0.5,
+        ];
+        let length = (to_camera[0] * to_camera[0]
+            + to_camera[1] * to_camera[1]
+            + to_camera[2] * to_camera[2])
+            .sqrt();
+        let slope = [
+            to_camera[0] / length / (to_camera[2] / length),
+            to_camera[1] / length / (to_camera[2] / length),
+        ];
         let nearest = |cell: [f32; 2], angle: f32| -> f32 {
             let ic = [cell[0].floor(), cell[1].floor()];
             let fc = [cell[0] - ic[0], cell[1] - ic[1]];
@@ -5129,7 +6544,10 @@ mod tests {
                 for i in -1..=1 {
                     let n = [i as f32, j as f32];
                     let (a, b) = cell_hashes((ic[0] + n[0]) as i32, (ic[1] + n[1]) as i32);
-                    let o = [0.5 * (a as f32 * angle * 5.960_465_2e-8).sin(), 0.5 * (b as f32 * angle * 5.960_465_2e-8).cos()];
+                    let o = [
+                        0.5 * (a as f32 * angle * 5.960_465e-8).sin(),
+                        0.5 * (b as f32 * angle * 5.960_465e-8).cos(),
+                    ];
                     let d = [n[0] + o[0] - fc[0] + 0.5, n[1] + o[1] - fc[1] + 0.5];
                     best = best.min((d[0] * d[0] + d[1] * d[1]).sqrt());
                 }
@@ -5140,16 +6558,48 @@ mod tests {
             let t = t.clamp(0.0, 1.0);
             t * t * (3.0 - 2.0 * t)
         };
-        let band = |dist: f32, limit: f32, thickness: f32, width: f32| smooth((dist - limit) * (-1.0 / width)) * smooth((dist - (limit - thickness)) / width);
-        let cell = |scale: f32, shift: f32| [(p.x - shift * slope[0]) * scale, (p.y - shift * slope[1]) * scale];
+        let band = |dist: f32, limit: f32, thickness: f32, width: f32| {
+            smooth((dist - limit) * (-1.0 / width)) * smooth((dist - (limit - thickness)) / width)
+        };
+        let cell = |scale: f32, shift: f32| {
+            [
+                (p.x - shift * slope[0]) * scale,
+                (p.y - shift * slope[1]) * scale,
+            ]
+        };
         let mut total = 0.0;
-        total += band(nearest(cell(s3[3], s5[0]), time * s7[0] + 25.0), s4[0], s4[3], 0.5 * s4[3] * s6[3]);
-        total += band(nearest(cell(s7[3], s5[3]), time * s8[0] + 87.0), s8[1], s6[0], 0.5 * s3[1] * s6[0]);
-        total += band(nearest(cell(s4[1], s7[1]), time * s8[0] + 54.0), s5[1], s6[1], 0.5 * s3[0] * s6[1]);
-        total += band(nearest(cell(s4[2], s7[2]), time * s8[0] + 7.0), s5[2], s6[2], 0.5 * s3[2] * s6[2]);
+        total += band(
+            nearest(cell(s3[3], s5[0]), time * s7[0] + 25.0),
+            s4[0],
+            s4[3],
+            0.5 * s4[3] * s6[3],
+        );
+        total += band(
+            nearest(cell(s7[3], s5[3]), time * s8[0] + 87.0),
+            s8[1],
+            s6[0],
+            0.5 * s3[1] * s6[0],
+        );
+        total += band(
+            nearest(cell(s4[1], s7[1]), time * s8[0] + 54.0),
+            s5[1],
+            s6[1],
+            0.5 * s3[0] * s6[1],
+        );
+        total += band(
+            nearest(cell(s4[2], s7[2]), time * s8[0] + 7.0),
+            s5[2],
+            s6[2],
+            0.5 * s3[2] * s6[2],
+        );
         let cells = (total * s8[3] * 0.25 + 0.5).floor() / s8[3];
         let mix = |a: f32, b: f32| a + (b - a) * cells;
-        Some([mix(0.278_431_39, 1.0), mix(0.0, 0.0), mix(0.211_764_71, 0.166_115_76), ring])
+        Some([
+            mix(0.278_431_4, 1.0),
+            mix(0.0, 0.0),
+            mix(0.211_764_71, 0.166_115_76),
+            ring,
+        ])
     }
 
     #[test]
@@ -5163,12 +6613,21 @@ mod tests {
             (seed >> 8) as f32 / 16_777_216.0
         };
         let (mut compared, mut differing) = (0, 0);
-        for (fill, time) in [(0.0_f32, 20.0_f32), (0.5, 20.0), (0.684, 357.25), (0.9, 12.5)] {
+        for (fill, time) in [
+            (0.0_f32, 20.0_f32),
+            (0.5, 20.0),
+            (0.684, 357.25),
+            (0.9, 12.5),
+        ] {
             for _ in 0..400 {
                 let world = Vec2::new((next() - 0.5) * 9000.0, (next() - 0.5) * 9000.0);
                 let game = red_bloom_cells(world, &camera, time, fill, 4000.0);
                 let copy = bloom_reference(world, &camera, time, fill, 4000.0);
-                assert_eq!(game.is_some(), copy.is_some(), "discard at {world:?} fill {fill}");
+                assert_eq!(
+                    game.is_some(),
+                    copy.is_some(),
+                    "discard at {world:?} fill {fill}"
+                );
                 if let (Some(game), Some(copy)) = (game, copy) {
                     compared += 1;
                     if (0..4).any(|k| (game[k] - copy[k]).abs() * 255.0 > 1.5) {
@@ -5177,8 +6636,14 @@ mod tests {
                 }
             }
         }
-        assert!(compared > 300, "only {compared} points were inside the bloom");
-        assert!(differing * 50 <= compared, "{differing} of {compared} points differ by more than a level");
+        assert!(
+            compared > 300,
+            "only {compared} points were inside the bloom"
+        );
+        assert!(
+            differing * 50 <= compared,
+            "{differing} of {compared} points differ by more than a level"
+        );
     }
 
     #[test]
@@ -5213,7 +6678,11 @@ mod tests {
         assert_eq!(grid_line_mask(0.0, 100.0, 4.0), 1.0);
         assert_eq!(grid_line_mask(100.0, 100.0, 4.0), 1.0);
         assert_eq!(grid_line_mask(50.0, 100.0, 4.0), 0.0);
-        assert!(grid_line_mask(1.7, 100.0, 4.0) == 1.0 && (grid_line_mask(1.9, 100.0, 4.0) - 0.5).abs() < 1e-4 && grid_line_mask(2.05, 100.0, 4.0) == 0.0);
+        assert!(
+            grid_line_mask(1.7, 100.0, 4.0) == 1.0
+                && (grid_line_mask(1.9, 100.0, 4.0) - 0.5).abs() < 1e-4
+                && grid_line_mask(2.05, 100.0, 4.0) == 0.0
+        );
         // 4 px per unit, fine lines every 10 u (2 u wide), coarse every 50 u (4 u wide), the origin in the middle of a 400 x 400 picture.
         let camera = Camera::new(Vec2::ZERO, 4.0, Vec2::new(400.0, 400.0));
         let mut scene = Scene::new();
@@ -5306,25 +6775,85 @@ mod tests {
     }
 
     #[test]
+    fn bibite_sprites_are_stably_grouped_by_part_layer_painting_class_and_atlas() {
+        let mut scene = Scene::new();
+        for (layer, class, atlas, id) in [
+            (1, 1, 2, 0.0),
+            (0, 1, 3, 1.0),
+            (0, 1, 2, 2.0),
+            (0, 1, 2, 3.0),
+            (0, 0, 3, 4.0),
+        ] {
+            scene.bibite_draw_items.push(BibiteDrawItem {
+                layer,
+                class,
+                atlas,
+                primitive: sprite_in(atlas, id),
+                sprite: true,
+            });
+        }
+        scene.finish_bibite_draw_items();
+        let order: Vec<f32> = scene
+            .primitives
+            .iter()
+            .filter_map(|primitive| match primitive {
+                Primitive::Sprite { anchor, .. } => Some(anchor.x),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(order, vec![4.0, 2.0, 3.0, 1.0, 0.0]);
+    }
+
+    #[test]
     fn a_sprite_samples_its_cell_inset_by_a_fraction_of_a_pixel() {
         // A body cell (11 x 9 texels) at 18.7 pixels per texel, the zoom of the player's picture: the rectangle is in by 0.75 px on every side.
-        let [x, y, w, h] = inset_rect([0, 9, 11, 9], [11.0 * 18.7, 9.0 * 18.7], SPRITE_INSET_PIXELS);
+        let [x, y, w, h] = inset_rect(
+            [0, 9, 11, 9],
+            [11.0 * 18.7, 9.0 * 18.7],
+            SPRITE_INSET_PIXELS,
+        );
         let (px_x, px_y) = (0.75 / 18.7, 0.75 / 18.7);
-        assert!((x - px_x).abs() < 1e-5 && (y - (9.0 + px_y)).abs() < 1e-5, "{x} {y}");
-        assert!((w - (11.0 - 2.0 * px_x)).abs() < 1e-5 && (h - (9.0 - 2.0 * px_y)).abs() < 1e-5, "{w} {h}");
+        assert!(
+            (x - px_x).abs() < 1e-5 && (y - (9.0 + px_y)).abs() < 1e-5,
+            "{x} {y}"
+        );
+        assert!(
+            (w - (11.0 - 2.0 * px_x)).abs() < 1e-5 && (h - (9.0 - 2.0 * px_y)).abs() < 1e-5,
+            "{w} {h}"
+        );
         // The inset in screen pixels is what the constant says, whatever the zoom (while the cap does not bind: from 1.7 pixels per texel on).
         for pixels_per_texel in [1.7_f32, 2.0, 4.5, 18.7, 60.0] {
-            let [x, _, w, _] = inset_rect([30, 0, 20, 15], [20.0 * pixels_per_texel, 15.0 * pixels_per_texel], SPRITE_INSET_PIXELS);
-            assert!(((x - 30.0) * pixels_per_texel - SPRITE_INSET_PIXELS).abs() < 1e-3, "{pixels_per_texel}");
-            assert!(((20.0 - w) / 2.0 * pixels_per_texel - SPRITE_INSET_PIXELS).abs() < 1e-3, "{pixels_per_texel}");
+            let [x, _, w, _] = inset_rect(
+                [30, 0, 20, 15],
+                [20.0 * pixels_per_texel, 15.0 * pixels_per_texel],
+                SPRITE_INSET_PIXELS,
+            );
+            assert!(
+                ((x - 30.0) * pixels_per_texel - SPRITE_INSET_PIXELS).abs() < 1e-3,
+                "{pixels_per_texel}"
+            );
+            assert!(
+                ((20.0 - w) / 2.0 * pixels_per_texel - SPRITE_INSET_PIXELS).abs() < 1e-3,
+                "{pixels_per_texel}"
+            );
             // An extrapolated texture coordinate (half a pixel's diagonal, 0.71 px, outside the quad) stays inside the cell.
             assert!((x - 30.0) * pixels_per_texel > 0.71, "{pixels_per_texel}");
         }
         // A sprite shown at about a pixel per texel keeps its edge texels: the inset stops at 0.45 texel, so a cell is never emptied.
-        for (cell, shown) in [([0, 0, 11, 9], [11.0, 9.0]), ([0, 0, 1, 1], [1.0, 1.0]), ([0, 0, 27, 19], [3.0, 2.0])] {
+        for (cell, shown) in [
+            ([0, 0, 11, 9], [11.0, 9.0]),
+            ([0, 0, 1, 1], [1.0, 1.0]),
+            ([0, 0, 27, 19], [3.0, 2.0]),
+        ] {
             let [x, y, w, h] = inset_rect(cell, shown, SPRITE_INSET_PIXELS);
-            assert!(x <= SPRITE_INSET_MAX_TEXELS + 1e-6 && y <= SPRITE_INSET_MAX_TEXELS + 1e-6, "{cell:?}");
-            assert!(w >= cell[2] as f32 - 2.0 * SPRITE_INSET_MAX_TEXELS - 1e-6 && w > 0.0 && h > 0.0, "{cell:?}");
+            assert!(
+                x <= SPRITE_INSET_MAX_TEXELS + 1e-6 && y <= SPRITE_INSET_MAX_TEXELS + 1e-6,
+                "{cell:?}"
+            );
+            assert!(
+                w >= cell[2] as f32 - 2.0 * SPRITE_INSET_MAX_TEXELS - 1e-6 && w > 0.0 && h > 0.0,
+                "{cell:?}"
+            );
         }
         // The two axes are independent, and a degenerate quad (zero, negative or infinite size) leaves its axis alone.
         let [_, _, w, h] = inset_rect([0, 0, 10, 10], [100.0, 0.0], SPRITE_INSET_PIXELS);
@@ -5338,7 +6867,12 @@ mod tests {
         let camera = |zoom: f32| Camera::new(Vec2::new(0.0, 0.0), zoom, Vec2::new(1280.0, 720.0));
         // A body sprite 10 x 8 world units, a skin sprite (`hue_shift`).
         let skin = |warp: Option<TailWarp>, effects: crate::skin::SkinEffects| Primitive::Sprite {
-            sprite: crate::assets::SpriteRef { atlas: 0, rect: [0, 0, 4, 4], ppu: 1.0, pivot: Vec2::new(0.5, 0.5) },
+            sprite: crate::assets::SpriteRef {
+                atlas: 0,
+                rect: [0, 0, 4, 4],
+                ppu: 1.0,
+                pivot: Vec2::new(0.5, 0.5),
+            },
             anchor: Vec2::new(0.0, 0.0),
             size: Vec2::new(10.0, 8.0),
             pivot: Vec2::new(0.5, 0.5),
@@ -5350,60 +6884,146 @@ mod tests {
             effects,
             warp,
         };
-        let bend = |angle: f32| Some(TailWarp { angle0: angle, angle1: 0.0, bend_row: 0.5, size_scale: 13 });
+        let bend = |angle: f32| {
+            Some(TailWarp {
+                angle0: angle,
+                angle1: 0.0,
+                bend_row: 0.5,
+                size_scale: 13,
+            })
+        };
         let plain = skin(None, crate::skin::SkinEffects::NONE);
         // A straight body goes through the hue material, at any zoom. Without the material it comes from a recoloured copy of its cell (a window whose driver
         // did not take the shader, or `--no-gpu-hue-shader`: multiplied with the tint a black bibite was black all over and the others blue), and without the
         // software atlases either nothing changes.
-        assert_eq!(painting_of(&plain, &camera(40.0), true, true), Painting::HueMaterial);
-        assert_eq!(painting_of(&plain, &camera(1.0), true, true), Painting::HueMaterial);
-        assert_eq!(painting_of(&plain, &camera(40.0), false, true), Painting::Recoloured);
-        assert_eq!(painting_of(&plain, &camera(40.0), false, false), Painting::Default);
-        // A bent one more than 24 pixels across is drawn from the picture the software rasteriser makes, with the DEFAULT material (the finished picture
-        // is already coloured: through the hue material a coloured body went grey).
+        assert_eq!(
+            painting_of(&plain, &camera(40.0), true, true),
+            Painting::HueMaterial
+        );
+        assert_eq!(
+            painting_of(&plain, &camera(1.0), true, true),
+            Painting::HueMaterial
+        );
+        assert_eq!(
+            painting_of(&plain, &camera(40.0), false, true),
+            Painting::Recoloured
+        );
+        assert_eq!(
+            painting_of(&plain, &camera(40.0), false, false),
+            Painting::Default
+        );
+        // A bent one more than 24 pixels across uses a GPU-deformed atlas mesh when the hue material is present.
         let bent = skin(bend(0.2), crate::skin::SkinEffects::NONE);
-        assert_eq!(painting_of(&bent, &camera(40.0), true, true), Painting::Picture);
-        assert_eq!(painting_of(&bent, &camera(2.5), true, true), Painting::Picture, "25 px across");
-        // ... which is not the case when the bibite is small on screen (the bend does not show), when the bend is below the game's threshold, or when there
-        // are no software atlases to draw the picture with (then the sheet goes through the hue material as before).
-        assert_eq!(painting_of(&bent, &camera(2.0), true, true), Painting::HueMaterial);
-        assert_eq!(painting_of(&skin(bend(0.005), crate::skin::SkinEffects::NONE), &camera(40.0), true, true), Painting::HueMaterial);
-        assert_eq!(painting_of(&bent, &camera(40.0), true, false), Painting::HueMaterial);
-        // Without the material the bent body is the software picture too (it was the unbent sheet times the tint).
-        assert_eq!(painting_of(&bent, &camera(40.0), false, true), Painting::Picture);
-        assert_eq!(painting_of(&bent, &camera(2.0), false, true), Painting::Recoloured);
+        assert_eq!(
+            painting_of(&bent, &camera(40.0), true, true),
+            Painting::HueMaterial
+        );
+        assert_eq!(
+            painting_of(&bent, &camera(2.5), true, true),
+            Painting::HueMaterial,
+            "25 px across"
+        );
+        // Small bends stay on the ordinary quad; without a hue material the software picture remains the fallback.
+        assert_eq!(
+            painting_of(&bent, &camera(2.0), true, true),
+            Painting::HueMaterial
+        );
+        assert_eq!(
+            painting_of(
+                &skin(bend(0.005), crate::skin::SkinEffects::NONE),
+                &camera(40.0),
+                true,
+                true
+            ),
+            Painting::HueMaterial
+        );
+        assert_eq!(
+            painting_of(&bent, &camera(40.0), true, false),
+            Painting::HueMaterial
+        );
+        // Without the material the bent body still uses the software picture.
+        assert_eq!(
+            painting_of(&bent, &camera(40.0), false, true),
+            Painting::Picture
+        );
+        assert_eq!(
+            painting_of(&bent, &camera(2.0), false, true),
+            Painting::Recoloured
+        );
         // The pixel-program skins always come from the picture (while there are atlases), bent or not, big or not; never through the hue material.
-        let rainbow = skin(None, crate::skin::SkinEffects { rainbow: true, ..crate::skin::SkinEffects::NONE });
-        assert_eq!(painting_of(&rainbow, &camera(1.0), true, true), Painting::Picture);
-        assert_eq!(painting_of(&rainbow, &camera(1.0), true, false), Painting::Default);
-        assert_eq!(painting_of(&rainbow, &camera(1.0), false, true), Painting::Picture);
+        let rainbow = skin(
+            None,
+            crate::skin::SkinEffects {
+                rainbow: true,
+                ..crate::skin::SkinEffects::NONE
+            },
+        );
+        assert_eq!(
+            painting_of(&rainbow, &camera(1.0), true, true),
+            Painting::Picture
+        );
+        assert_eq!(
+            painting_of(&rainbow, &camera(1.0), true, false),
+            Painting::Default
+        );
+        assert_eq!(
+            painting_of(&rainbow, &camera(1.0), false, true),
+            Painting::Picture
+        );
         // Anything that is not a sprite is painted with the default material.
-        let circle = Primitive::Circle { center: Vec2::new(0.0, 0.0), radius: 1.0, color: [1, 2, 3, 4] };
-        assert_eq!(painting_of(&circle, &camera(40.0), true, true), Painting::Default);
+        let circle = Primitive::Circle {
+            center: Vec2::new(0.0, 0.0),
+            radius: 1.0,
+            color: [1, 2, 3, 4],
+        };
+        assert_eq!(
+            painting_of(&circle, &camera(40.0), true, true),
+            Painting::Default
+        );
     }
 
     /// A 5 x 4 atlas with a 3 x 2 cell at (1, 1): art texels of the one blue hue, one of them clear, junk around the cell.
     fn atlas_with_a_cell() -> (Atlas, [[u8; 4]; 6]) {
         let art = |saturation: f32, value: f32| {
-            let c = crate::assets::hsv_to_rgb(0.549, saturation, value).map(|channel| (channel * 255.0).round() as u8);
+            let c = crate::assets::hsv_to_rgb(0.549, saturation, value)
+                .map(|channel| (channel * 255.0).round() as u8);
             [c[0], c[1], c[2], 255]
         };
-        let texels = [art(0.17, 0.9), art(0.54, 0.55), art(0.7, 0.3), [10, 20, 30, 0], art(0.4, 1.0), art(0.25, 0.78)];
+        let texels = [
+            art(0.17, 0.9),
+            art(0.54, 0.55),
+            art(0.7, 0.3),
+            [10, 20, 30, 0],
+            art(0.4, 1.0),
+            art(0.25, 0.78),
+        ];
         let mut rgba = vec![9_u8; 5 * 4 * 4];
         for (index, texel) in texels.iter().enumerate() {
             let offset = ((1 + index / 3) * 5 + 1 + index % 3) * 4;
             rgba[offset..offset + 4].copy_from_slice(texel);
         }
-        (Atlas { name: String::new(), width: 5, height: 4, rgba }, texels)
+        (
+            Atlas {
+                name: String::new(),
+                width: 5,
+                height: 4,
+                rgba,
+            },
+            texels,
+        )
     }
 
     #[test]
-    fn a_recoloured_cell_is_the_skin_shaders_colour_of_every_texel_with_the_reapers_and_the_flashs_amounts() {
+    fn a_recoloured_cell_is_the_skin_shaders_colour_of_every_texel_with_the_reapers_and_the_flashs_amounts()
+     {
         let (atlas, texels) = atlas_with_a_cell();
         let skin = SkinParams::default();
-        let byte = |color: [f32; 3]| color.map(|channel| (channel * 255.0).round().clamp(0.0, 255.0) as u8);
+        let byte = |color: [f32; 3]| {
+            color.map(|channel| (channel * 255.0).round().clamp(0.0, 255.0) as u8)
+        };
         for tint in [[0_u8, 0, 0], [230, 230, 230], [255, 0, 0], [10, 200, 90]] {
-            let (width, height, cell) = recoloured_cell(&atlas, [1, 1, 3, 2], tint, 0.0, 0.0, skin).expect("inside the atlas");
+            let (width, height, cell) = recoloured_cell(&atlas, [1, 1, 3, 2], tint, 0.0, 0.0, skin)
+                .expect("inside the atlas");
             assert_eq!((width, height, cell.len()), (3, 2, 24));
             for (index, texel) in texels.iter().enumerate() {
                 let got = &cell[index * 4..index * 4 + 4];
@@ -5411,7 +7031,10 @@ mod tests {
                     assert_eq!(got, [0, 0, 0, 0], "a clear texel stays clear");
                     continue;
                 }
-                let want = SkinTint::new(tint.map(|channel| f32::from(channel) / 255.0), skin).apply([texel[0], texel[1], texel[2]].map(|channel| f32::from(channel) / 255.0));
+                let want = SkinTint::new(tint.map(|channel| f32::from(channel) / 255.0), skin)
+                    .apply(
+                        [texel[0], texel[1], texel[2]].map(|channel| f32::from(channel) / 255.0),
+                    );
                 assert_eq!(got[..3], byte(want), "tint {tint:?}, texel {index}");
                 assert_eq!(got[3], 255);
             }
@@ -5420,14 +7043,25 @@ mod tests {
         assert!(recoloured_cell(&atlas, [3, 1, 3, 2], [0; 3], 0.0, 0.0, skin).is_none());
         assert!(recoloured_cell(&atlas, [0, 0, 0, 2], [0; 3], 0.0, 0.0, skin).is_none());
         // The reaper: its colour times `1 - k`, a quarter of the alpha at k = 1. The flash: a texel mixed toward (1, 0.1011, 0) by 0.75 of the hurt amount.
-        let (_, _, reaper) = recoloured_cell(&atlas, [1, 1, 3, 2], [200, 200, 200], 1.0, 0.0, skin).expect("reaper");
-        let (_, _, black) = recoloured_cell(&atlas, [1, 1, 3, 2], [0, 0, 0], 0.0, 0.0, skin).expect("black");
+        let (_, _, reaper) =
+            recoloured_cell(&atlas, [1, 1, 3, 2], [200, 200, 200], 1.0, 0.0, skin).expect("reaper");
+        let (_, _, black) =
+            recoloured_cell(&atlas, [1, 1, 3, 2], [0, 0, 0], 0.0, 0.0, skin).expect("black");
         assert_eq!(reaper[..3], black[..3], "a reaper is the black tint");
         assert_eq!(reaper[3], 64, "255 - 191.25");
-        let (_, _, hurt) = recoloured_cell(&atlas, [1, 1, 3, 2], [0, 0, 0], 0.0, 1.0, skin).expect("hurt");
-        let base = SkinTint::new([0.0; 3], skin).apply([texels[0][0], texels[0][1], texels[0][2]].map(|channel| f32::from(channel) / 255.0));
-        assert_eq!(hurt[0], byte([base[0] + (1.0 - base[0]) * 0.75, 0.0, 0.0])[0]);
-        assert_eq!(hurt[1], byte([0.0, base[1] + (0.1011 - base[1]) * 0.75, 0.0])[1]);
+        let (_, _, hurt) =
+            recoloured_cell(&atlas, [1, 1, 3, 2], [0, 0, 0], 0.0, 1.0, skin).expect("hurt");
+        let base = SkinTint::new([0.0; 3], skin).apply(
+            [texels[0][0], texels[0][1], texels[0][2]].map(|channel| f32::from(channel) / 255.0),
+        );
+        assert_eq!(
+            hurt[0],
+            byte([base[0] + (1.0 - base[0]) * 0.75, 0.0, 0.0])[0]
+        );
+        assert_eq!(
+            hurt[1],
+            byte([0.0, base[1] + (0.1011 - base[1]) * 0.75, 0.0])[1]
+        );
     }
 
     #[test]
@@ -5449,8 +7083,13 @@ mod tests {
         record.body.geometry.d1_size = d1;
         record.growth.growth = d1 * d1;
         let skin = SkinParams::from(&assets.parameters);
-        let body_tint = crate::sprites::skin_tint(&record).map(|channel| (channel * 255.0).round() as u8);
-        assert_eq!(body_tint, [0, 0, 0], "pigments at 1 are the colour (0, 0, 0)");
+        let body_tint =
+            crate::sprites::skin_tint(&record).map(|channel| (channel * 255.0).round() as u8);
+        assert_eq!(
+            body_tint,
+            [0, 0, 0],
+            "pigments at 1 are the colour (0, 0, 0)"
+        );
         let (mut opaque, mut light, mut dark) = (0_usize, 0_usize, 0_usize);
         for sprite in crate::sprites::bibite_sprites(&assets, &record, None) {
             // The body, arms, mouth and exoskeleton carry the body tint; the eyes have their own colour.
@@ -5458,7 +7097,9 @@ mod tests {
                 continue;
             }
             let atlas = &assets.atlases[usize::from(sprite.sprite.atlas)];
-            let (_, _, cell) = recoloured_cell(atlas, sprite.sprite.rect, body_tint, 0.0, 0.0, skin).expect("a cell of the atlas");
+            let (_, _, cell) =
+                recoloured_cell(atlas, sprite.sprite.rect, body_tint, 0.0, 0.0, skin)
+                    .expect("a cell of the atlas");
             for texel in cell.chunks_exact(4).filter(|texel| texel[3] > 0) {
                 opaque += 1;
                 let brightest = texel[0].max(texel[1]).max(texel[2]);
@@ -5467,31 +7108,117 @@ mod tests {
             }
         }
         assert!(opaque > 100, "{opaque} opaque texels");
-        assert!(light * 5 >= opaque, "the outline stays grey: {light} of {opaque} texels are 100 or brighter");
-        assert!(dark > 0, "and the core is dark: {dark} texels are 30 or darker");
+        assert!(
+            light * 5 >= opaque,
+            "the outline stays grey: {light} of {opaque} texels are 100 or brighter"
+        );
+        assert!(
+            dark > 0,
+            "and the core is dark: {dark} texels are 30 or darker"
+        );
     }
 
     #[test]
-    fn the_recolour_cache_makes_each_cell_once_and_starts_over_when_the_shader_globals_change_or_it_is_full() {
-        let key = |n: u32| RecolourKey { atlas: 0, rect: [n, 0, 4, 4], tint: [1, 2, 3], killer: 0, hurt: 0 };
+    fn the_recolour_cache_makes_each_cell_once_and_starts_over_when_the_shader_globals_change_or_it_is_full()
+     {
+        let key = |n: u32| RecolourKey {
+            atlas: 0,
+            rect: [n, 0, 4, 4],
+            tint: [1, 2, 3],
+            killer: 0,
+            hurt: 0,
+        };
         let globals = [0.55, 0.0, 0.75];
         let mut cache: RecolourCache<u32> = RecolourCache::new();
         let mut made = 0;
         for _ in 0..3 {
-            assert_eq!(cache.get_or_make(globals, key(1), || { made += 1; Some(7) }), Some(&7));
+            assert_eq!(
+                cache.get_or_make(globals, key(1), || {
+                    made += 1;
+                    Some(7)
+                }),
+                Some(&7)
+            );
         }
         assert_eq!(made, 1, "made once");
         // A cell that cannot be made is not kept; the next ask makes it.
         assert_eq!(cache.get_or_make(globals, key(2), || None), None);
         assert_eq!(cache.get_or_make(globals, key(2), || Some(9)), Some(&9));
         // Other shader globals: everything is made again.
-        assert_eq!(cache.get_or_make([0.5, 0.0, 0.75], key(1), || { made += 1; Some(8) }), Some(&8));
+        assert_eq!(
+            cache.get_or_make([0.5, 0.0, 0.75], key(1), || {
+                made += 1;
+                Some(8)
+            }),
+            Some(&8)
+        );
         assert_eq!(made, 2);
         // A full cache starts over and stays within its limit.
         for n in 0..RECOLOUR_CACHE_LIMIT as u32 + 10 {
-            assert!(cache.get_or_make([0.5, 0.0, 0.75], key(1000 + n), || Some(n)).is_some());
+            assert!(
+                cache
+                    .get_or_make([0.5, 0.0, 0.75], key(1000 + n), || Some(n))
+                    .is_some()
+            );
         }
         assert!(cache.cells.len() <= RECOLOUR_CACHE_LIMIT);
+    }
+
+    #[test]
+    fn procedural_picture_cache_reuses_entries_and_evicts_the_least_recently_used() {
+        let key = |n: u32| ProgramPictureKey {
+            atlas: 0,
+            rect: [n, 0, 4, 4],
+            tint: [255; 4],
+            float_bits: [0; 30],
+            time_step: 0,
+            flags: 0,
+            warp_size_scale: 0,
+        };
+        let mut cache = ProgramPictureCache::new(2, 8);
+        assert_eq!(cache.get_or_make(key(1), 4, || Some(11)).copied(), Some(11));
+        assert_eq!(cache.get_or_make(key(2), 4, || Some(22)).copied(), Some(22));
+        assert_eq!(
+            cache.get_or_make(key(1), 4, || Some(99)).copied(),
+            Some(11),
+            "a hit refreshes recency"
+        );
+        assert_eq!(cache.get_or_make(key(3), 4, || Some(33)).copied(), Some(33));
+        assert_eq!(
+            cache
+                .entries
+                .iter()
+                .map(|(cached, _, _)| cached.rect[0])
+                .collect::<Vec<_>>(),
+            [1, 3]
+        );
+        assert_eq!(cache.bytes, 8);
+    }
+
+    #[test]
+    fn procedural_picture_time_is_quantised_to_thirty_frames_per_second() {
+        assert_eq!(quantized_program_time(2.0), quantized_program_time(2.01));
+        assert_ne!(quantized_program_time(2.0), quantized_program_time(2.02));
+    }
+
+    #[test]
+    fn gpu_tail_warp_matches_the_software_rows_displacement_at_the_tail_tip() {
+        let sprite = crate::assets::SpriteRef {
+            atlas: 0,
+            rect: [0, 0, 100, 20],
+            ppu: 1.0,
+            pivot: Vec2::ZERO,
+        };
+        let warp = TailWarp {
+            angle0: 0.2,
+            angle1: 0.4,
+            bend_row: 0.5,
+            size_scale: 13,
+        };
+        assert_eq!(tail_warp_output_offset(1.0, sprite, warp), 0.0);
+        assert_eq!(tail_warp_output_offset(0.5, sprite, warp), 0.0);
+        let expected = warp.angle1.tan() * 0.5 * 5.0;
+        assert!((tail_warp_output_offset(0.0, sprite, warp) - expected).abs() < 1e-6);
     }
 
     #[test]
@@ -5642,7 +7369,11 @@ mod tests {
         let d = q[0] - q[3].min(q[1]);
         // float hue = d > 0.0 ? abs(q.z + (q.w - q.y) / (6.0 * d)) : 0.0; float sat = q.x > 0.0 ? d / q.x : 0.0;
         [
-            if d > 0.0 { (q[2] + (q[3] - q[1]) / (6.0 * d)).abs() } else { 0.0 },
+            if d > 0.0 {
+                (q[2] + (q[3] - q[1]) / (6.0 * d)).abs()
+            } else {
+                0.0
+            },
             if q[0] > 0.0 { d / q[0] } else { 0.0 },
             q[0],
         ]
@@ -5742,10 +7473,20 @@ mod tests {
     /// zero is never divided by.
     #[test]
     fn the_hue_shader_has_no_epsilon_to_lose_and_keeps_a_pure_black_bibites_grey_outline() {
-        let code: String = HUE_FRAGMENT_SHADER.lines().map(|line| line.split("//").next().unwrap_or("")).collect::<Vec<_>>().join("\n");
-        assert!(!code.contains("1.0e-"), "an epsilon in the hue shader can be lost by a card: 0 / 0 is NaN and the sprite comes out black");
+        let code: String = HUE_FRAGMENT_SHADER
+            .lines()
+            .map(|line| line.split("//").next().unwrap_or(""))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            !code.contains("1.0e-"),
+            "an epsilon in the hue shader can be lost by a card: 0 / 0 is NaN and the sprite comes out black"
+        );
         assert!(HUE_FRAGMENT_SHADER.contains("float sat = q.x > 0.0 ? d / q.x : 0.0;"));
-        assert!(HUE_FRAGMENT_SHADER.contains("float hue = d > 0.0 ? abs(q.z + (q.w - q.y) / (6.0 * d)) : 0.0;"));
+        assert!(
+            HUE_FRAGMENT_SHADER
+                .contains("float hue = d > 0.0 ? abs(q.z + (q.w - q.y) / (6.0 * d)) : 0.0;")
+        );
         // The art's light, hardly saturated outline texels through the black tint stay light grey (the game's outline of a pigments-1 bibite), the dark
         // core stays dark, and nothing is NaN.
         let params = SkinParams::default();
@@ -5755,28 +7496,59 @@ mod tests {
         for tint in [[0.0_f32; 3], [1.0 / 255.0; 3], [5.0 / 255.0; 3]] {
             let light = glsl_hue_material(outline, tint, skin_params);
             let dark = glsl_hue_material(core, tint, skin_params);
-            assert!(light.iter().chain(dark.iter()).all(|channel| channel.is_finite()), "NaN for tint {tint:?}");
+            assert!(
+                light
+                    .iter()
+                    .chain(dark.iter())
+                    .all(|channel| channel.is_finite()),
+                "NaN for tint {tint:?}"
+            );
             assert!(light[0] > 0.6, "outline for tint {tint:?} is {light:?}");
             assert!(dark[0] < 0.3, "core for tint {tint:?} is {dark:?}");
             assert!((light[0] - SkinTint::new(tint, params).apply(outline)[0]).abs() < 0.002);
         }
         for texel in [[0.0_f32; 3], [1.0; 3], [0.5; 3]] {
-            assert!(glsl_hue_material(texel, [0.0; 3], skin_params).iter().all(|channel| channel.is_finite()));
+            assert!(
+                glsl_hue_material(texel, [0.0; 3], skin_params)
+                    .iter()
+                    .all(|channel| channel.is_finite())
+            );
         }
     }
 
     /// The skin shader's own program (translated from its DXBC) on one texel.
-    fn skin_program(texel: [f32; 4], tint: [f32; 3], effects: crate::skin::SkinEffects, world: [f32; 2], time: f32) -> Option<[f32; 4]> {
-        let cb0: Vec<[f32; 4]> =
-            (0..131).map(|slot| match slot { 19 => [time, 0.0, 0.0, 0.0], 130 => [0.55, 0.0, 0.75, time], _ => [0.0; 4] }).collect();
+    fn skin_program(
+        texel: [f32; 4],
+        tint: [f32; 3],
+        effects: crate::skin::SkinEffects,
+        world: [f32; 2],
+        time: f32,
+    ) -> Option<[f32; 4]> {
+        let cb0: Vec<[f32; 4]> = (0..131)
+            .map(|slot| match slot {
+                19 => [time, 0.0, 0.0, 0.0],
+                130 => [0.55, 0.0, 0.75, time],
+                _ => [0.0; 4],
+            })
+            .collect();
         let cb1 = [
             [0.0; 4],
             [effects.upp, 2.0, 0.5, 0.0],
             [tint[0], tint[1], tint[2], 1.0],
             [effects.hurt, effects.infected, 0.0, 0.0],
             [effects.virus[0], effects.virus[1], effects.virus[2], 1.0],
-            [f32::from(u8::from(effects.rainbow)), f32::from(u8::from(effects.producer)), effects.killer, 0.0],
-            [effects.root[0], effects.root[1], effects.dir[0], effects.dir[1]],
+            [
+                f32::from(u8::from(effects.rainbow)),
+                f32::from(u8::from(effects.producer)),
+                effects.killer,
+                0.0,
+            ],
+            [
+                effects.root[0],
+                effects.root[1],
+                effects.dir[0],
+                effects.dir[1],
+            ],
             [3.0, effects.body_width, 0.0, 0.0],
         ];
         crate::internals_shaders::skin_pixel([0.5, 0.5], [1.0; 4], world, &cb0, &cb1, &|_| texel)
@@ -5786,9 +7558,28 @@ mod tests {
     fn the_translated_skin_program_without_effects_is_the_hand_written_recolour() {
         // The whole program (DXBC -> Rust) must agree with `SkinTint` where no pattern is on: that is the check of its transcription.
         let mut worst = 0.0_f32;
-        for tint in [[0.9, 0.9, 0.9], [0.2, 0.6, 0.3], [0.8, 0.1, 0.1], [0.05, 0.05, 0.3], [1.0, 1.0, 1.0]] {
-            for texel in [[0.549, 0.9, 0.3], [0.1, 0.5, 0.9], [0.0, 0.0, 0.8], [0.3, 0.3, 0.9], [0.2, 0.8, 0.5]] {
-                let out = skin_program([texel[0], texel[1], texel[2], 1.0], tint, crate::skin::SkinEffects::NONE, [0.0, 0.0], 0.0).expect("drawn");
+        for tint in [
+            [0.9, 0.9, 0.9],
+            [0.2, 0.6, 0.3],
+            [0.8, 0.1, 0.1],
+            [0.05, 0.05, 0.3],
+            [1.0, 1.0, 1.0],
+        ] {
+            for texel in [
+                [0.549, 0.9, 0.3],
+                [0.1, 0.5, 0.9],
+                [0.0, 0.0, 0.8],
+                [0.3, 0.3, 0.9],
+                [0.2, 0.8, 0.5],
+            ] {
+                let out = skin_program(
+                    [texel[0], texel[1], texel[2], 1.0],
+                    tint,
+                    crate::skin::SkinEffects::NONE,
+                    [0.0, 0.0],
+                    0.0,
+                )
+                .expect("drawn");
                 let hand = SkinTint::new(tint, SkinParams::default()).apply(texel);
                 for k in 0..3 {
                     worst = worst.max((out[k] - hand[k]).abs());
@@ -5796,25 +7587,65 @@ mod tests {
                 assert!((out[3] - 1.0).abs() < 1e-6);
             }
         }
-        assert!(worst < 0.003, "the translated program differs from the recolour by {worst}");
+        assert!(
+            worst < 0.003,
+            "the translated program differs from the recolour by {worst}"
+        );
     }
 
     #[test]
     fn the_rainbow_the_producer_and_the_virus_change_the_skin_and_move_with_time() {
         let tint = [0.6, 0.6, 0.6];
         let texel = [0.549, 0.5, 0.8, 1.0];
-        let plain = skin_program(texel, tint, crate::skin::SkinEffects::NONE, [10.0, 20.0], 0.0).expect("drawn");
-        let base = crate::skin::SkinEffects { upp: 0.2, body_width: 15.0, root: [10.0, 20.0], dir: [0.0, 1.0], ..crate::skin::SkinEffects::NONE };
-        let rainbow = crate::skin::SkinEffects { rainbow: true, ..base };
-        let producer = crate::skin::SkinEffects { producer: true, ..base };
-        let virus = crate::skin::SkinEffects { infected: 1.25, virus: [176.0 / 255.0, 1.0, 0.0], ..base };
-        for (name, effects) in [("rainbow", rainbow), ("producer", producer), ("virus", virus)] {
+        let plain = skin_program(
+            texel,
+            tint,
+            crate::skin::SkinEffects::NONE,
+            [10.0, 20.0],
+            0.0,
+        )
+        .expect("drawn");
+        let base = crate::skin::SkinEffects {
+            upp: 0.2,
+            body_width: 15.0,
+            root: [10.0, 20.0],
+            dir: [0.0, 1.0],
+            ..crate::skin::SkinEffects::NONE
+        };
+        let rainbow = crate::skin::SkinEffects {
+            rainbow: true,
+            ..base
+        };
+        let producer = crate::skin::SkinEffects {
+            producer: true,
+            ..base
+        };
+        let virus = crate::skin::SkinEffects {
+            infected: 1.25,
+            virus: [176.0 / 255.0, 1.0, 0.0],
+            ..base
+        };
+        for (name, effects) in [
+            ("rainbow", rainbow),
+            ("producer", producer),
+            ("virus", virus),
+        ] {
             let seen: Vec<[f32; 4]> = [[9.0, 19.0], [10.5, 20.5], [12.0, 18.0]]
                 .iter()
-                .flat_map(|at| [0.0, 1.0].map(|time| skin_program(texel, tint, effects, *at, time).expect("drawn")))
+                .flat_map(|at| {
+                    [0.0, 1.0]
+                        .map(|time| skin_program(texel, tint, effects, *at, time).expect("drawn"))
+                })
                 .collect();
-            assert!(seen.iter().any(|colour| (0..3).any(|k| (colour[k] - plain[k]).abs() > 0.02)), "{name} changes the skin: {seen:?}");
-            assert!(seen.windows(2).any(|pair| pair[0] != pair[1]), "{name} varies with place and time");
+            assert!(
+                seen.iter()
+                    .any(|colour| (0..3).any(|k| (colour[k] - plain[k]).abs() > 0.02)),
+                "{name} changes the skin: {seen:?}"
+            );
+            assert!(
+                seen.windows(2).any(|pair| pair[0] != pair[1]),
+                "{name} varies with place and time"
+            );
         }
     }
 
@@ -5838,7 +7669,13 @@ mod tests {
         let (centre, radius) = (Vec2::new(300.5, 200.25), 120.0_f32);
         let (left, top, right, bottom) = (150.0_f32, 60.0_f32, 460.0_f32, 340.0_f32);
         let size = [right - left, bottom - top];
-        for (opacity, coefficient, inside) in [(0.8, 1.0, None), (0.8, -1.0, None), (0.5, 0.0, None), (0.7, 1.0, Some(0.4)), (0.7, -1.0, Some(0.75))] {
+        for (opacity, coefficient, inside) in [
+            (0.8, 1.0, None),
+            (0.8, -1.0, None),
+            (0.5, 0.0, None),
+            (0.7, 1.0, Some(0.4)),
+            (0.7, -1.0, Some(0.75)),
+        ] {
             for y in (60..340).step_by(7) {
                 for x in (150..460).step_by(7) {
                     let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
@@ -5855,7 +7692,10 @@ mod tests {
                         coefficient,
                         inside,
                     );
-                    assert!((gpu - software).abs() < 2e-5, "({x}, {y}) {opacity} {coefficient} {inside:?}: gpu {gpu}, software {software}");
+                    assert!(
+                        (gpu - software).abs() < 2e-5,
+                        "({x}, {y}) {opacity} {coefficient} {inside:?}: gpu {gpu}, software {software}"
+                    );
                 }
             }
         }
@@ -5863,14 +7703,22 @@ mod tests {
 
     #[test]
     fn a_zones_quad_is_its_box_cut_to_the_window() {
-        let camera = Camera { center: Vec2::ZERO, zoom: 2.0, screen: Vec2::new(800.0, 600.0) };
+        let camera = Camera {
+            center: Vec2::ZERO,
+            zoom: 2.0,
+            screen: Vec2::new(800.0, 600.0),
+        };
         // A zone in the middle of the window: its box, a pixel more each side.
         let (x0, y0, x1, y1) = zone_quad(&camera, Vec2::ZERO, 50.0).expect("on the window");
         assert_eq!((x0, y0, x1, y1), (299.0, 199.0, 501.0, 401.0));
         // One that is bigger than the window: the window.
-        assert_eq!(zone_quad(&camera, Vec2::ZERO, 5000.0), Some((0.0, 0.0, 800.0, 600.0)));
+        assert_eq!(
+            zone_quad(&camera, Vec2::ZERO, 5000.0),
+            Some((0.0, 0.0, 800.0, 600.0))
+        );
         // One that sticks out of a side: cut there.
-        let (x0, _, x1, _) = zone_quad(&camera, Vec2::new(-190.0, 0.0), 50.0).expect("partly on the window");
+        let (x0, _, x1, _) =
+            zone_quad(&camera, Vec2::new(-190.0, 0.0), 50.0).expect("partly on the window");
         assert_eq!((x0, x1), (0.0, 121.0));
         // One that is off the window, and ones that have no size.
         assert_eq!(zone_quad(&camera, Vec2::new(5000.0, 0.0), 50.0), None);
@@ -5882,13 +7730,15 @@ mod tests {
     fn the_hue_material_reads_its_tint_from_the_vertex_colour_which_macroquad_gives_in_bytes() {
         // Latent bug of the first version: macroquad's `color0` is a byte vector (its own shader divides by 255).
         assert!(HUE_VERTEX_SHADER.contains("vcolor = color0 / 255.0;"));
-        assert!(HUE_FRAGMENT_SHADER.contains("rgb2hsv(vcolor.rgb * (1.0 - effects.y))"));
+        assert!(HUE_VERTEX_SHADER.contains("attribute vec4 normal;"));
+        assert!(HUE_VERTEX_SHADER.contains("v_effects = normal.xy;"));
+        assert!(HUE_FRAGMENT_SHADER.contains("rgb2hsv(vcolor.rgb * (1.0 - v_effects.y))"));
+        assert!(HUE_FRAGMENT_SHADER.contains("0.75 * v_effects.x"));
         assert!(HUE_FRAGMENT_SHADER.contains("alpha * vcolor.a"));
-        // The uniforms besides the texture are the skin shader's globals, set once per frame, and the hurt / reaper amounts, which
-        // change only where a hurt or reaper bibite is drawn (they are set only when they differ from the last sprite's): a uniform
-        // that changed per sprite would end the draw call after every sprite.
-        assert_eq!(HUE_FRAGMENT_SHADER.matches("uniform ").count(), 3);
+        // Hurt and reaper are vertex data, so a change between bibites does not split the atlas batch.
+        assert_eq!(HUE_FRAGMENT_SHADER.matches("uniform ").count(), 2);
         assert!(HUE_FRAGMENT_SHADER.contains("uniform vec3 skin_params;"));
+        assert!(!HUE_FRAGMENT_SHADER.contains("uniform vec2 effects;"));
         assert!(!HUE_VERTEX_SHADER.contains("uniform float"));
     }
 
@@ -5982,14 +7832,21 @@ mod tests {
         };
         let loaded = crate::app::LoadedWorld::load(None, 7, 1, 1).expect("starter world");
         let (_, record) = loaded.world.bibites.iter().next().expect("a bibite");
-        for (r, g, b) in [(1.0, 0.1, 0.1), (0.1, 0.8, 0.2), (0.2, 0.3, 1.0), (0.9, 0.8, 0.1), (0.5, 0.5, 0.5)] {
+        for (r, g, b) in [
+            (1.0, 0.1, 0.1),
+            (0.1, 0.8, 0.2),
+            (0.2, 0.3, 1.0),
+            (0.9, 0.8, 0.1),
+            (0.5, 0.5, 0.5),
+        ] {
             let mut record = record.clone();
             record.genome.set_gene(Gene::ColorR, r);
             record.genome.set_gene(Gene::ColorG, g);
             record.genome.set_gene(Gene::ColorB, b);
             record.pos = Vec2::ZERO;
             record.rot = 0.0;
-            let dot = crate::sprites::bibite_dot_colour(&assets, &record, None).expect("a dot colour");
+            let dot =
+                crate::sprites::bibite_dot_colour(&assets, &record, None).expect("a dot colour");
             let mut scene = Scene::new();
             scene.background = [0, 0, 0, 0];
             scene.skin = SkinParams::from(&assets.parameters);
@@ -6008,7 +7865,10 @@ mod tests {
             assert!(count > 100.0, "the body was drawn: {count} pixels");
             let mean = [0, 1, 2].map(|channel| (sum[channel] / count) as i32);
             for channel in 0..3 {
-                assert!((mean[channel] - i32::from(dot[channel])).abs() <= 30, "colour ({r}, {g}, {b}): the dot is {dot:?}, the body's mean pixel {mean:?}");
+                assert!(
+                    (mean[channel] - i32::from(dot[channel])).abs() <= 30,
+                    "colour ({r}, {g}, {b}): the dot is {dot:?}, the body's mean pixel {mean:?}"
+                );
             }
         }
     }
@@ -6026,7 +7886,15 @@ mod tests {
         scene.skin = SkinParams::from(&assets.parameters);
         scene.skin.time = 3.0;
         let mut pictures = Vec::new();
-        for (index, flags) in [(false, false, false), (true, false, false), (false, true, false), (false, false, true)].into_iter().enumerate() {
+        for (index, flags) in [
+            (false, false, false),
+            (true, false, false),
+            (false, true, false),
+            (false, false, true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
             let mut record = record.clone();
             record.pos = Vec2::new(index as f32 * 10.0, 0.0);
             record.meta.is_rad = flags.0;
@@ -6043,13 +7911,21 @@ mod tests {
         let image = render_scene(&scene, &camera, 1000, 250, 1, &assets.atlases);
         // Four columns: the plain bibite and the three with a pattern must not look alike.
         let column = |k: usize| -> Vec<u8> {
-            image.rgba.chunks_exact(4 * 1000).flat_map(|row| row[k * 250 * 4..(k + 1) * 250 * 4].to_vec()).collect()
+            image
+                .rgba
+                .chunks_exact(4 * 1000)
+                .flat_map(|row| row[k * 250 * 4..(k + 1) * 250 * 4].to_vec())
+                .collect()
         };
         for k in 1..4 {
             assert_ne!(column(0), column(k), "bibite {k} looks like the plain one");
         }
         if let Ok(dir) = std::env::var("SKIN_DUMP") {
-            std::fs::write(std::path::Path::new(&dir).join("skin_patterns.png"), image.to_png_bytes().expect("png")).expect("write");
+            std::fs::write(
+                std::path::Path::new(&dir).join("skin_patterns.png"),
+                image.to_png_bytes().expect("png"),
+            )
+            .expect("write");
         }
     }
 
@@ -6247,7 +8123,10 @@ mod tests {
 
 #[cfg(test)]
 mod zoom_tests {
-    use super::{Raster, Rgba, Vec2, clamp_ortho_size, ortho_to_zoom, sample_bilinear, smooth_zoom, tinted, wheel_zoom_ratio, zoom_to_ortho};
+    use super::{
+        Raster, Rgba, Vec2, clamp_ortho_size, ortho_to_zoom, sample_bilinear, smooth_zoom, tinted,
+        wheel_zoom_ratio, zoom_to_ortho,
+    };
 
     #[test]
     fn wheel_ratio_matches_game() {
@@ -6296,8 +8175,18 @@ mod zoom_tests {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             *pixel = match seed >> 28 {
                 0..=5 => [0, 0, 0, 0],
-                6..=9 => [(seed >> 8) as u8, (seed >> 16) as u8, (seed >> 4) as u8, 255],
-                _ => [(seed >> 12) as u8, (seed >> 20) as u8, (seed >> 2) as u8, (seed >> 24) as u8 | 1],
+                6..=9 => [
+                    (seed >> 8) as u8,
+                    (seed >> 16) as u8,
+                    (seed >> 4) as u8,
+                    255,
+                ],
+                _ => [
+                    (seed >> 12) as u8,
+                    (seed >> 20) as u8,
+                    (seed >> 2) as u8,
+                    (seed >> 24) as u8 | 1,
+                ],
             };
         }
         raster
@@ -6305,7 +8194,16 @@ mod zoom_tests {
 
     /// What the per-pixel draws did before they were worked out per column and row: every pixel of the box through [`Raster::blend`].
     #[allow(clippy::too_many_arguments)]
-    fn blit_one_by_one(raster: &mut Raster<'_>, texels: &[u8], width: u32, us: &[u32], vs: &[u32], xa: i64, ya: i64, tint: Rgba) {
+    fn blit_one_by_one(
+        raster: &mut Raster<'_>,
+        texels: &[u8],
+        width: u32,
+        us: &[u32],
+        vs: &[u32],
+        xa: i64,
+        ya: i64,
+        tint: Rgba,
+    ) {
         for (row, &v) in vs.iter().enumerate() {
             for (col, &u) in us.iter().enumerate() {
                 let offset = ((v * width + u) * 4) as usize;
@@ -6331,8 +8229,19 @@ mod zoom_tests {
     fn a_flat_fill_leaves_the_pixels_the_per_pixel_blend_leaves() {
         // Opaque, translucent and clear colours, boxes partly outside the image, with and without a clip.
         for clip in [None, Some([5_i64, 4, 40, 30])] {
-            for color in [[10, 20, 30, 255], [200, 100, 50, 128], [90, 90, 90, 1], [7, 7, 7, 0]] {
-                for (x0, y0, x1, y1) in [(3_i64, 2_i64, 20_i64, 15_i64), (-7, -5, 30, 12), (30, 20, 60, 50), (10, 10, 10, 20), (0, 0, 48, 36)] {
+            for color in [
+                [10, 20, 30, 255],
+                [200, 100, 50, 128],
+                [90, 90, 90, 1],
+                [7, 7, 7, 0],
+            ] {
+                for (x0, y0, x1, y1) in [
+                    (3_i64, 2_i64, 20_i64, 15_i64),
+                    (-7, -5, 30, 12),
+                    (30, 20, 60, 50),
+                    (10, 10, 10, 20),
+                    (0, 0, 48, 36),
+                ] {
                     let (mut fast, mut slow) = (busy_raster(), busy_raster());
                     fast.clip = clip;
                     slow.clip = clip;
@@ -6342,7 +8251,10 @@ mod zoom_tests {
                             slow.blend(x, y, color);
                         }
                     }
-                    assert_eq!(fast.pixels, slow.pixels, "colour {color:?}, box {x0},{y0}..{x1},{y1}, clip {clip:?}");
+                    assert_eq!(
+                        fast.pixels, slow.pixels,
+                        "colour {color:?}, box {x0},{y0}..{x1},{y1}, clip {clip:?}"
+                    );
                 }
             }
         }
@@ -6363,18 +8275,28 @@ mod zoom_tests {
                 .collect()
         };
         let flat = |color: [u8; 4]| -> Vec<u8> { (0..tw * th).flat_map(|_| color).collect() };
-        let textures = [flat([40, 40, 44, 255]), flat([200, 100, 50, 128]), flat([9, 9, 9, 0]), busy];
+        let textures = [
+            flat([40, 40, 44, 255]),
+            flat([200, 100, 50, 128]),
+            flat([9, 9, 9, 0]),
+            busy,
+        ];
         let us: Vec<u32> = (0..21).map(|x| (x * tw / 21).min(tw - 1)).collect();
         let vs: Vec<u32> = (0..13).map(|y| (y * th / 13).min(th - 1)).collect();
         for clip in [None, Some([8_i64, 6, 30, 20])] {
-            for tint in [[255, 255, 255, 255], [200, 150, 255, 128], [255, 255, 255, 0]] {
+            for tint in [
+                [255, 255, 255, 255],
+                [200, 150, 255, 128],
+                [255, 255, 255, 0],
+            ] {
                 for (index, texels) in textures.iter().enumerate() {
                     for (xa, ya) in [(4_i64, 3_i64), (35, 25), (0, 0)] {
                         let (mut fast, mut slow) = (busy_raster(), busy_raster());
                         fast.clip = clip;
                         slow.clip = clip;
                         // The box the draw covers, as the draws clip it first.
-                        let (ax, ay, bx, by) = fast.visible(xa, ya, xa + us.len() as i64, ya + vs.len() as i64);
+                        let (ax, ay, bx, by) =
+                            fast.visible(xa, ya, xa + us.len() as i64, ya + vs.len() as i64);
                         if ax >= bx || ay >= by {
                             continue;
                         }
@@ -6382,7 +8304,10 @@ mod zoom_tests {
                         let rows = &vs[(ay - ya) as usize..(by - ya) as usize];
                         fast.blit_texels(texels, tw, columns, rows, ax, ay, tint);
                         blit_one_by_one(&mut slow, texels, tw, columns, rows, ax, ay, tint);
-                        assert_eq!(fast.pixels, slow.pixels, "texture {index}, tint {tint:?}, at {xa},{ya}, clip {clip:?}");
+                        assert_eq!(
+                            fast.pixels, slow.pixels,
+                            "texture {index}, tint {tint:?}, at {xa},{ya}, clip {clip:?}"
+                        );
                     }
                 }
             }
@@ -6397,12 +8322,24 @@ mod zoom_tests {
         for y in 0..th {
             for x in 0..tw {
                 let inside = (3..9).contains(&x) && (3..7).contains(&y);
-                texels.extend_from_slice(&if inside { [40, 40, 44, 255] } else { [(x * 20) as u8, (y * 25) as u8, 200, 255 - (x * 7) as u8] });
+                texels.extend_from_slice(&if inside {
+                    [40, 40, 44, 255]
+                } else {
+                    [(x * 20) as u8, (y * 25) as u8, 200, 255 - (x * 7) as u8]
+                });
             }
         }
-        let source = crate::ui::UiTexture { width: tw, height: th, rgba: texels };
+        let source = crate::ui::UiTexture {
+            width: tw,
+            height: th,
+            rgba: texels,
+        };
         // The regions a nine-slice draws: the middle block, a border strip, the whole sprite.
-        for region in [[3.0_f32, 3.0, 6.0, 4.0], [0.0, 3.0, 3.0, 4.0], [0.0, 0.0, 12.0, 10.0]] {
+        for region in [
+            [3.0_f32, 3.0, 6.0, 4.0],
+            [0.0, 3.0, 3.0, 4.0],
+            [0.0, 0.0, 12.0, 10.0],
+        ] {
             for tint in [[255, 255, 255, 255], [200, 150, 255, 128]] {
                 for clip in [None, Some([6_i64, 5, 40, 28])] {
                     for (pos, size) in [
@@ -6413,12 +8350,29 @@ mod zoom_tests {
                         let (mut fast, mut slow) = (busy_raster(), busy_raster());
                         fast.clip = clip;
                         slow.clip = clip;
-                        let (ax, ay, bx, by) = fast.visible(pos.x.floor() as i64, pos.y.floor() as i64, (pos.x + size.x).ceil() as i64, (pos.y + size.y).ceil() as i64);
+                        let (ax, ay, bx, by) = fast.visible(
+                            pos.x.floor() as i64,
+                            pos.y.floor() as i64,
+                            (pos.x + size.x).ceil() as i64,
+                            (pos.y + size.y).ceil() as i64,
+                        );
                         if ax >= bx || ay >= by {
                             continue;
                         }
-                        let us: Vec<f32> = (ax..bx).map(|x| region[0] + ((x as f32 + 0.5 - pos.x) / size.x).clamp(0.0, 0.999) * region[2]).collect();
-                        let vs: Vec<f32> = (ay..by).map(|y| region[1] + ((y as f32 + 0.5 - pos.y) / size.y).clamp(0.0, 0.999) * region[3]).collect();
+                        let us: Vec<f32> = (ax..bx)
+                            .map(|x| {
+                                region[0]
+                                    + ((x as f32 + 0.5 - pos.x) / size.x).clamp(0.0, 0.999)
+                                        * region[2]
+                            })
+                            .collect();
+                        let vs: Vec<f32> = (ay..by)
+                            .map(|y| {
+                                region[1]
+                                    + ((y as f32 + 0.5 - pos.y) / size.y).clamp(0.0, 0.999)
+                                        * region[3]
+                            })
+                            .collect();
                         fast.blit_filtered(&source, region, &us, &vs, ax, ay, tint);
                         for (row, &v) in vs.iter().enumerate() {
                             for (col, &u) in us.iter().enumerate() {
@@ -6428,7 +8382,10 @@ mod zoom_tests {
                                 }
                             }
                         }
-                        assert_eq!(fast.pixels, slow.pixels, "region {region:?}, tint {tint:?}, clip {clip:?}, box {pos:?} {size:?}");
+                        assert_eq!(
+                            fast.pixels, slow.pixels,
+                            "region {region:?}, tint {tint:?}, clip {clip:?}, box {pos:?} {size:?}"
+                        );
                     }
                 }
             }
@@ -6453,7 +8410,8 @@ mod zoom_tests {
             return;
         }
         for channel in 0..3 {
-            let numerator = u32::from(src[channel]) * src_alpha * 255 + u32::from(dst[channel]) * dst_alpha * inv;
+            let numerator = u32::from(src[channel]) * src_alpha * 255
+                + u32::from(dst[channel]) * dst_alpha * inv;
             dst[channel] = (numerator / (255 * out_alpha)).min(255) as u8;
         }
         dst[3] = out_alpha as u8;
@@ -6468,10 +8426,18 @@ mod zoom_tests {
                 for &sr in &channels {
                     for &dr in &channels {
                         let src = [sr, sr / 2 + 3, 255 - sr, src_alpha];
-                        let (mut fast, mut general) = ([dr, 255 - dr, dr / 3, dst_alpha], [dr, 255 - dr, dr / 3, dst_alpha]);
+                        let (mut fast, mut general) = (
+                            [dr, 255 - dr, dr / 3, dst_alpha],
+                            [dr, 255 - dr, dr / 3, dst_alpha],
+                        );
                         blend_over(&mut fast, src);
                         blend_by_the_general_formula(&mut general, src);
-                        assert_eq!(fast, general, "src {src:?} over {:?}", [dr, 255 - dr, dr / 3, dst_alpha]);
+                        assert_eq!(
+                            fast,
+                            general,
+                            "src {src:?} over {:?}",
+                            [dr, 255 - dr, dr / 3, dst_alpha]
+                        );
                     }
                 }
             }
@@ -6482,9 +8448,15 @@ mod zoom_tests {
     fn a_picture_with_one_sample_a_pixel_comes_out_as_it_is() {
         let raster = busy_raster();
         let image = raster.finish(48, 36, 1);
-        assert_eq!((image.width, image.height, image.rgba.len()), (48, 36, 48 * 36 * 4));
+        assert_eq!(
+            (image.width, image.height, image.rgba.len()),
+            (48, 36, 48 * 36 * 4)
+        );
         assert_eq!(&image.rgba[..4], &raster.pixels[0]);
-        assert_eq!(&image.rgba[(48 * 36 - 1) * 4..], &raster.pixels[48 * 36 - 1]);
+        assert_eq!(
+            &image.rgba[(48 * 36 - 1) * 4..],
+            &raster.pixels[48 * 36 - 1]
+        );
         // Two samples each way average four pixels.
         let doubled = Raster::new(8, 8, 2.0, &[]);
         assert_eq!(doubled.finish(4, 4, 2).rgba.len(), 4 * 4 * 4);

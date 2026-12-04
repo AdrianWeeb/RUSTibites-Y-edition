@@ -583,7 +583,7 @@ mod tests {
     fn a_snapshot_is_what_an_inline_build_makes_for_the_wider_camera() {
         let mut sim = ready_thread();
         sim.set_engine(0.0);
-        let world = starter(9_105);
+        let mut world = starter(9_105);
         let camera = window_camera(&world);
         let request = request_for(camera);
         sim.set_request(request);
@@ -604,7 +604,10 @@ mod tests {
         );
         assert!(!expected.primitives.is_empty());
         assert_eq!(snapshot.scene.primitives, expected.primitives);
-        assert_eq!(snapshot.scene.dots, expected.dots, "the dots the runs of the display list refer to travel with it");
+        assert_eq!(
+            snapshot.scene.dots, expected.dots,
+            "the dots the runs of the display list refer to travel with it"
+        );
         assert_eq!(snapshot.scene.background, expected.background);
         assert_eq!(snapshot.scene.tool_view, expected.tool_view);
         assert!(snapshot.scene.sort_scratch.is_empty());
@@ -612,7 +615,7 @@ mod tests {
         assert_eq!(snapshot.sim_time, world.simulated_time());
         assert_eq!(snapshot.bibites, world.bibites.len());
         assert_eq!(snapshot.pellets, world.pellets.len());
-        assert_eq!(snapshot.hud, HudInfo::collect(&world));
+        assert_eq!(snapshot.hud, HudInfo::collect(&mut world));
 
         // A new request is drawn from the next snapshot on: a camera zoomed in four times sees a part of the world.
         let mut zoomed = camera;
