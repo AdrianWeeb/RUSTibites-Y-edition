@@ -39,27 +39,31 @@ the headless core.
 
 ## 2. Crate graph
 
+The workspace consists of **6 crates** (`edition = "2024"`, `rust-version = "1.85"`):
+
 ```
-bibites-core   (no external dependencies, no I/O, no threads-of-its-own)
-    ▲
-    │
-bibites-io     (file formats: .bb8 genomes, .bb8settings, saves, scenarios)
-    ▲
-    │
-bibites-cli    (argument parsing, headless runner, benchmark harness)
+bibites-prefetch (zero external deps; isolated `_mm_prefetch` + SSE2 broadphase helper)
+       ▲ (optional default feature `prefetch`)
+       │
+bibites-core     (`#![forbid(unsafe_code)]`, `rayon = "1.10"`)
+    ▲      ▲
+    │      └──────────────────────────────┐
+bibites-io (`serde`, `serde_json`, `zip`, `sha2`)     bibites-brainsort (zero external deps; pure-Rust BrainSorter)
+    ▲      ▲                                                 ▲
+    │      └──────────────────────────────┐                  │
+bibites-cli (`rustibites`: `serde`,       bibites-view (`lib.rs` + `rustibites-view`:
+             `serde_json`, `sha2`)         `macroquad`, `png`, `serde`, `serde_json`,
+                                           `fontdue`, `flate2`)
 ```
 
-- **`bibites-core`** — pure simulation. Must remain `#![forbid(unsafe_code)]`
-  and dependency-free. It may use `std` threads internally via an explicit
-  runtime configuration, but never spawns threads implicitly at import time.
-- **`bibites-io`** — serde/zip based readers and writers. Depends on
-  `bibites-core`; core never depends on io.
-- **`bibites-cli`** — UX only. All simulation logic belongs in core.
-- **`bibites-view`** (later) — optional viewer, depends on core+io.
+- **`bibites-prefetch`** — zero-dependency helper crate isolating cache-line prefetch hints (`_mm_prefetch`) and the SSE2 8-lane AABB test. It is the only `unsafe` crate the simulation depends on; disabling default features on `bibites-core` (`--no-default-features`) omits it completely without changing simulation results.
+- **`bibites-brainsort`** — zero-dependency pure-Rust port of *The Bibites* `BrainSorter` layout algorithm, consumed by `bibites-view`.
+- **`bibites-core`** — pure headless simulation (`#![forbid(unsafe_code)]`). External dependencies are strictly `rayon = "1.10"` (persistent worker pool for deterministic parallel stages) and optional `bibites-prefetch` (default feature `prefetch`). Never depends on `bibites-io` or rendering crates.
+- **`bibites-io`** — serde/zip-based readers and writers for `.bb8` / `.bb8template`, `.bb8settings`, saves, scenarios, and checkpoints. Dependencies: `bibites-core`, `serde`, `serde_json` (`preserve_order`, `float_roundtrip`), `zip` (`deflate`), `sha2`.
+- **`bibites-cli`** — headless runner and benchmark harness (`rustibites` binary). Dependencies: `bibites-core`, `bibites-io`, `serde`, `serde_json`, `sha2`.
+- **`bibites-view`** — windowed 2D viewer and headless screenshot renderer (`lib.rs` + thin `rustibites-view` entrypoint). Dependencies: `bibites-core`, `bibites-io`, `bibites-brainsort`, `macroquad`, `png`, `serde`, `serde_json` (`raw_value`), `fontdue`, `flate2`.
 
-Adding an external dependency to `bibites-core` requires justification: the
-simulation should stay auditable and portable. `bibites-io` may use `serde`,
-`serde_json`, and a zip/flate crate.
+Adding an external dependency to `bibites-core` requires strong justification: the simulation must remain auditable, deterministic, and portable.
 
 ---
 
@@ -68,18 +72,21 @@ simulation should stay auditable and portable. `bibites-io` may use `serde`,
 Write scopes are enforced socially via the shared task board. One owner per
 module; cross-module changes go through the Lead.
 
-| Area | Files (in `crates/bibites-core/src/`) | Owner | Spec |
+| Area | Files / Directories | Owner | Spec |
 |---|---|---|---|
-| Foundation | `math.rs`, `rng.rs`, `arena.rs`, `ids.rs`, `error.rs`, `clock.rs`, `lib.rs` | Lead | this doc |
-| Brain & genetics | `genome.rs`, `brain.rs`, `species.rs` | brain-dev | `docs/spec/01-brain-genetics.md` |
-| Body & organs | `body.rs`, `organs.rs`, `physics.rs` | body-dev | `docs/spec/02-body-organs-physics.md` |
-| World & ecology | `world.rs`, `zone.rs`, `pellet.rs`, `pheromone.rs`, `senses.rs`, `tools.rs`, `sim.rs` | world-dev | `docs/spec/03-world-ecology.md` |
-| Settings | `settings.rs` | fmt-dev | `docs/spec/04-formats-settings.md` |
+| Foundation | `crates/bibites-core/src/{math,rng,arena,ids,error,clock,pool_tuner,lib}.rs` | Lead | this doc |
+| Brain & genetics | `crates/bibites-core/src/{genome.rs,species.rs,brain/}` | brain-dev | `docs/spec/01-brain-genetics.md` |
+| Body & organs | `crates/bibites-core/src/{body/,organs.rs,physics/}` | body-dev | `docs/spec/02-body-organs-physics.md` |
+| World & ecology | `crates/bibites-core/src/{world/,zone.rs,pellet.rs,pheromone.rs,senses.rs,tools.rs,sim.rs}` | world-dev | `docs/spec/03-world-ecology.md` |
+| Settings | `crates/bibites-core/src/settings.rs` | fmt-dev | `docs/spec/04-formats-settings.md` |
+| Prefetch & BrainSort | `crates/bibites-prefetch/**`, `crates/bibites-brainsort/**` | Lead | this doc |
 | Formats | `crates/bibites-io/**` | fmt-dev | `docs/spec/04-formats-settings.md` |
 | CLI & parity | `crates/bibites-cli/**`, `tools/parity/**` | Lead | this doc |
+| Viewer & UI | `crates/bibites-view/src/{lib.rs,main.rs,app/,data/,editors/,host/,lineage/,panels/,render/,ui/}` | view-dev | `docs/VIEWER.md` |
 
-Modules may grow into directories (`organs/mouth.rs`, …) by replacing the
-placeholder file with a `mod.rs`; the owner controls that subtree.
+Large modules are organized as directories with `pub use` re-exports in `mod.rs`
+(`body/`, `world/`, `physics/`, `brain/` in `bibites-core`, and the domain
+directories in `bibites-view`).
 
 ---
 
@@ -242,7 +249,7 @@ Three layers, from cheapest to strongest:
 1. **Unit tests in core** — formulas, gene tables, brain activations, energy
    accounting, mutation ranges, arena invariants.
 2. **Golden tests** — parser/serializer round-trips on real files from
-   `C:\Users\Storme\AppData\LocalLow\The Bibites\The Bibites`; fixed scenarios
+   `%LOCALAPPDATA%Low\The Bibites\The Bibites` (or `$BIBITES_DATA_DIR`); fixed scenarios
    run N ticks with a fixed seed and compare against checked-in digests.
 3. **Ground-truth parity** — the installed game is instrumented with a small
    BepInEx plugin (`tools/parity/plugin`) that removes the two frame-rate
