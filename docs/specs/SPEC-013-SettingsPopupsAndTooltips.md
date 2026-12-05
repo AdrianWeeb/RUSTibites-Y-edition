@@ -37,7 +37,7 @@ Headless en `crates/bibites-view/src/ui/ui_runtime/tests.rs`:
 | Etapa | Descripción | Commit |
 |---|---|---|
 | 1 | Auditoría de los cinco puntos (inventario y huecos) | — |
-| 2 | Engranajes y subpaneles de *Show Grid* / *Experimental Background* (test 1) | — |
+| 2 | Engranajes y subpaneles de *Show Grid* / *Experimental Background* (test 1) | `7d64a14` |
 | 3 | Tintes de hover (test 2) | — |
 | 4 | Tooltips (test 3) | — |
 | 5 | Dropdown y leyenda de Graphs (tests 4-5) | — |
@@ -51,3 +51,5 @@ Headless en `crates/bibites-view/src/ui/ui_runtime/tests.rs`:
 
 ## 6. Registro
 Hashes de etapa y notas de auditoría.
+- **Etapa 1 (auditoría):** gear sin acción (`GroupEdit`, `SubPanel` sin renderizar); hover solo en `save_panel::button_tint`; entradas de tooltip de colocador ausentes (por confirmar en etapa 4); dropdown y leyenda de Graphs ya implementados.
+- **Etapa 2 (`7d64a14`):** `ui/ui_runtime/sub_settings.rs` coloca el `SubPanel` abierto (cabecera 60, filas clonadas de las de la página, paso 60, relleno 20: ASSUMPTION, capturado cerrado) y baja lo de debajo; `MenuCommand::SettingSub/SettingSubReset`; `MenuState::sub_open` (la altura del scroll crece con ellos); cierra al apagar el maestro. Test: `the_gears_of_show_grid_and_the_experimental_background_open_and_close_their_sub_panels`. Pendiente: botones Reset/Close de la cabecera en la posición de `dyn_panel` (Reset a la izquierda), no la de las anclas de la captura.
