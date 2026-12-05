@@ -29,7 +29,7 @@ Sintéticos en `crates/bibites-core/src/physics/tests.rs` y `crates/bibites-core
 |---|---|---|
 | 1 | Auditoría: parámetros de `Physics2D` en `Here/`/escenas, diferencias con el solver propio (warm starting, orden de restricciones, restitución, umbral de velocidad); hallazgos candidatos: orden normal/fricción (aquí normal primero; Box2D 2.4 fricción primero), restitución posterior (`apply_restitution`) frente a `velocityBias`, contactos especulativos (`s > 0`, sin equivalente en 2.4), bloque de 2 puntos (D2); fixture según D4 | — |
 | 2 | Test 1 y 2 en rojo + ajuste del solver de arranque de contacto, cada ajuste como parámetro documentado con su equivalente de Box2D (D3) | — |
-| 3 | Atascos densos (test 2), fingerprint regenerado y documentado | ver §6 |
+| 3 | Atascos densos (test 2), fingerprint regenerado y documentado `b061bcb` |
 
 ## 5. Criterio de cierre
 - [x] Tests sintéticos de la sección 3 en verde
@@ -59,4 +59,4 @@ Medido con el oráculo f64 de Box2D 2.4 (`ASSUMPTION(BOX2D)`: fórmulas de `b2Co
 ### Etapa 3 — atascos densos y cierre
 - Test 2 (`a_dense_jam_throws_no_faster_than_the_oracle_does`) en verde sin tocar el solver: el lanzamiento en atascos densos es la restitución y el oráculo también lo produce (hasta 3,88 × la velocidad del conductor con planta y 5,95 × con rebote); D6 reformulada (barrido denso 3,6-4,6, cota del oráculo + 10 %). Test 3: 1 hilo = 4 hilos bit a bit con el solver nuevo (`golden_synthetic_world_is_bit_deterministic_across_threads_and_checkpoints`, fingerprint `13596153303087941477`).
 - Desviación D26 en `docs/DEVIATIONS.md`; CORE-P0-1 retirado de `docs/PARITY_REMAINING.md`.
-- Hashes: etapa 1 `708b368`, etapa 2 `109653c`, etapa 3 y cierre: ver `git log` de la rama (`fix(spec-003): etapa 3 - …`).
+- Hashes: etapa 1 `708b368`, etapa 2 `109653c`, etapa 3 y cierre `b061bcb`.
