@@ -1,6 +1,6 @@
 # SPEC-003 — EarlyContactImpulse
 
-- **Estado:** borrador
+- **Estado:** en curso
 - **Rama:** `fix/spec-003-early-contact-impulse`
 - **Ítem:** CORE-P0-1 de `docs/PARITY_REMAINING.md`
 
@@ -14,29 +14,28 @@ Referencia: configuración del solver de Box2D usada por Unity 2D (`Physics2D`: 
 - **D2:** el modo Faithful sigue siendo determinista serial = multihilo; ningún cambio introduce dependencia del orden de hilos.
 - **D3:** cualquier ajuste se expresa como parámetro del solver documentado con su equivalente de Box2D (nombre y valor), no como constante mágica.
 
-### Decisiones abiertas
-1. **Fuente del fixture de referencia (±10 %):** ¿capturas reales del juego (local, `-WithParity`), un mini-harness con Box2D (p. ej. crate `box2d-rs`/`rapier` como aproximación) solo en `tools/`, o valores derivados a mano de la teoría de Box2D? Sin referencia, el criterio no es comprobable en CI.
-2. **¿Se acepta romper capturas de paridad existentes** que hoy pasan si mejora el arranque del contacto? (afecta a `-WithParity`).
-3. **Alcance de "lanzamientos/atascos":** ¿umbral numérico de "pico extremo" (p. ej. velocidad > k × velocidad máxima de empuje) o solo "sin NaN y sin superar X u/s"?
+- **D4 (fixture, decisión 1):** oráculo analítico en f64 dentro del propio test: un implementador independiente de `b2ContactSolver`/`b2Island::Solve` de Box2D 2.4 (Gauss-Seidel secuencial, warm start, impulso acumulado con clamp, fricción antes del normal, restitución por `velocityBias`, 5 iteraciones de velocidad, `dt` 1/50). Sin `testdata/`, sin dependencias nuevas, sin capturas. Escenarios: cadena 1D de N círculos (N = 2, 5, 20) golpeada por uno móvil; círculo contra pared estática; cúmulo hexagonal denso. Las fórmulas se contrastan con la fuente de Box2D 2.4 antes de fijar el fixture; lo no contrastado se marca `ASSUMPTION(BOX2D)`. Prueba paridad con el algoritmo de Box2D, no con el juego; el ±10 % frente al juego es verificación local opcional.
+- **D5 (capturas de paridad, decisión 2):** se aceptan cambios en las capturas existentes con registro: se anota en §6 qué capturas cambian y que ninguna empeora sus métricas de distribución (D19). Una que empeore se trata como causa raíz, no se relaja el umbral.
+- **D6 (lanzamientos/atascos, decisión 3):** un pellet está «lanzado» si su velocidad supera `max_translation_speed`, o `k × velocidad máxima de empuje` con k = 2; además, ningún NaN. `k` y la velocidad de empuje se fijan en la etapa 1 midiendo la pila densa actual y se anotan en §6.
 
 ## 3. Pruebas
 Sintéticos en `crates/bibites-core/src/physics/tests.rs` y `crates/bibites-core/tests/synthetic_determinism.rs`:
-1. Pila de N pellets en contacto inicial: velocidad y desplazamiento por tick 1-5 dentro de ±10 % del fixture (D1, decisión 1).
-2. Pila densa en atasco 300 ticks: ningún pellet supera el umbral de lanzamiento (decisión 3) ni produce NaN.
+1. Pila de N pellets en contacto inicial: velocidad y desplazamiento por tick 1-5 dentro de ±10 % del fixture (D1, D4).
+2. Pila densa en atasco 300 ticks: ningún pellet supera el umbral de lanzamiento (D6) ni produce NaN.
 3. Determinismo 1 hilo vs 4 hilos bit a bit con el solver nuevo.
 
 ## 4. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Auditoría: parámetros de `Physics2D` en `Here/`/escenas, diferencias con el solver propio (warm starting, orden de restricciones, restitución, umbral de velocidad); fixture de referencia según decisión 1 | — |
-| 2 | Test 1 y 2 en rojo + ajuste del solver de arranque de contacto | — |
+| 1 | Auditoría: parámetros de `Physics2D` en `Here/`/escenas, diferencias con el solver propio (warm starting, orden de restricciones, restitución, umbral de velocidad); hallazgos candidatos: orden normal/fricción (aquí normal primero; Box2D 2.4 fricción primero), restitución posterior (`apply_restitution`) frente a `velocityBias`, contactos especulativos (`s > 0`, sin equivalente en 2.4), bloque de 2 puntos (D2); fixture según D4 | — |
+| 2 | Test 1 y 2 en rojo + ajuste del solver de arranque de contacto, cada ajuste como parámetro documentado con su equivalente de Box2D (D3) | — |
 | 3 | Atascos densos (test 2), fingerprint regenerado y documentado | — |
 
 ## 5. Criterio de cierre
 - [ ] Tests sintéticos de la sección 3 en verde
 - [ ] `scripts\check.ps1` exit 0
 - [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/PARITY_REMAINING.md`, `docs/DEVIATIONS.md` (si cambia la desviación del solver) y `docs/CHANGELOG.md` actualizados
+- [ ] `docs/PARITY_REMAINING.md`, `docs/DEVIATIONS.md` (D1/D2/D19, si cambia la desviación del solver) y `docs/CHANGELOG.md` actualizados
 - [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
