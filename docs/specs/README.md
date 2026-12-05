@@ -18,7 +18,7 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-009](SPEC-009-EditorInputRegression.md) | EditorInputRegression | borrador | UI-P0-4 |
 | [SPEC-010](SPEC-010-WorldToolsEdgeSystems.md) | WorldToolsEdgeSystems | borrador | CORE-P1-1 |
 | [SPEC-011](SPEC-011-PelletRotationAndSpawnSpecies.md) | PelletRotationAndSpawnSpecies | cerrada | CORE-P1-2 |
-| [SPEC-012](SPEC-012-SliderHandleCapture.md) | SliderHandleCapture | aprobada | UI-P1-1 |
+| [SPEC-012](SPEC-012-SliderHandleCapture.md) | SliderHandleCapture | en curso | UI-P1-1 |
 | [SPEC-013](SPEC-013-SettingsPopupsAndTooltips.md) | SettingsPopupsAndTooltips | borrador | UI-P1-2 |
 | [SPEC-014](SPEC-014-VisualShaderPolish.md) | VisualShaderPolish | borrador | UI-P1-3 |
 

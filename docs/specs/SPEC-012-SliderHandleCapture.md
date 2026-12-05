@@ -1,6 +1,6 @@
 # SPEC-012 — SliderHandleCapture
 
-- **Estado:** aprobada
+- **Estado:** en curso
 - **Rama:** `fix/spec-012-slider-handle-capture`
 - **Ítem:** UI-P1-1 de `docs/PARITY_REMAINING.md`
 
