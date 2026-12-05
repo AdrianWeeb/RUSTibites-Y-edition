@@ -601,6 +601,12 @@ pub struct PelletStore {
     rotation: Vec<f32>,
     angular_velocity: Vec<f32>,
     held: BitSet,
+    /// `Rigidbody2D.freezeRotation` of each pellet. Set when a pellet is created (`MatterPellet.StartPellet` -> `ToggleCollision(pelletCollision)`:
+    /// frozen without collision, free with it, whatever `pelletRotation` says) and rewritten for the pellets that exist when `pelletRotation`
+    /// (`SettingsUpdater.UpdatePelletRotation`) or `pelletCollision` (`UpdatePelletCollision`) changes.
+    rotation_frozen: BitSet,
+    /// What a pellet created now starts with in `rotation_frozen`: `!pelletCollision`.
+    spawn_rotation_frozen: bool,
     owner: Vec<Option<ZoneId>>,
     decaying: BitSet,
     fresh_remaining: Vec<f32>,
@@ -651,6 +657,8 @@ impl PelletStore {
             rotation: Vec::new(),
             angular_velocity: Vec::new(),
             held: BitSet::new(),
+            rotation_frozen: BitSet::new(),
+            spawn_rotation_frozen: false,
             owner: Vec::new(),
             decaying: BitSet::new(),
             fresh_remaining: Vec::new(),
@@ -1130,6 +1138,7 @@ impl PelletStore {
         self.fresh_remaining[slot] = props.fresh_time;
         self.decaying.set(slot, props.decay);
         self.held.set(slot, spec.held);
+        self.rotation_frozen.set(slot, self.spawn_rotation_frozen);
         self.alive.set(slot, true);
         self.mark_dirty(slot);
 
@@ -1158,6 +1167,52 @@ impl PelletStore {
             return None;
         }
         self.try_spawn(PelletSpawn::new(material, amount, pos))
+    }
+
+    /// Whether the pellet's rotation is frozen (`Rigidbody2D.freezeRotation`).
+    #[must_use]
+    pub fn is_rotation_frozen(&self, id: PelletId) -> bool {
+        self.slot_of(id)
+            .is_some_and(|slot| self.rotation_frozen.get(slot))
+    }
+
+    /// Whether a pellet created now starts with its rotation frozen (`!pelletCollision`, see [`Self::apply_pellet_collision`]).
+    #[must_use]
+    pub fn spawns_rotation_frozen(&self) -> bool {
+        self.spawn_rotation_frozen
+    }
+
+    /// Sets what new pellets start with, without touching the ones that exist: a world made from a save or a scenario creates its pellets
+    /// through `StartPellet`, so each starts as `ToggleCollision(pelletCollision)` says.
+    pub fn set_spawn_rotation_frozen(&mut self, frozen: bool) {
+        self.spawn_rotation_frozen = frozen;
+    }
+
+    /// `SettingsUpdater.UpdatePelletRotation(enabled)`, which runs when the setting CHANGES (it is subscribed without an initial call): every
+    /// existing pellet gets `freezeRotation = !enabled`, and when disabled its rotation is set to zero. Pellets created afterwards are
+    /// not touched by the setting: `StartPellet` decides them by the collision setting alone.
+    pub fn apply_pellet_rotation(&mut self, enabled: bool) {
+        for position in 0..self.dense.len() {
+            let slot = self.dense[position] as usize;
+            if !enabled {
+                self.rotation[slot] = 0.0;
+                self.angular_velocity[slot] = 0.0;
+            }
+            self.rotation_frozen.set(slot, !enabled);
+            self.mark_phys_dirty(slot);
+        }
+    }
+
+    /// `MatterPellet.ToggleCollision(enabled)` for every existing pellet, as `SettingsUpdater.UpdatePelletCollision` does when the
+    /// setting changes: `freezeRotation = !enabled` (with collision the rotation is released whatever `pelletRotation` says). Pellets
+    /// created afterwards start the same way.
+    pub fn apply_pellet_collision(&mut self, enabled: bool) {
+        self.spawn_rotation_frozen = !enabled;
+        for position in 0..self.dense.len() {
+            let slot = self.dense[position] as usize;
+            self.rotation_frozen.set(slot, !enabled);
+            self.mark_phys_dirty(slot);
+        }
     }
 
     /// Immediately removes a pellet (`docs/INTERFACES.md` §6: `remove(id)`).
@@ -1920,6 +1975,7 @@ impl PelletStore {
 
         self.alive.set(slot, false);
         self.held.set(slot, false);
+        self.rotation_frozen.set(slot, false);
         self.decaying.set(slot, false);
         self.amount[slot] = 0.0;
         self.owner[slot] = None;
@@ -1941,6 +1997,7 @@ impl PelletStore {
         self.generations.push(0);
         self.dense_pos.push(u32::MAX);
         self.held.ensure(slot + 1);
+        self.rotation_frozen.ensure(slot + 1);
         self.decaying.ensure(slot + 1);
         self.alive.ensure(slot + 1);
         self.hash_dirty_bits.ensure(slot + 1);
@@ -2135,6 +2192,7 @@ impl PelletStore {
             push_f32(&mut out, self.rotation[slot]);
             push_f32(&mut out, self.angular_velocity[slot]);
             out.push(u8::from(self.held.get(slot)));
+            out.push(u8::from(self.rotation_frozen.get(slot)));
             match self.owner[slot] {
                 Some(zone) => {
                     out.push(1);
@@ -2159,6 +2217,7 @@ impl PelletStore {
         for position in &self.dense_pos {
             push_u32(&mut out, *position);
         }
+        out.push(u8::from(self.spawn_rotation_frozen));
         out
     }
 
@@ -2179,6 +2238,7 @@ impl PelletStore {
         self.rotation = vec![0.0; capacity];
         self.angular_velocity = vec![0.0; capacity];
         self.held = BitSet::new();
+        self.rotation_frozen = BitSet::new();
         self.owner = vec![None; capacity];
         self.decaying = BitSet::new();
         self.fresh_remaining = vec![0.0; capacity];
@@ -2199,6 +2259,7 @@ impl PelletStore {
             self.rotation[slot] = reader.f32()?;
             self.angular_velocity[slot] = reader.f32()?;
             self.held.set(slot, reader.bool()?);
+            self.rotation_frozen.set(slot, reader.bool()?);
             self.owner[slot] = if reader.u8()? == 1 {
                 Some(ZoneId::from_handle(Handle::new(
                     reader.u32()?,
@@ -2226,6 +2287,7 @@ impl PelletStore {
         for _ in 0..dense_pos_count {
             dense_pos.push(reader.u32()?);
         }
+        let spawn_rotation_frozen = reader.bool()?;
         if !reader.finished() {
             return Err(crate::error::Error::invalid_data(
                 "trailing bytes in pellet checkpoint",
@@ -2267,6 +2329,7 @@ impl PelletStore {
         self.free = free;
         self.dense = dense;
         self.dense_pos = dense_pos;
+        self.spawn_rotation_frozen = spawn_rotation_frozen;
         self.pending_removals.clear();
         self.counts = PelletCounts::default();
         for slot in 0..capacity {
