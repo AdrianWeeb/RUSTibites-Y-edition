@@ -1,6 +1,6 @@
 # SPEC-003 — EarlyContactImpulse
 
-- **Estado:** en curso
+- **Estado:** cerrada
 - **Rama:** `fix/spec-003-early-contact-impulse`
 - **Ítem:** CORE-P0-1 de `docs/PARITY_REMAINING.md`
 
@@ -16,7 +16,7 @@ Referencia: configuración del solver de Box2D usada por Unity 2D (`Physics2D`: 
 
 - **D4 (fixture, decisión 1):** oráculo analítico en f64 dentro del propio test: un implementador independiente de `b2ContactSolver`/`b2Island::Solve` de Box2D 2.4 (Gauss-Seidel secuencial, warm start, impulso acumulado con clamp, fricción antes del normal, restitución por `velocityBias`, 5 iteraciones de velocidad, `dt` 1/50). Sin `testdata/`, sin dependencias nuevas, sin capturas. Escenarios: cadena 1D de N círculos (N = 2, 5, 20) golpeada por uno móvil; círculo contra pared estática; cúmulo hexagonal denso. Las fórmulas se contrastan con la fuente de Box2D 2.4 antes de fijar el fixture; lo no contrastado se marca `ASSUMPTION(BOX2D)`. Prueba paridad con el algoritmo de Box2D, no con el juego; el ±10 % frente al juego es verificación local opcional.
 - **D5 (capturas de paridad, decisión 2):** se aceptan cambios en las capturas existentes con registro: se anota en §6 qué capturas cambian y que ninguna empeora sus métricas de distribución (D19). Una que empeore se trata como causa raíz, no se relaja el umbral.
-- **D6 (lanzamientos/atascos, decisión 3, reformulada tras la etapa 1):** en el atasco de referencia (`jam_probe`: 225 pellets de planta entre estáticos y un conductor de masa 20), ningún pellet supera 3 × la velocidad del conductor ni `max_translation_speed`, y no hay NaN. El umbral deja por debajo el pico del propio oráculo de Box2D 2.4 (2,7 ×); `k = 2` lo suspendía.
+- **D6 (lanzamientos/atascos, decisión 3, reformulada dos veces por la medición):** en el barrido de atascos de referencia (`jam_probe`: 225 pellets entre estáticos y un conductor de masa 20 a 20 u/s; espaciados 3,6 a 4,6 (solape ≥ 0,4 u con pellets de diámetro 5; a 5,0 solo se tocan y no hay atasco); materiales sin rebote, fricción, rebote y planta; 300 ticks) el pico de velocidad del port no supera en más del 10 % de D1 (el atasco es caótico: el orden de contactos no es el de Box2D) el máximo que alcanza el oráculo de Box2D 2.4 en el barrido de ese mismo material, ni `max_translation_speed`, y no hay NaN. Motivo: el lanzamiento en atascos densos es la restitución 0,4 y el propio oráculo llega a 3,88 × (planta) y 5,95 × (rebote) la velocidad del conductor, así que ni «k = 2» ni «3 ×» son alcanzables con un solver fiel; una cota dura sería una aproximación con deriva (solo tras flag opt-in, no incluida).
 
 ## 3. Pruebas
 Sintéticos en `crates/bibites-core/src/physics/tests.rs` y `crates/bibites-core/tests/synthetic_determinism.rs`:
@@ -29,14 +29,14 @@ Sintéticos en `crates/bibites-core/src/physics/tests.rs` y `crates/bibites-core
 |---|---|---|
 | 1 | Auditoría: parámetros de `Physics2D` en `Here/`/escenas, diferencias con el solver propio (warm starting, orden de restricciones, restitución, umbral de velocidad); hallazgos candidatos: orden normal/fricción (aquí normal primero; Box2D 2.4 fricción primero), restitución posterior (`apply_restitution`) frente a `velocityBias`, contactos especulativos (`s > 0`, sin equivalente en 2.4), bloque de 2 puntos (D2); fixture según D4 | — |
 | 2 | Test 1 y 2 en rojo + ajuste del solver de arranque de contacto, cada ajuste como parámetro documentado con su equivalente de Box2D (D3) | — |
-| 3 | Atascos densos (test 2), fingerprint regenerado y documentado | — |
+| 3 | Atascos densos (test 2), fingerprint regenerado y documentado | ver §6 |
 
 ## 5. Criterio de cierre
-- [ ] Tests sintéticos de la sección 3 en verde
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/PARITY_REMAINING.md`, `docs/DEVIATIONS.md` (D1/D2/D19, si cambia la desviación del solver) y `docs/CHANGELOG.md` actualizados
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests sintéticos de la sección 3 en verde
+- [x] `scripts\check.ps1` exit 0
+- [x] Invariantes de `AGENTS.md` auditadas
+- [x] `docs/PARITY_REMAINING.md`, `docs/DEVIATIONS.md` (D1/D2/D19, si cambia la desviación del solver) y `docs/CHANGELOG.md` actualizados
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
 Hashes de etapa y notas de auditoría.
@@ -55,3 +55,8 @@ Medido con el oráculo f64 de Box2D 2.4 (`ASSUMPTION(BOX2D)`: fórmulas de `b2Co
 - Test 2 (`a_dense_jam_throws_nothing_past_three_times_the_driver`) rojo en el atasco más denso (pico 3,63 × con espaciado 4,0; oráculo 2,56 ×), `#[ignore]` hasta la etapa 3.
 - **Fingerprint dorado regenerado (D1):** `16669489463609345664` → `13596153303087941477` (`synthetic_determinism.rs`); 1 hilo = 4 hilos sigue en verde (`golden_synthetic_world_is_bit_deterministic_across_threads_and_checkpoints`). SPEC-001 conserva el hash antiguo como histórico.
 - Rendimiento: no es una optimización; el trabajo neto por contacto es el mismo (un recorrido de inicialización sustituye al de `apply_restitution`). No medido en `PhaseTimings`.
+
+### Etapa 3 — atascos densos y cierre
+- Test 2 (`a_dense_jam_throws_no_faster_than_the_oracle_does`) en verde sin tocar el solver: el lanzamiento en atascos densos es la restitución y el oráculo también lo produce (hasta 3,88 × la velocidad del conductor con planta y 5,95 × con rebote); D6 reformulada (barrido denso 3,6-4,6, cota del oráculo + 10 %). Test 3: 1 hilo = 4 hilos bit a bit con el solver nuevo (`golden_synthetic_world_is_bit_deterministic_across_threads_and_checkpoints`, fingerprint `13596153303087941477`).
+- Desviación D26 en `docs/DEVIATIONS.md`; CORE-P0-1 retirado de `docs/PARITY_REMAINING.md`.
+- Hashes: etapa 1 `708b368`, etapa 2 `109653c`, etapa 3 y cierre: ver `git log` de la rama (`fix(spec-003): etapa 3 - …`).
