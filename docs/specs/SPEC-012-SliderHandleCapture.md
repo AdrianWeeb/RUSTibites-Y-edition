@@ -5,7 +5,7 @@
 - **Ítem:** UI-P1-1 de `docs/PARITY_REMAINING.md`
 
 ## 1. Objetivo y alcance
-Que pulsar el tirador de un slider no lo haga saltar al puntero (como el `Slider` de Unity, que guarda el desplazamiento de la pulsación) y que soltar el botón fuera de la ventana suelte el slider, en zonas, materiales, bibites por defecto, torres, colocador de pellets, genes y editor de cerebro.
+Que pulsar el tirador de un slider no lo haga saltar al puntero (como el `Slider` de Unity, que guarda el desplazamiento de la pulsación) y que soltar el botón fuera de la ventana suelte el slider, en zonas, materiales, bibites por defecto, torres, colocador de pellets, genes, editor de cerebro, vista de cerebro expandido y Scenario Editor del menú (H1 y H2 de la auditoría, incorporados por decisión del usuario).
 Referencia: Unity `UI.Slider` (`OnPointerDown`: si el clic cae en el tirador, guarda el offset), `UIScripts/SliderDragHandler.cs`, `UIScripts/SettingHandles/*Slider.cs`. Rust: no hay widget común; los sliders viven en `panels/dyn_panel/`, `editors/{zone_editor,bibite_editor,brain_editor_ui,animators}.rs`, `lineage/lineage_settings.rs` y el manejo en `app/sim_editors.rs` (`slider_moved`). La etapa 1 inventaría los afectados.
 **Fuera de alcance:** estilo visual; unificar los sliders en un widget único (decisión: no).
 
