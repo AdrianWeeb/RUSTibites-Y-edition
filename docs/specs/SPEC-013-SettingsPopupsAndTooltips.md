@@ -1,37 +1,43 @@
 # SPEC-013 — SettingsPopupsAndTooltips
 
-- **Estado:** borrador
+- **Estado:** en curso
 - **Rama:** `feat/spec-013-settings-popups-tooltips`
 - **Ítem:** UI-P1-2 de `docs/PARITY_REMAINING.md`
 
 ## 1. Objetivo y alcance
-Completar: engranajes junto a *Show Grid* y *Show Experimental Background* (popups de opciones), tintes de hover en botones, tooltips de colocador/torres/panel del cerebro, desbordamiento del dropdown de comparación y popup de leyenda de Graphs.
-Referencia: `ManagementScripts/TooltipSystem.cs`, `UIScripts/{TooltipTrigger,FollowLikeTooltip,PelletTooltipTrigger}.cs`, `UIReferences/{TooltipHandle,GraphTooltipTrigger,GraphsPanel}.cs`, `OneUseScripts/BackgroundManager.cs`, `UIPanels/DynamicSettingsPanel.cs` (el tablero cita `SettingsPanel.cs` y `TooltipManager.cs`, que no existen). Tintes: `ColorBlock` de `UI.Selectable` (valores en prefabs). Rust: `crates/bibites-view/src/ui/{tooltip.rs,dropdown.rs}`, `crates/bibites-view/src/panels/` (`placer_panel.rs`, `tower_panel.rs`, `inspector_brain.rs`, `settings_pages.rs`).
-**Fuera de alcance:** contenido de los popups más allá de lo que el juego expone.
+Completar: engranajes junto a *Show Grid* y *Show Experimental Background* (subpaneles de opciones), tintes de hover en botones, tooltips de colocador/torres/panel del cerebro, desbordamiento del dropdown de comparación y leyenda de Graphs.
+Referencia (C# en `Here/`): `UIScripts/SettingHandles/{UserSettingsManager,SubSettingsGroupHandle}.cs`, `UIScripts/SettingHandles/References/SubSettingToggleMasterReference.cs`, `OneUseScripts/BackgroundManager.cs`, `SettingScripts/UserSettings.cs`, `ManagementScripts/TooltipSystem.cs`, `UIScripts/{TooltipTrigger,FollowLikeTooltip,PelletTooltipTrigger}.cs`, `UIScripts/UIReferences/{TooltipHandle,GraphTooltipTrigger,GraphsPanel,GraphLegendItem,DataStreamLinesGraph}.cs`, `UIScripts/{MyDropdown,RealDropdown,TogglesDropdown}.cs`. El tablero citaba `SettingsPanel.cs` y `TooltipManager.cs`, que no existen (corregido). Tintes: `ColorBlock` de `UI.Selectable` (valores en prefabs). Rust: `crates/bibites-view/src/ui/{tooltip,dropdown}.rs`, `crates/bibites-view/src/data/tooltip_data.rs`, `crates/bibites-view/src/app/user_settings.rs`, `crates/bibites-view/src/panels/` (`placer_panel.rs`, `tower_panel.rs`, `inspector_brain.rs`, `settings_pages.rs`, `hud.rs`).
+**Fuera de alcance:** contenido de los subpaneles más allá de lo que el juego expone.
 
 ## 2. Contratos
-- **D1:** textos de tooltip tomados del juego (C# o localización), sin redactar textos propios.
-- **D2:** tintes de hover con los colores `ColorBlock` reales (normal/hover/pressed/disabled y `fadeDuration`).
-- **D3:** los ajustes de los popups se guardan igual que los del juego.
+- **D1:** textos de tooltip tomados del juego (`tooltip_data.rs`, generado de las escenas por `tools/unity/extract_tooltips.py`), sin redactar textos propios.
+- **D2:** tintes de hover con los colores `ColorBlock`. La extracción solo guarda `transition: ColorTint`, no los colores ni `fadeDuration`: se usan los valores por defecto de Unity (highlighted/selected 0.961, pressed 0.784, disabled 0.784 a medio alfa), marcados `ASSUMPTION` (constante con ese nombre en el test). `fadeDuration` queda sin paridad hasta tener un extractor del `ColorBlock` (spec aparte si se decide).
+- **D3:** los ajustes de los subpaneles se guardan igual que los del juego (`UserSettings`: `ShowGrid`, `GridStep1/2`, `GridLineWidth1/2`, `GridColor1/2`, `ShowTexture`, `TextureColor`).
 
-### Decisiones abiertas
-1. **Fuente de textos y colores:** ¿hay extracción de prefabs/localización disponible, o se toman de capturas?
-2. **¿Dividir?** Propuesta: una spec con cinco etapas. ¿O separar tooltips/hover (transversal) de popups concretos?
-3. **Dropdown de comparación:** ¿qué hace el juego al desbordar (scroll, recorte, apertura hacia arriba)? A confirmar con captura.
+### Decisiones resueltas
+1. **Fuente de datos:** comprobable en CI sin `testdata/` ni capturas: textos de tooltip, valores por defecto y composición de los grupos (`UserSettings.cs`, `UserSettingsManager.cs`), retardo 0.5 s / fundido 0.25 s / límite 80 caracteres, y qué botones usan `ColorTint`. Solo de captura/prefab: `ColorBlock` real, `fadeDuration`, posición y tamaño del subpanel (`SubSettingsGroupPrefab`) → `ASSUMPTION`.
+2. **División:** una sola spec con cinco etapas. Si la etapa 3 se atasca por falta de datos de `ColorBlock`, se saca a su propia spec (con el extractor).
+3. **Desbordamiento del dropdown:** el comportamiento no está en `Here/` (`MyDropdown` solo activa/desactiva `template`; la geometría es del prefab). Se mantiene el scroll con barra ya implementado; el invertido hacia arriba de `dropdown.rs` queda `ASSUMPTION`.
+
+### Hallazgos de la revisión
+- Los engranajes no están en `VisibilityPanel`: son `SubSettingsGroupHandle(ShowGrid)` ("Grid Options", 6 ajustes) y `SubSettingsGroupHandle(ShowTexture)` ("Texture Options", `TextureColor`) en Ajustes → Graphics → UI Preferences → Background. `editSubSettingsButton` alterna un `SubSettingsPanel` dentro del grupo; se cierra solo al apagar el toggle maestro; `ResetAllButton` restaura los valores por defecto. No es un popup flotante.
+- Los tooltips de `TooltipTrigger`/`PelletTooltip` ya existen en `ui/tooltip.rs`; falta auditar qué disparadores de colocador, torres y cerebro carecen de entrada.
+- El dropdown ya hace scroll con barra y se invierte en el borde (`dropdown.rs`, test existente).
+- La leyenda de Graphs es `GraphLegendItem` (cuadro de color, etiqueta, tooltip con título y descripción) dentro de `DataStreamLinesGraph`, mostrada solo para las curvas seleccionadas; no es un popup. Por verificar si `hud.rs::draw_graphs` la dibuja.
 
 ## 3. Pruebas
 Headless en `crates/bibites-view/src/ui/ui_runtime/tests.rs`:
-1. Engranajes: clic abre el popup, segundo clic/fuera lo cierra; los ajustes del popup se aplican.
-2. Hover: color del botón en cada estado según D2.
-3. Tooltips: texto resuelto para cada disparador del colocador, torres y cerebro.
-4. Dropdown con más elementos que el alto disponible: comportamiento según decisión 3.
-5. Leyenda de Graphs: abre/cierra y lista las series visibles.
+1. Engranajes: el clic alterna el subpanel; se cierra al apagar el maestro; "Reset" restaura los valores por defecto de `UserSettings.cs`; los ajustes se aplican y se guardan (D3).
+2. Hover: color del botón en cada estado según D2 (`ASSUMPTION`).
+3. Tooltips: texto resuelto para los disparadores de colocador, torres y cerebro que falten o cambien tras la auditoría.
+4. Dropdown con más elementos que el alto disponible: scroll con barra (verificable); invertido `ASSUMPTION`.
+5. Leyenda de Graphs: lista las curvas seleccionadas con color, etiqueta y descripción.
 
 ## 4. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Auditoría de los cinco puntos y decisión 1 | — |
-| 2 | Engranajes de *Show Grid* / *Experimental Background* (test 1) | — |
+| 1 | Auditoría de los cinco puntos (inventario y huecos) | — |
+| 2 | Engranajes y subpaneles de *Show Grid* / *Experimental Background* (test 1) | — |
 | 3 | Tintes de hover (test 2) | — |
 | 4 | Tooltips (test 3) | — |
 | 5 | Dropdown y leyenda de Graphs (tests 4-5) | — |
@@ -40,7 +46,7 @@ Headless en `crates/bibites-view/src/ui/ui_runtime/tests.rs`:
 - [ ] Tests sintéticos de la sección 3 en verde
 - [ ] `scripts\check.ps1` exit 0
 - [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/PARITY_REMAINING.md` y `docs/CHANGELOG.md` actualizados
+- [ ] `docs/PARITY_REMAINING.md` (UI-P1-2, con referencias corregidas) y `docs/CHANGELOG.md` actualizados
 - [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
