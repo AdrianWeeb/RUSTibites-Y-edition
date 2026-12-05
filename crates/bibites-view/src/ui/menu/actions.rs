@@ -89,6 +89,7 @@ impl MenuState {
                 _ => {}
             }
             if self.view == MenuView::ScenarioEditor && self.editor_action(action) {
+                self.editor_hold_slider(point.x, scale);
                 handled = true;
                 continue;
             }
@@ -1179,6 +1180,12 @@ impl MenuState {
     /// The button was let go: no slider is held any more.
     pub fn slider_release(&mut self) {
         self.slider_drag = None;
+    }
+
+    /// A new press means the button was let go outside the window: the held sliders (settings and Scenario Editor) let go.
+    pub fn release_stale_sliders(&mut self) {
+        self.slider_release();
+        self.editor_release();
     }
 
     /// What one wheel notch moves a list of the current screen: the `ScrollRect.scrollSensitivity` of its prefab (100 for the scenario,

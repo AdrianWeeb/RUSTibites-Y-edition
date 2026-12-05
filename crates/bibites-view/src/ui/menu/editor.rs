@@ -224,6 +224,15 @@ impl MenuState {
         editor.apply(action, tps)
     }
 
+    /// A press at menu-pixel `x` (`scale` menu pixels per reference pixel) took the slider it landed on, if it was one: see
+    /// [`EditorState::hold_slider`].
+    pub fn editor_hold_slider(&mut self, x: f32, scale: f32) {
+        let tps = self.user_settings.tps_defaults();
+        if let Some(editor) = self.editor.as_deref_mut() {
+            editor.hold_slider(x / scale, tps);
+        }
+    }
+
     /// Mouse held while dragging a slider (`point` in menu pixels at `width` x `height`).
     pub fn editor_drag(&mut self, point: Vec2, width: f32, height: f32) -> bool {
         let tps = self.user_settings.tps_defaults();

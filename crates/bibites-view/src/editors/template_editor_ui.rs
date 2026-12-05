@@ -1009,6 +1009,23 @@ mod tests {
     }
 
     #[test]
+    fn a_gene_slider_keeps_the_offset_of_a_press_on_its_handle() {
+        use crate::app::slider_hold_tests::{TRACK, check_slider};
+        let (mut app, dir) = app_with_editor("gene_grab");
+        let diet = GENE_DEFS.iter().position(|def| def.name == "Diet").unwrap();
+        check_slider(
+            &mut app,
+            |app, x| app.editor_gene_press(diet as u8, TRACK, x),
+            |app| {
+                let value = app.bibite_editor.as_ref()?.model.genes()[diet];
+                Some((value - GENE_DEFS[diet].min) / (GENE_DEFS[diet].max - GENE_DEFS[diet].min))
+            },
+            |app, x| app.editor_gene_slide(x),
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn a_slider_follows_the_cursor_and_the_reset_button_goes_back_to_the_default() {
         let (mut app, dir) = app_with_editor("slider");
         let diet = GENE_DEFS.iter().position(|def| def.name == "Diet").unwrap();

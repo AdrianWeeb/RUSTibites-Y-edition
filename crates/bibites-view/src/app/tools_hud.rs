@@ -436,12 +436,14 @@ impl App {
 
     /// A material slider of the Energy tab follows the cursor.
     pub fn material_slide(&mut self, kind: u8, field: u8, track: (f32, f32), cursor_x: f32) {
-        let scale = crate::ui::UiFrame::scaler(self.camera.screen.x, self.camera.screen.y);
         let span = track.1 - track.0;
         if span <= 0.0 {
             return;
         }
-        let fraction = (cursor_x / scale - track.0) / span;
+        let Some(x) = self.slider_x(cursor_x) else {
+            return;
+        };
+        let fraction = (x - track.0) / span;
         self.edit_material(kind, |slot, material| {
             if let Some(info) = crate::zone_editor::material_slider_info(material, field) {
                 let value = crate::dyn_panel::value_range(
@@ -854,13 +856,10 @@ impl App {
 
     /// A zone slider of the Zones tab follows the cursor (`SettingSlider.SetValueFromSlider`).
     pub fn zone_slide(&mut self, index: usize, field: u8, track: (f32, f32), cursor_x: f32) {
-        let scale = crate::ui::UiFrame::scaler(self.camera.screen.x, self.camera.screen.y);
         let span = track.1 - track.0;
         if span <= 0.0 {
             return;
         }
-        let fraction = (cursor_x / scale - track.0) / span;
-        let size = self.world.settings.independents.simulation_size;
         if let Ok(reference) = u16::try_from(index)
             && matches!(
                 crate::zone_editor::zone_ref(reference),
@@ -870,6 +869,11 @@ impl App {
             self.animator_slide(reference, field, track, cursor_x);
             return;
         }
+        let Some(x) = self.slider_x(cursor_x) else {
+            return;
+        };
+        let fraction = (x - track.0) / span;
+        let size = self.world.settings.independents.simulation_size;
         if let Ok(reference) = u16::try_from(index)
             && let crate::zone_editor::ZoneRef::Group(group) =
                 crate::zone_editor::zone_ref(reference)
@@ -1213,23 +1217,25 @@ impl App {
 
     /// Moves slider `field` of default bibite `index` to the cursor (`x` in screen px).
     pub fn bibite_slide(&mut self, index: usize, field: u8, track: (f32, f32), cursor_x: f32) {
-        let scale = crate::ui::UiFrame::scaler(self.camera.screen.x, self.camera.screen.y);
         let span = track.1 - track.0;
         let Some(info) = crate::bibite_editor::slider_info(field) else {
+            return;
+        };
+        if span <= 0.0 || self.world.bibite_spawns.get(index).is_none() {
+            return;
+        }
+        let Some(x) = self.slider_x(cursor_x) else {
             return;
         };
         let Some(row) = self.world.bibite_spawns.get_mut(index) else {
             return;
         };
-        if span <= 0.0 {
-            return;
-        }
         let value = crate::dyn_panel::value_range(
             info.mode,
             info.min,
             info.max,
             info.default,
-            (cursor_x / scale - track.0) / span,
+            (x - track.0) / span,
         );
         crate::bibite_editor::set_value(row, field, value);
     }
@@ -2450,12 +2456,14 @@ impl App {
     /// 0.1 to 1000 (default 1) and "Pellet Number" a whole-number one from 1 to 10
     /// (`PelletPlacer.pelletSize`, `pelletCount`).
     pub fn pellet_slide(&mut self, field: u8, track: (f32, f32), cursor_x: f32) {
-        let scale = crate::ui::UiFrame::scaler(self.camera.screen.x, self.camera.screen.y);
         let span = track.1 - track.0;
         if span <= 0.0 {
             return;
         }
-        let fraction = ((cursor_x / scale - track.0) / span).clamp(0.0, 1.0);
+        let Some(x) = self.slider_x(cursor_x) else {
+            return;
+        };
+        let fraction = ((x - track.0) / span).clamp(0.0, 1.0);
         match field {
             crate::placer_panel::PELLET_SIZE => {
                 self.tool_settings.pellet_energy = crate::dyn_panel::value_range(

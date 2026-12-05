@@ -2187,12 +2187,15 @@ fn densest_bibite(world: &World) -> Vec2 {
 
 mod core;
 mod sim_editors;
+mod slider_hold;
 mod tools_hud;
 
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
+#[cfg(test)]
+pub(crate) mod slider_hold_tests;
 #[cfg(test)]
 mod tests;
 

@@ -1096,3 +1096,88 @@ fn native_menu_hit_rects_and_deterministic_hash() {
     });
     assert_eq!(hit, Some(1));
 }
+
+#[test]
+fn a_slider_held_when_the_button_is_let_go_outside_the_window_is_released_on_the_next_press() {
+    // SPEC-012 test 3: macroquad never reports a release outside the window, so the button still counts as held. The press that
+    // comes back lets the slider go (without moving it) and then runs as an ordinary press.
+    use super::button_guard::ButtonGuard;
+    use bibites_core::math::Vec2 as CoreVec2;
+    let loaded = LoadedWorld::load(None, 12_345, 4, 1).expect("fallback world");
+    let mut app = App::new(loaded, CoreVec2::new(1920.0, 1080.0), None);
+    let mut frame = ui::UiFrame::new(1.0);
+    frame.hit(
+        7,
+        CoreVec2::new(100.0, 0.0),
+        CoreVec2::new(500.0, 40.0),
+        ui::UiAction::SpeedSlide(100, 500),
+    );
+    frame.hit(
+        8,
+        CoreVec2::new(600.0, 0.0),
+        CoreVec2::new(700.0, 40.0),
+        ui::UiAction::TogglePause,
+    );
+    let mut guard = ButtonGuard::default();
+    let mut step = |app: &mut App, x: f32, pressed: bool, down: bool, released: bool| {
+        let input = guard.filter(FrameInput {
+            cursor: CoreVec2::new(x, 20.0),
+            primary_pressed: pressed,
+            primary_down: down,
+            primary_released: released,
+            ..FrameInput::default()
+        });
+        route_ui_frame(app, &frame, input, None, 1920.0, 1080.0)
+    };
+    step(&mut app, 300.0, true, true, false);
+    assert!(app.speed_drag.is_some(), "the press holds the slider");
+    step(&mut app, 400.0, false, true, false);
+    assert!(
+        app.speed_drag.is_some(),
+        "still held while the button is down"
+    );
+    // The button is let go outside the window: no release arrives. The pointer comes back and presses the pause button.
+    let speed = app.speed;
+    step(&mut app, 650.0, true, true, false);
+    assert!(app.speed_drag.is_none(), "the slider is released");
+    assert_eq!(app.speed, speed, "releasing does not move it");
+    assert!(!app.paused, "the press itself waits one frame");
+    step(&mut app, 650.0, false, true, false);
+    step(&mut app, 650.0, false, false, true);
+    assert!(app.paused, "then it runs as an ordinary press");
+}
+
+#[test]
+fn the_button_guard_leaves_ordinary_clicks_alone() {
+    use super::button_guard::ButtonGuard;
+    let mut guard = ButtonGuard::default();
+    let frame = |pressed, down, released| FrameInput {
+        primary_pressed: pressed,
+        primary_down: down,
+        primary_released: released,
+        ..FrameInput::default()
+    };
+    for _ in 0..3 {
+        let press = guard.filter(frame(true, true, false));
+        assert!(press.primary_pressed && press.primary_down);
+        let hold = guard.filter(frame(false, true, false));
+        assert!(hold.primary_down && !hold.primary_pressed);
+        let release = guard.filter(frame(false, false, true));
+        assert!(release.primary_released);
+    }
+    // A click that fits in one frame (press and release together) does not leave the button held.
+    let click = guard.filter(frame(true, true, true));
+    assert!(click.primary_pressed && click.primary_released);
+    let next = guard.filter(frame(true, true, false));
+    assert!(
+        next.primary_pressed,
+        "a new press right after a click is not a lost release"
+    );
+    // The button still counts as held (`next`), so another press is a lost release; a release in the following frame survives.
+    let first = guard.filter(frame(true, true, false));
+    assert!(!first.primary_pressed && !first.primary_down);
+    let second = guard.filter(frame(false, false, true));
+    assert!(second.primary_pressed && second.primary_released);
+    let after = guard.filter(frame(true, true, false));
+    assert!(after.primary_pressed, "the button is no longer held");
+}

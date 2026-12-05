@@ -2383,6 +2383,10 @@ impl App {
         let scale = self.editor_brain_scale();
         let point = [cursor.x / scale, cursor.y / scale];
         let canvas = self.editor_brain_canvas();
+        if let BrainAction::Slide(slider, x0, x1) = action {
+            let track = (f32::from(x0), f32::from(x1));
+            self.press_slider(self.editor_brain_slider_fraction(slider), track, cursor.x);
+        }
         let Some(session) = self.bibite_editor.as_mut() else {
             return;
         };
@@ -2446,6 +2450,16 @@ impl App {
         let Some(canvas) = self.editor_brain_canvas() else {
             return;
         };
+        // A held slider follows the pointer less the offset its press took, and not at all while a press on its handle has not moved.
+        let held_slider = self
+            .bibite_editor
+            .as_ref()
+            .is_some_and(|session| matches!(session.view.brain.drag, Some(BrainDrag::Slider(..))));
+        let slider_x = if held_slider {
+            self.slider_x(cursor.x)
+        } else {
+            None
+        };
         let Some(session) = self.bibite_editor.as_mut() else {
             return;
         };
@@ -2501,18 +2515,15 @@ impl App {
                 });
             }
             BrainDrag::Slider(slider, x0, x1) => {
+                let Some(x) = slider_x else {
+                    return;
+                };
                 let selected = edit.selected;
                 let node = match selected {
                     Some(Selected::Node(key)) => edit.node(key).cloned(),
                     _ => None,
                 };
-                let value = slider_value(
-                    slider,
-                    node.as_ref(),
-                    f32::from(x0),
-                    f32::from(x1),
-                    point[0],
-                );
+                let value = slider_value(slider, node.as_ref(), f32::from(x0), f32::from(x1), x);
                 match (slider, selected) {
                     (Slider::Bias, Some(Selected::Node(key))) => edit.edit_bias(key, value),
                     (Slider::Act, Some(Selected::Node(key))) => edit.edit_act(key, value),
@@ -2913,6 +2924,24 @@ impl App {
             },
             value,
         ))
+    }
+
+    /// Where the handle of `slider` of the open panel stands on its track (`0..=1`).
+    #[must_use]
+    pub fn editor_brain_slider_fraction(&self, slider: Slider) -> Option<f32> {
+        let session = self.bibite_editor.as_ref()?;
+        let edit = &session.brain;
+        let node = match edit.selected {
+            Some(Selected::Node(key)) => edit.node(key),
+            _ => None,
+        };
+        let value = match (slider, edit.selected) {
+            (Slider::Bias, Some(Selected::Node(_))) => edit.panel_bias,
+            (Slider::Act, Some(Selected::Node(_))) => node?.value,
+            (Slider::Weight, Some(Selected::Edge(key))) => edit.edge(key)?.weight,
+            _ => return None,
+        };
+        Some(fraction(slider, node, value))
     }
 
     /// A typed value of one of the panels' sliders (already divided by the factor).
@@ -3318,6 +3347,24 @@ mod tests {
             "the kind the connection cannot take is hidden"
         );
         assert!(!offered[1].items.is_empty(), "but still counted");
+    }
+
+    #[test]
+    fn a_brain_editor_slider_keeps_the_offset_of_a_press_on_its_handle() {
+        use crate::app::slider_hold_tests::{TRACK, check_slider};
+        let mut app = app_on_brain_tab("slider_grab");
+        put_node(&mut app, 0, Archetype::Input, [700.0, 500.0]);
+        let at = |x: f32| Vec2::new(x, 300.0);
+        let (x0, x1) = (TRACK.0 as u16, TRACK.1 as u16);
+        check_slider(
+            &mut app,
+            |app, x| {
+                app.editor_brain_hold(BrainAction::Slide(Slider::Act, x0, x1), at(x));
+                app.editor_brain_drag_to(at(x));
+            },
+            |app| app.editor_brain_slider_fraction(Slider::Act),
+            |app, x| app.editor_brain_drag_to(at(x)),
+        );
     }
 
     #[test]
