@@ -5100,3 +5100,174 @@ fn functional_sessions_parse_have_rects_labels_and_known_bindings() {
         );
     }
 }
+
+/// Settings of the Graphics page for the gear tests: the file is read as the game's `UserSettings` store (format 2, only what changed).
+fn gear_menu(tag: &str, stored: &str) -> (crate::menu::MenuState, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("rustibites-gear-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    std::fs::write(dir.join("s.json"), stored).expect("settings file");
+    let mut menu =
+        crate::menu::MenuState::new(None, &dir).with_private_settings(&dir.join("s.json"));
+    menu.move_selection(4);
+    let _ = menu.activate();
+    assert_eq!(menu.view(), crate::menu::MenuView::Settings);
+    (menu, dir)
+}
+
+fn gear_runtime() -> Option<RuntimeUi> {
+    let native = workspace_path("assets/game/ui_runtime_native.json.gz");
+    if !native.is_file() {
+        eprintln!("skipping: the native runtime dump is absent");
+        return None;
+    }
+    RuntimeUi::load_native(&native).ok()
+}
+
+fn settings_frame(runtime: &RuntimeUi, menu: &crate::menu::MenuState) -> UiFrame {
+    runtime
+        .build_menu_view_frame(menu, &UiAssets::empty(), 1920.0, 1080.0, None)
+        .expect("the settings frame")
+}
+
+fn frame_texts(frame: &UiFrame) -> Vec<String> {
+    frame
+        .draws
+        .iter()
+        .filter_map(|draw| match draw {
+            UiDraw::Text { text, .. } => Some(text.trim().to_owned()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_gears_of_show_grid_and_the_experimental_background_open_and_close_their_sub_panels() {
+    use crate::ui::MenuCommand;
+    let Some(runtime) = gear_runtime() else {
+        return;
+    };
+    let (mut menu, dir) = gear_menu(
+        "open",
+        r#"{"version":2,"values":{"GridStep1":250,"ShowGrid":true}}"#,
+    );
+    let grid = crate::user_settings::index_of("Show Grid").expect("Show Grid") as u16;
+    let texture = crate::user_settings::index_of("Show Experimental Background")
+        .expect("Show Experimental Background") as u16;
+    let closed = settings_frame(&runtime, &menu);
+    // Each master row has a gear that answers; the sub-panels are closed, so no header and none of their rows show.
+    let gear = |frame: &UiFrame, master: u16| {
+        hit_of(frame, UiAction::Menu(MenuCommand::SettingSub(master)))
+    };
+    assert!(gear(&closed, grid).is_some(), "the gear of Show Grid");
+    assert!(
+        gear(&closed, texture).is_some(),
+        "the gear of Show Experimental Background"
+    );
+    let closed_texts = frame_texts(&closed);
+    assert!(
+        !closed_texts
+            .iter()
+            .any(|t| t == "Grid Options" || t == "Fine Grid Step")
+    );
+    let below_closed =
+        hit_of(&closed, UiAction::Menu(MenuCommand::SettingToggle(texture))).map(|(pos, _)| pos.y);
+
+    // A click on the gear opens the panel: its header, its six rows (live values from the settings file) and its two buttons.
+    menu.menu_command(MenuCommand::SettingSub(grid));
+    assert_eq!(menu.sub_open(), [grid]);
+    let open = settings_frame(&runtime, &menu);
+    // The page scrolls (the rows past the view are cut): look at it from the top, the middle and the end.
+    let mut texts = frame_texts(&open);
+    let mut shifted = None;
+    for step in [300.0, 300.0] {
+        menu.scroll_list(step);
+        let frame = settings_frame(&runtime, &menu);
+        texts.extend(frame_texts(&frame));
+        if shifted.is_none() {
+            shifted = hit_of(&frame, UiAction::Menu(MenuCommand::SettingToggle(texture)))
+                .map(|(pos, _)| (pos.y, menu.list_scroll()));
+        }
+    }
+    assert!(
+        menu.list_scroll() > 0.0,
+        "the opened page is longer than its view"
+    );
+    menu.scroll_list(-2000.0);
+    for wanted in [
+        "Grid Options",
+        "Fine Grid Color",
+        "Fine Grid Step",
+        "Fine Grid Line Width",
+        "Coarse Grid Color",
+        "Coarse Grid Step Factor",
+        "Coarse Line Width Factor",
+    ] {
+        assert!(texts.iter().any(|t| t == wanted), "{wanted} in {texts:?}");
+    }
+    assert!(
+        texts.iter().any(|t| t.starts_with("250")),
+        "the stored Fine Grid Step shows: {texts:?}"
+    );
+    assert!(
+        !texts.iter().any(|t| t == "Texture Options"),
+        "only the opened panel"
+    );
+    assert!(hit_of(&open, UiAction::Menu(MenuCommand::SettingSubReset(grid))).is_some());
+    // The gear and the close button both answer `SettingSub`.
+    let sub_hits = open
+        .actions
+        .iter()
+        .filter(|(_, action)| *action == UiAction::Menu(MenuCommand::SettingSub(grid)))
+        .count();
+    assert_eq!(sub_hits, 2, "gear and close button");
+    // What lies below moves down by the panel's height (the scroll accounts for the rest).
+    if let (Some(before), Some((after, scrolled))) = (below_closed, shifted) {
+        let height = crate::user_settings::sub_panel_height(6);
+        assert!(
+            (after + scrolled - before - height).abs() < 1.0,
+            "{before} -> {after} (scrolled {scrolled}), panel {height}"
+        );
+    } else {
+        panic!("the row under the panel is in the view: {below_closed:?} {shifted:?}");
+    }
+    // The settings of the panel are the game's: the stored value is read, and Reset restores the defaults (master included).
+    assert!(
+        (menu
+            .user_settings()
+            .get(crate::user_settings::index_of("Fine Grid Step").unwrap())
+            == crate::user_settings::Value::Number(250.0))
+    );
+    menu.menu_command(MenuCommand::SettingSubReset(grid));
+    let step = crate::user_settings::index_of("Fine Grid Step").unwrap();
+    assert_eq!(
+        menu.user_settings().get(step),
+        crate::user_settings::DEFS[step].default
+    );
+    assert!(
+        !menu.user_settings().flag("Show Grid"),
+        "the master goes back to its default"
+    );
+    // Resetting the master switched it off, so the panel closes with it.
+    assert!(menu.sub_open().is_empty());
+
+    // Opening again, a second click on the gear closes it, and so does switching the master off.
+    menu.menu_command(MenuCommand::SettingSub(texture));
+    assert_eq!(menu.sub_open(), [texture]);
+    // Its panel is at the foot of the page: scroll to it.
+    menu.scroll_list(400.0);
+    assert!(
+        frame_texts(&settings_frame(&runtime, &menu))
+            .iter()
+            .any(|t| t == "Texture Options")
+    );
+    menu.scroll_list(-2000.0);
+    menu.menu_command(MenuCommand::SettingSub(texture));
+    assert!(menu.sub_open().is_empty());
+    menu.menu_command(MenuCommand::SettingSub(texture));
+    menu.menu_command(MenuCommand::SettingToggle(texture)); // on
+    assert_eq!(menu.sub_open(), [texture]);
+    menu.menu_command(MenuCommand::SettingToggle(texture)); // off: `OnMasterToggled`
+    assert!(menu.sub_open().is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}

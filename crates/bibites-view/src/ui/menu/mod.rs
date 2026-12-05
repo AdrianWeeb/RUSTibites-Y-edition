@@ -395,6 +395,8 @@ pub struct MenuState {
     /// (`WarningHandle.doNotShowAgain.isOn`; every popup starts unticked).
     confirm_checked: bool,
     settings_tab: u8,
+    /// The Graphics page's sub-panels that are open (`SubSettingsGroupHandle.ToggleSubSettingsPanel`), by the index of their master check box.
+    sub_open: Vec<u16>,
     user_settings: crate::user_settings::UserSettings,
     /// The "TPS settings" popup of the New Game screen is showing.
     tps_open: bool,
@@ -515,6 +517,7 @@ impl MenuState {
             save_check: SaveCheckSlot::default(),
             confirm_checked: false,
             settings_tab: 0,
+            sub_open: Vec::new(),
             tps_open: false,
             overlay: false,
             tps_values: user_settings.tps_defaults(),

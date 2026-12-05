@@ -882,7 +882,8 @@ pub(super) fn emit_node_inner(
     let saved_row = (context.setting_row, context.toggle_on);
     if let Some(menu) = context.menu
         && menu.view() == crate::menu::MenuView::Settings
-        && let Some(label) = settings_row_label(node)
+        && let Some(label) =
+            settings_row_label(node).or_else(|| super::sub_settings::group_label(node))
     {
         context.setting_row = crate::user_settings::index_of(&label);
         if let Some(index) = context.setting_row
@@ -2258,6 +2259,16 @@ pub(super) fn emit_hit(context: &mut FrameContext<'_>, node: &Node, composed: Co
             // of its own, so a click beside the box is no click in the game. Its rectangle covered the gear of "Show Grid" and "Show Experimental
             // Background" (the box and the gear both toggled it).
             let command = match name {
+                // The gear of a sub-panel's master row, and the buttons of the open panel's header.
+                "Background" if node.path.ends_with("/GroupEdit/Background") => {
+                    crate::ui::MenuCommand::SettingSub(index as u16)
+                }
+                "CloseButton" if node.path.contains("/SubPanel/SubSettingsHeader/") => {
+                    crate::ui::MenuCommand::SettingSub(index as u16)
+                }
+                "ResetButton" if node.path.contains("/SubPanel/SubSettingsHeader/") => {
+                    crate::ui::MenuCommand::SettingSubReset(index as u16)
+                }
                 "Background" if node.path.ends_with("/Toggle/Background") => {
                     crate::ui::MenuCommand::SettingToggle(index as u16)
                 }

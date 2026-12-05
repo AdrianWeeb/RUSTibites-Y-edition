@@ -508,6 +508,10 @@ pub enum MenuCommand {
     SettingToggle(u16),
     /// Reset setting `n` to its default.
     SettingReset(u16),
+    /// The gear (or the close button) of the sub-panel whose master check box is setting `n`.
+    SettingSub(u16),
+    /// The reset button of the sub-panel whose master check box is setting `n`: the master and its rows go back to their defaults.
+    SettingSubReset(u16),
     /// Click on the slider of setting `n` whose track spans x `.1..=.2` (menu pixels).
     SettingSlide(u16, u16, u16),
     /// Click on TPS-panel slider `n` whose track spans x `.1..=.2` (menu pixels).

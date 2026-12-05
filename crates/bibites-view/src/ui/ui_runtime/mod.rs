@@ -3215,6 +3215,7 @@ impl StreamedNode {
 
 mod compose;
 mod menu_panels;
+mod sub_settings;
 
 pub use compose::*;
 pub(crate) use menu_panels::*;
