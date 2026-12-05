@@ -1,6 +1,6 @@
 # SPEC-002 — SaveFloorAndDataBin
 
-- **Estado:** aprobada
+- **Estado:** cerrada
 - **Rama:** `feat/spec-002-save-floor-databin`
 - **Ítem:** CORE-P0-5 de `docs/PARITY_REMAINING.md`
 
@@ -34,14 +34,14 @@ Sintéticos (sin `testdata/`), en `crates/bibites-io/tests/synthetic_ci.rs` y `s
 | 1 | Auditoría: suelo `0.4` vs `0.5`, viaje de `ChallengeParameters` y bloques de `data.bin` regenerados frente a copiados; decisiones resueltas y D1-D3 reescritas | `36d6922` |
 | 2 | Parámetros de reto: cierre de huecos del viaje carga/exportación + test 2 | `b76bc46` |
 | 3 | Regeneración de `data.bin` para saves anteriores a `0.6.0.15` + tests 3-4 | `84f0d84` |
-| 4 | Suelo `0.4.0.0`, migraciones `pelletSpawner` y `plantGrowth` + tests 1 y 5 (o desviación documentada) | (este commit) |
+| 4 | Suelo `0.4.0.0`, migraciones `pelletSpawner` y `plantGrowth` + tests 1 y 5 (o desviación documentada) | `cef19c1` |
 
 ## 5. Criterio de cierre
-- [ ] Tests sintéticos de la sección 3 en verde
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas (fingerprint dorado intacto; `bibites-io/src/` sin archivos masivos nuevos)
-- [ ] `docs/PARITY_REMAINING.md` (CORE-P0-5, descripción corregida), `docs/DEVIATIONS.md` (D11) y `docs/CHANGELOG.md` actualizados
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests sintéticos de la sección 3 en verde
+- [x] `scripts\check.ps1` exit 0
+- [x] Invariantes de `AGENTS.md` auditadas (fingerprint dorado intacto; sin archivos nuevos en `src/`; `bundle.rs` sigue bajo ~3500 LOC de producción)
+- [x] `docs/PARITY_REMAINING.md` (CORE-P0-5, descripción corregida), `docs/DEVIATIONS.md` (D11) y `docs/CHANGELOG.md` actualizados
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
 Hashes de etapa y notas de auditoría.
