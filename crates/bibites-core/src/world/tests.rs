@@ -6291,6 +6291,92 @@ mod tests {
     /// the custom text, or no tag. Random and Species tagging did nothing in a live spawn or an egg (only None and Custom were handled). The original's
     /// live All Genes spawn never calls it (it only copies the generation) and stays untagged; this port tags that one too, on the player's request.
     #[test]
+    fn toggling_pellet_rotation_in_a_running_world_freezes_and_frees_the_spin() {
+        use crate::pellet::{MaterialKind, PelletSpawn};
+        let mut settings = default_settings();
+        settings.scenario.pellet_rotation = true;
+        let mut world = World::new(settings, ScenarioData::default(), 21).expect("world");
+        let mut spawn = PelletSpawn::new(MaterialKind::Plant, 20.0, Vec2::ZERO);
+        spawn.rotation = 1.0;
+        spawn.angular_velocity = 3.0;
+        let id = world.pellets.spawn(spawn);
+        world.sync_pellet_hash();
+
+        // ON: the pellet keeps turning.
+        world.run(5);
+        let spinning = world.pellets.pose(id).expect("pose");
+        assert!(spinning.rotation != 1.0 && spinning.angular_velocity != 0.0);
+
+        // ON -> OFF (`UpdatePelletRotation(false)`): rotation to zero and frozen from then on.
+        world.settings.scenario.pellet_rotation = false;
+        world.run(5);
+        let frozen = world.pellets.pose(id).expect("pose");
+        assert_eq!((frozen.rotation, frozen.angular_velocity), (0.0, 0.0));
+
+        // OFF -> ON: spin applied again turns the pellet.
+        world.settings.scenario.pellet_rotation = true;
+        let mut pose = world.pellets.pose(id).expect("pose");
+        pose.angular_velocity = 3.0;
+        assert!(world.pellets.set_pose(id, pose));
+        world.run(5);
+        let freed = world.pellets.pose(id).expect("pose");
+        assert!(freed.rotation != 0.0 && freed.angular_velocity != 0.0);
+    }
+
+    #[test]
+    fn a_template_spawn_joins_the_species_its_template_names() {
+        use crate::brain::Brain;
+        let mut world = World::new(default_settings(), ScenarioData::default(), 9).expect("world");
+        let named = |name: &str| {
+            let mut template = TemplateSource::new(
+                "file name",
+                Genome::starter(),
+                GenomeMeta::default(),
+                Brain::starter(),
+            );
+            template.species_name = Some(name.to_owned());
+            template
+        };
+        let spawn = |world: &mut World, template: &TemplateSource| {
+            let id = world
+                .spawn_bibite_from_template(
+                    template,
+                    GrowthAtSpawn::Adult,
+                    Tagging::NoTagging,
+                    "",
+                    Vec2::ZERO,
+                    RandomizeGenes::No,
+                )
+                .expect("spawn");
+            world
+                .bibites
+                .get(id)
+                .expect("record")
+                .meta
+                .species
+                .expect("a species")
+        };
+        // A new name founds a species with that name.
+        let alpha = named("Alpha species");
+        let first = spawn(&mut world, &alpha);
+        assert_eq!(
+            world.species.get(first).expect("record").name(),
+            "Alpha species"
+        );
+        // The same name again joins it instead of founding another.
+        let count = world.species.species_count();
+        assert_eq!(spawn(&mut world, &alpha), first);
+        assert_eq!(world.species.species_count(), count);
+        // Another name founds its own species.
+        let beta = spawn(&mut world, &named("Beta species"));
+        assert_ne!(beta, first);
+        assert_eq!(
+            world.species.get(beta).expect("record").name(),
+            "Beta species"
+        );
+    }
+
+    #[test]
     fn a_template_spawn_is_tagged_the_way_start_genes_from_template_tags_it() {
         use crate::brain::Brain;
         let mut world = World::new(default_settings(), ScenarioData::default(), 9).expect("world");
