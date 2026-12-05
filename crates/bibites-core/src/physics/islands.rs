@@ -53,6 +53,7 @@ pub(super) fn fine_steps(
             baumgarte: config.baumgarte,
             max_linear_correction: config.max_linear_correction,
             linear_slop: config.linear_slop,
+            restitution_velocity_bias: config.restitution_velocity_bias,
         }),
     };
     let global = &mut scratch.solver;

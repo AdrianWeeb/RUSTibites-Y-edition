@@ -48,3 +48,10 @@ Medido con el oráculo f64 de Box2D 2.4 (`ASSUMPTION(BOX2D)`: fórmulas de `b2Co
 - Test rojo preparado: `bouncing_circles_follow_the_oracle` (`#[ignore]` hasta la etapa 2). Tests verdes: `the_oracle_matches_the_closed_form_of_a_head_on_pair`, `plain_and_gripping_circles_follow_the_oracle`.
 - **No cubierto por el oráculo:** cápsulas (bibites), contacto especulativo (hallazgo 3) y bloque de 2 puntos; el oráculo solo tiene círculos.
 - **D6, hallazgo:** en un atasco (225 pellets de planta entre estáticos y un conductor de masa 20 empujando a 20 u/s) el propio oráculo de Box2D 2.4 alcanza 1,9 - 2,7 × la velocidad del conductor; el port, 1,0 - 2,1 ×. Con `k = 2` como estaba, el oráculo no pasaría su propio criterio. La sonda es `jam_probe::jam_speed` (`--ignored --nocapture`). D6 queda por reformular (ver el informe de la etapa).
+
+### Etapa 2 — restitución como `velocityBias`
+- Parámetro `PhysicsConfig::restitution_velocity_bias` (D3; equivalente de Box2D 2.4: `velocityBias = -restitution * vRel` si `vRel < -b2_velocityThreshold`, umbral = `bounce_threshold` 1.0), por defecto `true`; `false` conserva el impulso posterior (`apply_restitution`, Box2D 3). Solo lo lee el solver rígido de un paso. El sesgo se fija tras integrar fuerzas y antes del warm start (`b2ContactSolver::InitializeVelocityConstraints`).
+- Test 1 (`bouncing_circles_follow_the_oracle`) en verde: las diferencias de 29-89 % bajan a las de contacto sin rebote (≤ 5,4 %, orden de contactos del hexágono).
+- Test 2 (`a_dense_jam_throws_nothing_past_three_times_the_driver`) rojo en el atasco más denso (pico 3,63 × con espaciado 4,0; oráculo 2,56 ×), `#[ignore]` hasta la etapa 3.
+- **Fingerprint dorado regenerado (D1):** `16669489463609345664` → `13596153303087941477` (`synthetic_determinism.rs`); 1 hilo = 4 hilos sigue en verde (`golden_synthetic_world_is_bit_deterministic_across_threads_and_checkpoints`). SPEC-001 conserva el hash antiguo como histórico.
+- Rendimiento: no es una optimización; el trabajo neto por contacto es el mismo (un recorrido de inicialización sustituye al de `apply_restitution`). No medido en `PhaseTimings`.

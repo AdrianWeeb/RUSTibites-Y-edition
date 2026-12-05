@@ -562,10 +562,9 @@ mod tests {
         }
     }
 
-    /// SPEC-003 test 1: contact with bounce (the plant pellets' 0.4). RED until stage 2: the port applies the bounce after the iterations
-    /// (`apply_restitution`), Box2D 2.4 fixes it as a `velocityBias` of the contact, so the first 5 ticks differ by 29 - 89 %.
+    /// SPEC-003 test 1: contact with bounce (the plant pellets' 0.4). Was red until stage 2: the port applied the bounce after the iterations
+    /// (`apply_restitution`) where Box2D 2.4 fixes it as a `velocityBias` of the contact, so the first 5 ticks differ by 29 - 89 %.
     #[test]
-    #[ignore = "SPEC-003 stage 2: red until the bounce is a velocityBias of the contact"]
     fn bouncing_circles_follow_the_oracle() {
         for (name, m) in [("bounce", BOUNCE), ("plant", PLANT)] {
             for n in [2, 5, 20] {
@@ -621,6 +620,38 @@ mod jam_probe {
             restitution: m.restitution,
         });
         fixture
+    }
+
+    /// SPEC-003 test 2 (D6): nothing in the jam is thrown faster than 3 times the driver, nor past `max_translation_speed`, nor to NaN. RED today for the
+    /// densest jam (3.63 x with spacing 4.0); stage 3 takes it out.
+    #[test]
+    #[ignore = "SPEC-003 stage 3: red until the dense jam stops throwing pellets"]
+    fn a_dense_jam_throws_nothing_past_three_times_the_driver() {
+        for (label, spacing, drive, m) in [
+            ("plant 4.6 drive 20", 4.6_f32, 20.0_f32, PLANT),
+            ("plant 4.0 drive 20", 4.0, 20.0, PLANT),
+            ("plant 4.6 drive 60", 4.6, 60.0, PLANT),
+            ("plain 4.6 drive 20", 4.6, 20.0, PLAIN),
+        ] {
+            let fixture = jam(spacing, drive, m);
+            let config = PhysicsConfig::default();
+            let mut bodies = port_bodies(&fixture);
+            let mut scratch = PhysicsScratch::new();
+            let driver = bodies.len() - 1;
+            for _ in 0..300 {
+                bodies[driver].vel.x = drive;
+                step(&mut bodies, &config, 1.0 / 30.0, &mut scratch);
+                for body in &bodies[..225] {
+                    let speed = body.vel.length();
+                    assert!(speed.is_finite(), "{label}: NaN velocity");
+                    assert!(
+                        speed <= 3.0 * drive && speed <= config.max_translation_speed,
+                        "{label}: a pellet left at {speed} u/s (limit {} u/s)",
+                        3.0 * drive
+                    );
+                }
+            }
+        }
     }
 
     /// A measurement, not a test (`--ignored --nocapture`): the fastest pellet of a jam against the oracle's, for SPEC-003 decision D6.

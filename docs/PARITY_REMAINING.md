@@ -57,6 +57,6 @@ See [`DEVIATIONS.md`](DEVIATIONS.md) for full rationale:
   - [`crates/bibites-io/tests/synthetic_ci.rs`](../crates/bibites-io/tests/synthetic_ci.rs) — `.bb8`/`.bb8template`/`.bb8settings`/`.zip` migrations, negative health, eggs, animated zones, and 3×20 disk `.zip` + `.bb8state` v2 multi-chunk checkpoint/resume.
   - [`crates/bibites-io/tests/checkpoint_state.rs`](../crates/bibites-io/tests/checkpoint_state.rs) — `.bb8state` v1/v2 sidecar round-trip, corruption, and seed/base/settings rejection using `save_min.zip` fallback.
   - [`crates/bibites-io/tests/nan_positions.rs`](../crates/bibites-io/tests/nan_positions.rs) — `NaN`/`null` position and `d2Size` filtering.
-  - [`crates/bibites-core/tests/synthetic_determinism.rs`](../crates/bibites-core/tests/synthetic_determinism.rs) — locked golden `u64` fingerprint (`16669489463609345664`), 1-thread vs 4-thread bit-exactness, and 3×40 `SimSnapshot` checkpoint/resume.
+  - [`crates/bibites-core/tests/synthetic_determinism.rs`](../crates/bibites-core/tests/synthetic_determinism.rs) — locked golden `u64` fingerprint (`13596153303087941477`), 1-thread vs 4-thread bit-exactness, and 3×40 `SimSnapshot` checkpoint/resume.
 - **Local parity gate (requires `testdata/`):**
   - Run `powershell -ExecutionPolicy Bypass -File scripts\check.ps1 -WithParity`.
