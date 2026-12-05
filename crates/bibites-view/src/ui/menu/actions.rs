@@ -1182,6 +1182,12 @@ impl MenuState {
         self.slider_drag = None;
     }
 
+    /// A new press means the button was let go outside the window: the held sliders (settings and Scenario Editor) let go.
+    pub fn release_stale_sliders(&mut self) {
+        self.slider_release();
+        self.editor_release();
+    }
+
     /// What one wheel notch moves a list of the current screen: the `ScrollRect.scrollSensitivity` of its prefab (100 for the scenario,
     /// save and template lists and the settings pages, 35 for the Tools and Credits tabs).
     #[must_use]

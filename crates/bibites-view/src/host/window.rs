@@ -1,5 +1,6 @@
 //! Interactive macroquad window loop, UI frame caching, input routing and overlays.
 
+use super::button_guard::ButtonGuard;
 use super::*;
 
 // ---------------------------------------------------------------------------
@@ -1069,6 +1070,10 @@ pub(super) fn run_window(
                         menu_dirty = true;
                     }
                 }
+                if is_mouse_button_pressed(MouseButton::Left) {
+                    // A press while a slider is still held: its release happened outside the window (SPEC-012, D2).
+                    state.release_stale_sliders();
+                }
                 if input_log() && is_mouse_button_pressed(MouseButton::Left) {
                     let (mouse_x, mouse_y) = mouse_position();
                     eprintln!(
@@ -1451,6 +1456,7 @@ pub(super) fn run_window(
                 // A press on a screen that scrolls waits for its release: a drag moves the list, a still press is the click.
                 let mut release_click: Option<Vec2> = None;
                 if is_mouse_button_pressed(MouseButton::Left) {
+                    state.release_stale_sliders();
                     let (mouse_x, mouse_y) = mouse_position();
                     let point = Vec2::new(
                         mouse_x * args.width as f32 / screen_width(),
@@ -2681,6 +2687,18 @@ pub fn route_ui_frame(
 /// Reads one frame of input from macroquad into the app's backend-agnostic
 /// [`FrameInput`].
 pub(super) fn gather_input() -> FrameInput {
+    thread_local! {
+        static GUARD: std::cell::Cell<ButtonGuard> = std::cell::Cell::new(ButtonGuard::default());
+    }
+    let mut input = read_input();
+    let mut guard = GUARD.get();
+    input = guard.filter(input);
+    GUARD.set(guard);
+    input
+}
+
+/// The raw frame, as macroquad reports it.
+fn read_input() -> FrameInput {
     let (mouse_x, mouse_y) = mouse_position();
     // `GUIManager.Update`: the only digit hotkeys are 1-4 (the inspector panels).
     let mut digit = None;

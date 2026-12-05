@@ -1,5 +1,6 @@
 //! CLI/window host orchestration for `rustibites-view`.
 
+mod button_guard;
 mod cli;
 mod headless;
 #[cfg(test)]
