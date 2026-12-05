@@ -31,8 +31,8 @@ Sintéticos (sin `testdata/`), en `crates/bibites-io/tests/synthetic_ci.rs` y `s
 ## 4. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Auditoría: suelo `0.4` vs `0.5`, viaje de `ChallengeParameters` y bloques de `data.bin` regenerados frente a copiados; decisiones resueltas y D1-D3 reescritas | (este commit) |
-| 2 | Parámetros de reto: cierre de huecos del viaje carga/exportación + test 2 | — |
+| 1 | Auditoría: suelo `0.4` vs `0.5`, viaje de `ChallengeParameters` y bloques de `data.bin` regenerados frente a copiados; decisiones resueltas y D1-D3 reescritas | `36d6922` |
+| 2 | Parámetros de reto: cierre de huecos del viaje carga/exportación + test 2 | (este commit) |
 | 3 | Regeneración de `data.bin` para saves anteriores a `0.6.0.15` + tests 3-4 | — |
 | 4 | Suelo `0.4.0.0`, migraciones `pelletSpawner` y `plantGrowth` + tests 1 y 5 (o desviación documentada) | — |
 
@@ -59,3 +59,7 @@ Hashes de etapa y notas de auditoría.
 | `data.bin` de saves antiguos | el juego escribe siempre la pila actual | bloques reemplazados por posición; el resto queda en formato antiguo | hueco (D3, etapa 3) |
 
 `PARITY_REMAINING.md` (CORE-P0-5) y `DEVIATIONS.md` D11 se corrigen al cerrar la spec.
+
+### Etapa 2 — parámetros de reto
+- `challenge: Option<ChallengeParameters>` en `WorldContents`, `World` y `ScenarioData` (`bibites-core`). `bibites-io` lo rellena al cargar save y escenario y lo escribe en `settings_file` al exportar ambos; antes solo sobrevivía si la exportación partía del bundle original.
+- Test 2 `challenge_parameters_survive_world_export_round_trip` (`synthetic_ci.rs`): rojo antes del cambio, verde después. Gate `scripts\check.ps1` exit 0.

@@ -1331,6 +1331,7 @@ mod tests {
             phero_towers: vec![PheroTower::new(2, Vec2::new(10.0, 0.0))],
             color_killers: vec![ColorKiller::new(3, Vec2::new(-10.0, 0.0))],
             settings_changers: Vec::new(),
+            challenge: None,
             tags: vec!["tag".to_owned()],
         };
         let world = World::new(default_settings(), scenario, 7).expect("world");

@@ -446,6 +446,7 @@ pub fn load_scenario_bundle(path: impl AsRef<Path>) -> Result<ScenarioBundle> {
         zone_groups: settings_file.zone_groups.clone(),
         bibite_spawns: settings_file.spawns.clone(),
         settings_changers: settings_file.changers.clone(),
+        challenge: settings_file.challenge.clone(),
         initial_pellets: Vec::new(),
         rad_towers: Vec::new(),
         phero_towers: Vec::new(),

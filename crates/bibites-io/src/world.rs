@@ -95,6 +95,7 @@ pub fn scenario_world_contents(scenario: &ScenarioBundle) -> WorldContents {
         zones: scenario.scenario.zones.clone(),
         zone_groups: scenario.scenario.zone_groups.clone(),
         settings_changers: scenario.scenario.settings_changers.clone(),
+        challenge: scenario.scenario.challenge.clone(),
         rad_towers: scenario.scenario.rad_towers.clone(),
         phero_towers: scenario.scenario.phero_towers.clone(),
         color_killers: scenario.scenario.color_killers.clone(),
@@ -172,6 +173,7 @@ pub fn world_contents_from_save(bundle: &SaveBundle) -> Result<WorldContents> {
         zones: explicit_zones,
         zone_groups,
         settings_changers: bundle.settings_file.changers.clone(),
+        challenge: bundle.settings_file.challenge.clone(),
         rad_towers,
         phero_towers,
         color_killers: parse_color_killers(scene, &zones_for_killers)?,
@@ -244,6 +246,7 @@ pub fn save_bundle_from_contents(
     settings_file.zone_groups = contents.zone_groups.clone();
     settings_file.spawns = contents.scene.bibite_spawns.clone();
     settings_file.changers = contents.settings_changers.clone();
+    settings_file.challenge = contents.challenge.clone();
 
     let scene = scene_to_json(contents, base.map(|bundle| &bundle.scene))?;
     let pellets = pellets_to_json(contents);
@@ -370,6 +373,7 @@ pub fn scenario_bundle_from_contents(
     settings_file.zone_groups = contents.zone_groups.clone();
     settings_file.spawns = contents.scene.bibite_spawns.clone();
     settings_file.changers = contents.settings_changers.clone();
+    settings_file.challenge = contents.challenge.clone();
     let scenario = bibites_core::world::ScenarioData {
         name: name.to_owned(),
         version: version.to_owned(),
@@ -377,6 +381,7 @@ pub fn scenario_bundle_from_contents(
         zone_groups: contents.zone_groups.clone(),
         bibite_spawns: contents.scene.bibite_spawns.clone(),
         settings_changers: contents.settings_changers.clone(),
+        challenge: contents.challenge.clone(),
         ..bibites_core::world::ScenarioData::default()
     };
     Ok(ScenarioBundle {
