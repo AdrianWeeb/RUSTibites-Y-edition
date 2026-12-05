@@ -900,6 +900,10 @@ impl World {
 
         // Settings-derived state.
         world.settings = settings.clone();
+        // Every pellet the world creates starts through `MatterPellet.StartPellet` -> `ToggleCollision(pelletCollision)`.
+        world
+            .pellets
+            .set_spawn_rotation_frozen(!settings.scenario.pellet_collision);
         world.bibites = BibiteStore::with_settings(settings.clone());
         world.clock = FixedClock::new(settings.sim_tps);
         world.decay_tps = settings.decay_tps;

@@ -530,13 +530,14 @@ pub(super) fn build_pellet_physics_body(
             phys::prefab::CORPS_RESTITUTION,
         ),
     };
-    // `SettingsUpdater.UpdatePelletRotation`: `freezeRotation = !pelletRotation`, zeroing rotation when disabled.
-    if !settings.scenario.pellet_rotation {
+    // `Rigidbody2D.freezeRotation`: the pellet's own flag (`PelletStore::rotation_frozen`), set by `MatterPellet.ToggleCollision` when it was
+    // created and by `UpdatePelletRotation` / `UpdatePelletCollision` when those settings change. A frozen body has no spin; the rotation
+    // `UpdatePelletRotation` zeroes is zeroed in the store when the setting changes, not here.
+    if pellets.is_rotation_frozen(id) {
         body.inv_inertia = 0.0;
-        body.rot = 0.0;
         body.ang_vel = 0.0;
     }
-    // `MatterPellet.ToggleCollision`: without pellet collision the collider is a trigger and the rotation is frozen.
+    // `MatterPellet.ToggleCollision`: without pellet collision the collider is a trigger.
     let collider = if settings.scenario.pellet_collision {
         phys::Collider::solid(phys::Shape::circle(radius)).with_material(friction, restitution)
     } else {
@@ -583,8 +584,8 @@ pub(super) fn build_egg_physics_body(
 
 /// What the resting-pellet grid is laid out for (world size and pellet physics toggles).
 pub(super) fn pellet_sleep_stamp(settings: &SimSettings) -> [u32; STAMP_LEN] {
-    let flags = u32::from(settings.scenario.pellet_rotation)
-        | (u32::from(settings.scenario.pellet_collision) << 1)
+    // `pelletRotation` is not here: it acts through each pellet's own frozen flag, which marks the pellets it changes.
+    let flags = (u32::from(settings.scenario.pellet_collision) << 1)
         | (u32::from(settings.scenario.pellet_merge) << 2);
     [settings.independents.simulation_size.to_bits(), flags]
 }

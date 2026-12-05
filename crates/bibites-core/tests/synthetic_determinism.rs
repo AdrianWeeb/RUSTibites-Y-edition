@@ -408,3 +408,29 @@ fn slow_motion_steps_charge_the_bodies_and_the_physics_the_step_length() {
         );
     }
 }
+
+#[test]
+fn pellet_rotation_off_is_bit_identical_serial_and_multithreaded_with_pellets_created_during_the_run()
+ {
+    let run = |threads: usize| {
+        let mut world = build_golden_world(threads);
+        let mut settings = world.settings.clone();
+        settings.scenario.pellet_rotation = false;
+        world.apply_settings(settings).expect("valid settings");
+        for tick in 0..60_u32 {
+            if tick % 6 == 0 {
+                let angle = tick as f32;
+                let mut spawn = PelletSpawn::new(
+                    MaterialKind::Plant,
+                    18.0,
+                    Vec2::new(angle.cos() * 30.0, angle.sin() * 30.0),
+                );
+                spawn.angular_velocity = 2.0;
+                let _ = world.spawn_pellet(spawn);
+            }
+            world.tick();
+        }
+        state_fingerprint(&world)
+    };
+    assert_eq!(run(1), run(4));
+}

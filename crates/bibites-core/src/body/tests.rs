@@ -1481,15 +1481,16 @@ mod b2b_physics_tests {
     }
 
     #[test]
-    fn pellets_without_rotation_have_frozen_rotation_and_zero_angle() {
+    fn a_pellets_body_follows_its_own_frozen_rotation_flag() {
+        let settings = SimSettings::game_defaults();
         let make = |rotation_enabled: bool| {
-            let mut settings = SimSettings::game_defaults();
-            settings.scenario.pellet_rotation = rotation_enabled;
             let (mut pellets, _, _, _) = services();
             let mut spawn = crate::pellet::PelletSpawn::new(MaterialKind::Plant, 20.0, Vec2::ZERO);
             spawn.rotation = 1.25;
             spawn.angular_velocity = 3.5;
             let id = pellets.spawn(spawn);
+            // `UpdatePelletRotation`: zeroes the rotation of the pellets that exist and freezes them.
+            pellets.apply_pellet_rotation(rotation_enabled);
             build_pellet_physics_body(&pellets, id, &settings).expect("a body")
         };
         let spinning = make(true);
@@ -1504,20 +1505,32 @@ mod b2b_physics_tests {
     }
 
     #[test]
-    fn pellet_sleep_stamp_invalidates_on_pellet_rotation_and_collision_toggles() {
+    fn pellet_sleep_stamp_invalidates_on_pellet_collision_toggle_and_rotation_marks_pellets() {
         let mut settings = SimSettings::game_defaults();
         let base = pellet_sleep_stamp(&settings);
+        // `pelletRotation` acts through each pellet's frozen flag, which marks the pellets it changes dirty (they wake by themselves).
         settings.scenario.pellet_rotation = !settings.scenario.pellet_rotation;
-        let rot_off = pellet_sleep_stamp(&settings);
-        assert_ne!(
-            base, rot_off,
-            "toggling pellet_rotation must wake sleeping pellets"
-        );
+        assert_eq!(base, pellet_sleep_stamp(&settings));
         settings.scenario.pellet_collision = !settings.scenario.pellet_collision;
-        let both_off = pellet_sleep_stamp(&settings);
         assert_ne!(
-            rot_off, both_off,
+            base,
+            pellet_sleep_stamp(&settings),
             "toggling pellet_collision must wake sleeping pellets"
+        );
+        let (mut pellets, _, _, _) = services();
+        let id = pellets.spawn(crate::pellet::PelletSpawn::new(
+            MaterialKind::Plant,
+            20.0,
+            Vec2::ZERO,
+        ));
+        let mut scratch = Vec::new();
+        pellets.take_phys_dirty(&mut scratch);
+        pellets.apply_pellet_rotation(false);
+        pellets.take_phys_dirty(&mut scratch);
+        assert_eq!(
+            scratch.len(),
+            1,
+            "UpdatePelletRotation must wake the pellets it changes: {id:?}"
         );
     }
 

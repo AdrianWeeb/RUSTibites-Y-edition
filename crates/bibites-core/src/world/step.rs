@@ -2138,6 +2138,16 @@ impl World {
             != self.settings.independents.species_genetic_span
             || settings.independents.species_span_scaling_factor
                 != self.settings.independents.species_span_scaling_factor;
+        // `SettingsUpdater` subscribes `UpdatePelletCollision` and then `UpdatePelletRotation` (without an initial call): they act on the
+        // pellets that exist when the setting changes.
+        if settings.scenario.pellet_collision != self.settings.scenario.pellet_collision {
+            self.pellets
+                .apply_pellet_collision(settings.scenario.pellet_collision);
+        }
+        if settings.scenario.pellet_rotation != self.settings.scenario.pellet_rotation {
+            self.pellets
+                .apply_pellet_rotation(settings.scenario.pellet_rotation);
+        }
         self.bibites.set_settings(settings.clone());
         self.settings = settings;
         if span_edited {

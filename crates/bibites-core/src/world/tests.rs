@@ -6287,6 +6287,182 @@ mod tests {
         );
     }
 
+    /// Applies a change of the scenario settings the way the settings panel does (`SettingsUpdater` reacts to the change).
+    fn change_pellet_settings(world: &mut World, rotation: bool, collision: bool) {
+        let mut settings = world.settings.clone();
+        settings.scenario.pellet_rotation = rotation;
+        settings.scenario.pellet_collision = collision;
+        world.apply_settings(settings).expect("valid settings");
+    }
+
+    fn spinning_pellet(world: &mut World, pos: Vec2) -> crate::ids::PelletId {
+        let mut spawn = crate::pellet::PelletSpawn::new(MaterialKind::Plant, 20.0, pos);
+        spawn.rotation = 1.0;
+        spawn.angular_velocity = 3.0;
+        let id = world.pellets.spawn(spawn);
+        world.sync_pellet_hash();
+        id
+    }
+
+    #[test]
+    fn toggling_pellet_rotation_in_a_running_world_freezes_and_frees_the_spin() {
+        let mut world = World::new(default_settings(), ScenarioData::default(), 21).expect("world");
+        let id = spinning_pellet(&mut world, Vec2::ZERO);
+
+        // ON: the pellet keeps turning.
+        world.run(5);
+        let spinning = world.pellets.pose(id).expect("pose");
+        assert!(spinning.rotation != 1.0 && spinning.angular_velocity != 0.0);
+
+        // ON -> OFF (`UpdatePelletRotation(false)`): rotation to zero and frozen from then on.
+        change_pellet_settings(&mut world, false, true);
+        world.run(5);
+        let frozen = world.pellets.pose(id).expect("pose");
+        assert_eq!((frozen.rotation, frozen.angular_velocity), (0.0, 0.0));
+
+        // OFF -> ON: spin applied again turns the pellet.
+        change_pellet_settings(&mut world, true, true);
+        let mut pose = world.pellets.pose(id).expect("pose");
+        pose.angular_velocity = 3.0;
+        assert!(world.pellets.set_pose(id, pose));
+        world.run(5);
+        let freed = world.pellets.pose(id).expect("pose");
+        assert!(freed.rotation != 0.0 && freed.angular_velocity != 0.0);
+    }
+
+    /// D4: `pelletRotation` OFF freezes only the pellets that exist when it changes; each new pellet starts through
+    /// `StartPellet` -> `ToggleCollision(pelletCollision)`, which with collision ON leaves its rotation free.
+    #[test]
+    fn pellet_rotation_off_freezes_only_the_pellets_that_exist_and_collision_decides_the_new_ones()
+    {
+        let mut world = World::new(default_settings(), ScenarioData::default(), 22).expect("world");
+        let old = spinning_pellet(&mut world, Vec2::new(-40.0, 0.0));
+        change_pellet_settings(&mut world, false, true);
+        assert!(world.pellets.is_rotation_frozen(old));
+        assert_eq!(world.pellets.pose(old).expect("pose").rotation, 0.0);
+
+        // A pellet created after the change, with collision ON, turns.
+        let fresh = spinning_pellet(&mut world, Vec2::new(40.0, 0.0));
+        assert!(!world.pellets.is_rotation_frozen(fresh));
+        world.run(5);
+        let fresh_pose = world.pellets.pose(fresh).expect("pose");
+        assert!(fresh_pose.rotation != 1.0 && fresh_pose.angular_velocity != 0.0);
+        let old_pose = world.pellets.pose(old).expect("pose");
+        assert_eq!((old_pose.rotation, old_pose.angular_velocity), (0.0, 0.0));
+
+        // Collision OFF: the existing pellets freeze and every new one is born frozen (a trigger collider, no spin).
+        change_pellet_settings(&mut world, false, false);
+        assert!(world.pellets.is_rotation_frozen(fresh));
+        let born_frozen = spinning_pellet(&mut world, Vec2::new(0.0, 40.0));
+        assert!(world.pellets.is_rotation_frozen(born_frozen));
+        world.run(5);
+        assert_eq!(
+            world
+                .pellets
+                .pose(born_frozen)
+                .expect("pose")
+                .angular_velocity,
+            0.0
+        );
+
+        // Collision back ON (`ToggleCollision(true)`): the rotation is released although `pelletRotation` is still OFF.
+        change_pellet_settings(&mut world, false, true);
+        for id in [old, fresh, born_frozen] {
+            assert!(!world.pellets.is_rotation_frozen(id));
+        }
+    }
+
+    /// A world made with `pelletRotation` OFF and collision ON (a save or a scenario that says so) creates its pellets through `StartPellet`,
+    /// so they turn: the game applies `UpdatePelletRotation` only when the setting changes, never to the pellets it loads.
+    #[test]
+    fn pellets_of_a_world_made_with_rotation_off_and_collision_on_are_free() {
+        let mut settings = default_settings();
+        settings.scenario.pellet_rotation = false;
+        settings.scenario.pellet_collision = true;
+        let mut world = World::new(settings, ScenarioData::default(), 23).expect("world");
+        let id = spinning_pellet(&mut world, Vec2::ZERO);
+        assert!(!world.pellets.is_rotation_frozen(id));
+        let restored = World::from_contents(world.to_contents()).expect("round trip");
+        let restored_id = restored.pellets.ids().next().expect("a pellet");
+        assert!(!restored.pellets.is_rotation_frozen(restored_id));
+
+        let mut no_collision = default_settings();
+        no_collision.scenario.pellet_collision = false;
+        let mut world = World::new(no_collision, ScenarioData::default(), 24).expect("world");
+        let id = spinning_pellet(&mut world, Vec2::ZERO);
+        assert!(world.pellets.is_rotation_frozen(id));
+    }
+
+    #[test]
+    fn the_frozen_rotation_of_each_pellet_survives_a_checkpoint() {
+        let mut world = World::new(default_settings(), ScenarioData::default(), 25).expect("world");
+        let old = spinning_pellet(&mut world, Vec2::new(-40.0, 0.0));
+        change_pellet_settings(&mut world, false, true);
+        let fresh = spinning_pellet(&mut world, Vec2::new(40.0, 0.0));
+        let snapshot = world.capture_checkpoint_state().expect("capture");
+        let mut other = World::new(default_settings(), ScenarioData::default(), 25).expect("world");
+        other.restore_checkpoint_state(&snapshot).expect("restore");
+        assert!(other.pellets.is_rotation_frozen(old));
+        assert!(!other.pellets.is_rotation_frozen(fresh));
+        assert_eq!(
+            other.pellets.capture_checkpoint(),
+            world.pellets.capture_checkpoint()
+        );
+    }
+
+    #[test]
+    fn a_template_spawn_joins_the_species_its_template_names() {
+        use crate::brain::Brain;
+        let mut world = World::new(default_settings(), ScenarioData::default(), 9).expect("world");
+        let named = |name: &str| {
+            let mut template = TemplateSource::new(
+                "file name",
+                Genome::starter(),
+                GenomeMeta::default(),
+                Brain::starter(),
+            );
+            template.species_name = Some(name.to_owned());
+            template
+        };
+        let spawn = |world: &mut World, template: &TemplateSource| {
+            let id = world
+                .spawn_bibite_from_template(
+                    template,
+                    GrowthAtSpawn::Adult,
+                    Tagging::NoTagging,
+                    "",
+                    Vec2::ZERO,
+                    RandomizeGenes::No,
+                )
+                .expect("spawn");
+            world
+                .bibites
+                .get(id)
+                .expect("record")
+                .meta
+                .species
+                .expect("a species")
+        };
+        // A new name founds a species with that name.
+        let alpha = named("Alpha species");
+        let first = spawn(&mut world, &alpha);
+        assert_eq!(
+            world.species.get(first).expect("record").name(),
+            "Alpha species"
+        );
+        // The same name again joins it instead of founding another.
+        let count = world.species.species_count();
+        assert_eq!(spawn(&mut world, &alpha), first);
+        assert_eq!(world.species.species_count(), count);
+        // Another name founds its own species.
+        let beta = spawn(&mut world, &named("Beta species"));
+        assert_ne!(beta, first);
+        assert_eq!(
+            world.species.get(beta).expect("record").name(),
+            "Beta species"
+        );
+    }
+
     /// `BibiteGenes.StartGenesFromTemplate` tags what it spawns (`speciesTag = tagStyle switch ...`): the species name, `Bibite` and a random number,
     /// the custom text, or no tag. Random and Species tagging did nothing in a live spawn or an egg (only None and Custom were handled). The original's
     /// live All Genes spawn never calls it (it only copies the generation) and stays untagged; this port tags that one too, on the player's request.
