@@ -40,3 +40,11 @@ Sintéticos en `crates/bibites-core/src/physics/tests.rs` y `crates/bibites-core
 
 ## 6. Registro
 Hashes de etapa y notas de auditoría.
+
+### Etapa 1 — auditoría y fixture (oráculo `physics/contact_oracle.rs`)
+Medido con el oráculo f64 de Box2D 2.4 (`ASSUMPTION(BOX2D)`: fórmulas de `b2ContactSolver`/`b2Island`, no contrastadas con una copia de la fuente), dt 1/30, 9 ticks, mover a 10 u/s contra cadenas de 2/5/20 círculos, círculo contra estático y cúmulo hexagonal:
+- **Sin rebote** (fricción 0 o 0,7): el port coincide con el oráculo (cadenas ≤ 0,03 %, pared ≤ 0,03 %); el cúmulo hexagonal difiere 3,4 % (sin fricción) y 5,4 % (con fricción): orden de contactos, no del solver.
+- **Con rebote** (restitución 0,4 = pellet de planta, `prefab::PLANT_RESTITUTION`): difiere 29 % (cadena 2), 48 % (cadena 5), 89 % (cadena 20), 45-58 % (hexágono); contra un estático coincide. **Causa localizada: la restitución** (`apply_restitution`, impulso posterior a las iteraciones, estilo v3) frente a `velocityBias` fijado al inicializar el contacto en 2.4. La fricción y su orden no intervienen en estos fixtures (con rebote cero coinciden).
+- Test rojo preparado: `bouncing_circles_follow_the_oracle` (`#[ignore]` hasta la etapa 2). Tests verdes: `the_oracle_matches_the_closed_form_of_a_head_on_pair`, `plain_and_gripping_circles_follow_the_oracle`.
+- **No cubierto por el oráculo:** cápsulas (bibites), contacto especulativo (hallazgo 3) y bloque de 2 puntos; el oráculo solo tiene círculos.
+- **D6, hallazgo:** en un atasco (225 pellets de planta entre estáticos y un conductor de masa 20 empujando a 20 u/s) el propio oráculo de Box2D 2.4 alcanza 1,9 - 2,7 × la velocidad del conductor; el port, 1,0 - 2,1 ×. Con `k = 2` como estaba, el oráculo no pasaría su propio criterio. La sonda es `jam_probe::jam_speed` (`--ignored --nocapture`). D6 queda por reformular (ver el informe de la etapa).

@@ -2441,6 +2441,8 @@ const GRAB_SCAN_PER_BROADPHASE: usize = 8;
 const ISLANDS_PER_CHUNK: usize = 8;
 
 mod broadphase;
+#[cfg(test)]
+mod contact_oracle;
 mod islands;
 mod narrowphase;
 mod solver;
