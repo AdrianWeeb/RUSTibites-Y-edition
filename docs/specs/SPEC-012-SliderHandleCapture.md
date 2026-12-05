@@ -37,3 +37,30 @@ Un caso del test 1 por cada panel afectado.
 
 ## 6. Registro
 Hashes de etapa y notas de auditoría.
+
+### Etapa 1 — auditoría (sin cambios de código)
+Referencia: `Here/` solo trae `SliderDragHandler.cs` (eventos begin/end drag) y `SettingSlider.SetValueFromSlider`; `UnityEngine.UI.Slider.OnPointerDown` es del motor (no está decompilado). Contrato usado: pulsar el tirador guarda el offset, pulsar la pista salta.
+
+**Ya con offset de pulsación (no se tocan, salvo reutilizar la función):**
+| Slider | Sitio |
+|---|---|
+| Ajustes del menú y TPS | `ui/menu/actions.rs` (`slider_grab`, `HeldSlider`) |
+| Velocidad de tiempo, panel dinámico y ajustes de linaje (`DynSlide`) | `app/sim_editors.rs` (`begin_slider_hold`, `slider_moved`, `*_slider_grab`), `host/window.rs` |
+| Pestaña Position (especies) y tiempo de Gene Analysis | `species_panel/position.rs`, `panels/gene_analysis.rs` (`Drag{grab}` propio, lógica duplicada) |
+
+**Sin offset (saltan al puntero al pulsar):**
+| Slider | Pulsación / arrastre |
+|---|---|
+| Torres | `app/core.rs` `tool_slide` |
+| Colocador de pellets | `app/tools_hud.rs` `pellet_slide` |
+| Zonas, grupos y animadores | `app/tools_hud.rs` `zone_slide` → `animator_actions.rs` `animator_slide` |
+| Materiales | `app/tools_hud.rs` `material_slide` |
+| Bibites por defecto | `app/tools_hud.rs` `bibite_slide` |
+| Genes del Bibite Editor | `app/sim_editors.rs` `editor_gene_press/slide` |
+| Editor de cerebro (peso, sesgo, act) | `editors/brain_editor_ui.rs` `editor_brain_hold`, `BrainDrag::Slider` |
+
+**Hallazgos (fuera del texto original de la spec):**
+- H1: los sliders del Scenario Editor del menú (`editors/scenario_editor.rs` `Drag::{Setting,Zone,Material,Bibite}`, `drag_to`; animadores en `scenario_editor/anim.rs`) saltan todos, incluido `Setting`, que en juego sí tiene offset.
+- H2: la vista de cerebro expandido (`editors/expanded_brain_ui.rs` `expanded_slide`, `ExDrag::Slider`) salta.
+- H3: `slider_grab_on` (`ui/menu/mod.rs`) usa un tirador de ±15 px de referencia; el editor de cerebro anota un tirador de 20 pt: comprobar el semiancho de cada panel en la etapa 2.
+- H4: no hay ninguna detección de foco ni de ratón dentro de la ventana en el código; cada arrastre se suelta solo con `!primary_down` (etapa 3).
