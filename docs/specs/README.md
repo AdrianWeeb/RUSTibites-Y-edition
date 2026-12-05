@@ -12,7 +12,7 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-004](SPEC-004-BibiteGrabJoints.md) | BibiteGrabJoints | borrador | CORE-P0-2 |
 | [SPEC-005](SPEC-005-SenseInputPrecision.md) | SenseInputPrecision | borrador | CORE-P0-4 |
 | [SPEC-006](SPEC-006-UiLayoutReflow.md) | UiLayoutReflow | borrador | UI-P0-1 |
-| [SPEC-007](SPEC-007-ShowTargetsOverlay.md) | ShowTargetsOverlay | aprobada | UI-P0-2 |
+| [SPEC-007](SPEC-007-ShowTargetsOverlay.md) | ShowTargetsOverlay | en curso | UI-P0-2 |
 | [SPEC-008](SPEC-008-InspectorLiveBindings.md) | InspectorLiveBindings | borrador | UI-P0-3 |
 | [SPEC-009](SPEC-009-EditorInputRegression.md) | EditorInputRegression | borrador | UI-P0-4 |
 | [SPEC-010](SPEC-010-WorldToolsEdgeSystems.md) | WorldToolsEdgeSystems | borrador | CORE-P1-1 |
