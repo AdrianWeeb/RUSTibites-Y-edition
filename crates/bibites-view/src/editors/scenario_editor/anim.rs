@@ -31,7 +31,7 @@ pub struct Pointer {
 
 impl EditorState {
     /// The environment an animator action works in (`scale`: pixels per reference pixel of the cursor positions it is given).
-    fn animator_env(&self, scale: f32) -> Env<'_> {
+    pub(super) fn animator_env(&self, scale: f32) -> Env<'_> {
         Env {
             settings: &self.settings,
             zones: &self.scenario.zones,

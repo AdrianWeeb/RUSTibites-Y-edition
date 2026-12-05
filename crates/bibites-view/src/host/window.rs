@@ -2250,6 +2250,8 @@ pub fn route_ui_frame(
         && let Some(ui::UiAction::ToolSlide(field, x0, x1)) = frame.action_at(input.cursor)
     {
         app.tool_drag = Some((field, x0, x1));
+        let track = (f32::from(x0), f32::from(x1));
+        app.press_slider(app.tool_slider_fraction(field), track, input.cursor.x);
     }
     if let Some((field, x0, x1)) = app.tool_drag {
         if input.primary_down || input.primary_released {
@@ -2386,6 +2388,8 @@ pub fn route_ui_frame(
         && let Some(ui::UiAction::PelletSlide(field, x0, x1)) = frame.action_at(input.cursor)
     {
         app.pellet_drag = Some((field, x0, x1));
+        let track = (f32::from(x0), f32::from(x1));
+        app.press_slider(app.pellet_slider_fraction(field), track, input.cursor.x);
     }
     if let Some((field, x0, x1)) = app.pellet_drag {
         if input.primary_down || input.primary_released {
@@ -2493,6 +2497,12 @@ pub fn route_ui_frame(
                 frame.action_at(input.cursor)
         {
             app.dyn_panel.bibite_drag = Some((index, field, x0, x1));
+            let track = (f32::from(x0), f32::from(x1));
+            app.press_slider(
+                app.bibite_slider_fraction(usize::from(index), field),
+                track,
+                input.cursor.x,
+            );
         }
         if let Some((index, field, x0, x1)) = app.dyn_panel.bibite_drag {
             if input.primary_down || input.primary_released {
@@ -2543,6 +2553,12 @@ pub fn route_ui_frame(
                 frame.action_at(input.cursor)
         {
             app.dyn_panel.zone_drag = Some((index, field, x0, x1));
+            let track = (f32::from(x0), f32::from(x1));
+            app.press_slider(
+                app.zone_slider_fraction(index, field),
+                track,
+                input.cursor.x,
+            );
         }
         if let Some((index, field, x0, x1)) = app.dyn_panel.zone_drag {
             if input.primary_down || input.primary_released {
@@ -2568,6 +2584,12 @@ pub fn route_ui_frame(
                 frame.action_at(input.cursor)
         {
             app.dyn_panel.material_drag = Some((kind, field, x0, x1));
+            let track = (f32::from(x0), f32::from(x1));
+            app.press_slider(
+                app.material_slider_fraction(kind, field),
+                track,
+                input.cursor.x,
+            );
         }
         if let Some((kind, field, x0, x1)) = app.dyn_panel.material_drag {
             if input.primary_down || input.primary_released {

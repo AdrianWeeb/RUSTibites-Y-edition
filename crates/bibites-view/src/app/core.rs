@@ -1175,17 +1175,14 @@ impl App {
         let Some(id) = self.selected_tool_id() else {
             return;
         };
-        let scale = crate::ui::UiFrame::scaler(self.camera.screen.x, self.camera.screen.y);
         let span = track.1 - track.0;
         if span <= 0.0 {
             return;
         }
-        crate::tower_panel::slide(
-            &mut self.world,
-            id,
-            field,
-            (cursor_x / scale - track.0) / span,
-        );
+        let Some(x) = self.slider_x(cursor_x) else {
+            return;
+        };
+        crate::tower_panel::slide(&mut self.world, id, field, (x - track.0) / span);
     }
 
     /// What the scene draws for the towers: the placement ghost following the cursor and the

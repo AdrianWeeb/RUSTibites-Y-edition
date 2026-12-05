@@ -89,6 +89,7 @@ impl MenuState {
                 _ => {}
             }
             if self.view == MenuView::ScenarioEditor && self.editor_action(action) {
+                self.editor_hold_slider(point.x, scale);
                 handled = true;
                 continue;
             }

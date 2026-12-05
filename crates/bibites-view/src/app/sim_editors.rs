@@ -318,15 +318,14 @@ impl App {
     /// Moves the time-speed slider to the cursor (`x` in screen px); moving it resumes play
     /// (`TimeController.SetTarget` -> `ForcePlay`).
     pub fn speed_slide(&mut self, track: (f32, f32), cursor_x: f32) {
-        let scale = crate::ui::UiFrame::scaler(self.camera.screen.x, self.camera.screen.y);
         let span = track.1 - track.0;
         if span <= 0.0 {
             return;
         }
-        if !self.slider_moved(cursor_x) {
+        let Some(x) = self.slider_x(cursor_x) else {
             return;
-        }
-        let fraction = ((cursor_x / scale - self.slider_grab - track.0) / span).clamp(0.0, 1.0);
+        };
+        let fraction = ((x - track.0) / span).clamp(0.0, 1.0);
         let (min, max) = (
             (0.1_f32).ln() / 5.0_f32.ln(),
             (100.0_f32).ln() / 5.0_f32.ln(),
@@ -513,11 +512,9 @@ impl App {
         let label = crate::setting_ui_data::SETTING_UI
             .get(index)
             .map_or("setting", |row| row.name);
-        if !self.slider_moved(cursor_x) {
+        let Some(x) = self.slider_x(cursor_x) else {
             return;
-        }
-        let scale = crate::ui::UiFrame::scaler(self.camera.screen.x, self.camera.screen.y);
-        let x = cursor_x / scale - self.slider_grab;
+        };
         let tps = self.tps_defaults;
         self.dyn_edit(label, |settings| {
             crate::dyn_panel::slide_value(settings, index, track, x, tps)
@@ -555,14 +552,24 @@ impl App {
 
     /// Whether the held slider is to follow the pointer at screen `cursor_x`: not while a press on its handle has not moved yet.
     pub(super) fn slider_moved(&mut self, cursor_x: f32) -> bool {
-        match self.slider_press_x {
-            Some(at) if (cursor_x - at).abs() < 0.5 => false,
-            Some(_) => {
-                self.slider_press_x = None;
-                true
-            }
-            None => true,
-        }
+        crate::menu::slider_follow(&mut self.slider_press_x, cursor_x)
+    }
+
+    /// Where the held slider's handle goes (reference px on the track's axis) for the pointer at screen `cursor_x`: the pointer less the offset
+    /// the press took, `None` while a press on the handle has not moved. Every held slider of the game reads its value from this.
+    pub(crate) fn slider_x(&mut self, cursor_x: f32) -> Option<f32> {
+        let scale = crate::ui::UiFrame::scaler(self.camera.screen.x, self.camera.screen.y);
+        self.slider_moved(cursor_x)
+            .then(|| cursor_x / scale - self.slider_grab)
+    }
+
+    /// A press at screen `cursor_x` takes a slider whose handle sits at `fraction` of `track` (reference px; `None`: no handle to take): the
+    /// press holds it by the handle or, on the track, moves the handle under the pointer.
+    pub fn press_slider(&mut self, fraction: Option<f32>, track: (f32, f32), cursor_x: f32) {
+        let scale = crate::ui::UiFrame::scaler(self.camera.screen.x, self.camera.screen.y);
+        let grab = fraction
+            .and_then(|fraction| crate::menu::slider_grab_at(fraction, track, cursor_x / scale));
+        self.begin_slider_hold(grab, cursor_x);
     }
 
     /// Whether a settings animator animates the setting of row `index`: it cannot be edited by hand meanwhile (`SetInteractable(false)`).
@@ -1503,6 +1510,14 @@ impl App {
 
     /// A gene slider of the editor was pressed on its track (`gene`, the track's ends in reference px).
     pub fn editor_gene_press(&mut self, gene: u8, track: (f32, f32), cursor_x: f32) {
+        let fraction = self.bibite_editor.as_ref().map(|session| {
+            let def = &bibites_core::genome::GENE_DEFS
+                [usize::from(gene).min(bibites_core::genome::N_GENES - 1)];
+            let value =
+                session.model.genes()[usize::from(gene).min(bibites_core::genome::N_GENES - 1)];
+            (value - def.min) / (def.max - def.min)
+        });
+        self.press_slider(fraction, track, cursor_x);
         if let Some(session) = self.bibite_editor.as_mut() {
             session.view.drag = Some((gene, track.0 as u16, track.1 as u16));
             session.view.focus = None;
@@ -1512,7 +1527,12 @@ impl App {
 
     /// The held slider follows the cursor (`Slider.UpdateDrag`).
     pub fn editor_gene_slide(&mut self, cursor_x: f32) {
-        let scale = crate::ui::UiFrame::scaler(self.camera.screen.x, self.camera.screen.y);
+        if self.bibite_editor.is_none() {
+            return;
+        }
+        let Some(x) = self.slider_x(cursor_x) else {
+            return;
+        };
         let Some(session) = self.bibite_editor.as_mut() else {
             return;
         };
@@ -1520,12 +1540,7 @@ impl App {
             return;
         };
         let gene = usize::from(gene).min(bibites_core::genome::N_GENES - 1);
-        let value = crate::template_editor_ui::value_at(
-            gene,
-            f32::from(x0),
-            f32::from(x1),
-            cursor_x / scale,
-        );
+        let value = crate::template_editor_ui::value_at(gene, f32::from(x0), f32::from(x1), x);
         session.model.set_gene(gene, value);
     }
 

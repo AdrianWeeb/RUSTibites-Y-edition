@@ -280,6 +280,26 @@ pub(crate) fn slider_grab_on(handle: f32, x: f32, scale: f32) -> Option<f32> {
     (off.abs() <= SLIDER_HANDLE_HALF * scale).then_some(off)
 }
 
+/// [`slider_grab_on`] for a slider whose handle sits at `fraction` (`0..=1`) of the track `track` (reference px): how far from the handle's middle a
+/// press at `x` (reference px) is, `None` when it is on the track (`Slider.OnPointerDown`).
+pub(crate) fn slider_grab_at(fraction: f32, track: (f32, f32), x: f32) -> Option<f32> {
+    let handle = track.0 + fraction.clamp(0.0, 1.0) * (track.1 - track.0);
+    slider_grab_on(handle, x, 1.0)
+}
+
+/// Whether a held slider follows the pointer at `x`: not while a press on its handle (`press_x`, where it was) has not moved yet. The first
+/// movement frees it for good (`press_x` goes), so the value then follows the pointer's travel from the offset the press took.
+pub(crate) fn slider_follow(press_x: &mut Option<f32>, x: f32) -> bool {
+    match *press_x {
+        Some(at) if (x - at).abs() < 0.5 => false,
+        Some(_) => {
+            *press_x = None;
+            true
+        }
+        None => true,
+    }
+}
+
 /// Interactive menu state (also used by the deterministic screenshot path).
 #[derive(Clone, Debug)]
 pub struct MenuState {

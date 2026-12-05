@@ -1001,10 +1001,26 @@ impl App {
         }
     }
 
+    /// Where the handle of parameter `param`'s slider stands on its track (`0..=1`).
+    #[must_use]
+    pub fn expanded_slider_fraction(&self, param: u8) -> Option<f32> {
+        let param = Param::from_index(usize::from(param))?;
+        let value = self.expanded_brain.as_ref()?.model.param(param);
+        Some(crate::dyn_panel::fraction_range(
+            LINEAR,
+            param.min(),
+            param.max(),
+            param.default_value(),
+            value,
+        ))
+    }
+
     /// A parameter's slider follows the cursor (`SettingSlider.SetValueFromSlider`: a linear map of the track).
     fn expanded_slide(&mut self, param: u8, track: (f32, f32), cursor_x: f32) {
-        let scale = UiFrame::scaler(self.camera.screen.x, self.camera.screen.y);
         let span = track.1 - track.0;
+        let Some(x) = self.slider_x(cursor_x) else {
+            return;
+        };
         let (Some(param), Some(session)) = (
             Param::from_index(usize::from(param)),
             self.expanded_brain.as_mut(),
@@ -1014,7 +1030,7 @@ impl App {
         if span <= 0.0 {
             return;
         }
-        let fraction = ((cursor_x / scale - track.0) / span).clamp(0.0, 1.0);
+        let fraction = ((x - track.0) / span).clamp(0.0, 1.0);
         let value = value_range(
             LINEAR,
             param.min(),
@@ -1104,6 +1120,10 @@ impl App {
                     Some(ExAction::Slide(param, x0, x1)) => Some(ExDrag::Slider(param, x0, x1)),
                     _ => session.view.drag,
                 };
+            }
+            if let Some(ExAction::Slide(param, x0, x1)) = action {
+                let track = (f32::from(x0), f32::from(x1));
+                self.press_slider(self.expanded_slider_fraction(param), track, cursor.x);
             }
         }
         let Some(drag) = self
@@ -1465,6 +1485,22 @@ mod tests {
         assert_eq!(layout.title[1], 250.4);
         assert_eq!(layout.rows[0][1], 250.4 + 70.0);
         assert_eq!(layout.rows[1][1] - layout.rows[0][1], 60.0);
+    }
+
+    #[test]
+    fn an_expanded_view_slider_keeps_the_offset_of_a_press_on_its_handle() {
+        use crate::app::slider_hold_tests::{TRACK, check_slider};
+        let mut app = app_with_bibite();
+        open_view(&mut app);
+        let param = Param::LinearSynapseAttraction.index() as u8;
+        check_slider(
+            &mut app,
+            |app, x| {
+                app.press_slider(app.expanded_slider_fraction(param), TRACK, x);
+            },
+            |app| app.expanded_slider_fraction(param),
+            |app, x| app.expanded_slide(param, TRACK, x),
+        );
     }
 
     #[test]

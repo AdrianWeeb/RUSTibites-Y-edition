@@ -64,3 +64,9 @@ Referencia: `Here/` solo trae `SliderDragHandler.cs` (eventos begin/end drag) y 
 - H2: la vista de cerebro expandido (`editors/expanded_brain_ui.rs` `expanded_slide`, `ExDrag::Slider`) salta.
 - H3: `slider_grab_on` (`ui/menu/mod.rs`) usa un tirador de ±15 px de referencia; el editor de cerebro anota un tirador de 20 pt: comprobar el semiancho de cada panel en la etapa 2.
 - H4: no hay ninguna detección de foco ni de ratón dentro de la ventana en el código; cada arrastre se suelta solo con `!primary_down` (etapa 3).
+
+### Etapa 2 — offset de pulsación
+- Función compartida: `menu::slider_grab_at` (offset de una pulsación según dónde está el tirador) y `menu::slider_follow` (no se mueve hasta que el puntero lo hace), en `ui/menu/mod.rs`. En juego, `App::press_slider` guarda el offset y `App::slider_x` da la posición del arrastre; `speed_slide` y `dyn_slide` pasan a usarlo.
+- Paneles con offset ahora: torres, pellets, zonas/grupos/plantillas/animadores, materiales, bibites por defecto, genes, editor de cerebro, cerebro expandido y Scenario Editor (`EditorState::hold_slider`). Dónde está el tirador lo dice cada panel (`app/slider_hold.rs`, `editor_brain_slider_fraction`, `expanded_slider_fraction`, `EditorState::drag_handle`).
+- Tests (tests 1-2): `app/slider_hold_tests.rs` (`check_slider`: pulsar el tirador no mueve, arrastrar Δx mueve según Δx, pulsar la pista salta) con un caso por panel: torre, pellets, zona, material, bibite, animador, gene, cerebro, cerebro expandido y Scenario Editor (ajuste y material).
+- Sin tocar: Position y Gene Analysis (su `Drag{grab}` propio ya cumplía; la duplicación queda como deuda anotada).

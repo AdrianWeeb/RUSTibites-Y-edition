@@ -140,6 +140,11 @@ pub struct EditorState {
     pub popup: Option<EditorPopup>,
     /// Slider being dragged.
     pub drag: Option<Drag>,
+    /// How far (reference px) from its handle's middle the press that holds the slider took it: the value follows the pointer's travel from
+    /// there (`Slider.OnPointerDown`), 0 for a press on the track, which moves the handle under the pointer.
+    pub grab: f32,
+    /// Where the pointer was (reference px) when a press took a slider by its handle: nothing changes until it moves.
+    pub press_x: Option<f32>,
     /// Zone items whose edit section is open: `(list, index)`.
     pub open_items: Vec<(u8, u16)>,
     /// Name typed into the save form.
@@ -187,6 +192,8 @@ impl EditorState {
             dyn_state: DynState::default(),
             popup: None,
             drag: None,
+            grab: 0.0,
+            press_x: None,
             open_items: Vec::new(),
             save_name: String::new(),
             save_description: String::new(),
@@ -583,8 +590,88 @@ impl EditorState {
         }
     }
 
+    /// A press at reference-px `x` has just taken the slider now held (if any): on its handle the value stays until the pointer moves, on
+    /// the track it follows the pointer at once.
+    pub fn hold_slider(&mut self, x: f32, tps_defaults: [i32; 5]) {
+        let grab = self.drag.and_then(|drag| {
+            let (track, fraction) = self.drag_handle(drag, tps_defaults)?;
+            crate::menu::slider_grab_at(fraction, track, x)
+        });
+        self.grab = grab.unwrap_or(0.0);
+        self.press_x = grab.map(|_| x);
+    }
+
+    /// The track (reference px) of a held slider and where its handle stands on it (`0..=1`).
+    fn drag_handle(&self, drag: Drag, tps_defaults: [i32; 5]) -> Option<((f32, f32), f32)> {
+        use crate::zone_editor as ze;
+        let size = self.settings.independents.simulation_size;
+        let (track, info, value) = match drag {
+            Drag::Setting(index, x0, x1) => {
+                let row = crate::setting_ui_data::SETTING_UI.get(usize::from(index))?;
+                let (mode, _) = dyn_panel::slider_info_or_default(row);
+                let fraction = dyn_panel::fraction_of(
+                    mode,
+                    row,
+                    dyn_panel::default_of(row, tps_defaults),
+                    dyn_panel::read_value(&self.settings, row),
+                );
+                return Some(((f32::from(x0), f32::from(x1)), fraction));
+            }
+            Drag::Zone(zone, field, x0, x1) => {
+                let (info, value) = match ze::zone_ref(zone) {
+                    ze::ZoneRef::Animator(_) | ze::ZoneRef::Creator => {
+                        let env = self.animator_env(1.0);
+                        self.animator
+                            .slider(&self.scenario.settings_changers, &env, zone, field)?
+                    }
+                    ze::ZoneRef::Group(group) => (
+                        ze::group_slider_info(field)?,
+                        ze::group_value_of(self.scenario.zone_groups.get(group)?, field),
+                    ),
+                    ze::ZoneRef::Zone(index) => {
+                        let zone = self.scenario.zones.get(index)?;
+                        (
+                            ze::slider_info(zone, field, size)?,
+                            ze::value_of(zone, field),
+                        )
+                    }
+                    ze::ZoneRef::Template(group) => {
+                        let zone = &self.scenario.zone_groups.get(group)?.template;
+                        (
+                            ze::slider_info(zone, field, size)?,
+                            ze::value_of(zone, field),
+                        )
+                    }
+                };
+                ((f32::from(x0), f32::from(x1)), info, value)
+            }
+            Drag::Material(kind, field, x0, x1) => {
+                let material = ze::material_kind(kind);
+                let info = ze::material_slider_info(material, field)?;
+                let value = ze::material_value(self.settings.materials.get(material), field);
+                ((f32::from(x0), f32::from(x1)), info, value)
+            }
+            Drag::Bibite(index, field, x0, x1) => {
+                let row = self.scenario.bibite_spawns.get(usize::from(index))?;
+                let info = crate::bibite_editor::slider_info(field)?;
+                (
+                    (f32::from(x0), f32::from(x1)),
+                    info,
+                    crate::bibite_editor::value_of(row, field),
+                )
+            }
+        };
+        let fraction =
+            dyn_panel::fraction_range(info.mode, info.min, info.max, info.default, value);
+        Some((track, fraction))
+    }
+
     /// Moves the slider being dragged to reference-px position `x`.
     pub fn drag_to(&mut self, x: f32, tps_defaults: [i32; 5]) -> bool {
+        if self.drag.is_none() || !crate::menu::slider_follow(&mut self.press_x, x) {
+            return false;
+        }
+        let x = x - self.grab;
         match self.drag {
             Some(Drag::Setting(index, x0, x1)) => dyn_panel::slide_value(
                 &mut self.settings,
@@ -1406,4 +1493,58 @@ pub fn build(captured: &Node, input: &EditorInput<'_>) -> Option<EditorBuild> {
         tips.extend(popup_tips);
     }
     Some(EditorBuild { root, hits, tips })
+}
+
+#[cfg(test)]
+mod slider_tests {
+    use super::*;
+    use crate::app::slider_hold_tests::{TRACK, check_slider};
+
+    fn editor() -> EditorState {
+        EditorState::new(
+            PathBuf::new(),
+            SimSettings::default(),
+            ScenarioData::default(),
+            None,
+            String::new(),
+            String::new(),
+        )
+    }
+
+    /// The Scenario Editor's sliders (a setting row, a material block) hold a press on their handle as the in-game panels do.
+    #[test]
+    fn the_scenario_editors_sliders_keep_the_offset_of_a_press_on_their_handle() {
+        let tps = [0; 5];
+        let (x0, x1) = (TRACK.0 as u16, TRACK.1 as u16);
+        let material = |ed: &mut EditorState, x: f32| {
+            ed.apply(
+                UiAction::MaterialSlide(0, crate::zone_editor::MAT_ENERGY, x0, x1),
+                tps,
+            );
+            ed.hold_slider(x, tps);
+            ed.drag_to(x, tps);
+        };
+        let fraction =
+            |ed: &EditorState| ed.drag_handle(ed.drag?, tps).map(|(_, fraction)| fraction);
+        let mut ed = editor();
+        check_slider(&mut ed, material, fraction, |ed, x| {
+            ed.drag_to(x, tps);
+        });
+        // A setting row (the first one that has a slider) the same way.
+        let index = (0..crate::setting_ui_data::SETTING_UI.len())
+            .find(|&index| {
+                crate::setting_ui_data::SETTING_UI[index].kind
+                    != crate::setting_ui_data::SettingUiKind::Bool
+            })
+            .expect("a slider row") as u16;
+        let setting = |ed: &mut EditorState, x: f32| {
+            ed.apply(UiAction::DynSlide(index, x0, x1), tps);
+            ed.hold_slider(x, tps);
+            ed.drag_to(x, tps);
+        };
+        let mut ed = editor();
+        check_slider(&mut ed, setting, fraction, |ed, x| {
+            ed.drag_to(x, tps);
+        });
+    }
 }

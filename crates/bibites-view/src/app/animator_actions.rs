@@ -194,19 +194,23 @@ impl App {
         cursor_x: f32,
     ) {
         let scale = crate::ui::UiFrame::scaler(self.camera.screen.x, self.camera.screen.y);
+        let Some(x) = self.slider_x(cursor_x) else {
+            return;
+        };
         let zones = self.explicit_zone_settings();
         let env = Env {
             settings: &self.world.settings,
             zones: &zones,
             scale,
         };
+        // `Session::slide` reads screen px: the offset the press took is already taken off.
         self.animator.slide(
             &mut self.world.settings_changers,
             &env,
             reference,
             field,
             track,
-            cursor_x,
+            x * scale,
         );
     }
 
