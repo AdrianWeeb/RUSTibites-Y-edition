@@ -3,11 +3,12 @@
 Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`template/SPEC-000-Template.md`](template/SPEC-000-Template.md).
 `docs/spec/` (singular) contiene las specs históricas por módulo y no se mezcla con este índice.
 
-**Foco actual:** lote 1 (SPEC-011, SPEC-012; SPEC-007 cerrada), aprobadas; una etapa o spec por chat.
+**Foco actual:** lote 1 (SPEC-011, SPEC-012; SPEC-002 y SPEC-007 cerradas), aprobadas; una etapa o spec por chat.
 
 | Spec | Título | Estado | Ítem de `PARITY_REMAINING.md` |
 |---|---|---|---|
 | [SPEC-001](SPEC-001-SlowMotionSteps.md) | SlowMotionSteps | cerrada | CORE-P0-3 |
+| [SPEC-002](SPEC-002-SaveFloorAndDataBin.md) | SaveFloorAndDataBin | cerrada | CORE-P0-5 |
 | [SPEC-003](SPEC-003-EarlyContactImpulse.md) | EarlyContactImpulse | borrador | CORE-P0-1 |
 | [SPEC-004](SPEC-004-BibiteGrabJoints.md) | BibiteGrabJoints | borrador | CORE-P0-2 |
 | [SPEC-005](SPEC-005-SenseInputPrecision.md) | SenseInputPrecision | borrador | CORE-P0-4 |

@@ -225,3 +225,43 @@ fn multi_chunk_checkpoint_resume_via_disk_save_and_v2_sidecar_is_bit_exact() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// SPEC-002 test 2: the challenge definition (exit, scoring, stars, champion) survives load -> world -> export -> reload.
+#[test]
+fn challenge_parameters_survive_world_export_round_trip() {
+    use bibites_io::{load_save_bundle, parse_settings_json, write_save_bundle};
+
+    let fx = fixtures_dir();
+    let text = std::fs::read_to_string(fx.join("settings/save_settings.bb8settings"))
+        .expect("read settings fixture");
+    let challenge = parse_settings_json(&text)
+        .expect("parse settings fixture")
+        .challenge
+        .expect("fixture has a challenge");
+
+    let dir = scratch_dir("challenge");
+    let mut bundle = load_save_bundle(fx.join("bundles/save_min.zip")).expect("load save_min");
+    bundle.settings_file.challenge = Some(challenge.clone());
+    let source = dir.join("challenge_source.zip");
+    write_save_bundle(&bundle, &source).expect("write challenge save");
+
+    let reloaded = load_save_bundle(&source).expect("reload challenge save");
+    assert_eq!(
+        reloaded.settings_file.challenge.as_ref(),
+        Some(&challenge),
+        "bundle write/read keeps the challenge"
+    );
+
+    // A world loaded from the save and exported again (the path of `save_world_contents`).
+    let contents = load_world_contents(&source, None).expect("world contents");
+    let world = World::from_contents(contents).expect("build world");
+    let exported = dir.join("challenge_exported.zip");
+    save_world_contents(&exported, &world.to_contents()).expect("export world");
+    let again = load_save_bundle(&exported).expect("load exported save");
+    assert_eq!(
+        again.settings_file.challenge.as_ref(),
+        Some(&challenge),
+        "exported world keeps the challenge"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}

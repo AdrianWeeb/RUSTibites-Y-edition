@@ -649,6 +649,8 @@ pub struct World {
     pub zone_groups: Vec<settings::ZoneGroupSettings>,
     /// Settings animators (`settingsChangers`; drive phase 2 of the tick).
     pub settings_changers: Vec<SettingsChanger>,
+    /// Challenge definition carried through load/export (`ScenarioSettings.challengeParameters`).
+    pub challenge: Option<ChallengeParameters>,
     /// Decoded templates available to the spawner (`TemplateSource` contract).
     pub templates: Vec<TemplateSource>,
     /// Spawner cadence accumulator (1 s scaled coroutine in the game).
@@ -783,6 +785,7 @@ impl World {
             bibite_spawns: Vec::new(),
             zone_groups: Vec::new(),
             settings_changers: Vec::new(),
+            challenge: None,
             templates: Vec::new(),
             spawner_accumulator: 0.0,
             spawn_progress: Vec::new(),
@@ -971,6 +974,7 @@ impl World {
             group.zones.clear();
         }
         world.settings_changers = scenario.settings_changers;
+        world.challenge = scenario.challenge;
         world
             .animator_started
             .resize(world.settings_changers.len(), false);

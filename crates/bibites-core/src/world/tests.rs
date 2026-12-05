@@ -644,6 +644,42 @@ mod tests {
     }
 
     #[test]
+    fn a_save_from_an_older_stack_exports_the_whole_current_stack() {
+        // SPEC-002: the game always writes the four blocks (`SaveSystem.Start` stack); a data.bin loaded from a
+        // version with fewer blocks must not be written back with the missing ones absent.
+        let mut world = default_zip_world();
+        let logger = world.data_logger.clone().save_state_bin();
+        let tracker = world.data_logger.clone().save_tracker_bin(0, 0);
+        let old = crate::data_bin::join_blocks(&[&logger, &tracker]);
+        world.data_bin = old;
+        world.scenario_version = "0.6.0a12".to_owned();
+        let data = world.data_bin_for_save();
+        let blocks = crate::data_bin::split_blocks(&data).expect("a data.bin");
+        assert_eq!(blocks.len(), 4, "logger, tracker, species and zones");
+        assert_eq!(blocks[crate::data_bin::LOGGER_BLOCK], logger.as_slice());
+        assert_eq!(
+            crate::data_bin::zone_entries(blocks[crate::data_bin::ZONE_BLOCK]).len(),
+            world.zones.zones.len(),
+            "every zone has its log"
+        );
+        // Idempotent: loading what was written and writing it again changes nothing.
+        let mut again = default_zip_world();
+        again.data_bin = data.clone();
+        again.scenario_version = "0.6.3a3".to_owned();
+        assert_eq!(again.data_bin_for_save(), data);
+        // A block of the stack the core does not know (past the four it writes) is kept as loaded.
+        let mut extra = default_zip_world();
+        let unknown: &[u8] = &[1, 2, 3, 4, 5];
+        let with_extra = [logger.as_slice(), tracker.as_slice(), &[], &[], unknown];
+        extra.data_bin = crate::data_bin::join_blocks(&with_extra);
+        extra.scenario_version = "0.6.0a12".to_owned();
+        let kept = extra.data_bin_for_save();
+        let kept_blocks = crate::data_bin::split_blocks(&kept).expect("a data.bin");
+        assert_eq!(kept_blocks.len(), 5);
+        assert_eq!(kept_blocks[4], unknown);
+    }
+
+    #[test]
     fn the_genes_are_logged_when_an_hour_is_full() {
         use crate::datalog::group;
         let mut world = default_zip_world();
@@ -1331,6 +1367,7 @@ mod tests {
             phero_towers: vec![PheroTower::new(2, Vec2::new(10.0, 0.0))],
             color_killers: vec![ColorKiller::new(3, Vec2::new(-10.0, 0.0))],
             settings_changers: Vec::new(),
+            challenge: None,
             tags: vec!["tag".to_owned()],
         };
         let world = World::new(default_settings(), scenario, 7).expect("world");

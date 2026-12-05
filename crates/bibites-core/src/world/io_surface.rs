@@ -195,6 +195,8 @@ pub struct WorldContents {
     pub zone_groups: Vec<settings::ZoneGroupSettings>,
     /// `settingsChangers` animators (from the settings file).
     pub settings_changers: Vec<SettingsChanger>,
+    /// Challenge definition (`ScenarioSettings.challengeParameters`), when the scenario is a challenge.
+    pub challenge: Option<ChallengeParameters>,
     /// Radiation towers (`radTowers`).
     pub rad_towers: Vec<RadTower>,
     /// Pheromone towers (`pheroTowers`; runtime spot ids are not serialized).
@@ -288,6 +290,8 @@ pub struct ScenarioData {
     pub color_killers: Vec<ColorKiller>,
     /// Settings animators (`settingsChangers`, spec 04 §7.1).
     pub settings_changers: Vec<SettingsChanger>,
+    /// Challenge definition, when the scenario is a challenge.
+    pub challenge: Option<ChallengeParameters>,
     /// Scenario tags (free-form strings).
     pub tags: Vec<String>,
 }
@@ -930,6 +934,7 @@ impl World {
             zones,
             zone_groups,
             settings_changers: self.settings_changers.clone(),
+            challenge: self.challenge.clone(),
             rad_towers,
             phero_towers,
             color_killers,
@@ -965,6 +970,7 @@ impl World {
             zones,
             zone_groups,
             settings_changers,
+            challenge,
             rad_towers,
             phero_towers,
             color_killers,
@@ -1042,6 +1048,7 @@ impl World {
             phero_towers,
             color_killers,
             settings_changers,
+            challenge,
             tags: scene.tags.clone(),
         };
         let mut world = Self::new(settings, scenario, seed)?;
