@@ -3,10 +3,24 @@
 Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`template/SPEC-000-Template.md`](template/SPEC-000-Template.md).
 `docs/spec/` (singular) contiene las specs históricas por módulo y no se mezcla con este índice.
 
-**Foco actual:** ninguno (SPEC-001 cerrada; siguiente ítem P0 en `docs/PARITY_REMAINING.md`).
+**Foco actual:** lote 1 (SPEC-007, SPEC-011, SPEC-012), todas aprobadas; una etapa o spec por chat.
 
 | Spec | Título | Estado | Ítem de `PARITY_REMAINING.md` |
 |---|---|---|---|
 | [SPEC-001](SPEC-001-SlowMotionSteps.md) | SlowMotionSteps | cerrada | CORE-P0-3 |
+| [SPEC-003](SPEC-003-EarlyContactImpulse.md) | EarlyContactImpulse | borrador | CORE-P0-1 |
+| [SPEC-004](SPEC-004-BibiteGrabJoints.md) | BibiteGrabJoints | borrador | CORE-P0-2 |
+| [SPEC-005](SPEC-005-SenseInputPrecision.md) | SenseInputPrecision | borrador | CORE-P0-4 |
+| [SPEC-006](SPEC-006-UiLayoutReflow.md) | UiLayoutReflow | borrador | UI-P0-1 |
+| [SPEC-007](SPEC-007-ShowTargetsOverlay.md) | ShowTargetsOverlay | aprobada | UI-P0-2 |
+| [SPEC-008](SPEC-008-InspectorLiveBindings.md) | InspectorLiveBindings | borrador | UI-P0-3 |
+| [SPEC-009](SPEC-009-EditorInputRegression.md) | EditorInputRegression | borrador | UI-P0-4 |
+| [SPEC-010](SPEC-010-WorldToolsEdgeSystems.md) | WorldToolsEdgeSystems | borrador | CORE-P1-1 |
+| [SPEC-011](SPEC-011-PelletRotationAndSpawnSpecies.md) | PelletRotationAndSpawnSpecies | aprobada | CORE-P1-2 |
+| [SPEC-012](SPEC-012-SliderHandleCapture.md) | SliderHandleCapture | aprobada | UI-P1-1 |
+| [SPEC-013](SPEC-013-SettingsPopupsAndTooltips.md) | SettingsPopupsAndTooltips | borrador | UI-P1-2 |
+| [SPEC-014](SPEC-014-VisualShaderPolish.md) | VisualShaderPolish | borrador | UI-P1-3 |
+
+UI-P1-4 (informes de testers sin reproducir) no tiene spec: se abre cuando haya datos de reproducción.
 
 Estados: `borrador` → `aprobada` → `en curso` → `cerrada`.

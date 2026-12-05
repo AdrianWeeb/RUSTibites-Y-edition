@@ -9,6 +9,8 @@ Idioma: respuestas, specs y changelog en español; código, identificadores, tes
 - Estados: `borrador` → `aprobada` → `en curso` → `cerrada` (en la cabecera de la spec y en `docs/specs/README.md`).
 - Cambiar el alcance = editar la spec antes que el código. Numeración: `SPEC-NNN-NombreCorto.md`.
 - Spec de paridad: verifica fórmula y flujo exactos en `Here/` antes de implementar.
+- Sin capturas del juego: la referencia es el C# de `Here/` y el cierre se apoya en tests sintéticos; una comparación con capturas es verificación local opcional, nunca requisito de cierre.
+- Una spec que junta piezas independientes se mantiene entera; si una etapa se atasca, se saca a su propia spec (nuevo `SPEC-NNN`, enlazada desde la original) y la original sigue sin ella.
 
 ## Sesión (ahorro de contexto)
 - Lee solo `CLAUDE.md`, `docs/specs/README.md` y la `SPEC-NNN` activa.
