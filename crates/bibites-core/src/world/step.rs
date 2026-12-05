@@ -1164,7 +1164,7 @@ impl World {
         crate::data_bin::zone_block(&entries)
     }
 
-    /// The `data.bin` a save carries: the loaded one with its species and zone blocks written afresh from
+    /// The `data.bin` a save carries: the game's whole stack (Graphs, tracker, species and zone blocks) written afresh from
     /// the logs, or (a world that was not loaded from a game save) a blank history around those blocks once a
     /// species or a zone has been logged.
     pub(super) fn data_bin_for_save(&self) -> Vec<u8> {
@@ -1177,27 +1177,16 @@ impl World {
         let deaths = i32::try_from(logger.deaths_since_log).unwrap_or(i32::MAX);
         let logger_block = logger.save_state_bin();
         let tracker_block = logger.save_tracker_bin(births, deaths);
+        if let Some(blocks) = loaded.as_ref().filter(|blocks| !blocks.is_empty()) {
+            // The game writes its whole stack from the live state whatever version the save was loaded from; blocks past
+            // the four the core writes (a stack the core does not know) are kept as loaded.
+            let mut stack: Vec<&[u8]> = vec![&logger_block, &tracker_block, &species, &zones];
+            stack.extend(blocks.iter().skip(stack.len()).copied());
+            return crate::data_bin::join_blocks(&stack);
+        }
         if !self.data_bin.is_empty() {
-            let mut data = self.data_bin.clone();
-            for (index, block) in [
-                (crate::data_bin::LOGGER_BLOCK, &logger_block),
-                (crate::data_bin::TRACKER_BLOCK, &tracker_block),
-            ] {
-                if let Some(replaced) = crate::data_bin::replace_block(&data, index, block) {
-                    data = replaced;
-                }
-            }
-            if let Some(replaced) =
-                crate::data_bin::replace_block(&data, crate::data_bin::SPECIES_BLOCK, &species)
-            {
-                data = replaced;
-            }
-            if let Some(replaced) =
-                crate::data_bin::replace_block(&data, crate::data_bin::ZONE_BLOCK, &zones)
-            {
-                data = replaced;
-            }
-            return data;
+            // Not a stack the core can frame: written back untouched rather than lost.
+            return self.data_bin.clone();
         }
         let logged = self.data_logger.has_history()
             || self

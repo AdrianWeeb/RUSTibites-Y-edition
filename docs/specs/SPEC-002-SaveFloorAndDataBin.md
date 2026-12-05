@@ -32,8 +32,8 @@ Sintéticos (sin `testdata/`), en `crates/bibites-io/tests/synthetic_ci.rs` y `s
 | Etapa | Descripción | Commit |
 |---|---|---|
 | 1 | Auditoría: suelo `0.4` vs `0.5`, viaje de `ChallengeParameters` y bloques de `data.bin` regenerados frente a copiados; decisiones resueltas y D1-D3 reescritas | `36d6922` |
-| 2 | Parámetros de reto: cierre de huecos del viaje carga/exportación + test 2 | (este commit) |
-| 3 | Regeneración de `data.bin` para saves anteriores a `0.6.0.15` + tests 3-4 | — |
+| 2 | Parámetros de reto: cierre de huecos del viaje carga/exportación + test 2 | `b76bc46` |
+| 3 | Regeneración de `data.bin` para saves anteriores a `0.6.0.15` + tests 3-4 | (este commit) |
 | 4 | Suelo `0.4.0.0`, migraciones `pelletSpawner` y `plantGrowth` + tests 1 y 5 (o desviación documentada) | — |
 
 ## 5. Criterio de cierre
@@ -63,3 +63,9 @@ Hashes de etapa y notas de auditoría.
 ### Etapa 2 — parámetros de reto
 - `challenge: Option<ChallengeParameters>` en `WorldContents`, `World` y `ScenarioData` (`bibites-core`). `bibites-io` lo rellena al cargar save y escenario y lo escribe en `settings_file` al exportar ambos; antes solo sobrevivía si la exportación partía del bundle original.
 - Test 2 `challenge_parameters_survive_world_export_round_trip` (`synthetic_ci.rs`): rojo antes del cambio, verde después. Gate `scripts\check.ps1` exit 0.
+
+### Etapa 3 — `data.bin` completo al exportar
+- `World::data_bin_for_save` (`world/step.rs`): si el `data.bin` cargado se puede enmarcar, escribe siempre los cuatro bloques (Graphs, tracker, especies, zonas) desde el estado vivo, como la pila de `SaveSystem.Start`, y conserva solo los bloques más allá del cuarto. Antes reemplazaba por posición y dejaba sin escribir los bloques que el save antiguo no tenía.
+- Sin `data.bin` cargado y sin historia no se escribe ninguno (como hoy): el juego lo admite (`SaveSystem.cs` l. 862, `if (array != null)`), por lo que no se cumple el "se escribe uno nuevo válido" del borrador.
+- Un `data.bin` que el núcleo no puede enmarcar se devuelve intacto, no se pierde.
+- Test (`world/tests.rs`) `a_save_from_an_older_stack_exports_the_whole_current_stack` (tests 3-4 de la sección 3, a nivel de núcleo): rojo antes (2 bloques) y verde después; cubre pila antigua de 2 bloques, idempotencia (recarga y reescritura igual) y bloque desconocido conservado.
