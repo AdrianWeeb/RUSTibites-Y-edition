@@ -15,7 +15,6 @@ Single prioritized tracking board for remaining simulation, format, and viewer/U
 
 | ID | Gap / Description | C# Reference (`Here/`) | Rust File(s) | Verification Criteria & Regression Test |
 |---|---|---|---|---|
-| **CORE-P0-1** | **Early contact impulse response (first 5 ticks):** Contact response in dense pellet piles is slightly weaker than Box2D in the first 5 ticks after initial contact; also residual throw/jam behavior in dense pellet jams. | `BibitePart.cs`, Box2D solver config | `crates/bibites-core/src/physics/{narrowphase,solver}.rs` | Contact pile fixture matches velocity/displacement within ±10% over ticks 1–5; no extreme throw spikes in `crates/bibites-core/tests/synthetic_determinism.rs` + `tools/parity/compare.py`. |
 | **CORE-P0-2** | **Bibite-to-bibite grab joints:** Holding a pellet is at parity, but a bibite grabbing another bibite does not yet match full Box2D weld/break dynamics. | `BibiteMouth.cs`, `GrabJoint` | `crates/bibites-core/src/body/mouth.rs`, `crates/bibites-core/src/physics/solver.rs` | Unit + integration test verifying grab attach, carry velocity, `breakForce` release, and recoil without NaN velocities in `crates/bibites-core/src/body/tests.rs`. |
 | **CORE-P0-4** | **Sense input last-digit precision:** ~70% of FOV inputs match bit-for-bit against live game captures (~85% allowing save rotation rounding); ~1 in 8 ticks has an unexplained ULP/last-digit closeness difference; energy/fullness/speed/angVel inputs need live capture verification. | `FieldOfView.cs`, `NEATBrain.cs` | `crates/bibites-core/src/senses.rs`, `crates/bibites-core/src/world/fov.rs` | `crates/bibites-cli/examples/sense_vs_game.rs` achieves ≥99% exact FOV closeness agreement on live game capture (`scripts/check.ps1 -WithParity`). |
 
@@ -57,6 +56,6 @@ See [`DEVIATIONS.md`](DEVIATIONS.md) for full rationale:
   - [`crates/bibites-io/tests/synthetic_ci.rs`](../crates/bibites-io/tests/synthetic_ci.rs) — `.bb8`/`.bb8template`/`.bb8settings`/`.zip` migrations, negative health, eggs, animated zones, and 3×20 disk `.zip` + `.bb8state` v2 multi-chunk checkpoint/resume.
   - [`crates/bibites-io/tests/checkpoint_state.rs`](../crates/bibites-io/tests/checkpoint_state.rs) — `.bb8state` v1/v2 sidecar round-trip, corruption, and seed/base/settings rejection using `save_min.zip` fallback.
   - [`crates/bibites-io/tests/nan_positions.rs`](../crates/bibites-io/tests/nan_positions.rs) — `NaN`/`null` position and `d2Size` filtering.
-  - [`crates/bibites-core/tests/synthetic_determinism.rs`](../crates/bibites-core/tests/synthetic_determinism.rs) — locked golden `u64` fingerprint (`16669489463609345664`), 1-thread vs 4-thread bit-exactness, and 3×40 `SimSnapshot` checkpoint/resume.
+  - [`crates/bibites-core/tests/synthetic_determinism.rs`](../crates/bibites-core/tests/synthetic_determinism.rs) — locked golden `u64` fingerprint (`13596153303087941477`), 1-thread vs 4-thread bit-exactness, and 3×40 `SimSnapshot` checkpoint/resume.
 - **Local parity gate (requires `testdata/`):**
   - Run `powershell -ExecutionPolicy Bypass -File scripts\check.ps1 -WithParity`.

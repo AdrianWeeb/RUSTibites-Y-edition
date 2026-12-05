@@ -113,8 +113,9 @@ pub(super) fn solve_contacts(
         let va = body_a.vel + ra.perp() * body_a.ang_vel;
         let vb = body_b.vel + rb.perp() * body_b.ang_vel;
         let normal_speed = (vb - va).dot(constraint.normal);
-        let impulse = -constraint.normal_mass * mass_scale * (normal_speed + bias)
-            - impulse_scale * constraint.normal_impulse;
+        let impulse =
+            -constraint.normal_mass * mass_scale * (normal_speed - constraint.velocity_bias + bias)
+                - impulse_scale * constraint.normal_impulse;
         let old = constraint.normal_impulse;
         constraint.normal_impulse = (old + impulse).max(0.0);
         let applied = constraint.normal_impulse - old;
@@ -173,6 +174,7 @@ pub(super) fn solve_soft_step(
             baumgarte: config.baumgarte,
             max_linear_correction: config.max_linear_correction,
             linear_slop: config.linear_slop,
+            restitution_velocity_bias: config.restitution_velocity_bias,
         }),
     };
     let global = &mut scratch.solver;
@@ -337,6 +339,7 @@ pub(super) struct RigidSolver {
     pub(super) baumgarte: f32,
     pub(super) max_linear_correction: f32,
     pub(super) linear_slop: f32,
+    pub(super) restitution_velocity_bias: bool,
 }
 
 /// The soft step of one island: the warm start from the impulses the same contacts ended the last step with; then for each substep the velocities
@@ -468,6 +471,26 @@ pub(super) fn solve_island(
                 }
             }
         }
+        // `b2ContactSolver::InitializeVelocityConstraints`: the bounce is fixed from the velocities after the forces, before the warm start.
+        if rigid.restitution_velocity_bias {
+            for constraint in constraints.iter_mut() {
+                constraint.velocity_bias = 0.0;
+                if constraint.restitution == 0.0 || constraint.normal_mass == 0.0 {
+                    continue;
+                }
+                let (body_a, body_b) = two_mut(
+                    solver,
+                    constraint.body_a as usize,
+                    constraint.body_b as usize,
+                );
+                let va = body_a.vel + constraint.anchor_a.perp() * body_a.ang_vel;
+                let vb = body_b.vel + constraint.anchor_b.perp() * body_b.ang_vel;
+                let closing = (vb - va).dot(constraint.normal);
+                if closing < -bounce_threshold {
+                    constraint.velocity_bias = -constraint.restitution * closing;
+                }
+            }
+        }
         for constraint in constraints.iter() {
             let (body_a, body_b) = two_mut(
                 solver,
@@ -512,7 +535,9 @@ pub(super) fn solve_island(
         for constraint in constraints.iter_mut() {
             constraint.total_normal_impulse = constraint.normal_impulse;
         }
-        apply_restitution(solver, constraints, bounce_threshold);
+        if !rigid.restitution_velocity_bias {
+            apply_restitution(solver, constraints, bounce_threshold);
+        }
         for body in solver.iter_mut() {
             if body.is_static || body.inv_mass == 0.0 {
                 continue;

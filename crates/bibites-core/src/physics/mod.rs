@@ -248,6 +248,11 @@ pub struct PhysicsConfig {
     pub baumgarte: f32,
     /// Maximum positional correction per iteration (`maxLinearCorrection`).
     pub max_linear_correction: f32,
+    /// SPEC-003 (D3): the bounce of a contact is a `velocityBias` fixed when the step's contacts are initialised and solved inside the velocity
+    /// iterations (`b2ContactSolver`'s constructor: `velocityBias = -restitution * vRel` when `vRel < -b2_velocityThreshold`, the threshold being
+    /// `bounce_threshold`), as Box2D 2.4 does. `false` applies the bounce as an extra impulse after the iterations (`b2ApplyRestitution` of Box2D 3).
+    /// Only the one-step Box2D 2.4 solver reads it.
+    pub restitution_velocity_bias: bool,
     /// Maximum angular correction per position iteration
     /// (`maxAngularCorrection`, degrees).
     pub max_angular_correction: f32,
@@ -358,6 +363,7 @@ impl PhysicsConfig {
             linear_slop: 0.005,
             baumgarte: 0.2,
             max_linear_correction: 0.2,
+            restitution_velocity_bias: true,
             max_angular_correction: 8.0,
             box2d_solver: match std::env::var("RUSTIBITES_BOX2D").ok().as_deref() {
                 Some("1") => true,
@@ -1376,6 +1382,8 @@ struct ContactConstraint {
     /// The approach speed along the normal the step began with (the restitution reads it).
     relative_velocity: f32,
     restitution: f32,
+    /// `velocityBias` of Box2D 2.4: the speed the bounce asks of the contact, fixed before the warm start (zero unless `restitution_velocity_bias`).
+    velocity_bias: f32,
     normal_impulse: f32,
     tangent_impulse: f32,
     /// What the substeps' normal impulses add up to (the step's impulse), and the greatest of them.
@@ -2441,6 +2449,8 @@ const GRAB_SCAN_PER_BROADPHASE: usize = 8;
 const ISLANDS_PER_CHUNK: usize = 8;
 
 mod broadphase;
+#[cfg(test)]
+mod contact_oracle;
 mod islands;
 mod narrowphase;
 mod solver;

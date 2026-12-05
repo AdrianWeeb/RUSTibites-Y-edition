@@ -12,7 +12,7 @@ use bibites_core::world::{ScenarioData, World};
 
 const GOLDEN_SEED: u64 = 0x51A7_C100_2026_u64;
 const GOLDEN_TICKS: u64 = 120;
-const EXPECTED_GOLDEN_FP: u64 = 16_669_489_463_609_345_664;
+const EXPECTED_GOLDEN_FP: u64 = 13_596_153_303_087_941_477;
 
 fn build_golden_world(threads: usize) -> World {
     let mut settings = SimSettings::game_defaults();

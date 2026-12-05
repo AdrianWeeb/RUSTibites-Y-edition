@@ -740,6 +740,7 @@ pub(super) fn narrow_phase_into(
                         },
                         relative_velocity: normal_speed,
                         restitution,
+                        velocity_bias: 0.0,
                         normal_impulse: 0.0,
                         tangent_impulse: 0.0,
                         total_normal_impulse: 0.0,
