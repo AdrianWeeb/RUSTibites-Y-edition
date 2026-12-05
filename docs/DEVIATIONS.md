@@ -75,6 +75,7 @@ cannot read/set bibite mass, so that term is not capture-verified — the option
 3. Exact `System.Random` call order for mutations — only relevant if we later choose bit-exact mutation parity.
 4. Body-mass weighting in collision damage — the compiled formula is known, but the bridge cannot set/read bibite mass; needs `GET /d/bodies` + `POST /d/mass` in the parity plugin (`docs/PARITY.md` Appendix A2).
 5. `data.bin` regeneration — done (SPEC-002): the Graphs streams, the tracker, the species and zone logs and the genes stream are written from the live state.
+6. `pelletRotation` when a save or scenario is loaded (SPEC-011 D4): the game creates every loaded pellet through `SaveSystem.LoadPellet` -> `SpawnPelletOfMatter` -> `StartPellet` -> `ToggleCollision(pelletCollision)`, so with rotation OFF and collision ON they are free to turn, and `LoadPellet` restores only position and amount (rotation and velocity start at zero, as `bibites-io` already does). The port does the same (`World::new` sets what new pellets start with from `pelletCollision`; `UpdatePelletRotation` runs only in `apply_settings` when the value changes). NOT verified in `Here/`: whether loading the settings of a save fires `UpdatePelletRotation` on pellets that already exist (the order in which `SaveSystem` loads settings and pellets was not traced); if it does, a loaded world with rotation OFF would start frozen. The port takes the conservative case that matches the code read: no call at load.
 
 ## Known internal inconsistencies (not game deviations)
 
