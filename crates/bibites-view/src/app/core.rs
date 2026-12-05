@@ -1349,11 +1349,25 @@ impl App {
                         self.scene_options.pheromones = !self.scene_options.pheromones;
                     }
                     OverlayKind::Hud => self.show_hud = !self.show_hud,
-                    OverlayKind::StatusBars => self.show_status_bars = !self.show_status_bars,
+                    // `VisibilityPanel`: the three switches write their `UserSettings` value (`store_save_option`).
+                    OverlayKind::StatusBars => {
+                        self.show_status_bars = !self.show_status_bars;
+                        self.store_save_option("Show Status Bars", self.show_status_bars);
+                    }
                     OverlayKind::FieldOfView => {
                         self.scene_options.fov = !self.scene_options.fov;
+                        self.store_save_option(
+                            "Show Selected Bibite Field Of View",
+                            self.scene_options.fov,
+                        );
                     }
-                    OverlayKind::Targets => self.show_targets = !self.show_targets,
+                    OverlayKind::Targets => {
+                        self.show_targets = !self.show_targets;
+                        self.store_save_option(
+                            "Show Targets Priority of Selected Bibite",
+                            self.show_targets,
+                        );
+                    }
                 },
                 UiAction::Consume => {}
                 // The tab buttons: `GUIManager.OpenBibitePanel(panel)` (pressing the open one closes it).

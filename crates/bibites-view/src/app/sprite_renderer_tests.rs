@@ -2531,6 +2531,141 @@ fn view_panel_switches_flip_their_own_setting_and_never_the_hud() {
     assert_eq!(app.show_hud, hud);
 }
 
+/// `VisibilityPanel` writes `UserSettings.ShowStatusBars`, `ShowBibiteFOW` and `ShowBibiteTargets` when its switches change: the file keeps them.
+#[test]
+fn the_view_panel_visibility_switches_are_persisted_user_settings() {
+    use crate::ui::OverlayKind;
+    let dir = std::env::temp_dir().join(format!("rustibites-visibility-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let path = dir.join("settings.json");
+    let mut app = App::new(synthetic(47, 2), Vec2::new(1280.0, 800.0), None);
+    app.user_settings_path = Some(path.clone());
+    let stored = || crate::user_settings::UserSettings::load(Some(path.clone()));
+    let labels = [
+        "Show Status Bars",
+        "Show Selected Bibite Field Of View",
+        "Show Targets Priority of Selected Bibite",
+    ];
+    // (The installed game's own values may show through a fresh file, so the test starts from what the switches do.)
+    app.apply_ui_actions(&[
+        UiAction::ToggleOverlay(OverlayKind::StatusBars),
+        UiAction::ToggleOverlay(OverlayKind::FieldOfView),
+        UiAction::ToggleOverlay(OverlayKind::Targets),
+    ]);
+    assert_eq!(
+        labels.map(|label| stored().flag(label)),
+        [true, false, true]
+    );
+    // A reload (`apply_user_settings` at start-up) restores the state the switches left.
+    assert_eq!(
+        (
+            app.show_status_bars,
+            app.scene_options.fov,
+            app.show_targets
+        ),
+        (true, false, true)
+    );
+    app.apply_ui_actions(&[
+        UiAction::ToggleOverlay(OverlayKind::StatusBars),
+        UiAction::ToggleOverlay(OverlayKind::FieldOfView),
+        UiAction::ToggleOverlay(OverlayKind::Targets),
+    ]);
+    assert_eq!(
+        labels.map(|label| stored().flag(label)),
+        [false, true, false]
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// "Show Targets" (`FieldOfViewDisplay` + `WeightDisplay`): a label for each object the selected living bibite sees, only while the switch and the field of
+/// view are on.
+#[test]
+fn show_targets_labels_what_the_selected_living_bibite_sees_only_while_enabled() {
+    use crate::ui::{UiAssets, UiDraw, UiFrame};
+    use bibites_core::pellet::MaterialKind;
+    let mut app = App::new(synthetic(48, 1), Vec2::new(1920.0, 1080.0), None);
+    assert!(app.select_first());
+    let id = app.selected.expect("selected");
+    // A plant straight ahead of the bibite, then one sensing pass so the field of view has seen it.
+    let (pos, rot) = {
+        let record = app.world.bibites.get(id).expect("record");
+        (record.pos, record.rot)
+    };
+    let up = bibites_core::math::unity::transform_up(rot);
+    app.world
+        .pellets
+        .spawn_with_energy(MaterialKind::Plant, 200.0, pos + up * 6.0)
+        .expect("pellet");
+    app.world.sync_pellet_hash();
+    {
+        let settings = app.world.settings.clone();
+        let record = app.world.bibites.get_mut(id).expect("record");
+        record.throttle.brain_counter = settings.brain_tps - 1;
+        record.throttle.lookup_counter = settings.vision_lookup_updates - 1;
+        record.throttle.sense_counter = settings.vision_sense_updates - 1;
+    }
+    app.world.step_sensing();
+    app.camera.zoom = 10.0;
+    let labels = |app: &App| {
+        let mut frame = UiFrame::new(1.0);
+        crate::hud::draw_extra_panels(
+            &mut frame,
+            app,
+            &UiAssets::empty(),
+            None,
+            1920.0,
+            1080.0,
+            false,
+        );
+        frame
+            .draws
+            .iter()
+            .filter_map(|draw| match draw {
+                UiDraw::Text { text, .. } if text.ends_with('%') => Some(text.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let pointers = |app: &App| {
+        let mut scene = Scene::new();
+        crate::render::build_scene(
+            &mut scene,
+            &app.world,
+            &app.camera,
+            app.selected,
+            &app.draw_options(),
+            None,
+            None,
+        );
+        scene
+            .primitives
+            .iter()
+            .filter(|p| matches!(p, crate::render::Primitive::Line { thickness, color, .. } if *thickness == 0.5 && *color == [255, 255, 255, 255]))
+            .count()
+    };
+    // Off: nothing, whatever is selected.
+    assert!(!app.show_targets);
+    assert!(labels(&app).is_empty());
+    assert_eq!(pointers(&app), 0);
+    // On, with the field of view shown: one label for the plant, with its whole share of the channel.
+    app.show_targets = true;
+    assert_eq!(labels(&app), ["100.0%"]);
+    assert!(pointers(&app) >= 1);
+    // The field of view hidden hides the labels too.
+    app.scene_options.fov = false;
+    assert!(labels(&app).is_empty());
+    app.scene_options.fov = true;
+    // Nothing selected: nothing.
+    let selected = app.selected.take();
+    assert!(labels(&app).is_empty());
+    app.selected = selected;
+    assert_eq!(labels(&app).len(), 1);
+    // A dead bibite sees nothing.
+    app.world.bibites.get_mut(id).expect("record").body.dead = true;
+    assert!(labels(&app).is_empty());
+}
+
 #[test]
 fn the_gear_opens_the_pause_menu_and_pauses_until_it_closes() {
     use crate::ui::PanelKind;
