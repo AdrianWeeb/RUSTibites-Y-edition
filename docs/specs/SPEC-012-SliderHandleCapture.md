@@ -1,6 +1,6 @@
 # SPEC-012 — SliderHandleCapture
 
-- **Estado:** en curso
+- **Estado:** cerrada
 - **Rama:** `fix/spec-012-slider-handle-capture`
 - **Ítem:** UI-P1-1 de `docs/PARITY_REMAINING.md`
 
@@ -24,16 +24,16 @@ Un caso del test 1 por cada panel afectado.
 ## 4. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Auditoría: inventario de sliders afectados y cómo calcula cada uno el valor al pulsar | — |
-| 2 | Función compartida de offset + aplicación en todos los paneles (tests 1-2) | — |
-| 3 | Liberación fuera de ventana (test 3) | — |
+| 1 | Auditoría: inventario de sliders afectados y cómo calcula cada uno el valor al pulsar | `7f66b36` |
+| 2 | Función compartida de offset + aplicación en todos los paneles (tests 1-2) | `c298983` (alcance ampliado en `5a0e977`) |
+| 3 | Liberación fuera de ventana (test 3) | `6dde315` |
 
 ## 5. Criterio de cierre
-- [ ] Tests sintéticos de la sección 3 en verde
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/PARITY_REMAINING.md` y `docs/CHANGELOG.md` actualizados
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests sintéticos de la sección 3 en verde
+- [x] `scripts\check.ps1` exit 0
+- [x] Invariantes de `AGENTS.md` auditadas
+- [x] `docs/PARITY_REMAINING.md` y `docs/CHANGELOG.md` actualizados
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
 Hashes de etapa y notas de auditoría.
@@ -70,3 +70,12 @@ Referencia: `Here/` solo trae `SliderDragHandler.cs` (eventos begin/end drag) y 
 - Paneles con offset ahora: torres, pellets, zonas/grupos/plantillas/animadores, materiales, bibites por defecto, genes, editor de cerebro, cerebro expandido y Scenario Editor (`EditorState::hold_slider`). Dónde está el tirador lo dice cada panel (`app/slider_hold.rs`, `editor_brain_slider_fraction`, `expanded_slider_fraction`, `EditorState::drag_handle`).
 - Tests (tests 1-2): `app/slider_hold_tests.rs` (`check_slider`: pulsar el tirador no mueve, arrastrar Δx mueve según Δx, pulsar la pista salta) con un caso por panel: torre, pellets, zona, material, bibite, animador, gene, cerebro, cerebro expandido y Scenario Editor (ajuste y material).
 - Sin tocar: Position y Gene Analysis (su `Drag{grab}` propio ya cumplía; la duplicación queda como deuda anotada).
+
+### Etapa 3 — suelta fuera de la ventana
+- Macroquad/miniquad no da captura ni evento de foco o de salida del puntero (en Windows no hay `SetCapture`), así que el botón soltado fuera no llega nunca. Lo único observable es una pulsación nueva mientras el botón sigue contando como mantenido: es una suelta perdida. `host/button_guard.rs` (`ButtonGuard`) lo detecta en `gather_input`: entrega un frame con el botón arriba (todos los arrastres se sueltan sin moverse) y la pulsación en el frame siguiente; una suelta que llegue entretanto se conserva.
+- Menús (leen el ratón ellos mismos): `MenuState::release_stale_sliders` suelta los sliders de ajustes y del Scenario Editor al llegar una pulsación.
+- Límite (D2 no cumplido a la letra): sin evento de foco ni de re-entrada, el slider se libera con la **primera pulsación al volver**, no antes. Mientras el puntero vuelve con el botón suelto y sin pulsar, el slider sigue siguiéndolo. Resolverlo exige un evento de plataforma que macroquad 0.4 no expone.
+- Tests (test 3): `host/tests.rs` — `a_slider_held_when_the_button_is_let_go_outside_the_window_is_released_on_the_next_press` y `the_button_guard_leaves_ordinary_clicks_alone`.
+
+### Cierre
+`scripts\check.ps1` exit 0. Hashes: pasa a en curso `23c4b54`, etapa 1 `7f66b36`, alcance `5a0e977`, etapa 2 `c298983`, etapa 3 `6dde315`.
