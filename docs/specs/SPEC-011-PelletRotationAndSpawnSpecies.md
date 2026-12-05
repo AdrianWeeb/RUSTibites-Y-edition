@@ -1,6 +1,6 @@
 # SPEC-011 — PelletRotationAndSpawnSpecies
 
-- **Estado:** aprobada
+- **Estado:** cerrada
 - **Rama:** `fix/spec-011-pellet-rotation-spawn-species`
 - **Ítem:** CORE-P1-2 de `docs/PARITY_REMAINING.md`
 
@@ -21,16 +21,18 @@ En `crates/bibites-core/src/body/tests.rs` y `crates/bibites-core/src/world/test
 ## 4. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Auditoría de ambos puntos frente a `Here/` y `crates/`; lista de huecos (probablemente ninguno) | — |
-| 2 | Tests que falten (1-2) y corrección de huecos, si los hay | — |
-| 3 | Cierre: `PARITY_REMAINING.md` (CORE-P1-2) y `CHANGELOG.md` | — |
+| 1 | Auditoría de ambos puntos frente a `Here/` y `crates/`; lista de huecos (probablemente ninguno) | sin commit (sin huecos) |
+| 2 | Tests que falten (1-2) y corrección de huecos, si los hay | `09505ba` |
+| 3 | Cierre: `PARITY_REMAINING.md` (CORE-P1-2) y `CHANGELOG.md` | cierre (ver `git log`) |
 
 ## 5. Criterio de cierre
-- [ ] Tests sintéticos de la sección 3 en verde
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/PARITY_REMAINING.md` y `docs/CHANGELOG.md` actualizados
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests sintéticos de la sección 3 en verde
+- [x] `scripts\check.ps1` exit 0
+- [x] Invariantes de `AGENTS.md` auditadas
+- [x] `docs/PARITY_REMAINING.md` y `docs/CHANGELOG.md` actualizados
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
 Hashes de etapa y notas de auditoría.
+- Auditoría: D1 y D2 ya cumplidos en el código; ningún hueco. Observación sin corregir: `MatterPellet.ToggleCollision(true)` pone `freezeRotation = false` sin mirar `pelletRotation`; el puerto mantiene la rotación congelada con el ajuste en OFF (solo se nota al cambiar `pellet_collision` en caliente con la rotación desactivada).
+- Tests: `toggling_pellet_rotation_in_a_running_world_freezes_and_frees_the_spin` y `a_template_spawn_joins_the_species_its_template_names` (`world/tests.rs`). `scripts\check.ps1` exit 0. Fingerprint dorado sin cambios.
