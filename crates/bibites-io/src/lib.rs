@@ -1121,14 +1121,8 @@ fn capitalise(word: &str) -> String {
 }
 
 fn ensure_supported(version: Version) -> Result<()> {
-    // The game itself refuses pre-0.4 files; we additionally only implement
-    // migrations from the 0.5 era onwards (spec 04 tier T2).
-    let floor = Version::new(0, 5, 0, 0, 0);
-    if version < floor {
-        return Err(Error::unsupported(format!(
-            "game version {version} is older than the supported .bb8 migration floor 0.5"
-        )));
-    }
+    // The game itself refuses pre-0.4 files (`VersionTracker`); from 0.4 on its migrations are the ones in `migrate.rs`.
+    version::ensure_loadable(version)?;
     // Newer formats (0.6.3.3+, 0.6.4a1 folder saves, ...) are out of scope; fail
     // closed rather than applying stale migrations to unknown fields.
     let present = version::present();

@@ -33,8 +33,8 @@ Sintéticos (sin `testdata/`), en `crates/bibites-io/tests/synthetic_ci.rs` y `s
 |---|---|---|
 | 1 | Auditoría: suelo `0.4` vs `0.5`, viaje de `ChallengeParameters` y bloques de `data.bin` regenerados frente a copiados; decisiones resueltas y D1-D3 reescritas | `36d6922` |
 | 2 | Parámetros de reto: cierre de huecos del viaje carga/exportación + test 2 | `b76bc46` |
-| 3 | Regeneración de `data.bin` para saves anteriores a `0.6.0.15` + tests 3-4 | (este commit) |
-| 4 | Suelo `0.4.0.0`, migraciones `pelletSpawner` y `plantGrowth` + tests 1 y 5 (o desviación documentada) | — |
+| 3 | Regeneración de `data.bin` para saves anteriores a `0.6.0.15` + tests 3-4 | `84f0d84` |
+| 4 | Suelo `0.4.0.0`, migraciones `pelletSpawner` y `plantGrowth` + tests 1 y 5 (o desviación documentada) | (este commit) |
 
 ## 5. Criterio de cierre
 - [ ] Tests sintéticos de la sección 3 en verde
@@ -69,3 +69,9 @@ Hashes de etapa y notas de auditoría.
 - Sin `data.bin` cargado y sin historia no se escribe ninguno (como hoy): el juego lo admite (`SaveSystem.cs` l. 862, `if (array != null)`), por lo que no se cumple el "se escribe uno nuevo válido" del borrador.
 - Un `data.bin` que el núcleo no puede enmarcar se devuelve intacto, no se pierde.
 - Test (`world/tests.rs`) `a_save_from_an_older_stack_exports_the_whole_current_stack` (tests 3-4 de la sección 3, a nivel de núcleo): rojo antes (2 bloques) y verde después; cubre pila antigua de 2 bloques, idempotencia (recarga y reescritura igual) y bloque desconocido conservado.
+
+### Etapa 4 — suelo `0.4.0.0` y migraciones
+- `version::ensure_loadable` (nuevo) aplica `save_compat`: solo rechaza lo anterior a `0.4`, con el mensaje del juego ("incompatible with the present version"). Lo usan `load_save_bundle` (`bundle.rs`) y `ensure_supported` (`lib.rs`, plantillas y `.bb8`), que mantiene su rechazo de versiones posteriores a la actual. Los suelos propios `0.5` desaparecen. `read_scenario_card` conserva `0.5.1` (el juego oculta los escenarios anteriores, `ScenarioItemReference.cs` l. 41).
+- `migrate_before_0_5` (`bundle.rs`): `< 0.5a4`, `scene.pelletSpawner` → zonas (zona global `radiusRelative = 1`, `fertility = -1.5` si hay más de un centro, luego `Zone n` con radio y posición `/ SimulationSize`); falta de `pelletSpawner` o de sus campos es error explícito. `< 0.5.0.6`, `plantGrowth` → `pelletGrowth` (leído de `independents` o de la raíz, como `settingsJSON["independents"] ?? settingsJSON`).
+- Decisión abierta (1) resuelta en el sentido de bajar el suelo: el formato de bibites y huevos `0.4` pasa por las migraciones de genes y cerebro que ya existen (`migrate.rs`, umbral `0.4.0.3`). No hay captura `0.4.x` que lo confirme: la verificación es sintética (`crates/bibites-io/tests/save_floor.rs`), a partir de las fórmulas del C#; las desviaciones posibles son las de arriba. Una `0.4.x` real con otro formato de entidad fallaría con error explícito, no se cargaría a medias.
+- Tests (`save_floor.rs`): suelo coherente con `save_compat` para `0.3.0.0`…`0.6.3.1` (test 1); `pelletSpawner` con 1 y 2 centros, sin spawner y desde `0.5a4` (test 5); `plantGrowth` por debajo y por encima de `0.5.0.6` (test 5). Rojos antes del cambio (suelo `0.5`, sin migraciones), verdes después.
