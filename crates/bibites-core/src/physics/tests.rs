@@ -1959,4 +1959,121 @@ mod trigger_completeness_tests {
             assert!(!scratch.triggers().is_empty());
         }
     }
+
+    /// SPEC-004: a weld between two bibites of different masses, the holder pushed by a constant force. The pair moves as one body (`a = F / (m_a + m_b)`), the held
+    /// body keeps its place in the holder's frame, and the joint's reaction force is the share of `F` the held body needs (`F * m_b / (m_a + m_b)`).
+    fn pushed_pair(
+        break_force: f32,
+        ticks: usize,
+    ) -> (Vec<PhysicsBody>, PhysicsScratch, Option<usize>) {
+        let config = PhysicsConfig::default();
+        let dt = 1.0 / 30.0;
+        let mut holder = PhysicsBody::new_dynamic(1, LAYER_BIBITE, 1.7, 17.3);
+        holder.pos = Vec2::ZERO;
+        let _ = holder.add_collider(Collider::solid(Shape::circle(4.0)));
+        let mut prey = PhysicsBody::new_dynamic(2, LAYER_BIBITE, 5.0, 60.0);
+        prey.pos = Vec2::new(8.0, 0.0);
+        let _ = prey.add_collider(Collider::solid(Shape::circle(4.0)));
+        let mut bodies = vec![holder, prey];
+        let mut scratch = PhysicsScratch::new();
+        let mut broke_at = None;
+        for tick in 0..ticks {
+            if tick == 0 {
+                scratch.add_weld(WeldDef {
+                    held: 1,
+                    holder: 0,
+                    anchor: Vec2::new(8.0, 0.0),
+                    angle: 0.0,
+                    break_force,
+                });
+            } else if broke_at.is_none() {
+                // The mouth makes the joint again every tick it is held (the bridge builds the weld list from `held_targets`).
+                scratch.add_weld(WeldDef {
+                    held: 1,
+                    holder: 0,
+                    anchor: bodies[1].pos - bodies[0].pos,
+                    angle: 0.0,
+                    break_force,
+                });
+            }
+            // The holder is pulled away from the body it holds (so that the two do not push each other once the joint is gone).
+            bodies[0].force = Vec2::new(-20.0, 0.0);
+            step(&mut bodies, &config, dt, &mut scratch);
+            if broke_at.is_none() && !scratch.broken_welds().is_empty() {
+                broke_at = Some(tick);
+            }
+        }
+        (bodies, scratch, broke_at)
+    }
+
+    #[test]
+    fn two_welded_bibites_of_different_mass_move_as_one_body() {
+        let (bodies, _, broke) = pushed_pair(0.0, 30);
+        assert_eq!(broke, None, "a joint with no break force never gives way");
+        let (a, b) = (&bodies[0], &bodies[1]);
+        // The same force on ONE body of the pair's mass: the pair has to move like it.
+        let mut single = PhysicsBody::new_dynamic(9, LAYER_BIBITE, 1.7 + 5.0, 17.3);
+        let _ = single.add_collider(Collider::solid(Shape::circle(4.0)));
+        let mut alone = vec![single];
+        let mut scratch = PhysicsScratch::new();
+        for _ in 0..30 {
+            alone[0].force = Vec2::new(-20.0, 0.0);
+            step(
+                &mut alone,
+                &PhysicsConfig::default(),
+                1.0 / 30.0,
+                &mut scratch,
+            );
+        }
+        let expected = alone[0].vel.x;
+        assert!(expected < -1.0, "{expected}");
+        assert!(
+            (a.vel.x - expected).abs() < expected.abs() * 0.1,
+            "the pair accelerates as one: {} against {expected}",
+            a.vel.x
+        );
+        assert!((b.vel - a.vel).length() < 0.2, "{:?} {:?}", a.vel, b.vel);
+        let gap = (b.pos - a.pos).length();
+        assert!(
+            (gap - 8.0).abs() < 0.3,
+            "the held body keeps its place: {gap}"
+        );
+        assert!(b.pos.y.abs() < 0.3, "{:?}", b.pos);
+    }
+
+    #[test]
+    fn a_weld_gives_way_when_its_reaction_exceeds_the_break_force_and_not_before() {
+        // The held body needs F * m_b / (m_a + m_b) = 14.9 to follow the holder.
+        let (bodies, scratch, broke) = pushed_pair(14.0, 30);
+        assert!(broke.is_some(), "14 < 14.9: the joint gives way");
+        assert!(scratch.broken_welds().len() <= 1);
+        assert!(
+            bodies
+                .iter()
+                .all(|b| b.vel.x.is_finite() && b.vel.y.is_finite() && b.ang_vel.is_finite()),
+            "no NaN after the break"
+        );
+        let (_, _, held) = pushed_pair(15.8, 30);
+        assert_eq!(held, None, "15.8 > 14.9: the joint holds");
+        // A weaker joint gives way no later than a stronger-but-still-too-weak one.
+        let (_, _, early) = pushed_pair(5.0, 30);
+        assert!(early.unwrap() <= broke.unwrap());
+    }
+
+    #[test]
+    fn after_a_break_the_holder_recoils_free_and_the_held_body_keeps_its_speed() {
+        let (bodies, _, broke) = pushed_pair(14.0, 60);
+        let broke = broke.expect("it gave way");
+        assert!(broke < 30);
+        let (a, b) = (&bodies[0], &bodies[1]);
+        // Free of the held body, the holder accelerates at F / m_a, far faster than the pair did, and the held body coasts at the speed it had.
+        assert!(a.vel.x < b.vel.x * 2.0, "{:?} {:?}", a.vel, b.vel);
+        assert!(b.vel.x < 0.0 && b.vel.x > -20.0 / 6.7 * 2.0, "{:?}", b.vel);
+        assert!(
+            a.pos.x < b.pos.x - 8.0,
+            "the holder is further from the body it let go of: {:?} {:?}",
+            a.pos,
+            b.pos
+        );
+    }
 }
