@@ -47,6 +47,7 @@ Sin referencia nueva en `Here/`: no cambia ningún comportamiento de simulación
 | 5 | Registro de bibite (≈2 KB): separar datos calientes y fríos para `body`, `sensing` y el puente de física | — |
 | 6 | Solver: según el histograma de islas, reducir el coste de armarlas y resolver juntas las pequeñas; si domina una isla gigante, se documenta y se cierra sin código | — |
 | 7 | Medición del visor (pedida por el usuario, se hace tras la 3): `RUSTIBITES_LOG_FRAMES` con Blood Ocean y el mundo `Test` a x2, x5, x10 y x100, con la vista inicial y con el mundo entero. Solo mide; un cambio de dibujo requiere ampliar el alcance antes | medida, sin código (`605a179`) |
+| 8 | Pérdida de tps con `--sim-thread` en Blood Ocean (71–114 contra 101–125): medir la causa y, si hay un parche que cumpla D2 en tps de la ventana sin bajar los fps, aplicarlo; sin cambiar lo que se dibuja | medida, sin código; modo lento intermitente sin causa |
 
 Una etapa por sesión. Las etapas 2–6 se reordenan según lo que mida la etapa 1. Si una se atasca, pasa a su propia spec.
 
@@ -112,5 +113,13 @@ Lo que decide las etapas siguientes (una ejecución por caso):
 - **Los 5 fps los fija un ajuste:** el visor hereda `Minimum FPS = 5` de las preferencias del juego instalado (el valor propio es 15). Cuando la velocidad pedida no cabe, el cuadro espera lotes de ticks de hasta 190 ms (`join`).
 - **Con `Minimum FPS = 30`:** Blood Ocean x10 37 fps / 110 tps, x100 34 / 119; `Test` x100 32 / 1.595. De 5 a 33–37 fps a cambio de un 5–12 % de tps.
 - **Dibujo y escena no son el cuello:** juntos suman 7 ms o menos por cuadro; el resto es esperar a los ticks.
-- **`--sim-thread`** mantiene 145 fps, pero en Blood Ocean pierde tps (71–114 contra 101–125).
+- **`--sim-thread`** mantiene 145 fps; las cifras bajas de tps de la tabla (71–74) son un modo lento intermitente, no su coste normal (etapa 8).
 - **Fallo de dibujo (fuera de alcance):** macroquad recorta cada lote a 10.000 vértices y 5.000 índices (`geometry() exceeded max drawcall size`), y `gpu.rs` junta hasta 60.000 vértices de bibites y 16.000 puntos. Con muchas entidades en pantalla la ventana deja sin pintar parte de ellas; confirmado comparando con `--screenshot`. Los tiempos de `draw scene` de arriba son por tanto menores que los de un dibujo completo.
+
+**Etapa 8 (medida, sin código).** Blood Ocean, visor instrumentado con contadores temporales en el hilo de simulación (no commiteados).
+
+- **Coste propio de `--sim-thread`, pequeño:** construir y copiar la imagen ocupa un 2 % del hilo con la vista inicial y un 12 % con el mundo entero. El tick cuesta lo mismo que en el modo por defecto (≈9 ms).
+- **En su modo normal no pierde tps a x5:** 145 fps y 101 tps en ambas vistas. A x100, 105–121 tps contra 112–120 por defecto.
+- **Modo lento intermitente:** en algunos arranques el tick cuesta 15 ms (≈63–74 tps) durante toda la ejecución. Apareció en la matriz de la etapa 7 y en 1 de 8 arranques repetidos; no volvió en 34 arranques posteriores ni en 30 ejecuciones de `bench`. La línea base de la etapa 1 ya mostraba un mínimo de 75 tps sin visor.
+- **Causa del modo lento:** sin determinar; no se capturó con el estado del repartidor de hilos registrado.
+- **Ruido de la máquina:** durante estas medidas corría `zig build test` de otro proyecto.
