@@ -2913,6 +2913,8 @@ impl BibiteStore {
     pub fn resolve_pending_deaths(
         &mut self,
         pellets: &mut PelletStore,
+        eggs: &mut EggStore,
+        population: usize,
         settings: &SimSettings,
         rng: &mut crate::rng::Rng,
         events: &mut Vec<BibiteEvent>,
@@ -2947,7 +2949,9 @@ impl BibiteStore {
                 .get(*id)
                 .and_then(|record| record.death_cause)
                 .unwrap_or(DeathCause::Hazard);
-            self.die_now(*id, cause, false, pellets, rng, settings, events);
+            self.die_now(
+                *id, cause, false, pellets, eggs, population, rng, settings, events,
+            );
         }
         self.pending_kills = pending;
     }

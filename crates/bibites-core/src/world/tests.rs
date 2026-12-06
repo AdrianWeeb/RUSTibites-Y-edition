@@ -2028,10 +2028,9 @@ mod tests {
         assert_eq!(eggs_laid_by_a_body_that_dies(true), 2);
     }
 
-    /// SPEC-022 gap, open: with corpses off the game lays the eggs before the body bursts, Rust removes the record in `die_now` first and
-    /// the eggs are lost (the egg store is not reachable from there). Run it with `--ignored` to see the gap.
+    /// With corpses off the game lays the eggs before the body bursts into meat (`Die` fires the event before `ExplodeToMeat`); `die_now`
+    /// lays them before it removes the record (SPEC-022 stage 2b).
     #[test]
-    #[ignore = "SPEC-022: eggs of a body that bursts at once (corpses off, swallowed) are lost; fix needs the egg store in die_now"]
     fn a_dying_body_lays_its_completed_eggs_with_corpses_off() {
         assert_eq!(eggs_laid_by_a_body_that_dies(false), 2);
     }
@@ -2193,8 +2192,11 @@ mod tests {
         world.red_death_mut().set_fill(0.75);
         world.step_red_death_phase(0.5);
         assert!(world.bibites.get(victim).unwrap().body.dying);
+        let population = world.bibites.len();
         world.bibites.resolve_pending_deaths(
             &mut world.pellets,
+            &mut world.eggs,
+            population,
             &world.settings,
             &mut world.rng,
             &mut Vec::new(),

@@ -510,7 +510,14 @@ impl BibiteStore {
         ctx.scratch.population = self.len();
         self.epoch = self.epoch.wrapping_add(1).max(1);
         let mut lap = std::time::Instant::now();
-        self.resolve_pending_deaths(ctx.pellets, ctx.settings, ctx.rng, ctx.events);
+        self.resolve_pending_deaths(
+            ctx.pellets,
+            ctx.eggs,
+            ctx.scratch.population,
+            ctx.settings,
+            ctx.rng,
+            ctx.events,
+        );
         ctx.scratch
             .clock
             .lap(crate::sim::Stage::BodyDeaths, &mut lap);
@@ -581,7 +588,15 @@ impl BibiteStore {
         let bite_count = ctx.scratch.bites.len();
         for index in 0..bite_count {
             let bite = ctx.scratch.bites[index];
-            self.resolve_bite(bite, ctx.pellets, ctx.rng, ctx.settings, ctx.events);
+            self.resolve_bite(
+                bite,
+                ctx.pellets,
+                ctx.eggs,
+                ctx.scratch.population,
+                ctx.rng,
+                ctx.settings,
+                ctx.events,
+            );
         }
         let throws = std::mem::take(&mut ctx.scratch.throws);
         for throw in &throws {
@@ -1669,10 +1684,13 @@ impl BibiteStore {
         }
     }
 
+    #[allow(clippy::too_many_arguments)] // the death path it ends in takes the stores a dying body lays eggs into
     pub(super) fn resolve_bite(
         &mut self,
         bite: PendingBite,
         pellets: &mut PelletStore,
+        eggs: &mut EggStore,
+        population: usize,
         rng: &mut crate::rng::Rng,
         settings: &SimSettings,
         events: &mut Vec<BibiteEvent>,
@@ -1712,6 +1730,8 @@ impl BibiteStore {
                     DeathCause::Bitten,
                     false,
                     pellets,
+                    eggs,
+                    population,
                     rng,
                     settings,
                     events,
@@ -1789,6 +1809,8 @@ impl BibiteStore {
             DeathCause::Swallowed,
             true,
             ctx.pellets,
+            ctx.eggs,
+            ctx.scratch.population,
             ctx.rng,
             settings,
             ctx.events,
@@ -2619,13 +2641,30 @@ pub(super) fn apply_environment_steering(
 /// bibite/egg holder's child count reaches `bibiteLimit` (only with
 /// `limitBibiteBirth`).
 pub(super) fn birth_limit_reached(ctx: &BibiteTickCtx<'_>) -> bool {
-    let independents = &ctx.settings.independents;
+    birth_limit_hit(ctx.settings, ctx.scratch.population, ctx.eggs.len())
+}
+
+/// The birth limit (`limitBibiteBirth` / `bibiteLimit`) against the bibites and eggs of the world.
+pub(super) fn birth_limit_hit(settings: &SimSettings, population: usize, eggs: usize) -> bool {
+    let independents = &settings.independents;
     independents.limit_bibite_birth
-        && (ctx.scratch.population + ctx.eggs.len()) as f32 >= independents.bibite_limit as f32
+        && (population + eggs) as f32 >= independents.bibite_limit as f32
 }
 
 pub(super) fn lay_eggs(record: &mut BibiteRecord, ctx: &mut BibiteTickCtx<'_>, count: u32) -> u32 {
-    let settings = ctx.settings;
+    lay_eggs_into(record, ctx.eggs, ctx.rng, ctx.settings, ctx.events, count)
+}
+
+/// `BibiteEggLayingOrgan.LayEgg` for `count` eggs, from the stores alone (a dying body lays its eggs inside `die_now`, where there is no tick
+/// context).
+pub(super) fn lay_eggs_into(
+    record: &mut BibiteRecord,
+    eggs: &mut EggStore,
+    rng: &mut crate::rng::Rng,
+    settings: &SimSettings,
+    events: &mut Vec<BibiteEvent>,
+    count: u32,
+) -> u32 {
     let mut laid = 0;
     for _ in 0..count {
         // Seed the child meta from the parent so generation, species,
@@ -2637,19 +2676,14 @@ pub(super) fn lay_eggs(record: &mut BibiteRecord, ctx: &mut BibiteTickCtx<'_>, c
         parent_meta.parent2 = None;
         let (genome, mut meta) = record.genome.child(
             &parent_meta,
-            ctx.rng,
+            rng,
             settings,
             &record.effective_mutation_factor(),
         );
         meta.parent1 = Some(record.id);
         meta.parent2 = None;
         let mut brain = record.brain.clone();
-        brain.mutate(
-            ctx.rng,
-            settings,
-            &genome,
-            &record.effective_mutation_factor(),
-        );
+        brain.mutate(rng, settings, &genome, &record.effective_mutation_factor());
         // `eggBrain.CopyBrain(brain.Nodes, brain.Synapses, mutate: true)`: the egg's brain is built from the parent's structure, its nodes start fresh.
         brain.reset_runtime_state(settings.brain_period());
         let upkeep = brain_upkeep_per_second(&brain, settings);
@@ -2661,7 +2695,7 @@ pub(super) fn lay_eggs(record: &mut BibiteRecord, ctx: &mut BibiteTickCtx<'_>, c
         let hatch_time = genome.gene(Gene::HatchTime);
         let up = crate::math::unity::transform_up(record.rot);
         let pos = record.pos - up * (8.0 * record.body.geometry.d1_size);
-        let egg = ctx.eggs.spawn(EggSpawn {
+        let egg = eggs.spawn(EggSpawn {
             pos,
             vel: Vec2::ZERO,
             rot: 0.0,
@@ -2674,7 +2708,7 @@ pub(super) fn lay_eggs(record: &mut BibiteRecord, ctx: &mut BibiteTickCtx<'_>, c
             total_required_energy: required,
             birth_orientation: -up,
         });
-        ctx.events.push(BibiteEvent::EggLaid { by: record.id, egg });
+        events.push(BibiteEvent::EggLaid { by: record.id, egg });
         laid += 1;
     }
     laid

@@ -500,8 +500,11 @@ impl World {
     /// Resolves world-inflicted kills (`kill` queues death intent) into corpses
     /// and `Death` events in the same tick.
     pub fn step_death_resolution(&mut self) {
+        let population = self.bibites.len();
         self.bibites.resolve_pending_deaths(
             &mut self.pellets,
+            &mut self.eggs,
+            population,
             &self.settings,
             &mut self.rng,
             &mut self.events,
