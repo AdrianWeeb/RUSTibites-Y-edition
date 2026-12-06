@@ -893,6 +893,12 @@ impl World {
         self.mark_phase(Phase::Sensing, start);
         let start = Instant::now();
         self.step_body(dt); // phase 5b
+        // The chunks the bites ripped off zone pellets become children of those zones' pellet holders.
+        for (chunk, zone) in self.pellets.take_ripped_chunks() {
+            if let Some(zone) = self.zones.get_mut(zone) {
+                zone.adopt_chunk(chunk);
+            }
+        }
         self.mark_phase(Phase::Body, start);
         let start = Instant::now();
         self.step_eggs(dt); // phase 6

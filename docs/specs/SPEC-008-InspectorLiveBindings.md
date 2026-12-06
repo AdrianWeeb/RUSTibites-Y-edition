@@ -25,7 +25,7 @@ Textos activos bajo `BibitePanels/` y `statusbars/` en las capturas nativas `def
 |---|---|---|
 | Stats de bibite (13 filas) y de huevo (8 nodos), barras del huevo | `stats_values::{text,egg_slider}` | vivo; test solo con `testdata/` (se omite en silencio sin él) |
 | Barras de estado (texto y relleno) | `stats_values::status_bar_{texts,ratios}` | vivo; mismo caso |
-| Biology: salud/energía (texto y relleno), crecimiento, edad, marcadores, flujo | `compose::live_inspector_text`, `biology_view::{bar_edit,flow_*}` | vivo; sin test sintético |
+| Biology: salud/energía (texto y relleno), crecimiento, edad, marcadores, flujo | `compose::live_inspector_text`, `biology_view::{bar_edit,flow_*}` | vivo; test `the_biology_bars_and_the_flow_follow_the_state_of_the_bibite` (`inspector_live_tests.rs`) |
 | Cerebro: Nodes/Connections, distancia, neuronas (valor vivo) | `live_inspector_text`, `inspector_brain::draw` | vivo; test de hover sintético existente |
 | Genes: valor, diferencia, distancia | `live_inspector_text` | vivo |
 Hallazgo: no quedan «marcadores estáticos» por cablear en las rutas auditadas; la brecha real es la **falta de pruebas ejecutables sin `testdata/`** y D2, no verificado. Cualquier fallo que los tests nuevos destapen se corrige en la misma spec.

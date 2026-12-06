@@ -26,7 +26,7 @@ we fix it and record the divergence here.
 | D12 | User settings | Some user-level settings affect behaviour (e.g. easter eggs) | Out of scope for M1; defaults used (disabled) | Headless engine has no user profile |
 | D13 | Saves | 0.6.3.3+ / 0.6.4a1 folder-save layout (`sim.info` + `saves/_00.zip`) | `Unsupported` error with a clear message | Not present in the decompiled installed build; future work |
 | D14 | Old genomes | Migration of pre-0.6a1 alpha files | Best effort; clear `Unsupported` error rather than corrupted state | Very old formats, low value |
-| D15 | Renderer/UI/audio | Unity scenes, sprites, UI | Not implemented (headless milestone) | Milestone 1 is the simulation engine |
+| D15 | Renderer/UI/audio | Unity scenes, sprites, UI | Ported in `bibites-view` (software and GPU renderer, UI runtime, shaders); audio not ported. Shaders are approximations where the DXBC is not decompiled (SPEC-014) | Milestone 1 was the simulation engine; the viewer came later |
 | D16 | Frame-rate-dependent entity phase offsets | Derived from `UnityEngine.Random` draws at birth | Derived from per-entity RNG streams | Reproducibility (D4) |
 | D17 | Cheat/easter-egg flags | Rare random radiation/rain/killer/source flags at birth | Same probability rules where known; user-level gate defaults off | M1 scope |
 | D18 | Pellet production RNG | Pellet sizes/positions use unseeded `System.Random`/`UnityEngine.Random` per zone | Deterministic per-zone streams; pellet counts/biomass therefore diverge statistically from a game run | Reproducibility (D4); the parity `default` profile compares pellet curves within tolerance, not exactly |

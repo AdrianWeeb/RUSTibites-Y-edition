@@ -58,7 +58,7 @@ Hashes de etapa y notas de auditoría.
 | `OnDestroy`/muerte: `FreeFromAll`, `OnDeathStatusChange` | `mouth.rs:300-315` (`let_go_on_death`), tests `a_bibite_that_dies_lets_go_of_what_it_holds`, `a_hold_on_a_bibite_that_is_gone_...` | portado |
 | Contactos dentro del grupo soldado | `solver.rs:383-392` (`welded`) | portado (fuera de alcance, `DEVIATIONS.md`) |
 
-**Huecos reales:** (a) sin test de rotura con `breakForce` > 0 (tests 3 y 4 de la sección 3); (b) sin test de arrastre entre dos bibites vivas con masas distintas y de determinismo 1 vs 4 hilos con un agarre bibite-bibite; (c) sin comprobar que la rotura evaluada por subpaso (`inv_h` del subpaso) equivale a la de Box2D 2.4 (un paso de 8/3 iteraciones) para un mismo impulso: se verifica en la etapa 3 con un caso de fuerza constante conocido.
+**Huecos reales** (estado: (a) cerrado, el test `a_weld_gives_way_when_its_reaction_exceeds_the_break_force_and_not_before` en `physics/tests.rs` lo cubre; (b) y (c) sin verificar): (a) sin test de rotura con `breakForce` > 0 (tests 3 y 4 de la sección 3); (b) sin test de arrastre entre dos bibites vivas con masas distintas y de determinismo 1 vs 4 hilos con un agarre bibite-bibite; (c) sin comprobar que la rotura evaluada por subpaso (`inv_h` del subpaso) equivale a la de Box2D 2.4 (un paso de 8/3 iteraciones) para un mismo impulso: se verifica en la etapa 3 con un caso de fuerza constante conocido.
 **Plan:** etapa 2 = tests 1-2 entre bibites (y arreglo si fallan); etapa 3 = tests 3-4 y la comprobación (c).
 
 

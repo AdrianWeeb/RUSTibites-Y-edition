@@ -986,6 +986,47 @@ mod tests {
         assert!(world.zones.zones[0].owned_pellets.is_empty());
     }
 
+    /// A chunk ripped off a zone's pellet becomes a child of that zone's holder at the end of the step (`MatterPellet.RipChunkOff`).
+    #[test]
+    fn a_ripped_chunk_is_handed_to_the_zone_of_its_pellet() {
+        use crate::pellet::MaterialKind;
+        use crate::zone::{SpawnDistribution, ZoneConfig, ZoneStore};
+        let bounds = WorldBounds::new(100.0);
+        let globals = globals_with(ZoneGlobals::game_defaults(), |settings| {
+            settings.independents.biomass_density = 0.1;
+        });
+        let config = zone_with(ZoneConfig::default_zone(), |zone| {
+            zone.radius_is_relative = false;
+            zone.radius_absolute = 10.0;
+            zone.distribution = SpawnDistribution::Flat;
+        });
+        let zones = ZoneStore::from_configs(vec![config], bounds, globals, 1);
+        let mut world = World::from_zone_store(bounds, zones, 1);
+        let zone_id = world.zones.zones[0].id;
+        let id = world
+            .spawn_pellet(PelletSpawn {
+                material: MaterialKind::Plant,
+                amount: 6.0,
+                pos: Vec2::ZERO,
+                velocity: Vec2::ZERO,
+                rotation: 0.0,
+                angular_velocity: 0.0,
+                owner_zone: Some(zone_id),
+                held: false,
+            })
+            .expect("spawn");
+        let mut rng = crate::rng::Rng::from_seed(3);
+        let chunk = world
+            .pellets
+            .rip_chunk(id, 2.0, Some(Vec2::X), 0.1, &mut rng)
+            .expect("rip")
+            .new_pellet;
+        world.tick();
+        let zone = &world.zones.zones[0];
+        assert!(zone.owned_pellets.contains(&chunk) && zone.chunk_pellets.contains(&chunk));
+        assert!(world.pellets.take_ripped_chunks().is_empty(), "drained");
+    }
+
     #[test]
     fn world_phero_tower_syncs_spot_and_hash() {
         use crate::math::PI;
