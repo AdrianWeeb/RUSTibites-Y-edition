@@ -3301,4 +3301,7 @@ pub(crate) fn generated_screen_source(session_name: &str) -> Option<&'static str
 mod reflow_tests;
 
 #[cfg(test)]
+mod inspector_live_tests;
+
+#[cfg(test)]
 mod title_hit_probe;
