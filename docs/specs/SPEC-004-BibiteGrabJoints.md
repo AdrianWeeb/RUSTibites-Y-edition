@@ -1,6 +1,6 @@
 # SPEC-004 — BibiteGrabJoints
 
-- **Estado:** borrador
+- **Estado:** en curso
 - **Rama:** `feat/spec-004-bibite-grab-joints`
 - **Ítem:** CORE-P0-2 de `docs/PARITY_REMAINING.md`
 
@@ -15,10 +15,10 @@ Referencia: `Here/.../BibiteScripts/BibiteMouth.cs` (creación del joint, `break
 - **D3:** ninguna velocidad NaN/inf; si la masa efectiva degenera, se libera el agarre (y se documenta si el juego no lo hace).
 - **D4:** determinismo serial = multihilo; el fingerprint dorado solo cambia si el escenario sintético incluye agarres entre bibites (se anota).
 
-### Decisiones abiertas
-1. **Tipo de joint y modelo:** si el juego usa un joint elástico (frecuencia/amortiguamiento) y el solver propio solo tiene unión rígida, ¿se implementa el joint elástico o se aproxima con rígido + desviación documentada?
-2. **Masas:** ¿la bibite agarrada aporta su masa completa al grupo (como en Box2D) aunque esté viva y moviéndose? Afecta a la velocidad de arrastre.
-3. **¿Hace falta captura real** de una bibite arrastrando a otra para cerrar, o basta la verificación sintética derivada del C#?
+### Decisiones (resueltas en la etapa 1)
+1. **Tipo de joint:** `FixedJoint2D` (soldadura Box2D, `b2WeldJoint`) para pellets y bibites por igual (`BibiteMouth.TryGrabTarget`); `enableCollision = true`, `breakAction = CallbackOnly`. El solver ya tiene la soldadura rígida con la suavidad de joints de Box2D (`solver.rs`: `JOINT_HERTZ` 60, `JOINT_DAMPING_RATIO` 2): no hay joint elástico que implementar.
+2. **Masas:** sí, la presa aporta su masa completa al grupo (es un cuerpo del mismo joint); ya es así en el solver.
+3. **Captura real:** no; el cierre se apoya en tests sintéticos (regla del proyecto).
 
 ## 3. Pruebas
 Sintéticos en `crates/bibites-core/src/body/tests.rs`:
@@ -30,9 +30,9 @@ Sintéticos en `crates/bibites-core/src/body/tests.rs`:
 ## 4. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Auditoría de `BibiteMouth`/`GrabbableObject`: tipo de joint, parámetros, orden en el tick, diferencias con el agarre de pellets | — |
-| 2 | Unión y arrastre (tests 1-2) | — |
-| 3 | Rotura y retroceso (tests 3-4) | — |
+| 1 | Auditoría de `BibiteMouth`/`GrabbableObject`: tipo de joint, parámetros, orden en el tick, diferencias con el agarre de pellets | pendiente |
+| 2 | Tests de unión y arrastre entre bibites (1-2) y arreglos que revelen | — |
+| 3 | Rotura con `breakForce` > 0 y retroceso (3-4) y arreglos que revelen | — |
 
 ## 5. Criterio de cierre
 - [ ] Tests sintéticos de la sección 3 en verde
@@ -43,3 +43,21 @@ Sintéticos en `crates/bibites-core/src/body/tests.rs`:
 
 ## 6. Registro
 Hashes de etapa y notas de auditoría.
+
+### Etapa 1 — auditoría (sin código)
+**El ítem CORE-P0-2 del tablero está desactualizado: el agarre bibite-bibite ya está implementado; lo que falta son pruebas.**
+
+| Elemento del C# (`BibiteMouth.cs`, `GrabbableObject.cs`) | Rust | Estado |
+|---|---|---|
+| `TryGrabTarget`: `nHeld < 10`, no repetir presa, `FixedJoint2D` en el holder, `enableCollision` | `body/mouth.rs:160-172`, `physics_bridge.rs:1553` (`n_held_targets`, `is_held`) | portado; tests `bibite_grab_adds_held_target`, `a_holder_can_hold_ten` |
+| Ancla en el origen del holder, marco relativo fijado al agarrar | `physics/solver.rs:738-753` (`weld_arms`), `physics_bridge.rs:1405-1417` (`weld_frames`) | portado; tests `a_prey_grabbed_in_the_mouth_is_held_without_jolting`, `a_holder_is_not_pushed_away_by_what_it_holds` |
+| `breakForce = breakTorque = jawStrength * max(diet, 0.1) * desireToGrab / nHeld`, reescrito cada tick | `organs::grab_break_force`, `physics_bridge.rs:1378` (con `desire_grab.max(0.15)`) | portado |
+| Rotura: reacción del joint > `breakForce` o par > `breakTorque` | `islands.rs:1112-1118` (impulso × `inv_h` en cada subpaso) | portado; **sin test con `break_force > 0`** (todos los tests de física usan `0.0`) |
+| `OnLinkBroke`: `Release`, intercambio con el último y `nHeld--` | `physics_bridge.rs:1521-1540` | portado; sin test |
+| `ReleaseAndMaybeThrowAllHeldObjects`: lanzamiento y retroceso | `mouth.rs`, tests `a_throw_shares_its_force_...`, `a_throw_of_a_mass_that_overflows_...` | portado |
+| `OnDestroy`/muerte: `FreeFromAll`, `OnDeathStatusChange` | `mouth.rs:300-315` (`let_go_on_death`), tests `a_bibite_that_dies_lets_go_of_what_it_holds`, `a_hold_on_a_bibite_that_is_gone_...` | portado |
+| Contactos dentro del grupo soldado | `solver.rs:383-392` (`welded`) | portado (fuera de alcance, `DEVIATIONS.md`) |
+
+**Huecos reales:** (a) sin test de rotura con `breakForce` > 0 (tests 3 y 4 de la sección 3); (b) sin test de arrastre entre dos bibites vivas con masas distintas y de determinismo 1 vs 4 hilos con un agarre bibite-bibite; (c) sin comprobar que la rotura evaluada por subpaso (`inv_h` del subpaso) equivale a la de Box2D 2.4 (un paso de 8/3 iteraciones) para un mismo impulso: se verifica en la etapa 3 con un caso de fuerza constante conocido.
+**Plan:** etapa 2 = tests 1-2 entre bibites (y arreglo si fallan); etapa 3 = tests 3-4 y la comprobación (c).
+
