@@ -41,7 +41,7 @@ Sin referencia nueva en `Here/`: no cambia ningún comportamiento de simulación
 | Etapa | Descripción | Commit |
 |---|---|---|
 | 1 | Medición: protocolo en `docs/PROFILING.md`, mundos de referencia sintéticos densos de 2k, 5k y 10k en `bench`, y contadores de tamaño de islas, bibites con sensing pendiente y desglose de `sensing` | `3b31bd0` |
-| 2 | Escalado de `physics`: elegir serie o pool por etapa (`x-order`, `build-eggs+held`, copias) y revisar el número de hilos en CPU híbrida | — |
+| 2 | Escalado de `physics`: elegir serie o pool por etapa (`x-order`, `build-eggs+held`, copias) y revisar el número de hilos en CPU híbrida | medida, sin código (D2); `x-order` pendiente de decisión |
 | 3 | Escalado de `sensing`: causa raíz con los contadores de la etapa 1 y parche | — |
 | 4 | Turnos de pass-b en orden denso (boca y agarre, ≈21 % en Blood Ocean): al pool los que no comparten estado | — |
 | 5 | Registro de bibite (≈2 KB): separar datos calientes y fríos para `body`, `sensing` y el puente de física | — |
@@ -78,3 +78,12 @@ Lo que decide las etapas siguientes (una ejecución por caso):
 - **No hay islas gigantes:** la mayor tiene 7 cuerpos en los sintéticos y 56 en Blood Ocean (2,8 % de los cuerpos en islas). El solver se puede repartir por islas.
 - **`sensing` sí escala** (Blood Ocean 1,40 → 0,93 ms; 2k denso 1,15 → 0,49 ms), y casi todo es `query+apply`. La etapa 3 pierde prioridad.
 - Orden propuesto: 2, 6, 4, 5, 3.
+
+**Etapa 2 (medida; ningún cambio llega al umbral de D2).** Medianas de 3 a 5 ejecuciones con perfil `perf`.
+
+- **Hilos:** entre 4 y 16 la diferencia queda dentro del ruido en los cuatro mundos (la mayor: Blood Ocean, 126 tps con 8 hilos y 109 con 16).
+- **Afinidad** (2k denso): fijar el proceso a los núcleos P con 6 hilos da 235 tps y 2,91 ms de `physics`, contra 212 y 3,12 sin fijar. Un 7 % en la fase.
+- **Umbrales serie/pool** (`RUSTIBITES_GATES`: `fixed`, `pooled:0`–`2`, `scaled:50` y `200`): ninguno mejora `physics` un 10 % de forma repetible.
+- **`build-eggs+held`** (≈0,33 ms sin huevos ni agarres): es la búsqueda de pellets dormidos tocados (≈0,25 ms, que en 2k suele ir en serie) y la mezcla en serie de los promovidos (≈0,04–0,07 ms).
+- **`x-order`** (prototipo, sin commitear): ordenar claves enteras en el camino serie reduce la etapa a la mitad (2k: 0,257 → 0,116 ms con 1 hilo). Usar el pool solo desde 8.192 cuerpos hace lo mismo con 3 hilos. En `physics` supone −4 % con 1 hilo y −1 a −6 % con 3; el único caso por encima del umbral fue 1k + 5k pellets con 6 hilos (−22 %), que no es mundo de referencia. Con 4 hilos o más y 4.000 cuerpos o más decide la rejilla y no cambia.
+- **Deriva térmica:** tras una hora de medidas la misma ejecución de 2k con 1 hilo bajó de 221 a 179 tps. Las comparaciones valen solo alternando antes y después; las cifras absolutas de la etapa 1 son de máquina fría.
