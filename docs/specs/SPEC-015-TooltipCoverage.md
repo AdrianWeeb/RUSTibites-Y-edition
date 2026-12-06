@@ -39,3 +39,33 @@ Headless, sin `testdata/`, en `ui/ui_runtime/tests.rs`:
 
 ## 6. Registro
 Hashes de etapa y notas de auditoría.
+
+### Etapa 1 — auditoría (sin código)
+`tooltip_data.rs` tiene 312 rutas. Método: (a) agrupar por pantalla de la escena; (b) contrastar con cada constructor de frame; (c) cruzar todas las rutas con las capturas `assets/game/ui_runtime_native/*.json.gz` (las 312 existen en alguna captura; las rutas con espacio final, p. ej. `ZonesTabButton `, `Alive Children/Button `, `Reload `, son nombres reales de la escena). Hay **un único** punto que da tooltip a los nodos capturados: `emit_tip` (`ui/ui_runtime/compose.rs:941`, por ruta exacta), y cada pantalla manual añade los suyos con `tooltip::find` o `DynTip`.
+
+| Pantalla (prefijo de ruta) | Rutas | Constructor | Estado |
+|---|---|---|---|
+| Layer0 (pausa, play, 4 botones superiores, `timePanel`) | 7 | nodos capturados → `emit_tip` | cubierta |
+| Layer1 `BibiteButtons`, `StatsPanel`, `BiologyPanel`, `GenesPanel`, `BrainPanel` | 49 | nodos capturados + `gene_analysis` | cubierta |
+| Layer1 `Right Panels/DynamicSettingsPanel` (pestañas, Zonas, Bibites, Animaciones) | 17 | `dyn_panel` (`tips`) + `emit_tip` | cubierta |
+| Layer1 `UtilityPanels` (torres, Color Selector, Selection) | 17 | `tower_panel` + `emit_tip` | cubierta (SPEC-013) |
+| Layer1 `QuickStatsHolder/ChallengeInfo/ResetChallenge` | 1 | `panels/challenge_tracker.rs:334` | **cableado**: busca `UI/MainUI/Layer1/...` y la ruta real es `UICanvas/MainUI/Layer1/...`; `find` devuelve `None`, nunca se muestra |
+| TopLayer `Popuholder/ChallengeEndPopup/.../Continue As Sim` | 1 | `panels/challenge_end.rs:441` | **cableado**: mismo prefijo erróneo (`UI/MainUI/TopLayer/...` en vez de `UICanvas/MainUI/TopLayer/...`) |
+| TopLayer `Save Game Panel` (`Delete Save`, `Warning` del `replacementIndicator`) | 2 | `panels/save_panel.rs` (dibujo manual, sin ningún `tips`) | **cableado**: el panel tiene botón de borrar e indicador de reemplazo y no emite tooltip |
+| TopLayer `LoadGamePanel`, `SettingsPanel/.../Reset Warnings` | 7 | sesión capturada → `emit_tip` | cubierta |
+| Layer2 `AncestralLineagePanel` (paneles de especie + barra superior) | 29 | `species_panel`, `lineage_graph`, `lineage_settings` | cubierta; la barra superior (Mesh, Tree, Settings, `displayed`) se confirma en el test 3 |
+| Layer2 `ExpandedBrainPanel` | 9 | `expanded_brain_ui` | cubierta |
+| Layer2 `BibiteSelector/BibiteEditor` y `UI/BibiteSelector/BibiteEditor` | 64 | `template_editor_ui`, `brain_editor_ui` | cubierta |
+| Layer2 / UI `BibiteSelector/SelectionPanel` (biblioteca) | 26 | sesión capturada → `emit_tip` | cubierta |
+| Layer2 / UI `ScenarioSaver` | 8 | `emit_saver_form` (nodos capturados) | cubierta; se confirma en el test 3 |
+| Layer2 `StatsPanel/GenesPage/TimeSlider` | 1 | `gene_analysis` | cubierta |
+| `UI/NewGameScenarios` | 14 | `challenge_menu` + `emit_tip` | cubierta (SPEC-013) |
+| `UI/WelcomeScreen` (Logros, Créditos) | 5 | sesión capturada → `emit_tip` | cubierta |
+| `UI/ScenarioEditor/Settings Tuner/Holder/Panels` (filas Sim, Energy, Zonas, Bibites, Materiales) | filas generadas, no están en `tooltip_data` (textos de `item_help_data`/`setting_ui_data`) | `scenario_editor.rs:~1423` descarta `list.tips` | **cableado** → etapa 2 |
+| `UI/ScenarioEditor/Settings Tuner` (pestañas laterales, Add/Remove All, Back, Save, Start) | 20 | nodos capturados → `emit_tip` | cubierta; se confirma en el test 1 |
+| `UI/WorkshopItemsPanel` y `Layer2/WorkshopItemsPanel` | 14 | ninguno (no hay `MenuView` de Workshop; solo existen capturas) | **spec aparte**: pantalla inexistente; se anota en `PARITY_REMAINING.md` |
+
+Sin clasificar como «sin entrada»: ningún control del juego que falte de `tooltip_data.rs` se ha localizado (D1: sin entrada = paridad, no se inventa).
+
+**Resumen de huecos:** cableado = 4 (editor de escenarios, `ResetChallenge`, `Continue As Sim`, panel Save Game); spec aparte = 1 (Workshop); sin entrada = 0.
+**Plan:** etapa 2 = editor de escenarios + test 1. Etapa 3 = los tres prefijos/paneles restantes (`challenge_tracker`, `challenge_end`, `save_panel`) con el test 2, y el test 3 de inventario (rutas sin pantalla emisora = Workshop; las «cableado» fallan).
