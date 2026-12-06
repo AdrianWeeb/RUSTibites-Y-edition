@@ -1,6 +1,6 @@
 # SPEC-021 — BloomShaderCompile
 
-- **Estado:** en curso
+- **Estado:** cerrada
 - **Rama:** `fix/spec-021-bloom-shader-compile`
 - **Ítem:** — (fallo nuevo, detectado al abrir el juego tras SPEC-014)
 
@@ -32,13 +32,13 @@ Alcance: corregir las declaraciones del shader y verificar que el material compi
 
 ## 5. Criterio de cierre
 - [x] Test 1 en verde
-- [ ] Test 2 registrado en esta spec (sin el aviso en el registro)
+- [x] Test 2 registrado en esta spec (sin el aviso en el registro)
 - [x] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/CHANGELOG.md` actualizado
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Invariantes de `AGENTS.md` auditadas
+- [x] `docs/CHANGELOG.md` actualizado
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
 - **Detectado:** arranque de `rustibites-view.exe` (depurado, 6 de diciembre), tras cerrar SPEC-017. Aviso no bloqueante: el halo sigue visible por software.
 - **Causa:** `pub(super) const vec4 sN` en el texto GLSL de `gpu.rs` (líneas 1321–1327).
-- **Etapa 1 (`b09a3a5`):** quitado `pub(super)` de las siete declaraciones `const vec4 sN`; test `the_bloom_shader_text_has_no_rust_tokens_and_declares_every_constant_it_uses` en verde; `check.ps1` exit 0. Test 2 (abrir el visor y comprobar que no sale `GPU bloom material failed`) pendiente: requiere GPU y ventana.
+- **Etapa 1 (`b09a3a5`):** quitado `pub(super)` de las siete declaraciones `const vec4 sN`; test `the_bloom_shader_text_has_no_rust_tokens_and_declares_every_constant_it_uses` en verde; `check.ps1` exit 0. Test 2 hecho: `target/perf/rustibites-view.exe` lanzado 20 s desde `crates/bibites-view`; el registro (stderr) llega a `renderer: GPU hue-match shader enabled` y no contiene `GPU bloom material failed` ni ningún `warning:` (el material del halo se carga dentro de `GpuHueMaterial::load`, antes de esa línea).
