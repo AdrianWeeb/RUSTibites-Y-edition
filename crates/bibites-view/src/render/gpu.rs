@@ -1318,13 +1318,13 @@ uniform vec4 bloom_cam;
 uniform vec4 bloom_size;
 
 // the per-cell slots of the constant buffer (components hold cells 3, 4, 1 and 2): smooth, density, size, thickness, parallax
-pub(super) const vec4 s3 = vec4(1.26, 1.6, 1.31, 0.87);
-pub(super) const vec4 s4 = vec4(0.0075, 0.01, 0.01, 0.01);
-pub(super) const vec4 s5 = vec4(0.2, 0.6, 0.4, 0.2);
-pub(super) const vec4 s6 = vec4(0.2, 0.5, 0.3, 0.2);
-pub(super) const vec4 s7 = vec4(50.0, 100.0, -10.0, 10.0);
+const vec4 s3 = vec4(1.26, 1.6, 1.31, 0.87);
+const vec4 s4 = vec4(0.0075, 0.01, 0.01, 0.01);
+const vec4 s5 = vec4(0.2, 0.6, 0.4, 0.2);
+const vec4 s6 = vec4(0.2, 0.5, 0.3, 0.2);
+const vec4 s7 = vec4(50.0, 100.0, -10.0, 10.0);
 // _cellSpeed1, _cellSpeed2, (_Fill), _stepification
-pub(super) const vec4 s8 = vec4(0.25, 0.15, 0.0, 16.0);
+const vec4 s8 = vec4(0.25, 0.15, 0.0, 16.0);
 
 vec2 cell_hash(vec2 ic) {
     vec2 at = (mod(ic + 512.0, 1024.0) + 0.5) / 1024.0;
