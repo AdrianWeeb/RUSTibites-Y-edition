@@ -46,7 +46,7 @@ Sin referencia nueva en `Here/`: no cambia ningún comportamiento de simulación
 | 4 | Turnos de pass-b en orden denso (boca y agarre, ≈21 % en Blood Ocean): al pool los que no comparten estado | — |
 | 5 | Registro de bibite (≈2 KB): separar datos calientes y fríos para `body`, `sensing` y el puente de física | — |
 | 6 | Solver: según el histograma de islas, reducir el coste de armarlas y resolver juntas las pequeñas; si domina una isla gigante, se documenta y se cierra sin código | — |
-| 7 | Medición del visor (pedida por el usuario, se hace tras la 3): `RUSTIBITES_LOG_FRAMES` con Blood Ocean y el mundo `Test` a x2, x5, x10 y x100, con la vista inicial y con el mundo entero. Solo mide; un cambio de dibujo requiere ampliar el alcance antes | medida, sin código |
+| 7 | Medición del visor (pedida por el usuario, se hace tras la 3): `RUSTIBITES_LOG_FRAMES` con Blood Ocean y el mundo `Test` a x2, x5, x10 y x100, con la vista inicial y con el mundo entero. Solo mide; un cambio de dibujo requiere ampliar el alcance antes | medida, sin código (`605a179`) |
 
 Una etapa por sesión. Las etapas 2–6 se reordenan según lo que mida la etapa 1. Si una se atasca, pasa a su propia spec.
 
