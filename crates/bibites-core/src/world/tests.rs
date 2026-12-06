@@ -2042,6 +2042,89 @@ mod tests {
         assert!(after < before, "bloom should remove pellet amount");
     }
 
+    /// `RedDeathBloomManager.cs:161-178`: a bibite that is dead after its `Hurting` leaves the damage list, so a corpse takes one
+    /// hit and no more, until it leaves the trigger and enters again (crossing the safe radius here).
+    #[test]
+    fn red_death_hits_a_corpse_once_until_it_re_enters() {
+        let mut world = World::new(default_settings(), ScenarioData::default(), 19).expect("world");
+        let corpse = spawn_test_bibite(&mut world, Vec2::new(2500.0, 0.0));
+        {
+            let record = world.bibites.get_mut(corpse).unwrap();
+            record.body.dead = true;
+            record.is_corpse = true;
+            record.body.health.amount = record.body.health.max_amount;
+        }
+        world.red_death_mut().set_enabled(true);
+        world.red_death_mut().set_fill(0.75); // safe radius 2000
+        let health = |world: &World| world.bibites.get(corpse).unwrap().body.health.amount;
+        let full = health(&world);
+        // The first interval is the one hit.
+        assert!(world.step_red_death_timer(0.5));
+        world.step_red_death_phase(0.5);
+        let after_first = health(&world);
+        assert!(after_first < full, "the corpse takes the first hit");
+        for _ in 0..2 {
+            world.step_red_death_phase(0.5);
+            assert_eq!(health(&world), after_first, "and no hit after it");
+        }
+        // Leaving and entering again is a new `OnTriggerEnter2D`.
+        world.bibites.get_mut(corpse).unwrap().pos = Vec2::ZERO;
+        world.step_red_death_phase(0.5);
+        world.bibites.get_mut(corpse).unwrap().pos = Vec2::new(2500.0, 0.0);
+        world.step_red_death_phase(0.5);
+        assert!(health(&world) < after_first, "a new entry is hit again");
+    }
+
+    /// A bibite that dies of the bloom is not seeded again the next interval.
+    #[test]
+    fn red_death_does_not_seed_a_bibite_it_killed() {
+        let mut world = World::new(default_settings(), ScenarioData::default(), 19).expect("world");
+        let victim = spawn_test_bibite(&mut world, Vec2::new(2500.0, 0.0));
+        world.bibites.get_mut(victim).unwrap().body.health.amount = 0.001;
+        world.red_death_mut().set_enabled(true);
+        world.red_death_mut().set_fill(0.75);
+        world.step_red_death_phase(0.5);
+        assert!(world.bibites.get(victim).unwrap().body.dying);
+        world.bibites.resolve_pending_deaths(
+            &mut world.pellets,
+            &world.settings,
+            &mut world.rng,
+            &mut Vec::new(),
+        );
+        let corpse_health = world.bibites.get(victim).unwrap().body.health.amount;
+        world.step_red_death_phase(0.5);
+        assert_eq!(
+            world.bibites.get(victim).unwrap().body.health.amount,
+            corpse_health,
+            "the dead victim is out of the damage list"
+        );
+    }
+
+    /// `safeRadius` and the `RadTower` taper keep the game's `f32` / double steps bit for bit.
+    #[test]
+    fn red_death_radius_and_rad_taper_keep_the_games_float_steps() {
+        let mut world = World::new(default_settings(), ScenarioData::default(), 19).expect("world");
+        world.red_death_mut().set_enabled(true);
+        for fill in [0.1_f32, 0.3, 0.75] {
+            world.red_death_mut().set_fill(fill);
+            let shade_end = world.red_death().shade_end;
+            let t_radius = 1.0_f32 - (1.0_f32 - fill).sqrt();
+            assert_eq!(
+                world.red_death().safe_radius.to_bits(),
+                (shade_end * (1.0_f32 - t_radius)).to_bits(),
+                "fill {fill}"
+            );
+        }
+        let mut tower = crate::tools::RadTower::new(1, Vec2::ZERO, 2000.0);
+        tower.radius = 100.0;
+        tower.taper = 0.37;
+        for distance in [3.0_f32, 41.0, 77.7, 99.9] {
+            let ratio = distance / tower.radius;
+            let expected = 1.0_f32 - f64::from(ratio).powf(f64::from(1.0_f32 / tower.taper)) as f32;
+            assert_eq!(tower.taper_factor(distance).to_bits(), expected.to_bits());
+        }
+    }
+
     #[test]
     fn checkpoint_round_trip_preserves_populated_world() {
         use crate::brain::Brain;

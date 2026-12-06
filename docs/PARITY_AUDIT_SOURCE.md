@@ -101,7 +101,7 @@ Red Death should explode corpses; ColorKiller corpse slot use; Pherosense 128 ca
 ## Fourth pass (scenarios/challenges audit + fixes)
 
 **Fixed:** parent-as-founder for second-outlier speciation (`GlobalLineageManager.cs:235-246`); newborn sense/brain/lookup phase
-counters randomised (`BibiteBody.cs:436-438`); Red Death now bursts corpses (`RedDeathBloomManager.cs:237-252`); egg-abort meat pile
+counters randomised (`BibiteBody.cs:436-438`); Red Death hits a corpse once and drops it from the damage list (`RedDeathBloomManager.cs:161-178`); egg-abort meat pile
 spreads over `size/2`; challenge clock now runs on simulated seconds actually stepped (not while paused) and the game pauses when a
 challenge ends (`ChallengeManager.cs:84-85`); champion row always tagged `Champion` (`BibiteSettings.LoadForChampion`).
 Ecology after all of the above (12 seeds, 36k ticks): 195 total (mean 16.3), 1 species on every seed.

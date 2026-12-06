@@ -160,7 +160,8 @@ impl RadTower {
         if self.taper.abs() <= 1e-6 {
             1.0
         } else {
-            1.0 - ratio.powf(1.0 / self.taper)
+            // `Mathf.Pow` is `Math.Pow` on doubles (`RadioArea.cs:47`).
+            1.0 - crate::math::pow(ratio, 1.0 / self.taper)
         }
     }
 
@@ -399,12 +400,12 @@ impl RedDeathBloom {
         self.recompute_radius();
     }
 
-    /// `safeRadius = shadeEnd · sqrt(1 − fill)`:
-    /// from `safeRadius = shadeEnd·(1 − (1 − sqrt(1 − fill)))`
-    /// (`RedDeathBloomManager.UpdateRadius`; spec §7.2).
+    /// `tRadius = 1 − sqrt(1 − fill); safeRadius = shadeEnd·(1 − tRadius)`
+    /// (`RedDeathBloomManager.UpdateRadius`; spec §7.2), in the same `f32` steps as the game: `1 − (1 − s)` is not always `s` in `f32`.
     pub fn recompute_radius(&mut self) {
         self.safe_radius = if self.enabled {
-            self.shade_end * (1.0 - self.fill).max(0.0).sqrt()
+            let t_radius = 1.0 - (1.0 - self.fill).max(0.0).sqrt();
+            self.shade_end * (1.0 - t_radius)
         } else {
             f32::INFINITY
         };
