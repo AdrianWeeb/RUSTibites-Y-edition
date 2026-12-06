@@ -1,6 +1,6 @@
 # SPEC-006 — UiLayoutReflow
 
-- **Estado:** en curso (aprobada por el usuario el 2026-12-05: «redáctalo y procede»)
+- **Estado:** cerrada (aprobada por el usuario el 2026-12-05: «redáctalo y procede»)
 - **Rama:** `feat/spec-006-ui-layout-reflow`
 - **Ítem:** UI-P0-1 de `docs/PARITY_REMAINING.md` (D23 de `docs/DEVIATIONS.md`)
 
@@ -26,16 +26,20 @@ Todas sin `testdata/` (usan solo `assets/game/`).
 ## 4. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Auditoría: dónde fija el visor 1920×1080 (`DYN_GEOMETRY`, `SCROLL_GEOMETRY`, botones del editor, vista previa) y comparación de `relayout` con la verdad-terreno de las dos pantallas | — |
-| 2 | Panel de ajustes del mundo: geometría de lista y panel que traga clics siguen el lienzo + tests 1-3 | — |
-| 3 | Editor de escenarios: lista, botones derechos y de reto, vista previa de zonas + tests 1-3 | — |
+| 1 | Auditoría: dónde fija el visor 1920×1080 (`DYN_GEOMETRY`, `SCROLL_GEOMETRY`, botones del editor, vista previa) y comparación de `relayout` con la verdad-terreno de las dos pantallas | `b64a04f` |
+| 2 | Panel de ajustes del mundo: geometría de lista y panel que traga clics siguen el lienzo + tests 1-3 | `28debbf` |
+| 3 | Editor de escenarios: lista, botones derechos y de reto, vista previa de zonas + tests 1-3 | `28debbf` |
 
 ## 5. Criterio de cierre
-- [ ] Tests sintéticos de la sección 3 en verde
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/PARITY_REMAINING.md`, `docs/DEVIATIONS.md` (D23) y `docs/CHANGELOG.md` actualizados
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests sintéticos de la sección 3 en verde
+- [x] `scripts\check.ps1` exit 0
+- [x] Invariantes de `AGENTS.md` auditadas
+- [x] `docs/PARITY_REMAINING.md`, `docs/DEVIATIONS.md` (D23) y `docs/CHANGELOG.md` actualizados
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
 Hashes de etapa y notas de auditoría.
+
+`scripts\check.ps1` exit 0 (2026-12-05). Pruebas en `crates/bibites-view/src/ui/ui_runtime/reflow_tests.rs`: cromo de ambas pantallas contra el juego (> 90 % de los nodos dentro de 1,5 px; los deltas clave exactos), panel en el mundo (visor y zona de clic crecen `dh`, clics dentro del panel en las 4 primeras pestañas), editor (lista, botones Start/Back/Save y de reto, vista previa y estimación, clics dentro del lienzo en las 6 pestañas) y nada se mueve en 1920×1080.
+Auditoría: la geometría de lista (`DYN_GEOMETRY`, `ANIMATION_GEOMETRY`, `SCROLL_GEOMETRY`, `WIDE_GEOMETRY`), el panel que traga clics (`PANEL`), los botones del editor y el cuadrado de la vista previa estaban fijos en 1920×1080. El ancho del panel en el mundo no cambia (1000, pegado a la derecha); en el editor la lista y la vista previa se reparten 0,6/0,4 del ancho de más (384/256 a 2560). La barra de desplazamiento de una lista que cabe sigue ocultándose por contenido, no por el solucionador.
+Sin cubrir: ventanas con UI Scale > 1 sin verdad-terreno (contención de clics solo), popups del editor y el texto que envuelve distinto, fuera de alcance.
