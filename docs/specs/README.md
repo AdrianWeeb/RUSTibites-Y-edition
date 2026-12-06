@@ -3,7 +3,7 @@
 Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`template/SPEC-000-Template.md`](template/SPEC-000-Template.md).
 `docs/spec/` (singular) contiene las specs históricas por módulo y no se mezcla con este índice.
 
-**Foco actual:** lote 1 cerrado (SPEC-002, SPEC-003, SPEC-007, SPEC-011, SPEC-012, SPEC-013 y SPEC-015), SPEC-001, SPEC-004, SPEC-005, SPEC-006, SPEC-008, SPEC-009, SPEC-010, SPEC-014, SPEC-017, SPEC-018, SPEC-019, SPEC-020 y SPEC-021 cerradas. SPEC-022 en curso (etapas 1 y 2 parciales; etapas 0 y 3 esperan datos de testers). Una etapa o spec por chat.
+**Foco actual:** lote 1 cerrado (SPEC-002, SPEC-003, SPEC-007, SPEC-011, SPEC-012, SPEC-013 y SPEC-015), SPEC-001, SPEC-004, SPEC-005, SPEC-006, SPEC-008, SPEC-009, SPEC-010, SPEC-014, SPEC-017, SPEC-018, SPEC-019, SPEC-020 y SPEC-021 cerradas. SPEC-022 cerrada. Sin specs abiertas. Una etapa o spec por chat.
 
 | Spec | Título | Estado | Ítem de `PARITY_REMAINING.md` |
 |---|---|---|---|
@@ -28,8 +28,8 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-019](SPEC-019-BrainDiagramSynapseCheck.md) | BrainDiagramSynapseCheck | cerrada | — (reporte de tester, cerebro) |
 | [SPEC-020](SPEC-020-LoadedSavePhysicsCost.md) | LoadedSavePhysicsCost | cerrada | — (reporte de tester, rendimiento) |
 | [SPEC-021](SPEC-021-BloomShaderCompile.md) | BloomShaderCompile | cerrada | — (fallo nuevo, halo de Red Death por software) |
-| [SPEC-022](SPEC-022-ParityResidualsAndTesterReports.md) | ParityResidualsAndTesterReports | en curso | CORE-P1-3, UI-P1-3, UI-P1-4 |
+| [SPEC-022](SPEC-022-ParityResidualsAndTesterReports.md) | ParityResidualsAndTesterReports | cerrada | CORE-P1-3, UI-P1-3 (UI-P1-4 sigue abierto sin datos) |
 
-UI-P1-4 (informes de testers sin reproducir) no tiene spec: se abre cuando haya datos de reproducción.
+UI-P1-4 (informes de testers sin reproducir) sigue sin spec propia: SPEC-022 no encontró datos de reproducción; se abre cuando los haya.
 
 Estados: `borrador` → `aprobada` → `en curso` → `cerrada`.

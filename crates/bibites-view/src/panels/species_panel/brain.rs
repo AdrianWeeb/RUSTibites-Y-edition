@@ -744,6 +744,49 @@ fn strips(
     out
 }
 
+/// The premultiplied colour of one texel of a strip's tile: `synapseActivation`'s pixel pass (pass 4 of the compiled program, decoded in
+/// `internals_shaders/synapse.rs`) with `_MainTex` point sampled. `tint` is `_Color`, `halo` is `_HighlightAmount` and `_Selected` is
+/// `halo > 0`; `texel` is the tile's alpha at a texel, clamped at the tile's edge.
+pub(crate) fn synapse_texel(
+    texel: &dyn Fn(i32, i32) -> f32,
+    tx: i32,
+    ty: i32,
+    tint: Rgba,
+    halo: f32,
+) -> [f32; 4] {
+    let centre = texel(tx, ty);
+    let mut colour = [
+        f32::from(tint[0]) / 255.0,
+        f32::from(tint[1]) / 255.0,
+        f32::from(tint[2]) / 255.0,
+    ];
+    let mut coverage = centre;
+    if halo > 0.0 {
+        // `_Selected`: the sprite's alpha edge, one texel out (`1 - prod(1 - alpha of the four neighbours) - alpha`), is mixed toward
+        // blue and made as opaque as `_HighlightAmount` says: `alpha = sat(a + sat(outline H + a))`.
+        let around = [
+            texel(tx - 1, ty),
+            texel(tx + 1, ty),
+            texel(tx, ty - 1),
+            texel(tx, ty + 1),
+        ];
+        let outline = 1.0 - around.iter().map(|a| 1.0 - a).product::<f32>() - centre;
+        let weight = outline.clamp(0.0, 1.0);
+        for (channel, blue) in colour.iter_mut().zip([0.0, 0.011_921_41, 1.0]) {
+            *channel += (blue - *channel) * weight;
+        }
+        coverage =
+            (centre + (outline * halo.clamp(0.0, 1.0) + centre).clamp(0.0, 1.0)).clamp(0.0, 1.0);
+    }
+    coverage *= f32::from(tint[3]) / 255.0;
+    [
+        colour[0] * coverage,
+        colour[1] * coverage,
+        colour[2] * coverage,
+        coverage,
+    ]
+}
+
 /// Draws strips into a picture whose top left is `origin` (reference px) and that is `size` px at `scale`: each
 /// pixel inside a strip takes the tint times the tile's alpha (the strip's own axis along its direction, the tile a
 /// `thickness` high and `12 / 7` of that wide), composed in order.
@@ -861,38 +904,7 @@ pub(crate) fn rasterise(
                 let u = (along / tile_width).rem_euclid(1.0);
                 let v = ((strip.thickness * 0.5 - across) / strip.thickness).clamp(0.0, 1.0);
                 let (tx, ty) = (((u * 12.0) as i32).min(11), ((v * 7.0) as i32).min(6));
-                let centre = texel(tx, ty);
-                let mut colour = [
-                    f32::from(strip.tint[0]) / 255.0,
-                    f32::from(strip.tint[1]) / 255.0,
-                    f32::from(strip.tint[2]) / 255.0,
-                ];
-                let mut coverage = centre;
-                if strip.halo > 0.0 {
-                    // `_Selected`: the sprite's alpha edge, one texel out (`1 - prod(1 - alpha of the four neighbours) - alpha`), is mixed toward
-                    // blue and made as opaque as `_HighlightAmount` says: `alpha = sat(a + sat(outline H + a))`.
-                    let around = [
-                        texel(tx - 1, ty),
-                        texel(tx + 1, ty),
-                        texel(tx, ty - 1),
-                        texel(tx, ty + 1),
-                    ];
-                    let outline = 1.0 - around.iter().map(|a| 1.0 - a).product::<f32>() - centre;
-                    let weight = outline.clamp(0.0, 1.0);
-                    for (channel, blue) in colour.iter_mut().zip([0.0, 0.011_904, 1.0]) {
-                        *channel += (blue - *channel) * weight;
-                    }
-                    coverage = (centre
-                        + (outline * strip.halo.clamp(0.0, 1.0) + centre).clamp(0.0, 1.0))
-                    .clamp(0.0, 1.0);
-                }
-                coverage *= f32::from(strip.tint[3]) / 255.0;
-                let source = [
-                    colour[0] * coverage,
-                    colour[1] * coverage,
-                    colour[2] * coverage,
-                    coverage,
-                ];
+                let source = synapse_texel(&texel, tx, ty, strip.tint, strip.halo);
                 if source[3] <= 0.0 {
                     continue;
                 }
@@ -1518,6 +1530,58 @@ pub type Anchors = std::collections::HashMap<SpeciesId, BTreeMap<i64, (f32, f32)
 mod tests {
     use super::*;
     use crate::app::LoadedWorld;
+
+    /// SPEC-022 (D28): the strips' per-texel colour is `synapseActivation`'s pixel program. The program decoded from the game's DXBC
+    /// (`synapse_pixel`) is fed what the material holds (`cb1[0].zw` the tile's size in texels, `cb1[1]` `_Color`, `cb1[2].w`
+    /// `_Selected`, `cb1[3].x` `_HighlightAmount`, a point sampler clamped at the edge) and must give the premultiplied colour
+    /// `synapse_texel` draws, at every texel of the tile, with and without the highlight.
+    #[test]
+    fn the_strips_texel_colour_is_the_synapse_program_of_the_game() {
+        let tiles: Vec<u8> = SYNAPSE_PATTERN.iter().flatten().copied().collect();
+        let alpha_at = |x: i32, y: i32| -> f32 {
+            f32::from(tiles[(y.clamp(0, 6) * 12 + x.clamp(0, 11)) as usize]) / 255.0
+        };
+        let texture = |uv: [f32; 2]| {
+            let x = ((uv[0] * 12.0).floor() as i32).clamp(0, 11);
+            let y = ((uv[1] * 7.0).floor() as i32).clamp(0, 6);
+            [1.0, 1.0, 1.0, alpha_at(x, y)]
+        };
+        let cb0 = vec![[0.0f32; 4]; 5];
+        let mut compared = 0;
+        for tint in [[0u8, 200, 0, 255], [230, 30, 30, 128]] {
+            for halo in [0.0f32, 0.25, 0.75, 1.0] {
+                let cb1 = [
+                    [0.0, 0.0, 12.0, 7.0],
+                    [
+                        f32::from(tint[0]) / 255.0,
+                        f32::from(tint[1]) / 255.0,
+                        f32::from(tint[2]) / 255.0,
+                        f32::from(tint[3]) / 255.0,
+                    ],
+                    [0.0, 0.0, 0.0, if halo > 0.0 { 1.0 } else { 0.0 }],
+                    [halo, 0.0, 0.0, 0.0],
+                ];
+                for ty in 0..7 {
+                    for tx in 0..12 {
+                        let uv = [(tx as f32 + 0.5) / 12.0, (ty as f32 + 0.5) / 7.0];
+                        let game = crate::internals_shaders::synapse_pixel(
+                            uv, [1.0; 4], &cb0, &cb1, &texture,
+                        )
+                        .expect("the program writes a colour");
+                        let ours = synapse_texel(&alpha_at, tx, ty, tint, halo);
+                        for channel in 0..4 {
+                            assert!(
+                                (game[channel] - ours[channel]).abs() < 1e-5,
+                                "texel ({tx}, {ty}) tint {tint:?} halo {halo} channel {channel}: game {game:?}, ours {ours:?}"
+                            );
+                        }
+                        compared += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(compared, 2 * 4 * 12 * 7);
+    }
 
     /// An app with a species whose template brain is the starter brain plus a few more nodes, the Lineage panel
     /// open and the Brain tab selected.
