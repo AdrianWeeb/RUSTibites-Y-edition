@@ -440,6 +440,7 @@ pub(super) fn node_shows(context: &FrameContext<'_>, node: &Node) -> bool {
     {
         use crate::biology_view::FlowPart;
         return match part {
+            FlowPart::Divider => true,
             FlowPart::PositiveFill | FlowPart::PositiveText => panel.energy_flow > 0.0,
             FlowPart::NegativeFill | FlowPart::NegativeText => panel.energy_flow < 0.0,
         };
@@ -670,6 +671,7 @@ pub(super) fn emit_node_inner(
                 FlowPart::NegativeFill => (245.0 - reach, reach),
                 FlowPart::PositiveText => (245.0 - 65.0, 65.0),
                 FlowPart::NegativeText => (245.0, 97.6),
+                FlowPart::Divider => (245.0 - 2.0, 4.0),
             };
             ComposedRect {
                 pos: Vec2::new(x, 211.5),

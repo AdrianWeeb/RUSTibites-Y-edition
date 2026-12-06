@@ -869,6 +869,8 @@ pub enum FlowPart {
     PositiveText,
     /// `NegativeRateText`.
     NegativeText,
+    /// `divider`: the black mark at the centre of the track (`RateSliderHandle.UpdatePixelUnitRatio`: `2 x pixelLength` wide), the last sibling, so it is drawn over the fills.
+    Divider,
 }
 
 /// See [`FlowPart`].
@@ -881,6 +883,7 @@ pub fn flow_part(path: &str) -> Option<FlowPart> {
         "NegativeFill" => Some(FlowPart::NegativeFill),
         "PositiveRateText" => Some(FlowPart::PositiveText),
         "NegativeRateText" => Some(FlowPart::NegativeText),
+        "divider" => Some(FlowPart::Divider),
         _ => None,
     }
 }
