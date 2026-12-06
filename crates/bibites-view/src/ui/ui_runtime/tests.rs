@@ -5331,3 +5331,29 @@ fn a_button_under_the_pointer_is_drawn_in_each_state_of_unitys_default_colour_bl
         [200, 200, 200, 128]
     );
 }
+
+#[test]
+fn the_inspector_brain_tab_resolves_the_games_tooltips_without_testdata() {
+    let Ok(Some(runtime)) = RuntimeUi::discover() else {
+        eprintln!("skipping: runtime UI dump absent");
+        return;
+    };
+    let loaded = crate::app::LoadedWorld::load(None, 31, 8, 1).expect("starter world");
+    let mut app = App::new(loaded, Vec2::new(1920.0, 1080.0), None);
+    app.world.run(60);
+    assert!(app.select_first());
+    app.open_bibite_panel(InspectorTab::Brain, false);
+    app.advance(0.0);
+    app.inspector_tab = InspectorTab::Brain;
+    app.inspector_open = true;
+    assert!(runtime.uses_inspector_session(&app));
+    let frame = runtime.build_frame(&app, &UiAssets::empty(), 1920.0, 1080.0);
+    let titles: Vec<&str> = frame.tips.iter().map(|rect| rect.tip.title).collect();
+    assert!(titles.contains(&"Sort Nodes"), "{titles:?}");
+    assert!(
+        titles
+            .iter()
+            .any(|title| title.to_lowercase().contains("distance")),
+        "the species distance: {titles:?}"
+    );
+}

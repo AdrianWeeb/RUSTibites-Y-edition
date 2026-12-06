@@ -10,7 +10,7 @@
 //!
 //! Not matched: the dropdown is a click-to-cycle box (the game opens a list), the value texts cannot be
 //! typed (`ClickToEditHover`), the colour strip is a stand-in for the `Shader Graphs` spectrum
-//! and tolerance materials, and there is no tooltip.
+//! and tolerance materials. The row labels and the colour killer's switch labels carry the prefab's `TooltipTrigger`s (`tip_path`).
 
 use bibites_core::format::FloatValueFormat;
 use bibites_core::ids::{ToolId, ZoneId};
@@ -153,6 +153,30 @@ impl Kind {
             _ => 0.0,
         };
         main + offset
+    }
+}
+
+const TIP_BASE: &str = "UICanvas/MainUI/Layer1/Panels/UtilityPanels/";
+
+/// The scene path of the `TooltipTrigger` of the label of row `field` (the `Title` of its line; the switches' are the `Choice` labels).
+fn tip_path(kind: Kind, field: u8) -> Option<String> {
+    let (panel, line) = match (kind, field) {
+        (Kind::Phero, ZONE) => ("PheroTowerPanel", "SpawnerLine/Title"),
+        (Kind::Rad, ZONE) => ("RadTowerPanel", "SpawnerLine/Title"),
+        (Kind::Killer, ZONE) => ("ColorKillerPanel", "SpawnerLine/Title"),
+        (Kind::Killer, HUE) => ("ColorKillerPanel", "HueLine/Title"),
+        (Kind::Killer, TOLERANCE) => ("ColorKillerPanel", "ToleranceLine/Title"),
+        (Kind::Killer, SCAN_RADIUS) => ("ColorKillerPanel", "RadiusLine/Title"),
+        (Kind::Killer, PERIOD) => ("ColorKillerPanel", "PeriodLine/Title"),
+        _ => return None,
+    };
+    Some(format!("{TIP_BASE}{panel}/MainSection/{line}"))
+}
+
+/// A hover rectangle (screen px) with the tooltip at scene `path`, if the game has one.
+fn push_tip(frame: &mut UiFrame, path: &str, pos: Vec2, size: Vec2) {
+    if let Some(tip) = crate::tooltip::find(path) {
+        frame.tips.push(crate::tooltip::TipRect { pos, size, tip });
     }
 }
 
@@ -677,6 +701,10 @@ pub fn draw_model(frame: &mut UiFrame, model: &Model, ui: &UiAssets, width: f32,
         name_of(ZONE)
     };
     frame.text(zone_label, at(left, zone_top + 2.0), 20.0 * s, DARK);
+    if let Some(path) = tip_path(kind, ZONE) {
+        let label_w = estimate_width(zone_label, 20.0);
+        push_tip(frame, &path, at(left, zone_top), dim(label_w, ROW_H));
+    }
     let box_at = at(right - 150.0, zone_top);
     slice(
         frame,
@@ -724,6 +752,10 @@ pub fn draw_model(frame: &mut UiFrame, model: &Model, ui: &UiAssets, width: f32,
     for (index, &field) in kind.sliders().iter().enumerate() {
         let top = PANEL_Y + kind.row_top(field);
         frame.text(name_of(field), at(left, top + 2.0), 20.0 * s, DARK);
+        if let Some(path) = tip_path(kind, field) {
+            let label_w = estimate_width(name_of(field), 20.0);
+            push_tip(frame, &path, at(left, top), dim(label_w, ROW_H));
+        }
         let (x0, x1) = (left + slider_box.0, left + slider_box.1);
         // `SliderPanel`: a translucent white box (1, 1, 1, 0.392); the slider is 10 smaller.
         frame.rect(at(x0, top), dim(x1 - x0, ROW_H), [255, 255, 255, 100]);
@@ -854,6 +886,27 @@ fn draw_killer_rows(
         frame.text(name_of(field), at(left, top + 2.0), 20.0 * s, DARK);
         // `Choice1` is 169 wide from the label column, the switch 50, `Choice 2` the rest.
         let switch_x = left + 319.05;
+        let line = if field == BODY_OR_EYES {
+            "BodyOrEyes Line"
+        } else {
+            "AnyOrMost Line"
+        };
+        for (choice, label, label_x) in [
+            (
+                "Choice1",
+                off,
+                left + 304.05 - estimate_width(off, 20.0) - 6.0,
+            ),
+            ("Choice 2", on, left + 384.05 + 6.0),
+        ] {
+            let path = format!("{TIP_BASE}ColorKillerPanel/MainSection/{line}/{choice}");
+            push_tip(
+                frame,
+                &path,
+                at(label_x, top),
+                dim(estimate_width(label, 20.0), ROW_H),
+            );
+        }
         frame.text(
             off,
             at(left + 304.05 - estimate_width(off, 20.0) - 6.0, top + 2.0),
@@ -1039,6 +1092,40 @@ mod tests {
         let mut frame = UiFrame::default();
         draw_model(&mut frame, &model, &UiAssets::empty(), 1920.0, 1080.0);
         frame
+    }
+
+    #[test]
+    fn the_row_labels_of_the_tower_panels_resolve_the_games_tooltips() {
+        let titles = |tool: Tool| -> Vec<&'static str> {
+            frame_of(tool)
+                .tips
+                .iter()
+                .map(|rect| rect.tip.title)
+                .collect()
+        };
+        assert_eq!(titles(phero()), ["Follow Zone"]);
+        assert_eq!(titles(rad()), ["Follow Zone"]);
+        assert_eq!(
+            titles(killer()),
+            [
+                "Follow Zone",
+                "Selected Hue",
+                "Tolerance",
+                "Radius",
+                "Recharge Period",
+                "Select For Body",
+                "Select For Eyes",
+                "Kill Any Untolerated",
+                "Kill Most Untolerated",
+            ]
+        );
+        // The text is the game's: the first line of the hue's description.
+        let hue = frame_of(killer())
+            .tips
+            .iter()
+            .find(|rect| rect.tip.title == "Selected Hue")
+            .map(|rect| rect.tip.content);
+        assert_eq!(hue, Some("Hue that the Color Selector will consider ideal"));
     }
 
     #[test]
