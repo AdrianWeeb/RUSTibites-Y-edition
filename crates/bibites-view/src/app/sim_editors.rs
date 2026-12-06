@@ -1410,23 +1410,31 @@ impl App {
             &crate::preview::EDITOR,
             crate::preview::ProceduralSize::Both,
         );
-        let Some(bytes) = crate::sprite_export::png(
-            assets,
-            &genome,
-            numbers.size_index,
-            crate::sprite_export::PIXEL_RATIO,
-        ) else {
+        // `SpriteGeneratorSettings.ImageRatio` and `SpriteGeneratorSavePath` are read from the settings file at each save.
+        let mut settings =
+            crate::user_settings::UserSettings::load(self.user_settings_path.clone());
+        let ratio = settings.sprite_pixel_ratio();
+        let Some(bytes) = crate::sprite_export::png(assets, &genome, numbers.size_index, ratio)
+        else {
             if let Some(session) = self.bibite_editor.as_mut() {
                 session.view.status = "The sprites of the bibite are not available".to_owned();
             }
             return;
         };
-        let path = self.storage.root.join(format!(
+        let folder = settings
+            .sprite_save_folder()
+            .filter(|folder| folder.is_dir())
+            .unwrap_or_else(|| self.storage.root.clone());
+        let path = folder.join(format!(
             "bibite_{}.png",
             crate::menu::file_stamp(std::time::SystemTime::now())
         ));
         let status = match std::fs::write(&path, bytes) {
-            Ok(()) => format!("Saved {}", path.display()),
+            Ok(()) => {
+                // `SpriteGeneratorSavePath.SetValue`: the next sprite starts in the same folder.
+                settings.set_sprite_save_folder(&folder);
+                format!("Saved {}", path.display())
+            }
             Err(error) => format!("System.IO: {error}"),
         };
         self.last_action.clone_from(&status);

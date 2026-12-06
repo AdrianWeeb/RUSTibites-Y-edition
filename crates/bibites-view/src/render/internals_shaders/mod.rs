@@ -45,7 +45,9 @@ fn fmin(a: f32, c: f32) -> f32 {
 }
 
 mod body;
+mod synapse;
 mod world;
 
 pub use body::*;
+pub use synapse::*;
 pub use world::*;
