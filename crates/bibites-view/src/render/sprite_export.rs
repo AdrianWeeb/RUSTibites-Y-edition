@@ -261,6 +261,27 @@ mod tests {
     }
 
     #[test]
+    fn the_saved_png_is_the_sheet_magnified_by_the_output_pixel_ratio() {
+        let Some(assets) = GameAssets::discover().ok().flatten() else {
+            eprintln!("skipping: no game assets");
+            return;
+        };
+        let genome = Genome::defaults();
+        let index = assets.closest_part_size_index(1.0);
+        let (width, height, _) = sheet(&assets, &genome, index).expect("a sheet");
+        for ratio in [1_u32, 3, PIXEL_RATIO] {
+            let bytes = png(&assets, &genome, index, ratio).expect("png");
+            // The IHDR chunk: width and height as big-endian u32 after the 8-byte signature and the chunk's length and type.
+            let be = |at: usize| {
+                u32::from_be_bytes([bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3]])
+            };
+            assert_eq!(&bytes[12..16], b"IHDR");
+            assert_eq!(be(16) as usize, width * ratio as usize);
+            assert_eq!(be(20) as usize, height * ratio as usize);
+        }
+    }
+
+    #[test]
     fn blending_keeps_the_destination_under_a_transparent_source() {
         assert_eq!(over([10, 20, 30, 255], [200, 0, 0, 0]), [10, 20, 30, 255]);
         assert_eq!(over([0, 0, 0, 0], [200, 100, 50, 255]), [200, 100, 50, 255]);

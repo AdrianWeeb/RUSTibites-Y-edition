@@ -73,6 +73,11 @@ const AUTOSAVE_PERIODS: &[&str] = &[
     "Five Hours",
     "Ten Hours",
 ];
+/// `SpriteGeneratorSettings.ImageRatio`: default, minimum and maximum.
+const SPRITE_RATIO_DEFAULT: u32 = 10;
+const SPRITE_RATIO_MIN: u32 = 1;
+const SPRITE_RATIO_MAX: u32 = 50;
+
 /// Minutes of each autosave period choice.
 pub const AUTOSAVE_PERIOD_MINUTES: [u32; 7] = [1, 5, 10, 30, 60, 300, 600];
 
@@ -543,6 +548,10 @@ pub struct UserSettings {
     warnings: BTreeMap<&'static str, bool>,
     /// The installed game's own flags of the action warnings (read-only).
     game_warnings: BTreeMap<&'static str, bool>,
+    /// `UserSettings.SpriteGeneratorSavePath`: the folder the last sprite was saved to (persisted).
+    sprite_save_path: Option<String>,
+    /// `SpriteGeneratorSettings.ImageRatio` (`Output Pixel Ratio`), persisted when changed here.
+    sprite_ratio: Option<u32>,
     path: Option<PathBuf>,
 }
 
@@ -569,6 +578,8 @@ impl UserSettings {
             game_tps: TPS_DEFAULT_KEYS.map(|key| prefs.int(key).map(|value| value as i32)),
             tps: None,
             warnings: BTreeMap::new(),
+            sprite_save_path: None,
+            sprite_ratio: None,
             game_warnings: crate::warnings::ALL
                 .iter()
                 .filter_map(|warning| prefs.flag(warning.key()).map(|flag| (warning.key(), flag)))
@@ -611,6 +622,15 @@ impl UserSettings {
                 settings.warnings.insert(warning.key(), flag);
             }
         }
+        settings.sprite_save_path = stored
+            .get("SpriteGeneratorSavePath")
+            .and_then(serde_json::Value::as_str)
+            .filter(|folder| !folder.is_empty())
+            .map(str::to_owned);
+        settings.sprite_ratio = stored
+            .get("ImageRatio")
+            .and_then(serde_json::Value::as_u64)
+            .map(|ratio| (ratio as u32).clamp(SPRITE_RATIO_MIN, SPRITE_RATIO_MAX));
         for def in DEFS {
             let Some(value) = stored.get(def.key) else {
                 continue;
@@ -891,6 +911,30 @@ impl UserSettings {
         self.save();
     }
 
+    /// `SpriteGeneratorSettings.ImageRatio`: the magnification of the saved sprite (10 by default).
+    #[must_use]
+    pub fn sprite_pixel_ratio(&self) -> u32 {
+        self.sprite_ratio.unwrap_or(SPRITE_RATIO_DEFAULT)
+    }
+
+    /// Sets `ImageRatio` (clamped to its range) and saves it.
+    pub fn set_sprite_pixel_ratio(&mut self, ratio: u32) {
+        self.sprite_ratio = Some(ratio.clamp(SPRITE_RATIO_MIN, SPRITE_RATIO_MAX));
+        self.save();
+    }
+
+    /// `UserSettings.SpriteGeneratorSavePath`: the folder sprites are saved to, when one was remembered.
+    #[must_use]
+    pub fn sprite_save_folder(&self) -> Option<PathBuf> {
+        self.sprite_save_path.as_deref().map(PathBuf::from)
+    }
+
+    /// Remembers `folder` as the sprite save folder and saves it (`SpriteGeneratorSavePath.SetValue`).
+    pub fn set_sprite_save_folder(&mut self, folder: &std::path::Path) {
+        self.sprite_save_path = Some(folder.to_string_lossy().into_owned());
+        self.save();
+    }
+
     /// Autosave period in minutes.
     #[must_use]
     pub fn autosave_period_minutes(&self) -> u32 {
@@ -929,6 +973,15 @@ impl UserSettings {
         }
         for (key, flag) in &self.warnings {
             map.insert((*key).to_owned(), serde_json::Value::Bool(*flag));
+        }
+        if let Some(folder) = &self.sprite_save_path {
+            map.insert(
+                "SpriteGeneratorSavePath".to_owned(),
+                serde_json::Value::String(folder.clone()),
+            );
+        }
+        if let Some(ratio) = self.sprite_ratio {
+            map.insert("ImageRatio".to_owned(), serde_json::Value::from(ratio));
         }
         let mut root = serde_json::Map::new();
         root.insert("version".to_owned(), serde_json::Value::from(2_u64));
@@ -1116,6 +1169,31 @@ mod tests {
         let value = settings.number("Fine Grid Step");
         assert!(!settings.set_fraction(step, settings.fraction(step) + 1.0e-7));
         assert_eq!(settings.number("Fine Grid Step"), value);
+        let _ = std::fs::remove_dir_all(path.parent().expect("dir"));
+    }
+
+    #[test]
+    fn the_sprite_ratio_and_save_folder_persist_and_clamp() {
+        let (mut settings, path) = fresh("sprite-export-settings");
+        assert_eq!(settings.sprite_pixel_ratio(), 10);
+        assert!(settings.sprite_save_folder().is_none());
+        settings.set_sprite_pixel_ratio(999);
+        assert_eq!(
+            settings.sprite_pixel_ratio(),
+            50,
+            "clamped to ImageRatio's maximum"
+        );
+        settings.set_sprite_pixel_ratio(0);
+        assert_eq!(
+            settings.sprite_pixel_ratio(),
+            1,
+            "clamped to ImageRatio's minimum"
+        );
+        let folder = path.parent().expect("dir").join("sprites");
+        settings.set_sprite_save_folder(&folder);
+        let again = UserSettings::load(Some(path.clone()));
+        assert_eq!(again.sprite_pixel_ratio(), 1);
+        assert_eq!(again.sprite_save_folder(), Some(folder));
         let _ = std::fs::remove_dir_all(path.parent().expect("dir"));
     }
 

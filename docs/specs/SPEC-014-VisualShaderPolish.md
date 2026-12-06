@@ -1,6 +1,6 @@
 # SPEC-014 — VisualShaderPolish
 
-- **Estado:** borrador
+- **Estado:** en curso
 - **Rama:** `feat/spec-014-visual-shader-polish`
 - **Ítem:** UI-P1-3 de `docs/PARITY_REMAINING.md`
 
@@ -14,10 +14,10 @@ Referencia: shaders sin decompilar (DXBC), `OneUseScripts/BackgroundManager.cs`,
 - **D2:** goldens PNG headless con tolerancia por píxel fijada en la spec al cerrar cada etapa (no se relaja después).
 - **D3:** solo render; fingerprint intacto.
 
-### Decisiones abiertas
-1. **Desensamblado DXBC:** ¿se dispone de herramienta/volcado (p. ej. de `tools/assets/`), o el objetivo es aproximación visual validada con capturas?
-2. **Tolerancia de goldens:** ¿exacto, o ΔE/diferencia por canal máxima (valor)? Las animaciones dependen del tiempo: ¿se fija `t` en los tests?
-3. **Prioridad:** ¿los ajustes del exportador de sprites (funcionales) van antes que el pulido puramente visual?
+### Decisiones (resueltas al redactar; el usuario pidió proceder)
+1. **Desensamblado DXBC:** no hay DXBC ni volcado en el repo (`Here/`, `tools/assets/`). Sin herramienta de desensamblado, el shader se aproxima y cada aproximación se anota en `DEVIATIONS.md` (D1 se mantiene).
+2. **Tolerancia de goldens:** sin capturas del juego en el repo, el golden compara la salida propia con una referencia guardada a `t` fijo y tolerancia por canal de **0** (reproducible bit a bit). La tolerancia frente al juego no es requisito de cierre (`AGENTS.md`).
+3. **Prioridad:** el exportador de sprites (funcional) va primero: etapa 2, hecha.
 
 ## 3. Pruebas
 Headless en `crates/bibites-view/src/host/tests.rs` y `crates/bibites-view/src/render/tests.rs`:
@@ -28,11 +28,11 @@ Headless en `crates/bibites-view/src/host/tests.rs` y `crates/bibites-view/src/r
 ## 4. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Auditoría: DXBC disponible, globals del parallax en `BackgroundManager`, capturas de referencia | — |
-| 2 | Exportador de sprites: `SpriteGeneratorSavePath` y Output Pixel Ratio (test 3) | — |
-| 3 | Árbol de linaje 0,5 px (test 2) | — |
-| 4 | Parallax del fondo experimental (test 1) | — |
-| 5 | Sinapsis, zona de radio, láser, partículas de Red Death (test 1) | — |
+| 1 | Auditoría: DXBC disponible, globals del parallax en `BackgroundManager`, capturas de referencia | sin commit (ver registro) |
+| 2 | Exportador de sprites: `SpriteGeneratorSavePath` y Output Pixel Ratio (test 3) | hecha, ver registro |
+| 3 | Árbol de linaje 0,5 px (test 2) | pendiente: causa no identificada, ver registro |
+| 4 | Parallax del fondo experimental (test 1) | pendiente |
+| 5 | Sinapsis, zona de radio, láser, partículas de Red Death (test 1) | pendiente |
 
 ## 5. Criterio de cierre
 - [ ] Tests sintéticos de la sección 3 en verde
@@ -42,4 +42,7 @@ Headless en `crates/bibites-view/src/host/tests.rs` y `crates/bibites-view/src/r
 - [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
-Hashes de etapa y notas de auditoría.
+- **Etapa 1 (auditoría):** no hay DXBC en el repo ni capturas del juego; `Here/` solo trae C#. `BackgroundManager.cs` no fija globals de cámara para el parallax (solo `_SimSize`, `_ShadeFadeDistance`, `_ShadeStart`, `_ShadeEnd`), así que los valores de cámara del puerto son estimados, como dice la spec. El tablero citaba `SpriteExporter.cs`; la fuente real es `SpriteGenerator.cs`.
+- **Etapa 2 (exportador):** `SpriteGeneratorSavePath` y `ImageRatio` se guardan en el JSON de ajustes (`app/user_settings.rs`, claves `SpriteGeneratorSavePath` e `ImageRatio`, rango 1..50, por defecto 10). `editor_save_sprite` escribe en la carpeta recordada si existe, si no en la carpeta de datos, y la recuerda tras guardar (`SpriteGeneratorSavePath.SetValue`). Sin diálogo del sistema: el puerto no lo tiene (ya estaba anotado). Pruebas: `the_saved_png_is_the_sheet_magnified_by_the_output_pixel_ratio` (requiere assets del juego; sin ellos se omite) y `the_sprite_ratio_and_save_folder_persist_and_clamp`. Hash del commit: pendiente.
+- **Etapa 3 (linaje):** la fórmula de ajuste a la altura del juego (`LineageTreePanel.PlaceTree` y `LineageWindow.ZoomToScale`) coincide con `lineage_tree.rs::place` y `lineage_view.rs::zoom_to`, línea a línea. No se encontró de dónde sale el desfase de 0,5 px: falta una captura del juego con el árbol alejado. Etapa abierta.
+- **Etapas 4 y 5:** no empezadas. Sin DXBC ni capturas, los parámetros de cámara y los shaders se estiman; antes de portarlos hay que decidir si se acepta la aproximación (D1) con su entrada en `DEVIATIONS.md`.
