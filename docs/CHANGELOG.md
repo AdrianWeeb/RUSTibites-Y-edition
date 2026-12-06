@@ -5,6 +5,7 @@ Una sección por hito, con sus specs y hashes. Método: `AGENTS.md`.
 ## Rendimiento
 
 - **SPEC-023 LargeWorldPerformance (en curso), etapa 1:** instrumentos de medida, sin cambio de simulación: `bench --pellets`, tres etapas dentro de `sensing`, contadores de carga (`World::load_stats`: senses pendientes e islas del solver) y protocolo antes/después en `PROFILING.md`. Línea base y hallazgos en la spec. Commit `3b31bd0`.
+- **SPEC-023, etapas 2 y 3 (sin cambio de código):** ni el escalado de `physics` ni el de `sensing` dieron un candidato que llegue al 10 % que exige la spec. Medidas en la spec. Commits `f0ad462` y `f6f3f51`.
 
 ## Paridad
 
