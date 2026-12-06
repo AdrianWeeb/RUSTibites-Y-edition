@@ -1898,7 +1898,10 @@ mod holder_tests {
         {
             let record = store.get(victim).expect("a corpse stays");
             assert!(record.body.dead && record.is_corpse, "dead at once");
-            assert_eq!(record.body.health.amount, max_health, "corpse health is full");
+            assert_eq!(
+                record.body.health.amount, max_health,
+                "corpse health is full"
+            );
         }
         let small = max_health * 0.25;
         store.resolve_bite(
@@ -1917,7 +1920,11 @@ mod holder_tests {
             "the second bite deals its full damage to the corpse"
         );
         assert_eq!(store.get(a).unwrap().feeding.bibite_kills, 1);
-        assert_eq!(store.get(b).unwrap().feeding.bibite_kills, 0, "no second kill");
+        assert_eq!(
+            store.get(b).unwrap().feeding.bibite_kills,
+            0,
+            "no second kill"
+        );
     }
 
     /// A bibite whose size is not a number (a negative growth with a fractional exponent makes one) leaves no corpse and no meat when it dies: a corpse of NaN
