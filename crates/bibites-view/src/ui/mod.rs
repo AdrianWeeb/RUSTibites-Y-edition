@@ -1295,6 +1295,10 @@ pub struct UiInteraction {
     pub active: Option<UiId>,
 }
 
+/// `ColorBlock.pressedColor` and `highlightedColor` of Unity's default colour block (the captures keep only `transition: ColorTint`).
+const PRESSED_TINT: f32 = 200.0 / 255.0;
+const HIGHLIGHTED_TINT: f32 = 245.0 / 255.0;
+
 /// A frame's worth of screen-space UI draws (logical pixels).
 #[derive(Clone, Debug, Default)]
 pub struct UiFrame {
@@ -1523,7 +1527,50 @@ impl UiFrame {
     /// darker for as long as the pointer is held on it (it goes back to normal when the pointer leaves it). Only the images that fill the widget's whole
     /// rectangle are the button's own graphic; a child's icon or text keeps its colour.
     pub fn tint_pressed(&mut self, id: UiId, pointer: Vec2) {
-        const PRESSED: f32 = 200.0 / 255.0;
+        self.tint_state(id, pointer, PRESSED_TINT);
+    }
+
+    /// A button under the pointer shows its `ColorBlock.highlightedColor` (245 / 255 of white in Unity's default colour block). Controls that are not
+    /// `Selectable`s with a `ColorTint` (blockers, graphs, sliders, draggable nodes) keep their colour.
+    ///
+    /// ASSUMPTION: the captures only record `transition: ColorTint` (SPEC-013 D2), so the colour is Unity's default and `fadeDuration` (0.1 s in the
+    /// default block) is not reproduced: the tint changes at once.
+    pub fn tint_hovered(&mut self, pointer: Vec2) {
+        let Some(id) = self.widget_at(pointer) else {
+            return;
+        };
+        let plain = self
+            .actions
+            .iter()
+            .rev()
+            .find(|(hit, _)| *hit == id)
+            .is_none_or(|(_, action)| {
+                matches!(
+                    action,
+                    UiAction::AnimGraph(..)
+                        | UiAction::DropdownClose
+                        | UiAction::Consume
+                        | UiAction::ValueEditInside
+                        | UiAction::BrainNode(_)
+                        | UiAction::InspectorBrainNode(_)
+                        | UiAction::SpeedSlide(..)
+                        | UiAction::GenesTimeSlide(..)
+                        | UiAction::GenesTimeSlideHandle(..)
+                        | UiAction::PositionSlide(..)
+                        | UiAction::PositionSlideHandle(..)
+                        | UiAction::DynSlide(..)
+                        | UiAction::ZoneSlide(..)
+                        | UiAction::BibiteSlide(..)
+                        | UiAction::ToolSlide(..)
+                        | UiAction::MaterialSlide(..)
+                )
+            });
+        if !plain {
+            self.tint_state(id, pointer, HIGHLIGHTED_TINT);
+        }
+    }
+
+    fn tint_state(&mut self, id: UiId, pointer: Vec2, factor: f32) {
         let Some(&(_, pos, size)) = self.hits.iter().rev().find(|(hit, ..)| *hit == id) else {
             return;
         };
@@ -1548,7 +1595,7 @@ impl UiFrame {
                 && near(*s, size)
             {
                 for channel in &mut tint[..3] {
-                    *channel = (f32::from(*channel) * PRESSED).round() as u8;
+                    *channel = (f32::from(*channel) * factor).round() as u8;
                 }
             }
         }

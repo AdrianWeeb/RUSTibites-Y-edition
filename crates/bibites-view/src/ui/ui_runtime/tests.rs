@@ -5271,3 +5271,63 @@ fn the_gears_of_show_grid_and_the_experimental_background_open_and_close_their_s
     assert!(menu.sub_open().is_empty());
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn a_button_under_the_pointer_is_drawn_in_each_state_of_unitys_default_colour_block() {
+    use crate::ui::{UiAction, UiDraw, UiFrame};
+    // ASSUMPTION (SPEC-013 D2): the captures keep only `transition: ColorTint`, so the states are Unity's default `ColorBlock`.
+    const HIGHLIGHTED: u8 = 245;
+    const PRESSED: u8 = 200;
+    let mut frame = UiFrame::new(1.0);
+    let (pos, size) = (Vec2::new(100.0, 50.0), Vec2::new(60.0, 40.0));
+    let button = |frame: &mut UiFrame, id, pos: Vec2, action| {
+        frame.draws.push(UiDraw::Image {
+            texture: 0,
+            pos,
+            size,
+            tint: [255, 255, 255, 255],
+        });
+        frame.hit(id, pos, size, action);
+    };
+    button(&mut frame, 1, pos, UiAction::TogglePause);
+    button(&mut frame, 2, Vec2::new(300.0, 50.0), UiAction::Consume);
+    let tint = |frame: &UiFrame, index: usize| match &frame.draws[index] {
+        UiDraw::Image { tint, .. } => *tint,
+        _ => panic!("not an image"),
+    };
+    let inside = Vec2::new(120.0, 70.0);
+
+    let mut rest = frame.clone();
+    rest.tint_hovered(Vec2::new(10.0, 10.0));
+    assert_eq!(tint(&rest, 0), [255, 255, 255, 255], "normal");
+
+    let mut hovered = frame.clone();
+    hovered.tint_hovered(inside);
+    assert_eq!(
+        tint(&hovered, 0),
+        [HIGHLIGHTED, HIGHLIGHTED, HIGHLIGHTED, 255]
+    );
+    assert_eq!(tint(&hovered, 1), [255, 255, 255, 255], "another button");
+
+    let mut blocker = frame.clone();
+    blocker.tint_hovered(Vec2::new(320.0, 70.0));
+    assert_eq!(
+        tint(&blocker, 1),
+        [255, 255, 255, 255],
+        "a blocker is no button"
+    );
+
+    let mut pressed = frame.clone();
+    pressed.tint_pressed(1, inside);
+    assert_eq!(
+        tint(&pressed, 0),
+        [PRESSED, PRESSED, PRESSED, 255],
+        "pressed"
+    );
+
+    // `disabledColor` (0.784, 0.784, 0.784, 0.502) is the one `disabled_button_tint` applies.
+    assert_eq!(
+        disabled_button_tint([255, 255, 255, 255]),
+        [200, 200, 200, 128]
+    );
+}
