@@ -1,43 +1,56 @@
 # SPEC-008 — InspectorLiveBindings
 
-- **Estado:** borrador
+- **Estado:** en curso (aprobada por el usuario con «redáctalo y procede»)
 - **Rama:** `feat/spec-008-inspector-live-bindings`
 - **Ítem:** UI-P0-3 de `docs/PARITY_REMAINING.md`
 
 ## 1. Objetivo y alcance
-Que el inspector nativo muestre valores vivos en los subelementos que hoy enseñan marcadores estáticos de captura: valores del grafo del cerebro, flujos y sliders de Biology y estadísticas del huevo.
-Referencia: `UIScripts/UIPanels/BiologyPanel.cs`, `UIScripts/{BrainPanel,BrainPanelCommon}.cs`, `UIScripts/UIEgg.cs` (el tablero cita `EggStatsPanel.cs`, que no existe), `UIScripts/InfoHandles/*SliderHandle.cs`. Rust: `crates/bibites-view/src/ui/ui_runtime/`, `crates/bibites-view/src/panels/{biology_view,biology_popups,inspector_brain,stats_values}.rs` (el tablero cita `panels/biology.rs`, que no existe).
-**Fuera de alcance:** edición desde el inspector; la ruta no nativa (si sigue existiendo).
+Que cada valor del inspector nativo (grafo del cerebro, flujos y sliders de Biology, estadísticas de bibite y de huevo, barras de estado) siga al estado de simulación del objeto seleccionado, y que lo demuestre una batería de tests **sintéticos** (sin `testdata/`) que hoy no existe.
+Referencia C#: `UIScripts/UIPanel.cs` (`Update()` llama a `UpdatePanel()` cada frame), `UIScripts/UIPanels/BiologyPanel.cs` (`UpdateBodySection`), `UIScripts/{BrainPanel,BrainPanelCommon}.cs`, `UIScripts/BibiteStatsPanel.cs` (`UpdateBibiteStats`/`UpdateEggStats`), `UIScripts/InfoHandles/*SliderHandle.cs`. (El tablero cita `EggStatsPanel.cs` y `panels/biology.rs`, que no existen.)
+Rust: `crates/bibites-view/src/ui/ui_runtime/{compose,tests}.rs` (`live_inspector_text`, `live_text`), `panels/{biology_view,biology_popups,inspector_brain,stats_values}.rs`.
+**Fuera de alcance:** edición desde el inspector; la ruta no nativa.
 
 ## 2. Contratos
-- **D1:** cada subelemento lee del estado de simulación del objeto seleccionado en cada frame de UI, con el mismo formato numérico (decimales, unidades) que el C#.
-- **D2:** cambiar la selección (bibite → otra bibite → huevo → nada) nunca deja valores del objeto anterior.
+- **D1:** cada subelemento lee del estado de simulación del objeto seleccionado en cada frame de UI, con el mismo formato numérico que el C#.
+- **D2:** cambiar la selección (bibite → otra bibite → huevo → nada) nunca deja valores del objeto anterior (texto, relleno de barras, escalas por selección, diagrama).
 - **D3:** solo lectura del estado; no cambia el fingerprint.
 
-### Decisiones abiertas
-1. **Inventario:** la etapa 1 lista cada marcador estático; ¿se cierra la spec con todos o se priorizan (grafo del cerebro primero)?
-2. **Frecuencia de refresco:** ¿cada frame, o al ritmo de refresco del panel en Unity si este actualiza cada N frames (a confirmar en C#)?
+### Decisiones (resueltas)
+1. **Inventario:** se cierra con todos los subelementos (la auditoría muestra que casi todos ya son vivos; el trabajo es probarlos y corregir lo que falle).
+2. **Frecuencia:** cada frame de UI (`UIPanel.Update` → `UpdatePanel`, verificado en C#). Sin caché por N frames.
 
-## 3. Pruebas
-En `crates/bibites-view/src/ui/ui_runtime/tests.rs`:
-1. Bibite seleccionada: cambiar energía/órganos/actividad de neuronas en el estado → texto y sliders renderizados cambian igual.
-2. Huevo seleccionado: progreso de eclosión y estadísticas siguen al estado.
-3. Cambio de selección sin valores residuales (D2).
+## 3. Auditoría (etapa 1)
+Textos activos bajo `BibitePanels/` y `statusbars/` en las capturas nativas `default_world_{inspector,biology,brain,genes}`:
+| Subelemento | Fuente viva | Estado previo |
+|---|---|---|
+| Stats de bibite (13 filas) y de huevo (8 nodos), barras del huevo | `stats_values::{text,egg_slider}` | vivo; test solo con `testdata/` (se omite en silencio sin él) |
+| Barras de estado (texto y relleno) | `stats_values::status_bar_{texts,ratios}` | vivo; mismo caso |
+| Biology: salud/energía (texto y relleno), crecimiento, edad, marcadores, flujo | `compose::live_inspector_text`, `biology_view::{bar_edit,flow_*}` | vivo; sin test sintético |
+| Cerebro: Nodes/Connections, distancia, neuronas (valor vivo) | `live_inspector_text`, `inspector_brain::draw` | vivo; test de hover sintético existente |
+| Genes: valor, diferencia, distancia | `live_inspector_text` | vivo |
+Hallazgo: no quedan «marcadores estáticos» por cablear en las rutas auditadas; la brecha real es la **falta de pruebas ejecutables sin `testdata/`** y D2, no verificado. Cualquier fallo que los tests nuevos destapen se corrige en la misma spec.
 
-## 4. Etapas
+## 4. Pruebas
+En `crates/bibites-view/src/ui/ui_runtime/tests.rs`, con un fixture sintético (mundo inicial `LoadedWorld::load(None, …)` + la captura nativa versionada; si la captura falta, el test falla, no se omite):
+1. Bibite seleccionada: cambiar salud/energía/madurez/edad/flujo/estadísticas en el estado → texto y rellenos renderizados cambian igual (Stats, Biology, barras de estado).
+2. Cerebro: cambiar el valor de una neurona → el diagrama y los contadores siguen al estado.
+3. Huevo seleccionado: progreso de eclosión, energía almacenada y estadísticas siguen al estado.
+4. Cambio de selección bibite → otra bibite → huevo → nada sin valores residuales (D2).
+
+## 5. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Auditoría: inventario de marcadores estáticos y su fuente en C# | — |
-| 2 | Grafo del cerebro + test 1 (parte cerebro) | — |
-| 3 | Biology (flujos, sliders) + test 1 | — |
-| 4 | Huevo + tests 2-3 | — |
+| 1 | Spec y auditoría (esta sección 3) | — |
+| 2 | Fixture sintético + test 1 (Stats, Biology, barras de estado) | — |
+| 3 | Test 2 (cerebro) | — |
+| 4 | Tests 3-4 (huevo y D2) + correcciones | — |
 
-## 5. Criterio de cierre
-- [ ] Tests sintéticos de la sección 3 en verde
+## 6. Criterio de cierre
+- [ ] Tests sintéticos de la sección 4 en verde
 - [ ] `scripts\check.ps1` exit 0
 - [ ] Invariantes de `AGENTS.md` auditadas
 - [ ] `docs/PARITY_REMAINING.md` y `docs/CHANGELOG.md` actualizados
 - [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
-## 6. Registro
+## 7. Registro
 Hashes de etapa y notas de auditoría.
