@@ -1872,3 +1872,14 @@ fn the_background_program_golden_with_the_camera_fixed() {
         Some([0.108_554_37, 0.204_977_51, 0.305_257_6, 1.0])
     );
 }
+
+#[test]
+fn the_bloom_shader_text_has_no_rust_tokens_and_declares_every_constant_it_uses() {
+    let source = gpu::BLOOM_FRAGMENT_SHADER;
+    assert!(!source.contains("pub(super)"), "Rust visibility in GLSL");
+    assert!(!source.contains("pub "), "Rust visibility in GLSL");
+    for slot in 3..=8 {
+        let declaration = format!("const vec4 s{slot} =");
+        assert!(source.contains(&declaration), "s{slot} is not declared");
+    }
+}
