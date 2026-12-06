@@ -1,6 +1,6 @@
 # SPEC-010 — WorldToolsEdgeSystems
 
-- **Estado:** borrador
+- **Estado:** en curso
 - **Rama:** `fix/spec-010-world-tools-edge-systems`
 - **Ítem:** CORE-P1-1 de `docs/PARITY_REMAINING.md`
 
@@ -13,10 +13,11 @@ Referencia: `SimulationScripts/{ColorKiller,EffectTower,PheroTower,RadTower,Zone
 - **D1:** cada subsistema se cierra por separado (una etapa cada uno) con test sintético derivado del C#; la comparación con capturas es adicional y local.
 - **D2:** Faithful bit a bit: si un subsistema cambia el fingerprint dorado, se regenera en esa etapa y se anota.
 
-### Decisiones abiertas
-1. **¿Dividir la spec?** Son seis subsistemas independientes. ¿Una spec con seis etapas (propuesta actual) o specs separadas (core de muerte/nacimiento frente a herramientas del mundo)?
-2. **Capturas lado a lado:** ¿son requisito de cierre para torres, colour killers y Red Death, o basta test sintético + auditoría del C#?
-3. **Orden de prioridad** dentro de la spec (propuesta: `CorpseUpdate`, *underfed birth*, `Mutate(n)`, reciclado de trozos, colisionador vs centro, herramientas).
+### Decisiones (resueltas)
+1. **Una sola spec** con seis etapas; si una se atasca, se saca a su propia spec (regla de `AGENTS.md`).
+2. **Sin capturas:** el cierre se apoya en test sintético + auditoría del C# (`AGENTS.md`).
+3. **Orden:** `CorpseUpdate`, *underfed birth*, `Mutate(n)`, reciclado de trozos, colisionador vs centro, herramientas.
+4. **Subsistemas ya idénticos al C#** (según la auditoría de la etapa 1) no cambian código: se fija su comportamiento con el test sintético y se anota en el Registro.
 
 ## 3. Pruebas
 Sintéticos en `crates/bibites-core/src/body/tests.rs` y `crates/bibites-core/src/world/tests.rs`:
@@ -45,4 +46,15 @@ Sintéticos en `crates/bibites-core/src/body/tests.rs` y `crates/bibites-core/sr
 - [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
-Hashes de etapa y notas de auditoría.
+### Etapa 1 - Auditoría frente a `Here/` (diferencias reales)
+1. **CorpseUpdate de víctimas de mordisco.** C# `Die` es síncrona dentro de `Hurting` (`BibiteBody.cs:736-764`: dead, huevos de muerte, Energy=0, Health=Max). Rust difiere la muerte (`resolve_bite` → `kill()` encola, `die()` en `resolve_death`): un 2º mordisco del mismo tick golpea a la víctima aún viva, repite `bibite_kills` y los huevos de muerte salen un tick tarde.
+2. **Underfed.** Fórmulas idénticas (`BibiteBody.StartBody` frente a `store.rs`/`BodyState::birth`); la rama es inalcanzable en ambos (guarda de energía en `Hatch`). Solo se fija con test de fórmula.
+3. **`Mutate(n)` del spawner de huevos.** C# (`WorldObjectsSpawner.cs:147-174`) hace antes la tirada de easter egg; Rust (`world/spawner.rs`) la omite. Colateral: `spawn_bibite_from_template` en NormalMutations usa `genome.child` (tira herencia de flags y sube generación); C# hace `Mutate(null)`.
+4. **Trozos arrancados.** C# `RipChunkOff` no registra el trozo en `zonePellets` (no cuenta en biomasa) pero `RecyclePellets` sí lo recorre (hijo del holder). Rust nunca lo recicla.
+5. **Colisionador frente a centro.** Pherosense ya idéntico (test existente). ColorKiller: `collect_color_kills` re-filtra por distancia al centro y anula el filtro por colisionador de `step_color_killers`.
+6. **Torres/Red Death.** (a) C# saca del diccionario a la bibite muerta tras el `Hurting` (un cadáver recibe un golpe como máximo); Rust sigue acumulando daño. (b) `safe_radius` no iguala los bits f32 de `RedDeathBloomManager.cs:123-125`. (c) El taper de RadTower usa `Mathf.Pow` (f64) en C#.
+
+### Hashes de etapa
+| Etapa | Hash |
+|---|---|
+| 1 | (ver tabla de etapas) |
