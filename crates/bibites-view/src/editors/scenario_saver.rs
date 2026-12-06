@@ -31,6 +31,8 @@ pub const ACTION_DESCRIPTION: u8 = 1;
 pub const ACTION_SAVE: u8 = 2;
 /// See [`ACTION_NAME`].
 pub const ACTION_CLOSE: u8 = 3;
+/// See [`ACTION_NAME`]: the refresh of the preview picture.
+pub const ACTION_REFRESH: u8 = 4;
 
 /// The open saver.
 #[derive(Clone)]
@@ -148,16 +150,7 @@ impl App {
                     .collect()
             })
             .unwrap_or_default();
-        // `SceneScreenShotHandler`: the picture of the whole world as it is now.
-        let image = self.world_screenshot();
-        let picture_png = image.as_ref().and_then(|image| image.to_png_bytes().ok());
-        let picture = image.map(|image| {
-            Arc::new(UiTexture {
-                width: image.width,
-                height: image.height,
-                rgba: image.rgba,
-            })
-        });
+        let (picture_png, picture) = self.take_saver_picture();
         self.scenario_saver = Some(ScenarioSaver {
             name: String::new(),
             description: String::new(),
@@ -173,6 +166,36 @@ impl App {
         });
         self.paused = true;
         self.accumulator = 0.0;
+    }
+
+    /// `SceneScreenShotHandler`: the picture of the whole world as it is now, PNG and texture. The world comes home first (D1): the
+    /// capture needs the whole world, and a world on the simulation thread gives none. Without a picture the form keeps the
+    /// placeholder and says so in `last_action`; the save stays allowed (D3).
+    fn take_saver_picture(&mut self) -> (Option<Vec<u8>>, Option<Arc<UiTexture>>) {
+        self.ensure_world_home();
+        let Some(image) = self.world_screenshot() else {
+            self.last_action = "scenario picture unavailable: the world is not ready".to_owned();
+            return (None, None);
+        };
+        let picture_png = image.to_png_bytes().ok();
+        let picture = Arc::new(UiTexture {
+            width: image.width,
+            height: image.height,
+            rgba: image.rgba,
+        });
+        (picture_png, Some(picture))
+    }
+
+    /// The refresh control: takes the picture of the world again.
+    pub(crate) fn scenario_saver_refresh(&mut self) {
+        if self.scenario_saver.is_none() {
+            return;
+        }
+        let (picture_png, picture) = self.take_saver_picture();
+        if let Some(saver) = self.scenario_saver.as_mut() {
+            saver.picture_png = picture_png;
+            saver.picture = picture;
+        }
     }
 
     /// The form closes and the pause it held ends.
@@ -201,6 +224,7 @@ impl App {
             }
             ACTION_SAVE => self.scenario_saver_save(),
             ACTION_CLOSE => self.close_scenario_saver(),
+            ACTION_REFRESH => self.scenario_saver_refresh(),
             _ => {}
         }
     }

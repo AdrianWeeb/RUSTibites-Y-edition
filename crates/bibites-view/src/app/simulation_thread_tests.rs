@@ -711,3 +711,28 @@ fn leaving_the_app_with_the_world_away_ends_the_thread() {
     // `Drop` joins the worker; a hang here is a worker that does not look at its stop flag.
     drop(app);
 }
+
+#[test]
+fn the_saver_takes_the_picture_with_the_world_on_the_thread() {
+    let mut app = threaded_app(9_301);
+    watch_until_away(&mut app);
+    app.apply_ui_actions(&[crate::ui::UiAction::DynSaveScenario]);
+    let saver = app.scenario_saver.as_ref().expect("form");
+    assert!(
+        saver.picture.is_some(),
+        "the form shows the world, not the placeholder"
+    );
+    assert!(saver.picture_png.is_some(), "the save carries the picture");
+    assert!(!app.world_away(), "the world comes home to be pictured");
+}
+
+#[test]
+fn the_refresh_recaptures_the_picture_of_the_world() {
+    let mut app = threaded_app(9_302);
+    app.apply_ui_actions(&[crate::ui::UiAction::DynSaveScenario]);
+    app.scenario_saver.as_mut().expect("form").picture = None;
+    app.apply_ui_actions(&[crate::ui::UiAction::ScenarioSaver(
+        crate::scenario_saver::ACTION_REFRESH,
+    )]);
+    assert!(app.scenario_saver.as_ref().expect("form").picture.is_some());
+}
