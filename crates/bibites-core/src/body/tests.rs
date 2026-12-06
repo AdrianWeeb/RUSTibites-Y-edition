@@ -1872,6 +1872,54 @@ mod holder_tests {
         assert!(!pellets.is_held(pellet), "its pellet is let go of");
     }
 
+    /// `Hurting` calls `Die` at once (`BibiteBody.cs:736-764`): of two bites on one victim in the same step the first is the only kill, and the
+    /// second meets the corpse at full health and deals real damage.
+    #[test]
+    fn a_second_bite_in_the_same_step_meets_the_corpse() {
+        let settings = SimSettings::game_defaults();
+        let mut store = BibiteStore::with_settings(settings.clone());
+        let mut pellets = PelletStore::default();
+        let mut rng = Rng::from_seed(5);
+        let a = spawn_adult_at(&mut store, Vec2::ZERO);
+        let b = spawn_adult_at(&mut store, Vec2::new(300.0, 0.0));
+        let victim = spawn_adult_at(&mut store, Vec2::new(0.0, 300.0));
+        let max_health = store.get(victim).unwrap().body.health.max_amount;
+        let lethal = store.get(victim).unwrap().body.health.amount + 1.0;
+        let bite = |by| PendingBite {
+            by,
+            target: victim,
+            damage: lethal,
+            drain: false,
+            knockback: 0.0,
+            direction: Vec2::ZERO,
+        };
+        let mut events = Vec::new();
+        store.resolve_bite(bite(a), &mut pellets, &mut rng, &settings, &mut events);
+        {
+            let record = store.get(victim).expect("a corpse stays");
+            assert!(record.body.dead && record.is_corpse, "dead at once");
+            assert_eq!(record.body.health.amount, max_health, "corpse health is full");
+        }
+        let small = max_health * 0.25;
+        store.resolve_bite(
+            PendingBite {
+                damage: small,
+                ..bite(b)
+            },
+            &mut pellets,
+            &mut rng,
+            &settings,
+            &mut events,
+        );
+        let record = store.get(victim).unwrap();
+        assert!(
+            (record.body.health.amount - (max_health - small)).abs() < 1e-3,
+            "the second bite deals its full damage to the corpse"
+        );
+        assert_eq!(store.get(a).unwrap().feeding.bibite_kills, 1);
+        assert_eq!(store.get(b).unwrap().feeding.bibite_kills, 0, "no second kill");
+    }
+
     /// A bibite whose size is not a number (a negative growth with a fractional exponent makes one) leaves no corpse and no meat when it dies: a corpse of NaN
     /// mass would weigh the least a body can (the `max` of a physics body's mass ignores NaN), and a pile of NaN energy is NaN for good.
     #[test]

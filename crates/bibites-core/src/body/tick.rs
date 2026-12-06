@@ -1703,7 +1703,22 @@ impl BibiteStore {
             if let Some(by) = self.get_mut(bite.by) {
                 by.feeding.bibite_kills += 1;
             }
-            self.kill(bite.target, DeathCause::Bitten);
+            if settings.scenario.corpses_enabled {
+                // `Hurting` calls `Die` at once (`BibiteBody.cs:736-764`): a second bite in the same step meets the
+                // corpse at full health and is no new kill. With corpses off the body is still bursting once per
+                // later `Hurting` of the frame, which the queued death keeps (`death_hurts`).
+                self.die_now(
+                    bite.target,
+                    DeathCause::Bitten,
+                    false,
+                    pellets,
+                    rng,
+                    settings,
+                    events,
+                );
+            } else {
+                self.kill(bite.target, DeathCause::Bitten);
+            }
         }
         // `BibiteBody.Hurting` (cs:767-776): a hit that takes a corpse below
         // zero health bursts it into meat immediately.
@@ -1778,6 +1793,10 @@ impl BibiteStore {
             settings,
             ctx.events,
         );
+        // A prey bitten to death earlier in the step is already a corpse: swallowing still destroys it.
+        if self.get(swallow.prey).is_some_and(|prey| prey.body.dead) {
+            self.remove(swallow.prey);
+        }
         if let Some(predator) = self.get_mut(swallow.predator) {
             // `BibiteMouth.cs:583-590`: the prey's stomach contents are added
             // first, then the body meat (slot order matters for digestion).
