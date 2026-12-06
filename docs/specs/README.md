@@ -21,6 +21,7 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-012](SPEC-012-SliderHandleCapture.md) | SliderHandleCapture | cerrada | UI-P1-1 |
 | [SPEC-013](SPEC-013-SettingsPopupsAndTooltips.md) | SettingsPopupsAndTooltips | cerrada | UI-P1-2 |
 | [SPEC-014](SPEC-014-VisualShaderPolish.md) | VisualShaderPolish | borrador | UI-P1-3 |
+| [SPEC-015](SPEC-015-TooltipCoverage.md) | TooltipCoverage | en curso | — (fallo nuevo) |
 
 UI-P1-4 (informes de testers sin reproducir) no tiene spec: se abre cuando haya datos de reproducción.
 
