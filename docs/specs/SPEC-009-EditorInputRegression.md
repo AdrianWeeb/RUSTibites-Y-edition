@@ -20,7 +20,7 @@ Referencia: `UIScripts/BibiteBrainEditor.cs`, `UIScripts/BrainEditorScroll.cs`, 
 
 ## 3. Pruebas
 En `crates/bibites-view/tests/integration.rs`:
-1. Editor de cerebro: añadir nodo (Espacio + Enter), conectar desde el panel de un nodo hasta una salida, borrar conexión y nodo con Supr; Escape deshace; el cerebro resultante es el esperado.
+1. Editor de cerebro: añadir nodo (Espacio abre la lista, clic en un elemento), conectar desde el panel de un nodo hasta una salida, borrar conexión y nodo con Supr; Escape deshace; el cerebro resultante es el esperado.
 2. Linaje (árbol y malla): Ctrl+rueda zoom dentro de límites; rueda scroll; arrastre con botón derecho hace pan y respeta límites; clic en forma/nodo selecciona la especie; un pan iniciado sobre una forma no selecciona.
 
 ## 4. Etapas
