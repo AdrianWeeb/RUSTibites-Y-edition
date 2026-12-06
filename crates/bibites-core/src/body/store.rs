@@ -1169,7 +1169,8 @@ impl BibiteRecord {
 
 impl InternalSenseSource for BibiteRecord {
     fn energy_ratio(&self) -> f32 {
-        self.body.energy_ratio()
+        // `Nodes[0].Value = body.Energy.Amount / body.Energy.MaxAmount` (no floor at 0).
+        self.body.brain_energy_ratio()
     }
     fn maturity(&self) -> f32 {
         // Game brain input `Maturity` is the **raw** growth value
@@ -1178,7 +1179,7 @@ impl InternalSenseSource for BibiteRecord {
         self.growth.growth
     }
     fn life_ratio(&self) -> f32 {
-        self.body.health_ratio()
+        self.body.brain_health_ratio()
     }
     fn fullness(&self) -> f32 {
         self.stomach.fullness()

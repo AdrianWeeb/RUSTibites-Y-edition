@@ -3957,6 +3957,35 @@ mod tests {
     }
 
     #[test]
+    fn brain_body_inputs_follow_the_games_raw_ratios() {
+        // SPEC-005: `NEATBrain.UpdateSenses` stores `Energy.Amount / Energy.MaxAmount` and `healthRatio` as plain divisions: no floor at 0 (the
+        // `Matter.fullness` property has one, the brain does not read it) and no guard for a zero maximum.
+        let (params, settings) = starter_params();
+        let mut body = BodyState::with_size(params, 1.310_16, 131.016, 157.219, &settings);
+        body.energy.max_amount = 200.0;
+        body.energy.amount = -50.0;
+        assert_eq!(body.brain_energy_ratio(), -0.25);
+        assert_eq!(
+            body.energy_ratio(),
+            0.0,
+            "the display ratio keeps its floor"
+        );
+        body.energy.amount = 300.0;
+        assert_eq!(body.brain_energy_ratio(), 1.5);
+        body.energy.max_amount = 0.0;
+        body.energy.amount = 1.0;
+        assert_eq!(body.brain_energy_ratio(), f32::INFINITY);
+        body.energy.amount = 0.0;
+        assert!(body.brain_energy_ratio().is_nan());
+        body.health.max_amount = 80.0;
+        body.health.amount = 20.0;
+        assert_eq!(body.brain_health_ratio(), 0.25);
+        // `Mathf.Min(1f, 2f * attackedDmg / health)`: the product and quotient in one double expression; a NaN stays NaN.
+        assert_eq!(attacked_dmg_brain_input(9.0, 10.0), 1.0);
+        assert!(attacked_dmg_brain_input(f32::NAN, 10.0).is_nan());
+    }
+
+    #[test]
     fn metabolism_and_healing_rates() {
         let (params, settings) = starter_params();
         let mut body = BodyState::with_size(params, 1.310_16, 131.016, 157.219, &settings);

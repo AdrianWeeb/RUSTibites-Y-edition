@@ -723,6 +723,19 @@ impl BodyState {
         self.energy.fullness()
     }
 
+    /// The brain's energy input, exactly `NEATBrain.UpdateSenses`: `Energy.Amount / Energy.MaxAmount` with no floor at 0 (unlike `Matter.fullness`, which
+    /// [`Self::energy_ratio`] copies) and no guard for a zero maximum (the division gives the game's inf/NaN).
+    #[inline]
+    pub fn brain_energy_ratio(&self) -> f32 {
+        self.energy.amount / self.energy.max_amount
+    }
+
+    /// The brain's life input, exactly `BibiteBody.healthRatio`: `Health.Amount / Health.MaxAmount`, unguarded as in the game.
+    #[inline]
+    pub fn brain_health_ratio(&self) -> f32 {
+        self.health.amount / self.health.max_amount
+    }
+
     /// `Health.Amount / Health.MaxAmount`.
     pub fn health_ratio(&self) -> f32 {
         if self.health.max_amount > 0.0 {
@@ -1095,7 +1108,11 @@ pub fn attacked_dmg_decay(attacked_dmg: f32, dt: f32) -> f32 {
 /// (`NEATBrain.cs:583-584`).
 pub fn attacked_dmg_brain_input(attacked_dmg: f32, health: f32) -> f32 {
     if health > 0.0 {
-        (2.0 * attacked_dmg / health).min(1.0)
+        // `Mathf.Min(1f, x)` is `1 < x ? 1 : x`: a NaN `x` stays NaN (`f32::min` would give 1).
+        crate::math::unity::min(
+            1.0,
+            (2.0 * f64::from(attacked_dmg) / f64::from(health)) as f32,
+        )
     } else {
         0.0
     }
