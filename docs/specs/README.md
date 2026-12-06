@@ -23,6 +23,7 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-014](SPEC-014-VisualShaderPolish.md) | VisualShaderPolish | cerrada | UI-P1-3 |
 | [SPEC-017](SPEC-017-LineageZoomOffset.md) | LineageZoomOffset | cerrada | UI-P1-3 (etapa 3 de SPEC-014, sin desfase confirmado) |
 | [SPEC-015](SPEC-015-TooltipCoverage.md) | TooltipCoverage | cerrada | — (fallo nuevo) |
+| [SPEC-021](SPEC-021-BloomShaderCompile.md) | BloomShaderCompile | borrador | — (fallo nuevo, halo de Red Death por software) |
 
 UI-P1-4 (informes de testers sin reproducir) no tiene spec: se abre cuando haya datos de reproducción.
 
