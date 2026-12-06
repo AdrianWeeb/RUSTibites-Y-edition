@@ -41,8 +41,8 @@ Sin referencia nueva en `Here/`: no cambia ningún comportamiento de simulación
 | Etapa | Descripción | Commit |
 |---|---|---|
 | 1 | Medición: protocolo en `docs/PROFILING.md`, mundos de referencia sintéticos densos de 2k, 5k y 10k en `bench`, y contadores de tamaño de islas, bibites con sensing pendiente y desglose de `sensing` | `3b31bd0` |
-| 2 | Escalado de `physics`: elegir serie o pool por etapa (`x-order`, `build-eggs+held`, copias) y revisar el número de hilos en CPU híbrida | medida, sin código (D2); `x-order` pendiente de decisión |
-| 3 | Escalado de `sensing`: causa raíz con los contadores de la etapa 1 y parche | — |
+| 2 | Escalado de `physics`: elegir serie o pool por etapa (`x-order`, `build-eggs+held`, copias) y revisar el número de hilos en CPU híbrida | medida, sin código (D2); `x-order` descartada |
+| 3 | Escalado de `sensing`: causa raíz con los contadores de la etapa 1 y parche | medida, sin código (D2) |
 | 4 | Turnos de pass-b en orden denso (boca y agarre, ≈21 % en Blood Ocean): al pool los que no comparten estado | — |
 | 5 | Registro de bibite (≈2 KB): separar datos calientes y fríos para `body`, `sensing` y el puente de física | — |
 | 6 | Solver: según el histograma de islas, reducir el coste de armarlas y resolver juntas las pequeñas; si domina una isla gigante, se documenta y se cierra sin código | — |
@@ -87,3 +87,11 @@ Lo que decide las etapas siguientes (una ejecución por caso):
 - **`build-eggs+held`** (≈0,33 ms sin huevos ni agarres): es la búsqueda de pellets dormidos tocados (≈0,25 ms, que en 2k suele ir en serie) y la mezcla en serie de los promovidos (≈0,04–0,07 ms).
 - **`x-order`** (prototipo, sin commitear): ordenar claves enteras en el camino serie reduce la etapa a la mitad (2k: 0,257 → 0,116 ms con 1 hilo). Usar el pool solo desde 8.192 cuerpos hace lo mismo con 3 hilos. En `physics` supone −4 % con 1 hilo y −1 a −6 % con 3; el único caso por encima del umbral fue 1k + 5k pellets con 6 hilos (−22 %), que no es mundo de referencia. Con 4 hilos o más y 4.000 cuerpos o más decide la rejilla y no cambia.
 - **Deriva térmica:** tras una hora de medidas la misma ejecución de 2k con 1 hilo bajó de 221 a 179 tps. Las comparaciones valen solo alternando antes y después; las cifras absolutas de la etapa 1 son de máquina fría.
+
+**Etapa 3 (descartada sin código).** `sensing` no tiene un defecto de escalado; lo que no baja con más hilos es trabajo limitado por memoria.
+
+- **2k denso:** 1,15 → 0,34 ms con 3 hilos; con más hilos queda igual (200 bibites pendientes por tick).
+- **Blood Ocean** (≈2.900 pendientes por tick): 1,61 ms con 1 hilo, 0,85–0,90 con 3 a 6. Con 6 hilos: lista de pendientes ≈0,10 ms, `hash-refresh` ≈0,19, cálculo en paralelo ≈0,37 (1,7 ms de trabajo sumado) y escritura en los registros ≈0,25–0,30.
+- **Escritura en serie en vez del pool:** 0,26 contra 0,30 ms con 6 hilos, un 4 % de la fase. Liberar las cachés de visión antiguas no pesa.
+- **`hash-refresh` en el pool** (prototipo: actualizar en sitio y dejar en serie los que cambian de celda): 0,49 contra 0,18 ms, peor. Una variante que no recorra toda la rejilla exigiría `unsafe`; no se probó.
+- Lo que queda (lista de pendientes, hash y escritura) son accesos a registros y entradas dispersos: es materia de la etapa 5.
