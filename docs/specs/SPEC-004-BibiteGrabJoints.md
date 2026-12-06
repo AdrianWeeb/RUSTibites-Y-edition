@@ -1,6 +1,6 @@
 # SPEC-004 — BibiteGrabJoints
 
-- **Estado:** en curso
+- **Estado:** cerrada
 - **Rama:** `feat/spec-004-bibite-grab-joints`
 - **Ítem:** CORE-P0-2 de `docs/PARITY_REMAINING.md`
 
@@ -30,16 +30,16 @@ Sintéticos en `crates/bibites-core/src/body/tests.rs`:
 ## 4. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Auditoría de `BibiteMouth`/`GrabbableObject`: tipo de joint, parámetros, orden en el tick, diferencias con el agarre de pellets | pendiente |
-| 2 | Tests de unión y arrastre entre bibites (1-2) y arreglos que revelen | — |
-| 3 | Rotura con `breakForce` > 0 y retroceso (3-4) y arreglos que revelen | — |
+| 1 | Auditoría de `BibiteMouth`/`GrabbableObject`: tipo de joint, parámetros, orden en el tick, diferencias con el agarre de pellets | `f429a77` |
+| 2 | Tests de unión y arrastre entre bibites (1-2) y arreglos que revelen | `b68d2ca` |
+| 3 | Rotura con `breakForce` > 0 y retroceso (3-4) y arreglos que revelen | `b68d2ca` (junto con la etapa 2) |
 
 ## 5. Criterio de cierre
-- [ ] Tests sintéticos de la sección 3 en verde
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/PARITY_REMAINING.md` y `docs/CHANGELOG.md` actualizados
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests sintéticos de la sección 3 en verde
+- [x] `scripts\check.ps1` exit 0
+- [x] Invariantes de `AGENTS.md` auditadas
+- [x] `docs/PARITY_REMAINING.md` y `docs/CHANGELOG.md` actualizados
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
 Hashes de etapa y notas de auditoría.
@@ -61,3 +61,10 @@ Hashes de etapa y notas de auditoría.
 **Huecos reales:** (a) sin test de rotura con `breakForce` > 0 (tests 3 y 4 de la sección 3); (b) sin test de arrastre entre dos bibites vivas con masas distintas y de determinismo 1 vs 4 hilos con un agarre bibite-bibite; (c) sin comprobar que la rotura evaluada por subpaso (`inv_h` del subpaso) equivale a la de Box2D 2.4 (un paso de 8/3 iteraciones) para un mismo impulso: se verifica en la etapa 3 con un caso de fuerza constante conocido.
 **Plan:** etapa 2 = tests 1-2 entre bibites (y arreglo si fallan); etapa 3 = tests 3-4 y la comprobación (c).
 
+
+### Cierre
+Etapas 2 y 3 en un solo commit (`b68d2ca`): los tests comparten los mismos auxiliares y no se pueden separar sin partir el archivo. **No hizo falta corregir código:** todos los tests nuevos pasaron a la primera, así que el agarre bibite-bibite ya estaba a paridad con el C# y solo faltaba cubrirlo.
+Tests (sin `testdata/`):
+- `physics/tests.rs`: `two_welded_bibites_of_different_mass_move_as_one_body` (1-2: el par se mueve como un cuerpo de masa `m_a + m_b`, la presa conserva su lugar), `a_weld_gives_way_when_its_reaction_exceeds_the_break_force_and_not_before` (3: con 14 rompe y con 15,8 aguanta; la reacción analítica es `F·m_b/(m_a+m_b)` = 14,9, es decir la reacción por subpaso del solver coincide con la de Box2D 2.4 en ±6 %; resuelve el punto (c) de la auditoría), `after_a_break_the_holder_recoils_free_and_the_held_body_keeps_its_speed` (4: retroceso sin NaN).
+- `body/tests.rs`: `a_prey_pulling_away_breaks_the_hold_only_above_the_jaws_strength_and_threads_agree` (3-4: con `grab_break_force` cableado, tirón bajo = 8/8 agarres, tirón muy alto = 0/8, y 1 = 3 = 8 hilos bit a bit).
+Fingerprint dorado sin cambios (no se tocó código de producción). `scripts\check.ps1` exit 0.
