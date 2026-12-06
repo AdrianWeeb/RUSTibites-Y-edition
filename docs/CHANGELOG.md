@@ -8,7 +8,7 @@ Una sección por hito, con sus specs y hashes. Método: `AGENTS.md`.
 - **SPEC-023, etapas 2 y 3 (sin cambio de código):** ni el escalado de `physics` ni el de `sensing` dieron un candidato que llegue al 10 % que exige la spec. Medidas en la spec. Commits `f0ad462` y `f6f3f51`.
 - **SPEC-023, etapa 7 (medida del visor, sin cambio de código):** los 5 fps a x10 y x100 los fija `Minimum FPS = 5`, heredado del juego instalado; con 30 se obtienen 33–37 fps con un 5–12 % menos de tps. Hallado un recorte de lotes de dibujo que deja entidades sin pintar. Commit `605a179`.
 - **SPEC-023, etapa 8 (sin cambio de código):** en su modo normal `--sim-thread` mantiene 145 fps y 101 tps a x5 en Blood Ocean; su caída a 71 tps es un modo lento intermitente aún sin causa. Medidas en la spec.
-- **SPEC-023, etapa 4 (sin cambio de código):** en Blood Ocean lo que queda en serie en `pass-b` y no comparte estado son ≈0,2 ms (≈2 % del tick); no llega al 10 % que exige la spec. Medidas en la spec.
+- **SPEC-023, etapa 4 (sin cambio de código):** en Blood Ocean lo que queda en serie en `pass-b` y no comparte estado son ≈0,2 ms (≈2 % del tick); no llega al 10 % que exige la spec. Medidas en la spec. Commit `5b4f60d`.
 
 ## Paridad
 

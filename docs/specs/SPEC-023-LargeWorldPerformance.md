@@ -43,7 +43,7 @@ Sin referencia nueva en `Here/`: no cambia ningún comportamiento de simulación
 | 1 | Medición: protocolo en `docs/PROFILING.md`, mundos de referencia sintéticos densos de 2k, 5k y 10k en `bench`, y contadores de tamaño de islas, bibites con sensing pendiente y desglose de `sensing` | `3b31bd0` |
 | 2 | Escalado de `physics`: elegir serie o pool por etapa (`x-order`, `build-eggs+held`, copias) y revisar el número de hilos en CPU híbrida | medida, sin código (D2); `x-order` descartada |
 | 3 | Escalado de `sensing`: causa raíz con los contadores de la etapa 1 y parche | medida, sin código (D2) |
-| 4 | Turnos de pass-b en orden denso (boca y agarre, ≈21 % en Blood Ocean): al pool los que no comparten estado | medida, sin código (D2) |
+| 4 | Turnos de pass-b en orden denso (boca y agarre, ≈21 % en Blood Ocean): al pool los que no comparten estado | medida, sin código (D2) (`5b4f60d`) |
 | 5 | Registro de bibite (≈2 KB): separar datos calientes y fríos para `body`, `sensing` y el puente de física | — |
 | 6 | Solver: según el histograma de islas, reducir el coste de armarlas y resolver juntas las pequeñas; si domina una isla gigante, se documenta y se cierra sin código | — |
 | 7 | Medición del visor (pedida por el usuario, se hace tras la 3): `RUSTIBITES_LOG_FRAMES` con Blood Ocean y el mundo `Test` a x2, x5, x10 y x100, con la vista inicial y con el mundo entero. Solo mide; un cambio de dibujo requiere ampliar el alcance antes | medida, sin código (`605a179`) |
