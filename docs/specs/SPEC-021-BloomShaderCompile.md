@@ -28,7 +28,7 @@ Alcance: corregir las declaraciones del shader y verificar que el material compi
 ## 4. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Corregir las declaraciones `const vec4` de `BLOOM_FRAGMENT_SHADER`, añadir test 1 y registrar test 2 | `b09a3a5` |
+| 1 | Corregir las declaraciones `const vec4` de `BLOOM_FRAGMENT_SHADER`, añadir test 1 y registrar test 2 | `b09a3a5`; fusión en `develop` `1f4d3e8` |
 
 ## 5. Criterio de cierre
 - [x] Test 1 en verde
