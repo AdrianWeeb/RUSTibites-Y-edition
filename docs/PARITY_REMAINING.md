@@ -22,7 +22,6 @@ Single prioritized tracking board for remaining simulation, format, and viewer/U
 
 | ID | Gap / Description | C# Reference (`Here/UIScripts*`) | Rust File(s) | Verification Criteria & Regression Test |
 |---|---|---|---|---|
-| **UI-P0-4** | **Real mouse/keyboard verification for Brain Editor & Lineage panels:** Brain editor editing flows and Lineage mesh pan-on-shape-click have unit coverage but lack end-to-end interactive pointer/keyboard regression checks. | `BrainEditor.cs`, `LineageWindow.cs`, `LineageMesh.cs` | `crates/bibites-view/src/editors/brain_editor.rs`, `crates/bibites-view/src/lineage/` | Interactive input-sequence integration test in `crates/bibites-view/tests/integration.rs` covering node add/connect/delete and lineage pan/zoom. |
 
 ---
 

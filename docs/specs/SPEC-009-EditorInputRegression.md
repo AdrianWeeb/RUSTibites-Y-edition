@@ -1,6 +1,6 @@
 # SPEC-009 — EditorInputRegression
 
-- **Estado:** en curso
+- **Estado:** cerrada
 - **Rama:** `feat/spec-009-editor-input-regression`
 - **Ítem:** UI-P0-4 de `docs/PARITY_REMAINING.md`
 
@@ -26,17 +26,19 @@ En `crates/bibites-view/tests/integration.rs`:
 ## 4. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Auditoría de la capa de entrada y decisión 1 | (con etapa 2) |
-| 2 | Helpers de entrada de test (sin refactor) | — |
-| 3 | Test 1 (editor de cerebro) y correcciones de entrada | — |
-| 4 | Test 2 (linaje) y correcciones de entrada | — |
+| 1 | Auditoría de la capa de entrada y decisión 1 | `2114410` |
+| 2 | Helpers de entrada de test (sin refactor) | `2114410` |
+| 3 | Test 1 (editor de cerebro) y correcciones de entrada | `2114410` |
+| 4 | Test 2 (linaje) y correcciones de entrada | `bbec832` |
 
 ## 5. Criterio de cierre
-- [ ] Tests sintéticos de la sección 3 en verde
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/PARITY_REMAINING.md` y `docs/CHANGELOG.md` actualizados
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests sintéticos de la sección 3 en verde
+- [x] `scripts\check.ps1` exit 0
+- [x] Invariantes de `AGENTS.md` auditadas
+- [x] `docs/PARITY_REMAINING.md` y `docs/CHANGELOG.md` actualizados
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
-Hashes de etapa y notas de auditoría.
+Etapas 1-3: `2114410`; etapa 4: `bbec832`.
+Auditoría: la capa simulable ya existía (`route_ui_frame` + `App::handle_input`). Los dos tests nuevos no destaparon fallos de entrada. Único cambio de producción: `UiAssets::empty()` deja de ser `#[cfg(test)]` para los tests de caja negra. Sin sprites cargados el árbol solo registra la cabeza de cada nodo como clicable; el test elige cualquier forma visible.
+Invariantes: sin archivos nuevos en `src/`; `check.ps1` exit 0.
