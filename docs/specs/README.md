@@ -3,7 +3,7 @@
 Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`template/SPEC-000-Template.md`](template/SPEC-000-Template.md).
 `docs/spec/` (singular) contiene las specs históricas por módulo y no se mezcla con este índice.
 
-**Foco actual:** lote 1 cerrado (SPEC-002, SPEC-003, SPEC-007, SPEC-011, SPEC-012 y SPEC-013). Siguiente: elegir entre las specs en `borrador` (SPEC-004, 005, 006, 008, 009, 010, 014). Una etapa o spec por chat.
+**Foco actual:** lote 1 cerrado (SPEC-002, SPEC-003, SPEC-007, SPEC-011, SPEC-012, SPEC-013 y SPEC-015). Siguiente: elegir entre las specs en `borrador` (SPEC-004, 005, 006, 008, 009, 010, 014). Una etapa o spec por chat.
 
 | Spec | Título | Estado | Ítem de `PARITY_REMAINING.md` |
 |---|---|---|---|
@@ -21,7 +21,7 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-012](SPEC-012-SliderHandleCapture.md) | SliderHandleCapture | cerrada | UI-P1-1 |
 | [SPEC-013](SPEC-013-SettingsPopupsAndTooltips.md) | SettingsPopupsAndTooltips | cerrada | UI-P1-2 |
 | [SPEC-014](SPEC-014-VisualShaderPolish.md) | VisualShaderPolish | borrador | UI-P1-3 |
-| [SPEC-015](SPEC-015-TooltipCoverage.md) | TooltipCoverage | en curso | — (fallo nuevo) |
+| [SPEC-015](SPEC-015-TooltipCoverage.md) | TooltipCoverage | cerrada | — (fallo nuevo) |
 
 UI-P1-4 (informes de testers sin reproducir) no tiene spec: se abre cuando haya datos de reproducción.
 

@@ -1,6 +1,6 @@
 # SPEC-015 — TooltipCoverage
 
-- **Estado:** en curso
+- **Estado:** cerrada
 - **Rama:** `fix/spec-015-tooltip-coverage`
 - **Ítem:** fallo nuevo (sin ID en `docs/PARITY_REMAINING.md`; se añade al cerrar si queda algún hueco)
 
@@ -26,16 +26,16 @@ Headless, sin `testdata/`, en `ui/ui_runtime/tests.rs`:
 ## 4. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Auditoría (inventario por pantalla y clasificación de huecos), sin código | — |
-| 2 | Arreglo del editor de escenarios (`list.tips`) y prueba 1 | — |
-| 3 | Huecos de cableado del resto de pantallas y pruebas 2-3 | — |
+| 1 | Auditoría (inventario por pantalla y clasificación de huecos), sin código | `9905c9e` |
+| 2 | Arreglo del editor de escenarios (`list.tips`) y prueba 1 | `ddb929c` |
+| 3 | Huecos de cableado del resto de pantallas y pruebas 2-3 | `96f7cd0` |
 
 ## 5. Criterio de cierre
-- [ ] Tests sintéticos de la sección 3 en verde
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/PARITY_REMAINING.md` (huecos que queden) y `docs/CHANGELOG.md` actualizados
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests sintéticos de la sección 3 en verde
+- [x] `scripts\check.ps1` exit 0
+- [x] Invariantes de `AGENTS.md` auditadas
+- [x] `docs/PARITY_REMAINING.md` (huecos que queden) y `docs/CHANGELOG.md` actualizados
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
 Hashes de etapa y notas de auditoría.
@@ -67,3 +67,8 @@ Hashes de etapa y notas de auditoría.
 
 **Resumen de huecos:** cableado = 3 (editor de escenarios, `ResetChallenge`, `Continue As Sim`); spec aparte = 1 (Workshop, 28 rutas: 14 por cada raíz `UI/` y `UICanvas/`); sin entrada (paridad) = 1 (Save Game Panel, `isUITooltip = false`).
 **Plan:** etapa 2 = editor de escenarios + test 1. Etapa 3 = los tres prefijos/paneles restantes (`challenge_tracker`, `challenge_end`, `save_panel`) con el test 2, y el test 3 de inventario (rutas sin pantalla emisora = Workshop; las «cableado» fallan).
+
+### Cierre
+Hashes: `c0801fa` (en curso), `9905c9e` (etapa 1), `ddb929c` (etapa 2), `96f7cd0` (etapa 3). `scripts\check.ps1` exit 0.
+Pruebas: `the_scenario_editors_rows_carry_their_tooltips` (1; falla sin el arreglo), `the_retry_buttons_tooltip_resolves` y `the_continue_buttons_tooltip_resolves` (2), `every_tooltip_route_is_a_captured_node_and_only_the_workshop_has_no_screen` (3). Los dos botones del HUD de desafíos no están en ninguna captura: se dibujan en Rust y su test comprueba la ruta.
+Huecos que quedan: Workshop (28 rutas, sin pantalla Rust), anotado en `docs/PARITY_REMAINING.md` (UI-P1-5).
