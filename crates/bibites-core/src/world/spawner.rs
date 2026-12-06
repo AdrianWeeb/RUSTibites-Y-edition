@@ -31,13 +31,17 @@ impl World {
             RandomizeGenes::AllGenes => genome.randomize_in_place(&mut self.rng),
             RandomizeGenes::Color => genome.randomize_color(&mut self.rng),
             RandomizeGenes::NormalMutations => {
-                let (mutated, _) = genome.child(
-                    &meta,
-                    &mut self.rng,
-                    &self.settings,
-                    &MutationFactor::default(),
-                );
-                genome = mutated;
+                // `Mutate(null)` (`WorldObjectsSpawner.cs:117`): the easter-egg roll and the Poisson count, no flag
+                // inheritance and no new generation (`StartGenesFromTemplate` copied them).
+                if !self.settings.scenario.prevent_mutations {
+                    genome.mutate_with_roll(
+                        &mut meta,
+                        None,
+                        &mut self.rng,
+                        &self.settings,
+                        &MutationFactor::default(),
+                    );
+                }
             }
         }
         // `WorldObjectsSpawner`: `CopyBrain(template.nodes, template.synapses, mutate: false)`: a template's saved node values are not kept.
@@ -181,8 +185,9 @@ impl World {
             genome.randomize_in_place(&mut self.rng);
         } else if !self.settings.scenario.prevent_mutations {
             let count = genome.gene(crate::genome::Gene::AverageMutationNumber) as usize;
-            genome.mutate_times(
-                count,
+            genome.mutate_with_roll(
+                &mut meta,
+                Some(count),
                 &mut self.rng,
                 &self.settings,
                 &MutationFactor::default(),

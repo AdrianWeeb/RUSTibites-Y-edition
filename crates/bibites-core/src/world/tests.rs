@@ -6143,6 +6143,52 @@ mod tests {
             start.elapsed().as_secs_f64() * 1000.0
         );
     }
+    /// `SpawnEggFromTemplate` runs `Mutate((int)genes[9])` (`WorldObjectsSpawner.cs:162`): the easter-egg roll comes before the fixed
+    /// count, so a template egg can carry a flag, and the same seed gives the same egg.
+    #[test]
+    fn a_template_egg_rolls_the_easter_egg_before_its_fixed_mutations() {
+        use crate::brain::Brain;
+        use crate::genome::{Gene, Genome, GenomeMeta};
+        let flags = |m: &GenomeMeta| {
+            usize::from(m.is_rad)
+                + usize::from(m.is_rain)
+                + usize::from(m.is_source)
+                + usize::from(m.is_killer)
+        };
+        let mut genome = Genome::starter();
+        genome.set_gene(Gene::AverageMutationNumber, 0.0);
+        let template = TemplateSource::new(
+            "egg-template",
+            genome,
+            GenomeMeta::default(),
+            Brain::starter(),
+        );
+        let egg_meta = |allow: bool, period: u32| {
+            let mut settings = default_settings();
+            settings.allow_easter_eggs = allow;
+            settings.easter_eggs_period = period;
+            let mut world = World::new(settings, ScenarioData::default(), 7).expect("world");
+            let spawned = world
+                .spawn_template_at(
+                    &template,
+                    Vec2::ZERO,
+                    None,
+                    GrowthAtSpawn::Egg,
+                    Tagging::NoTagging,
+                    "",
+                )
+                .expect("spawn egg");
+            let TemplateSpawn::Egg(id) = spawned else {
+                panic!("egg growth spawned a live bibite");
+            };
+            world.eggs.get(id).expect("egg").meta.clone()
+        };
+        assert_eq!(flags(&egg_meta(true, 1)), 1, "the roll always hits");
+        assert_eq!(flags(&egg_meta(false, 1)), 0, "off: no roll");
+        assert_eq!(flags(&egg_meta(true, 1_000_000)), 0, "a rare roll misses");
+        assert_eq!(egg_meta(true, 1), egg_meta(true, 1), "deterministic");
+    }
+
     #[test]
     fn ui_template_spawn_stats_and_selection_helpers() {
         use crate::brain::Brain;

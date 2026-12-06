@@ -1150,28 +1150,41 @@ impl Genome {
             return (child, child_meta);
         }
 
-        // Rare easter-egg roll (game: Mutate(), BibiteGenes.cs:370-387).
+        child.mutate_with_roll(&mut child_meta, None, rng, s, factor);
+
+        (child, child_meta)
+    }
+
+    /// `BibiteGenes.Mutate(n)` (`BibiteGenes.cs:472-496`), without the `preventMutations` early return (the callers check it):
+    /// the rare easter-egg roll first, then `count` mutations - a fixed `n` when given, otherwise
+    /// `Poisson(genes[9] + backgroundMutationChance + factor.probability_increase)` drawn once (the sigma is re-read every
+    /// mutation because the mutation-sigma gene itself may mutate first).
+    pub fn mutate_with_roll<S: GenomeSettings + ?Sized>(
+        &mut self,
+        meta: &mut GenomeMeta,
+        count: Option<usize>,
+        rng: &mut Rng,
+        s: &S,
+        factor: &MutationFactor,
+    ) {
         if s.allow_easter_eggs() {
             let period = s.easter_eggs_period().max(1) as f32;
             if rng.f32() < 1.0 / period {
                 match rng.usize_below(4) {
-                    0 => child_meta.is_rad = true,
-                    1 => child_meta.is_rain = true,
-                    2 => child_meta.is_source = true,
-                    _ => child_meta.is_killer = true,
+                    0 => meta.is_rad = true,
+                    1 => meta.is_rain = true,
+                    2 => meta.is_source = true,
+                    _ => meta.is_killer = true,
                 }
             }
         }
-
-        // `count` is drawn once; sigma is re-read every mutation because the
-        // mutation-sigma gene itself may mutate first (BibiteGenes.cs:388-407).
-        let lambda = child.gene(Gene::AverageMutationNumber)
-            + s.background_mutation_chance()
-            + factor.probability_increase;
-        let count = poisson(rng, f64::from(lambda.max(0.0)));
-        child.mutate_times(count as usize, rng, s, factor);
-
-        (child, child_meta)
+        let count = count.unwrap_or_else(|| {
+            let lambda = self.gene(Gene::AverageMutationNumber)
+                + s.background_mutation_chance()
+                + factor.probability_increase;
+            poisson(rng, f64::from(lambda.max(0.0))) as usize
+        });
+        self.mutate_times(count, rng, s, factor);
     }
 
     /// `BibiteGenes.OneMutation` `count` times (the game's `Mutate(n)`): a uniform gene moves by a drawn delta and is clamped to its range;

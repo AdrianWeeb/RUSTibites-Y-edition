@@ -3133,6 +3133,41 @@ mod b2a_tests {
         close(record.growth.growth, g_birth);
     }
 
+    /// `StartBody` (`BibiteBody.cs:376-405`): a newborn with less energy than `BodyEnergyAtBirth` is only that share in size (not times
+    /// `D2SizeAtBirth`), and the size costs its energy. (The egg never hatches that underfed in the game; the formula
+    /// is fixed here.)
+    #[test]
+    fn an_underfed_newborn_is_only_its_energy_share_in_size() {
+        let settings = SimSettings::game_defaults();
+        let mut store = BibiteStore::with_settings(settings.clone());
+        let brain = Brain::starter();
+        let genome = Genome::starter();
+        let needed = genome.body_energy_at_birth(&settings);
+        let id = spawn_with(
+            &mut store,
+            &genome,
+            &brain,
+            SpawnVitals::FromEgg,
+            Some(0.5 * needed),
+        );
+        let record = store.get(id).unwrap();
+        close(record.body.geometry.d2_size, 0.5);
+        // The share is not scaled by `D2SizeAtBirth`, so its cost can exceed the energy: the shortfall comes out of
+        // the health, as in the game (`UseEnergy(.., useEfficiency: false)`).
+        assert!(record.body.energy.amount <= 0.5 * needed);
+        assert!(record.body.health.amount <= record.body.geometry.max_health);
+        let fed = spawn_with(
+            &mut store,
+            &genome,
+            &brain,
+            SpawnVitals::FromEgg,
+            Some(2.0 * needed),
+        );
+        let fed = store.get(fed).unwrap();
+        close(fed.body.geometry.d2_size, genome.d2_size_at_birth());
+        assert!(fed.body.energy.amount <= fed.body.geometry.max_energy);
+    }
+
     #[test]
     fn spawn_size_scales_with_size_ratio() {
         let settings = SimSettings::game_defaults();
