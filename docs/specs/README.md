@@ -3,7 +3,7 @@
 Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`template/SPEC-000-Template.md`](template/SPEC-000-Template.md).
 `docs/spec/` (singular) contiene las specs históricas por módulo y no se mezcla con este índice.
 
-**Foco actual:** lote 1 cerrado (SPEC-002, SPEC-003, SPEC-007, SPEC-011, SPEC-012, SPEC-013 y SPEC-015), SPEC-001, SPEC-004, SPEC-005, SPEC-006, SPEC-008, SPEC-009, SPEC-010, SPEC-014, SPEC-017, SPEC-018, SPEC-019, SPEC-020 y SPEC-021 cerradas. SPEC-022 cerrada. SPEC-023 en curso (etapa 1). Una etapa o spec por chat.
+**Foco actual:** lote 1 cerrado (SPEC-002, SPEC-003, SPEC-007, SPEC-011, SPEC-012, SPEC-013 y SPEC-015), SPEC-001, SPEC-004, SPEC-005, SPEC-006, SPEC-008, SPEC-009, SPEC-010, SPEC-014, SPEC-017, SPEC-018, SPEC-019, SPEC-020 y SPEC-021 cerradas. SPEC-022 cerrada. SPEC-023 en curso (etapa 1 cerrada, sigue la 2). Una etapa o spec por chat.
 
 | Spec | Título | Estado | Ítem de `PARITY_REMAINING.md` |
 |---|---|---|---|
