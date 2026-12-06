@@ -5431,3 +5431,45 @@ fn the_scenario_editors_rows_carry_their_tooltips() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// SPEC-015 inventory: every route of `tooltip_data.rs` is a node of some captured screen (a path with a wrong root or a stray space
+/// would never match), and the only routes without a Rust screen are the Workshop's (no Workshop view exists: Steam is out of scope).
+#[test]
+fn every_tooltip_route_is_a_captured_node_and_only_the_workshop_has_no_screen() {
+    fn collect(node: &Node, out: &mut HashSet<String>) {
+        out.insert(node.path.clone());
+        for child in &node.children {
+            collect(child, out);
+        }
+    }
+    let native = workspace_path("assets/game/ui_runtime_native.json.gz");
+    let Ok(runtime) = RuntimeUi::load_native(&native) else {
+        eprintln!("skipping: the native runtime dump is absent");
+        return;
+    };
+    let mut captured = HashSet::new();
+    for name in runtime.session_names() {
+        if let Some(session) = runtime.session_by_name(&name) {
+            for canvas in &session.canvases {
+                collect(canvas, &mut captured);
+            }
+        }
+    }
+    let missing: Vec<&str> = crate::tooltip_data::TOOLTIPS
+        .iter()
+        .map(|tip| tip.path)
+        .filter(|path| !captured.contains(*path))
+        // The challenge HUD's two buttons are not in any capture: `challenge_tracker` and `challenge_end` draw them (their own tests resolve the route).
+        .filter(|path| {
+            !path.ends_with("/ChallengeInfo/ResetChallenge")
+                && !path.ends_with("/buttonHolder/Continue As Sim")
+        })
+        .collect();
+    assert!(missing.is_empty(), "routes no capture holds: {missing:?}");
+    let no_screen: Vec<&str> = crate::tooltip_data::TOOLTIPS
+        .iter()
+        .map(|tip| tip.path)
+        .filter(|path| path.contains("/WorkshopItemsPanel/"))
+        .collect();
+    assert_eq!(no_screen.len(), 28, "{no_screen:?}");
+}

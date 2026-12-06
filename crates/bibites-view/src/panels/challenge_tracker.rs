@@ -17,6 +17,10 @@ use bibites_core::world::World;
 
 use crate::app::App;
 use crate::species_panel::Drawer;
+
+/// The scene path of the retry button's `TooltipTrigger`.
+const RETRY_TIP: &str =
+    "UICanvas/MainUI/Layer1/Panels/Right Panels/QuickStatsHolder/ChallengeInfo/ResetChallenge";
 use crate::text_sdf::SdfFonts;
 use crate::ui::{ControlCommand, FontRole, PanelKind, Rgba, UiAction, UiAssets, UiDraw, UiFrame};
 
@@ -331,9 +335,7 @@ pub fn draw(
         d.at(layout.retry[2], layout.retry[3]),
         UiAction::Invoke(ControlCommand::ChallengeRestart),
     );
-    if let Some(tip) = crate::tooltip::find(
-        "UI/MainUI/Layer1/Panels/Right Panels/QuickStatsHolder/ChallengeInfo/ResetChallenge",
-    ) {
+    if let Some(tip) = crate::tooltip::find(RETRY_TIP) {
         frame.tips.push(crate::tooltip::TipRect {
             pos: d.at(layout.retry[0], layout.retry[1]),
             size: d.at(layout.retry[2], layout.retry[3]),
@@ -460,6 +462,14 @@ fn draw_tab(frame: &mut UiFrame, d: &Drawer<'_>, ref_width: f32) {
 mod tests {
     use super::*;
     use bibites_core::settings::SimCondition;
+
+    /// SPEC-015: the retry button's trigger is found (its path once had a wrong root and never matched).
+    #[test]
+    fn the_retry_buttons_tooltip_resolves() {
+        let tip = crate::tooltip::find(RETRY_TIP).expect("the scene's trigger");
+        assert_eq!(tip.title, "Retry Challenge");
+        assert!(tip.ui);
+    }
 
     #[test]
     fn a_time_span_is_dotnets_general_short_format() {

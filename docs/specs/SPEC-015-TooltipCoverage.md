@@ -51,7 +51,7 @@ Hashes de etapa y notas de auditoría.
 | Layer1 `UtilityPanels` (torres, Color Selector, Selection) | 17 | `tower_panel` + `emit_tip` | cubierta (SPEC-013) |
 | Layer1 `QuickStatsHolder/ChallengeInfo/ResetChallenge` | 1 | `panels/challenge_tracker.rs:334` | **cableado**: busca `UI/MainUI/Layer1/...` y la ruta real es `UICanvas/MainUI/Layer1/...`; `find` devuelve `None`, nunca se muestra |
 | TopLayer `Popuholder/ChallengeEndPopup/.../Continue As Sim` | 1 | `panels/challenge_end.rs:441` | **cableado**: mismo prefijo erróneo (`UI/MainUI/TopLayer/...` en vez de `UICanvas/MainUI/TopLayer/...`) |
-| TopLayer `Save Game Panel` (`Delete Save`, `Warning` del `replacementIndicator`) | 2 | `panels/save_panel.rs` (dibujo manual, sin ningún `tips`) | **cableado**: el panel tiene botón de borrar e indicador de reemplazo y no emite tooltip |
+| TopLayer `Save Game Panel` (`Delete Save`, `Warning` del `replacementIndicator`) | 2 | `panels/save_panel.rs` | **sin entrada (paridad)**: ambos triggers tienen `isUITooltip = false`, así que el juego nunca los muestra (etapa 3: reclasificado, no se cablea) |
 | TopLayer `LoadGamePanel`, `SettingsPanel/.../Reset Warnings` | 7 | sesión capturada → `emit_tip` | cubierta |
 | Layer2 `AncestralLineagePanel` (paneles de especie + barra superior) | 29 | `species_panel`, `lineage_graph`, `lineage_settings` | cubierta; la barra superior (Mesh, Tree, Settings, `displayed`) se confirma en el test 3 |
 | Layer2 `ExpandedBrainPanel` | 9 | `expanded_brain_ui` | cubierta |
@@ -63,9 +63,7 @@ Hashes de etapa y notas de auditoría.
 | `UI/WelcomeScreen` (Logros, Créditos) | 5 | sesión capturada → `emit_tip` | cubierta |
 | `UI/ScenarioEditor/Settings Tuner/Holder/Panels` (filas Sim, Energy, Zonas, Bibites, Materiales) | filas generadas, no están en `tooltip_data` (textos de `item_help_data`/`setting_ui_data`) | `scenario_editor.rs:~1423` descarta `list.tips` | **cableado** → etapa 2 |
 | `UI/ScenarioEditor/Settings Tuner` (pestañas laterales, Add/Remove All, Back, Save, Start) | 20 | nodos capturados → `emit_tip` | cubierta; se confirma en el test 1 |
-| `UI/WorkshopItemsPanel` y `Layer2/WorkshopItemsPanel` | 14 | ninguno (no hay `MenuView` de Workshop; solo existen capturas) | **spec aparte**: pantalla inexistente; se anota en `PARITY_REMAINING.md` |
+| `UI/WorkshopItemsPanel` y `Layer2/WorkshopItemsPanel` | 28 | ninguno (no hay `MenuView` de Workshop; solo existen capturas) | **spec aparte**: pantalla inexistente; se anota en `PARITY_REMAINING.md` |
 
-Sin clasificar como «sin entrada»: ningún control del juego que falte de `tooltip_data.rs` se ha localizado (D1: sin entrada = paridad, no se inventa).
-
-**Resumen de huecos:** cableado = 4 (editor de escenarios, `ResetChallenge`, `Continue As Sim`, panel Save Game); spec aparte = 1 (Workshop); sin entrada = 0.
+**Resumen de huecos:** cableado = 3 (editor de escenarios, `ResetChallenge`, `Continue As Sim`); spec aparte = 1 (Workshop, 28 rutas: 14 por cada raíz `UI/` y `UICanvas/`); sin entrada (paridad) = 1 (Save Game Panel, `isUITooltip = false`).
 **Plan:** etapa 2 = editor de escenarios + test 1. Etapa 3 = los tres prefijos/paneles restantes (`challenge_tracker`, `challenge_end`, `save_panel`) con el test 2, y el test 3 de inventario (rutas sin pantalla emisora = Workshop; las «cableado» fallan).
