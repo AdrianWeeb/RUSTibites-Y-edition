@@ -115,7 +115,7 @@ fn the_brain_editor_adds_connects_and_deletes_through_real_input() {
     use bibites_view::brain_editor_ui::{BrainAction, Canvas, Picked, pick};
     use bibites_view::template_editor_ui::{EditorAction, Tab};
     use bibites_view::ui::UiAction;
-    use input::{click, centre_of, editor_frame, frame, key};
+    use input::{centre_of, click, editor_frame, frame, key};
 
     let loaded = LoadedWorld::load(None, 31, 8, 1).expect("starter world");
     let mut app = App::new(loaded, Vec2::new(input::W, input::H), None);
@@ -215,4 +215,220 @@ fn the_brain_editor_adds_connects_and_deletes_through_real_input() {
     );
     assert!(brain(&app).selected.is_none(), "Escape drops the selection");
     let _ = std::fs::remove_dir_all(dir);
+}
+
+fn lineage_app() -> (
+    App,
+    bibites_core::ids::SpeciesId,
+    bibites_core::ids::SpeciesId,
+) {
+    use bibites_view::lineage_tree::TreeSettings;
+    use bibites_view::ui::PanelKind;
+    let loaded = LoadedWorld::load(None, 41, 10, 1).expect("starter world");
+    let mut app = App::new(loaded, Vec2::new(input::W, input::H), None);
+    app.lineage_options = Some(TreeSettings {
+        hide_extinct: false,
+        ..TreeSettings::default()
+    });
+    app.world.run(2000);
+    let (genome, brain) = {
+        let (_, record) = app.world.bibites.iter().next().expect("a bibite");
+        (record.genome.clone(), record.brain.clone())
+    };
+    let root = app
+        .world
+        .species
+        .add_template_species("Zzroot zzspecies", "", &genome, &brain);
+    let child = app
+        .world
+        .species
+        .add_template_species("Zzchild zzspecies", "", &genome, &brain);
+    app.world.species.get_mut(child).expect("child").parent = Some(root);
+    app.world.species.get_mut(child).expect("child").root = root;
+    app.world
+        .species
+        .get_mut(root)
+        .expect("root")
+        .children
+        .push(child);
+    for _ in 0..12 {
+        for (id, count, energy) in [(root, 6, 900.0), (child, 4, 600.0)] {
+            let record = app.world.species.get_mut(id).expect("species");
+            record.stats.count = count;
+            record.stats.energy = energy;
+        }
+        app.world.species.log_stats_with(&[]);
+    }
+    app.refresh_lineage();
+    app.panels.open(PanelKind::Lineage);
+    (app, root, child)
+}
+
+fn lineage_frame(app: &App) -> bibites_view::ui::UiFrame {
+    use bibites_view::ui::{UiAssets, UiFrame};
+    let mut ui = UiFrame::new(1.0);
+    bibites_view::species_panel::emit(&mut ui, app, &UiAssets::empty(), None, input::W, input::H);
+    ui
+}
+
+/// Where a click selects a species, and which: the tree registers its nodes (only those whose sprites are loaded; this
+/// frame has none, so the head of each), the mesh only the shape under the pointer, so the pointer is moved over the view
+/// until a shape's hit shows up.
+fn spot_of(app: &mut App) -> (bibites_core::ids::SpeciesId, Vec2) {
+    use bibites_view::ui::UiAction;
+    let mut y = 120.0;
+    while y < input::H - 60.0 {
+        let mut x = 120.0;
+        while x < input::W - 60.0 {
+            let at = Vec2::new(x, y);
+            input::frame(
+                app,
+                &lineage_frame,
+                FrameInput {
+                    cursor: at,
+                    ..FrameInput::default()
+                },
+            );
+            let ui = lineage_frame(app);
+            let found = input::centre_of(&ui, &|action| {
+                matches!(action, UiAction::SelectLineageNode(_))
+            });
+            if let Some(found) = found {
+                let species = ui
+                    .actions
+                    .iter()
+                    .find_map(|(id, action)| match action {
+                        UiAction::SelectLineageNode(species) => {
+                            let (_, pos, size) = ui.hits.iter().find(|hit| hit.0 == *id)?;
+                            let inside = found.x >= pos.x
+                                && found.x <= pos.x + size.x
+                                && found.y >= pos.y
+                                && found.y <= pos.y + size.y;
+                            inside.then_some(*species)
+                        }
+                        _ => None,
+                    })
+                    .expect("the hit's species");
+                let id = app
+                    .lineage_species
+                    .iter()
+                    .find(|entry| entry.id.value() == species)
+                    .map(|entry| entry.id)
+                    .expect("a listed species");
+                return (id, found);
+            }
+            x += 24.0;
+        }
+        y += 24.0;
+    }
+    panic!(
+        "no spot of the view selects a species (mesh {})",
+        app.lineage_view.mesh_mode
+    );
+}
+
+#[test]
+fn the_lineage_views_zoom_pan_and_select_through_real_input() {
+    for mesh in [false, true] {
+        let (mut app, _, _) = lineage_app();
+        app.lineage_select_panel(!mesh);
+        assert_eq!(app.lineage_view.mesh_mode, mesh);
+        assert!(app.lineage_view.built(), "the view has something to show");
+        let centre = Vec2::new(900.0, 500.0);
+        let wheel = |app: &mut App, notches: f32, ctrl: bool| {
+            input::frame(
+                app,
+                &lineage_frame,
+                FrameInput {
+                    cursor: centre,
+                    wheel: notches,
+                    ctrl_down: ctrl,
+                    ..FrameInput::default()
+                },
+            )
+        };
+
+        // Ctrl + wheel zooms in, within the limits; the camera behind the panel gets no wheel.
+        let camera_zoom = app.camera.zoom;
+        let before = app.lineage_view.zoom;
+        let routed = wheel(&mut app, 6.0, true);
+        assert_eq!(routed.wheel, 0.0, "the camera does not zoom");
+        assert_eq!(app.camera.zoom, camera_zoom);
+        assert!(app.lineage_view.zoom > before, "zoomed in");
+        for _ in 0..40 {
+            wheel(&mut app, 6.0, true);
+        }
+        assert!(app.lineage_view.zoom <= bibites_view::lineage_tree::MAX_ZOOM + 1e-4);
+        for _ in 0..80 {
+            wheel(&mut app, -6.0, true);
+        }
+        assert!(app.lineage_view.zoom >= app.lineage_view.min_zoom() - 1e-4);
+
+        // The plain wheel scrolls once the content is bigger than the view.
+        app.lineage_view.zoom_to(app.lineage_view.zoom * 4.0);
+        let pos = app.lineage_view.pos;
+        // (one direction may start against the limit: the view rests on its bottom edge)
+        wheel(&mut app, 2.0, false);
+        wheel(&mut app, -2.0, false);
+        wheel(&mut app, -2.0, false);
+        assert_ne!(app.lineage_view.pos, pos, "{mesh}: the wheel scrolls");
+
+        // A press and a release on a shape select its species.
+        app.lineage_view.reset_view();
+        let (species, spot) = spot_of(&mut app);
+        input::click(&mut app, &lineage_frame, spot);
+        assert_eq!(app.species_info, Some(species), "{mesh}: a click selects");
+
+        // A right-button drag that begins on a shape pans the content and does not select another species.
+        // (zoomed in, so that the content is bigger than the view and has room to move)
+        app.lineage_view
+            .zoom_to(bibites_view::lineage_tree::MAX_ZOOM);
+        let (_, spot) = spot_of(&mut app);
+        let selected = app.species_info;
+        let mut panned = false;
+        // One direction may start against a limit: try both.
+        for sign in [-1.0_f32, 1.0] {
+            let pos = app.lineage_view.pos;
+            for step in 0..=6 {
+                let to = Vec2::new(
+                    spot.x + sign * 10.0 * step as f32,
+                    spot.y - sign * 6.0 * step as f32,
+                );
+                input::frame(
+                    &mut app,
+                    &lineage_frame,
+                    FrameInput {
+                        cursor: to,
+                        secondary_down: true,
+                        ..FrameInput::default()
+                    },
+                );
+            }
+            input::frame(&mut app, &lineage_frame, FrameInput::default());
+            panned |= app.lineage_view.pos != pos;
+            assert_eq!(app.species_info, selected, "{mesh}: a pan selects nothing");
+        }
+        assert!(panned, "{mesh}: a right-button drag over a shape pans");
+
+        // The content never leaves the view: a huge drag ends where the clamp would put it.
+        for step in 0..60 {
+            input::frame(
+                &mut app,
+                &lineage_frame,
+                FrameInput {
+                    cursor: Vec2::new(centre.x + 40.0 * step as f32, centre.y - 25.0 * step as f32),
+                    secondary_down: true,
+                    ..FrameInput::default()
+                },
+            );
+        }
+        input::frame(&mut app, &lineage_frame, FrameInput::default());
+        let held = app.lineage_view.pos;
+        app.lineage_view.clamp();
+        assert_eq!(app.lineage_view.pos, held, "{mesh}: the pan stays inside");
+        assert_eq!(
+            app.lineage_view.drag,
+            bibites_view::lineage_view::Drag::None
+        );
+    }
 }
