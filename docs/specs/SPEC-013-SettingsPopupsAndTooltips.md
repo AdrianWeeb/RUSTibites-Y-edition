@@ -1,6 +1,6 @@
 # SPEC-013 — SettingsPopupsAndTooltips
 
-- **Estado:** en curso
+- **Estado:** cerrada
 - **Rama:** `feat/spec-013-settings-popups-tooltips`
 - **Ítem:** UI-P1-2 de `docs/PARITY_REMAINING.md`
 
@@ -36,18 +36,18 @@ Headless en `crates/bibites-view/src/ui/ui_runtime/tests.rs`:
 ## 4. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Auditoría de los cinco puntos (inventario y huecos) | — |
+| 1 | Auditoría de los cinco puntos (inventario y huecos) | `6382971` (sin código) |
 | 2 | Engranajes y subpaneles de *Show Grid* / *Experimental Background* (test 1) | `7d64a14` |
-| 3 | Tintes de hover (test 2) | — |
-| 4 | Tooltips (test 3) | — |
-| 5 | Dropdown y leyenda de Graphs (tests 4-5) | — |
+| 3 | Tintes de hover (test 2) | `60d4a4f` |
+| 4 | Tooltips (test 3) | `be39703` |
+| 5 | Dropdown y leyenda de Graphs (tests 4-5) | `f45925b` |
 
 ## 5. Criterio de cierre
-- [ ] Tests sintéticos de la sección 3 en verde
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/PARITY_REMAINING.md` (UI-P1-2, con referencias corregidas) y `docs/CHANGELOG.md` actualizados
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests sintéticos de la sección 3 en verde
+- [x] `scripts\check.ps1` exit 0
+- [x] Invariantes de `AGENTS.md` auditadas
+- [x] `docs/PARITY_REMAINING.md` (UI-P1-2, con referencias corregidas) y `docs/CHANGELOG.md` actualizados
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
 Hashes de etapa y notas de auditoría.
