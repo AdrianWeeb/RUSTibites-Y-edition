@@ -268,6 +268,97 @@ impl Relaid {
     }
 }
 
+/// The rectangles of a captured screen in a canvas of another size, by the path of the node: the capture's own and the one this canvas gives it.
+///
+/// The in-world settings panel and the scenario editor are screens the viewer fills with nodes of its own, so what a layout solves for the captured tree has to be
+/// carried over to the copy the viewer replays: that copy is not the captured tree (its nodes are other objects), but its chrome keeps the captured paths.
+#[derive(Clone, Debug, Default)]
+pub struct PathRects {
+    /// `path -> (captured, solved)`, both in canvas units, y up (the first node of a path wins).
+    rects: HashMap<String, (Rect, Rect)>,
+    /// The canvas the rectangles were solved for.
+    canvas: [f32; 2],
+}
+
+/// Solves the canvas trees `roots` for `canvas` (see [`relayout`]) and keeps the rectangles by path. A canvas of the capture's own size has none.
+#[must_use]
+pub fn solve_by_path(roots: &[&Node], canvas: [f32; 2]) -> PathRects {
+    fn collect(node: &Node, relaid: &Relaid, out: &mut HashMap<String, (Rect, Rect)>) {
+        if let (Some(old), Some(new)) = (node.native_rect, relaid.rect_of(node)) {
+            out.entry(node.path.clone()).or_insert((old, new));
+        }
+        for child in &node.children {
+            collect(child, relaid, out);
+        }
+    }
+    let relaid = relayout(roots, canvas);
+    let mut rects = HashMap::new();
+    for root in roots {
+        collect(root, &relaid, &mut rects);
+    }
+    PathRects { rects, canvas }
+}
+
+impl PathRects {
+    /// Whether no node has a rectangle (the canvas is the capture's).
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.rects.is_empty()
+    }
+
+    /// How the first node whose path ends with `suffix` differs from the capture: `[dx, dy, dw, dh]` of its left edge, top edge (y down), width and height.
+    #[must_use]
+    pub fn delta(&self, suffix: &str) -> Option<[f32; 4]> {
+        let (old, new) = self
+            .rects
+            .iter()
+            .filter(|(path, _)| path.ends_with(suffix))
+            .min_by_key(|(path, _)| path.len())
+            .map(|(_, rects)| *rects)?;
+        Some([
+            new[0] - old[0],
+            (self.canvas[1] - new[3]) - (CAPTURE_CANVAS[1] - old[3]),
+            (new[2] - new[0]) - (old[2] - old[0]),
+            (new[3] - new[1]) - (old[3] - old[1]),
+        ])
+    }
+
+    /// The solved rectangle of the node at `path`, in canvas units y up.
+    #[must_use]
+    pub fn solved(&self, path: &str) -> Option<Rect> {
+        self.rects.get(path).map(|(_, new)| *new)
+    }
+
+    /// A [`Relaid`] for the copy of the screen the viewer replays (`roots`): each node of it whose path was solved takes that rectangle, except the ones
+    /// `generated` says the viewer places itself.
+    #[must_use]
+    pub fn relaid_for(&self, roots: &[&Node], generated: &dyn Fn(&Node) -> bool) -> Relaid {
+        fn walk(
+            node: &Node,
+            paths: &PathRects,
+            generated: &dyn Fn(&Node) -> bool,
+            out: &mut Relaid,
+        ) {
+            if !generated(node)
+                && node.native_rect.is_some()
+                && let Some(rect) = paths.solved(&node.path)
+            {
+                out.rects.insert(node as *const Node as usize, rect);
+            }
+            for child in &node.children {
+                walk(child, paths, generated, out);
+            }
+        }
+        let mut relaid = Relaid::default();
+        if !self.is_empty() {
+            for root in roots {
+                walk(root, self, generated, &mut relaid);
+            }
+        }
+        relaid
+    }
+}
+
 /// The capture's canvas: what every old rectangle is laid out for.
 pub const CAPTURE_CANVAS: [f32; 2] = [1920.0, 1080.0];
 

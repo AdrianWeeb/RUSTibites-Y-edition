@@ -1,42 +1,40 @@
 # SPEC-006 — UiLayoutReflow
 
-- **Estado:** borrador
+- **Estado:** en curso (aprobada por el usuario el 2026-12-05: «redáctalo y procede»)
 - **Rama:** `feat/spec-006-ui-layout-reflow`
-- **Ítem:** UI-P0-1 de `docs/PARITY_REMAINING.md`
+- **Ítem:** UI-P0-1 de `docs/PARITY_REMAINING.md` (D23 de `docs/DEVIATIONS.md`)
 
 ## 1. Objetivo y alcance
-Que el panel de ajustes dentro del mundo y el editor de escenarios se adapten como en Unity a ventanas que no son 16:9 y a escalas de UI mayores que Normal, en vez de mantener la composición fija de 1920×1080.
-Referencia: el tablero cita `SettingsPanel.cs` y `ScenarioEditor.cs`, que no existen en `Here/`; los equivalentes son `UIScripts/UIPanels/DynamicSettingsPanel.cs`, `UIScripts/SettingHandles/{ScenariosEditor,MenuDynamicSettingsManager}.cs` y `SettingSliderSizeUpdater.cs`, más el `CanvasScaler` de la escena (modo y `matchWidthOrHeight`, a confirmar en etapa 1). Rust: `crates/bibites-view/src/ui/{ui_runtime,unity_layout.rs,panel_layout.rs}`, `crates/bibites-view/src/editors/scenario_editor.rs`, `crates/bibites-view/src/panels/settings_pages.rs`.
-**Fuera de alcance:** otros paneles (si la etapa 1 encuentra el mismo fallo en más paneles, se abre spec aparte); rediseño visual.
+Que el panel de ajustes del mundo (`DynamicSettingsPanel`) y el editor de escenarios (`ScenarioEditor`) se adapten a ventanas que no son 16:9 y a escalas de UI distintas de Normal como en el juego, en vez de mantener la composición fija de 1920×1080: las dos pantallas están hechas de nodos que el visor genera, y por eso `ui_layout::relayout` las deja fuera (`ui_runtime/mod.rs`, «keep the composition by anchors and shifts»).
+Referencia (el tablero cita `SettingsPanel.cs`/`ScenarioEditor.cs`, que no existen): `UIScripts/UIPanels/DynamicSettingsPanel`, `UIScripts/SettingHandles/{ScenariosEditor,MenuDynamicSettingsManager}.cs`, `Utility/UIScaler.cs` (`canvas = ventana / (min(h/1080, w/1920) · UIScale)`), y la geometría de prefab en `assets/game/ui_layout.json` y `assets/game/ui_runtime_native.json.gz`. Rust: `ui/ui_layout.rs`, `ui/ui_runtime/{mod,compose}.rs`, `panels/dyn_panel/`, `editors/scenario_editor.rs`.
+**Fuera de alcance:** otros paneles (ya los cubre `relayout`); rediseño visual; texto que envuelve distinto en otro ancho.
 
 ## 2. Contratos
-- **D1:** se replica el modelo de `RectTransform` (anclas, pivotes, `LayoutGroup`/`ContentSizeFitter`) que use el C#/escena, no un reflow propio.
-- **D2:** a cualquier resolución soportada, todo control con hit-target queda dentro del viewport y los hit-targets coinciden con lo dibujado.
-- **D3:** la composición a 1920×1080, escala Normal, no cambia (píxel a píxel frente al golden actual).
-
-### Decisiones abiertas
-1. **Datos de layout:** el layout de Unity vive en la escena/prefab, no en el C#. ¿Hay extracción de prefabs (assets) disponible, o se mide con capturas del juego a las tres resoluciones?
-2. **Resoluciones objetivo:** ¿bastan `1920x1080`, `2560x1080` y `1920x1200` más escalas Normal/Large, o se añaden 4:3 y 1280×720?
-3. **Escala de UI:** ¿qué escalas de UI del juego hay que cubrir (lista exacta de valores)?
+- **D1 (decisión 1 resuelta):** el reflujo es el que resuelve `ui_layout::relayout` a partir de la captura (anclas, grupos de layout, `AutoHideAndExpandViewport`), no un reflujo propio. La verdad-terreno son los rectángulos del juego real a 2560×1080 y 1920×1200 (`assets/game/reference/layout_gt`, sesiones `main_world_dynamic_parameters` y `main_menu_scenario_editor`).
+- **D2:** los nodos de cromo capturados de las dos pantallas toman su rectángulo del solucionador; los nodos generados (filas bajo `Content`) se colocan con una geometría de lista (`ListGeometry`) cuyo visor y barra de desplazamiento siguen el rectángulo resuelto del `Scroll View`.
+- **D3:** todo control con zona de clic queda dentro del lienzo y dentro de su panel, y cada zona de clic coincide con lo dibujado.
+- **D4:** el lienzo a 1920×1080 (escala Normal) no cambia: el reflujo no hace nada con un lienzo de la captura.
+- **Resoluciones y escalas (decisiones 2 y 3 resueltas):** como el lienzo es `ventana / escala total`, cubren la escala de UI los mismos lienzos: se prueban 1920×1080, 2560×1080, 1920×1200 (verdad-terreno) y además 1600×900, 1280×720 y 1000×1000 (UI Scale > 1 o ventanas pequeñas; coherencia con el solucionador, sin verdad-terreno).
 
 ## 3. Pruebas
-Headless en `crates/bibites-view/src/ui/ui_runtime/tests.rs`:
-1. Para cada resolución × escala de la decisión 2/3: bounds de todos los controles de ajustes y editor de escenarios dentro del viewport.
-2. Hit-test: el centro de cada control resuelve a ese control.
-3. Golden 1920×1080 Normal sin cambios (D3).
+Todas sin `testdata/` (usan solo `assets/game/`).
+1. **Verdad-terreno:** para cada tamaño con verdad-terreno, los rectángulos del cromo de ambas pantallas tras el reflujo coinciden con los del juego (< 1,5 px), y el visor/barra de la lista, el panel que traga clics y los botones derechos (Start/Back/Save) y de reto, donde el juego los pone.
+2. **Contención:** en todos los lienzos de la sección 2, los clics de `dyn_panel::build_with_extras` y `scenario_editor::build` (todas las pestañas) quedan dentro del lienzo, y el visor de cada lista dentro del panel.
+3. **Sin cambio a 1920×1080:** la geometría y los clics a 1920×1080 son los de antes (se comparan con las constantes de la captura).
+4. Los tests de ventana existentes (`ui_runtime/tests.rs`) siguen en verde.
 
 ## 4. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Auditoría: anclas/escala reales de ambos paneles (decisión 1) y dónde fija el puerto 1920×1080 | — |
-| 2 | Panel de ajustes en el mundo + tests 1-3 | — |
-| 3 | Editor de escenarios + tests 1-3 | — |
+| 1 | Auditoría: dónde fija el visor 1920×1080 (`DYN_GEOMETRY`, `SCROLL_GEOMETRY`, botones del editor, vista previa) y comparación de `relayout` con la verdad-terreno de las dos pantallas | — |
+| 2 | Panel de ajustes del mundo: geometría de lista y panel que traga clics siguen el lienzo + tests 1-3 | — |
+| 3 | Editor de escenarios: lista, botones derechos y de reto, vista previa de zonas + tests 1-3 | — |
 
 ## 5. Criterio de cierre
 - [ ] Tests sintéticos de la sección 3 en verde
 - [ ] `scripts\check.ps1` exit 0
 - [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/PARITY_REMAINING.md` y `docs/CHANGELOG.md` actualizados
+- [ ] `docs/PARITY_REMAINING.md`, `docs/DEVIATIONS.md` (D23) y `docs/CHANGELOG.md` actualizados
 - [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
