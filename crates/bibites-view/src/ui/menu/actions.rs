@@ -661,6 +661,21 @@ impl MenuState {
         &self.user_settings
     }
 
+    /// The masters (setting indices) of the open sub-panels of the Graphics page, in the order they were opened.
+    #[must_use]
+    pub fn sub_open(&self) -> &[u16] {
+        &self.sub_open
+    }
+
+    /// Height the open sub-panels add to the Graphics page (reference px).
+    fn sub_open_height(&self) -> f32 {
+        self.sub_open
+            .iter()
+            .filter_map(|&master| crate::user_settings::sub_group_rows(usize::from(master)))
+            .map(|rows| crate::user_settings::sub_panel_height(rows.len()))
+            .sum()
+    }
+
     /// Selected settings tab (0 graphics, 1 gameplay, 2 hotkeys).
     #[must_use]
     pub fn settings_tab(&self) -> u8 {
@@ -996,7 +1011,7 @@ impl MenuState {
             MenuView::Settings => VBar::new(
                 [1254.3, 80.0, 20.0, 903.0],
                 match self.settings_tab {
-                    0 => 1035.0,
+                    0 => 1035.0 + self.sub_open_height(),
                     1 => 1415.0,
                     // The Calibration page fits its view.
                     3 => 920.0,
@@ -1794,6 +1809,32 @@ impl MenuState {
             MenuCommand::MainButton(_) if self.overlay => MenuAction::None,
             MenuCommand::SettingToggle(index) => {
                 self.user_settings.toggle(usize::from(index));
+                // Switching a master off closes its sub-panel (`SubSettingsGroupHandle.OnMasterToggled`).
+                if !self
+                    .user_settings
+                    .flag(crate::user_settings::DEFS[usize::from(index)].label)
+                {
+                    self.sub_open.retain(|&master| master != index);
+                }
+                MenuAction::None
+            }
+            // The gear (`editSubSettingsButton`) and the panel's close button both flip the sub-panel.
+            MenuCommand::SettingSub(master) => {
+                if let Some(at) = self.sub_open.iter().position(|&open| open == master) {
+                    self.sub_open.remove(at);
+                } else if crate::user_settings::sub_group_rows(usize::from(master)).is_some() {
+                    self.sub_open.push(master);
+                }
+                MenuAction::None
+            }
+            MenuCommand::SettingSubReset(master) => {
+                self.user_settings.reset_group(usize::from(master));
+                self.sub_open.retain(|&open| {
+                    open != master
+                        || self
+                            .user_settings
+                            .flag(crate::user_settings::DEFS[usize::from(master)].label)
+                });
                 MenuAction::None
             }
             MenuCommand::SettingReset(index) => {

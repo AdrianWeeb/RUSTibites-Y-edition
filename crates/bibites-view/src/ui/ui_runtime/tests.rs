@@ -5100,3 +5100,376 @@ fn functional_sessions_parse_have_rects_labels_and_known_bindings() {
         );
     }
 }
+
+/// Settings of the Graphics page for the gear tests: the file is read as the game's `UserSettings` store (format 2, only what changed).
+fn gear_menu(tag: &str, stored: &str) -> (crate::menu::MenuState, std::path::PathBuf) {
+    let dir = std::env::temp_dir().join(format!("rustibites-gear-{tag}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    std::fs::write(dir.join("s.json"), stored).expect("settings file");
+    let mut menu =
+        crate::menu::MenuState::new(None, &dir).with_private_settings(&dir.join("s.json"));
+    menu.move_selection(4);
+    let _ = menu.activate();
+    assert_eq!(menu.view(), crate::menu::MenuView::Settings);
+    (menu, dir)
+}
+
+fn gear_runtime() -> Option<RuntimeUi> {
+    let native = workspace_path("assets/game/ui_runtime_native.json.gz");
+    if !native.is_file() {
+        eprintln!("skipping: the native runtime dump is absent");
+        return None;
+    }
+    RuntimeUi::load_native(&native).ok()
+}
+
+fn settings_frame(runtime: &RuntimeUi, menu: &crate::menu::MenuState) -> UiFrame {
+    runtime
+        .build_menu_view_frame(menu, &UiAssets::empty(), 1920.0, 1080.0, None)
+        .expect("the settings frame")
+}
+
+fn frame_texts(frame: &UiFrame) -> Vec<String> {
+    frame
+        .draws
+        .iter()
+        .filter_map(|draw| match draw {
+            UiDraw::Text { text, .. } => Some(text.trim().to_owned()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn the_gears_of_show_grid_and_the_experimental_background_open_and_close_their_sub_panels() {
+    use crate::ui::MenuCommand;
+    let Some(runtime) = gear_runtime() else {
+        return;
+    };
+    let (mut menu, dir) = gear_menu(
+        "open",
+        r#"{"version":2,"values":{"GridStep1":250,"ShowGrid":true}}"#,
+    );
+    let grid = crate::user_settings::index_of("Show Grid").expect("Show Grid") as u16;
+    let texture = crate::user_settings::index_of("Show Experimental Background")
+        .expect("Show Experimental Background") as u16;
+    let closed = settings_frame(&runtime, &menu);
+    // Each master row has a gear that answers; the sub-panels are closed, so no header and none of their rows show.
+    let gear = |frame: &UiFrame, master: u16| {
+        hit_of(frame, UiAction::Menu(MenuCommand::SettingSub(master)))
+    };
+    assert!(gear(&closed, grid).is_some(), "the gear of Show Grid");
+    assert!(
+        gear(&closed, texture).is_some(),
+        "the gear of Show Experimental Background"
+    );
+    let closed_texts = frame_texts(&closed);
+    assert!(
+        !closed_texts
+            .iter()
+            .any(|t| t == "Grid Options" || t == "Fine Grid Step")
+    );
+    let below_closed =
+        hit_of(&closed, UiAction::Menu(MenuCommand::SettingToggle(texture))).map(|(pos, _)| pos.y);
+
+    // A click on the gear opens the panel: its header, its six rows (live values from the settings file) and its two buttons.
+    menu.menu_command(MenuCommand::SettingSub(grid));
+    assert_eq!(menu.sub_open(), [grid]);
+    let open = settings_frame(&runtime, &menu);
+    // The page scrolls (the rows past the view are cut): look at it from the top, the middle and the end.
+    let mut texts = frame_texts(&open);
+    let mut shifted = None;
+    for step in [300.0, 300.0] {
+        menu.scroll_list(step);
+        let frame = settings_frame(&runtime, &menu);
+        texts.extend(frame_texts(&frame));
+        if shifted.is_none() {
+            shifted = hit_of(&frame, UiAction::Menu(MenuCommand::SettingToggle(texture)))
+                .map(|(pos, _)| (pos.y, menu.list_scroll()));
+        }
+    }
+    assert!(
+        menu.list_scroll() > 0.0,
+        "the opened page is longer than its view"
+    );
+    menu.scroll_list(-2000.0);
+    for wanted in [
+        "Grid Options",
+        "Fine Grid Color",
+        "Fine Grid Step",
+        "Fine Grid Line Width",
+        "Coarse Grid Color",
+        "Coarse Grid Step Factor",
+        "Coarse Line Width Factor",
+    ] {
+        assert!(texts.iter().any(|t| t == wanted), "{wanted} in {texts:?}");
+    }
+    assert!(
+        texts.iter().any(|t| t.starts_with("250")),
+        "the stored Fine Grid Step shows: {texts:?}"
+    );
+    assert!(
+        !texts.iter().any(|t| t == "Texture Options"),
+        "only the opened panel"
+    );
+    assert!(hit_of(&open, UiAction::Menu(MenuCommand::SettingSubReset(grid))).is_some());
+    // The gear and the close button both answer `SettingSub`.
+    let sub_hits = open
+        .actions
+        .iter()
+        .filter(|(_, action)| *action == UiAction::Menu(MenuCommand::SettingSub(grid)))
+        .count();
+    assert_eq!(sub_hits, 2, "gear and close button");
+    // What lies below moves down by the panel's height (the scroll accounts for the rest).
+    if let (Some(before), Some((after, scrolled))) = (below_closed, shifted) {
+        let height = crate::user_settings::sub_panel_height(6);
+        assert!(
+            (after + scrolled - before - height).abs() < 1.0,
+            "{before} -> {after} (scrolled {scrolled}), panel {height}"
+        );
+    } else {
+        panic!("the row under the panel is in the view: {below_closed:?} {shifted:?}");
+    }
+    // The settings of the panel are the game's: the stored value is read, and Reset restores the defaults (master included).
+    assert!(
+        (menu
+            .user_settings()
+            .get(crate::user_settings::index_of("Fine Grid Step").unwrap())
+            == crate::user_settings::Value::Number(250.0))
+    );
+    menu.menu_command(MenuCommand::SettingSubReset(grid));
+    let step = crate::user_settings::index_of("Fine Grid Step").unwrap();
+    assert_eq!(
+        menu.user_settings().get(step),
+        crate::user_settings::DEFS[step].default
+    );
+    assert!(
+        !menu.user_settings().flag("Show Grid"),
+        "the master goes back to its default"
+    );
+    // Resetting the master switched it off, so the panel closes with it.
+    assert!(menu.sub_open().is_empty());
+
+    // Opening again, a second click on the gear closes it, and so does switching the master off.
+    menu.menu_command(MenuCommand::SettingSub(texture));
+    assert_eq!(menu.sub_open(), [texture]);
+    // Its panel is at the foot of the page: scroll to it.
+    menu.scroll_list(400.0);
+    assert!(
+        frame_texts(&settings_frame(&runtime, &menu))
+            .iter()
+            .any(|t| t == "Texture Options")
+    );
+    menu.scroll_list(-2000.0);
+    menu.menu_command(MenuCommand::SettingSub(texture));
+    assert!(menu.sub_open().is_empty());
+    menu.menu_command(MenuCommand::SettingSub(texture));
+    menu.menu_command(MenuCommand::SettingToggle(texture)); // on
+    assert_eq!(menu.sub_open(), [texture]);
+    menu.menu_command(MenuCommand::SettingToggle(texture)); // off: `OnMasterToggled`
+    assert!(menu.sub_open().is_empty());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_button_under_the_pointer_is_drawn_in_each_state_of_unitys_default_colour_block() {
+    use crate::ui::{UiAction, UiDraw, UiFrame};
+    // ASSUMPTION (SPEC-013 D2): the captures keep only `transition: ColorTint`, so the states are Unity's default `ColorBlock`.
+    const HIGHLIGHTED: u8 = 245;
+    const PRESSED: u8 = 200;
+    let mut frame = UiFrame::new(1.0);
+    let (pos, size) = (Vec2::new(100.0, 50.0), Vec2::new(60.0, 40.0));
+    let button = |frame: &mut UiFrame, id, pos: Vec2, action| {
+        frame.draws.push(UiDraw::Image {
+            texture: 0,
+            pos,
+            size,
+            tint: [255, 255, 255, 255],
+        });
+        frame.hit(id, pos, size, action);
+    };
+    button(&mut frame, 1, pos, UiAction::TogglePause);
+    button(&mut frame, 2, Vec2::new(300.0, 50.0), UiAction::Consume);
+    let tint = |frame: &UiFrame, index: usize| match &frame.draws[index] {
+        UiDraw::Image { tint, .. } => *tint,
+        _ => panic!("not an image"),
+    };
+    let inside = Vec2::new(120.0, 70.0);
+
+    let mut rest = frame.clone();
+    rest.tint_hovered(Vec2::new(10.0, 10.0));
+    assert_eq!(tint(&rest, 0), [255, 255, 255, 255], "normal");
+
+    let mut hovered = frame.clone();
+    hovered.tint_hovered(inside);
+    assert_eq!(
+        tint(&hovered, 0),
+        [HIGHLIGHTED, HIGHLIGHTED, HIGHLIGHTED, 255]
+    );
+    assert_eq!(tint(&hovered, 1), [255, 255, 255, 255], "another button");
+
+    let mut blocker = frame.clone();
+    blocker.tint_hovered(Vec2::new(320.0, 70.0));
+    assert_eq!(
+        tint(&blocker, 1),
+        [255, 255, 255, 255],
+        "a blocker is no button"
+    );
+
+    let mut pressed = frame.clone();
+    pressed.tint_pressed(1, inside);
+    assert_eq!(
+        tint(&pressed, 0),
+        [PRESSED, PRESSED, PRESSED, 255],
+        "pressed"
+    );
+
+    // `disabledColor` (0.784, 0.784, 0.784, 0.502) is the one `disabled_button_tint` applies.
+    assert_eq!(
+        disabled_button_tint([255, 255, 255, 255]),
+        [200, 200, 200, 128]
+    );
+}
+
+#[test]
+fn the_inspector_brain_tab_resolves_the_games_tooltips_without_testdata() {
+    let Ok(Some(runtime)) = RuntimeUi::discover() else {
+        eprintln!("skipping: runtime UI dump absent");
+        return;
+    };
+    let loaded = crate::app::LoadedWorld::load(None, 31, 8, 1).expect("starter world");
+    let mut app = App::new(loaded, Vec2::new(1920.0, 1080.0), None);
+    app.world.run(60);
+    assert!(app.select_first());
+    app.open_bibite_panel(InspectorTab::Brain, false);
+    app.advance(0.0);
+    app.inspector_tab = InspectorTab::Brain;
+    app.inspector_open = true;
+    assert!(runtime.uses_inspector_session(&app));
+    let frame = runtime.build_frame(&app, &UiAssets::empty(), 1920.0, 1080.0);
+    let titles: Vec<&str> = frame.tips.iter().map(|rect| rect.tip.title).collect();
+    assert!(titles.contains(&"Sort Nodes"), "{titles:?}");
+    assert!(
+        titles
+            .iter()
+            .any(|title| title.to_lowercase().contains("distance")),
+        "the species distance: {titles:?}"
+    );
+}
+
+/// SPEC-015: the scenario editor dropped the tooltips of its generated rows (`list.tips` of `layout_list`), so only the animator creator had any.
+/// Every tab's rows show the setting's name and help text over the rectangle of the row's name, on the screen.
+#[test]
+fn the_scenario_editors_rows_carry_their_tooltips() {
+    use crate::scenario_editor as se;
+    let native = workspace_path("assets/game/ui_runtime_native.json.gz");
+    let Ok(runtime) = RuntimeUi::load_native(&native) else {
+        eprintln!("skipping: the native runtime dump is absent");
+        return;
+    };
+    let atlas = UiAssets::empty();
+    let dir = std::env::temp_dir().join(format!("rustibites-editor-tips-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    // A plain scenario made from the game's defaults (no `testdata/`).
+    let json = bibites_io::serialize_scenario_settings(
+        &bibites_core::settings::SimSettings::game_defaults(),
+    )
+    .expect("settings json");
+    let settings = bibites_io::parse_scenario_settings(&json).expect("parse settings");
+    let scenario = dir.join("Default.zip");
+    bibites_io::storage::create_scenario(
+        &scenario,
+        "Default",
+        "",
+        &settings,
+        bibites_core::world::ScenarioData::default(),
+    )
+    .expect("write the scenario");
+    let mut menu = crate::menu::MenuState::new(Some(scenario), &dir);
+    menu.reload_scenarios();
+    menu.open_editor_for_capture();
+    assert!(menu.editor().is_some(), "the editor opened");
+    let (width, height) = (1920.0, 1080.0);
+    for (name, tab) in [
+        ("Sim", se::TAB_SIM),
+        ("Energy", se::TAB_ENERGY),
+        ("Zones", se::TAB_ZONES),
+        ("Bibites", se::TAB_BIBITES),
+        ("Animations", se::TAB_ANIMS),
+    ] {
+        // The editor opens on the Sim tab: selecting it again changes nothing.
+        let changed = menu.editor_action(UiAction::DynTab(tab));
+        assert!(changed || tab == se::TAB_SIM, "{name}");
+        let frame = runtime
+            .build_menu_view_frame(&menu, &atlas, width, height, None)
+            .expect("the editor's frame");
+        let rows: Vec<_> = frame
+            .tips
+            .iter()
+            .filter(|rect| rect.tip.path.is_empty())
+            .collect();
+        if tab == se::TAB_ANIMS {
+            // No animator yet: the tab holds only its header buttons (`Add`, `Remove All`), whose tooltips are the scene's.
+            assert!(!frame.tips.is_empty(), "{name}: no tooltips");
+            continue;
+        }
+        assert!(!rows.is_empty(), "{name}: no row tooltips");
+        for rect in rows {
+            assert!(!rect.tip.title.is_empty(), "{name}: {rect:?}");
+            assert!(
+                rect.size.x > 0.0
+                    && rect.size.y > 0.0
+                    && rect.pos.x >= 0.0
+                    && rect.pos.y >= 0.0
+                    && rect.pos.x + rect.size.x <= width
+                    && rect.pos.y + rect.size.y <= height,
+                "{name}: {rect:?}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// SPEC-015 inventory: every route of `tooltip_data.rs` is a node of some captured screen (a path with a wrong root or a stray space
+/// would never match), and the only routes without a Rust screen are the Workshop's (no Workshop view exists: Steam is out of scope).
+#[test]
+fn every_tooltip_route_is_a_captured_node_and_only_the_workshop_has_no_screen() {
+    fn collect(node: &Node, out: &mut HashSet<String>) {
+        out.insert(node.path.clone());
+        for child in &node.children {
+            collect(child, out);
+        }
+    }
+    let native = workspace_path("assets/game/ui_runtime_native.json.gz");
+    let Ok(runtime) = RuntimeUi::load_native(&native) else {
+        eprintln!("skipping: the native runtime dump is absent");
+        return;
+    };
+    let mut captured = HashSet::new();
+    for name in runtime.session_names() {
+        if let Some(session) = runtime.session_by_name(&name) {
+            for canvas in &session.canvases {
+                collect(canvas, &mut captured);
+            }
+        }
+    }
+    let missing: Vec<&str> = crate::tooltip_data::TOOLTIPS
+        .iter()
+        .map(|tip| tip.path)
+        .filter(|path| !captured.contains(*path))
+        // The challenge HUD's two buttons are not in any capture: `challenge_tracker` and `challenge_end` draw them (their own tests resolve the route).
+        .filter(|path| {
+            !path.ends_with("/ChallengeInfo/ResetChallenge")
+                && !path.ends_with("/buttonHolder/Continue As Sim")
+        })
+        .collect();
+    assert!(missing.is_empty(), "routes no capture holds: {missing:?}");
+    let no_screen: Vec<&str> = crate::tooltip_data::TOOLTIPS
+        .iter()
+        .map(|tip| tip.path)
+        .filter(|path| path.contains("/WorkshopItemsPanel/"))
+        .collect();
+    assert_eq!(no_screen.len(), 28, "{no_screen:?}");
+}

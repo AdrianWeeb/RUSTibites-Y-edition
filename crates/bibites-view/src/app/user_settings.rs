@@ -418,6 +418,41 @@ pub const DEFS: &[Def] = &[
     },
 ];
 
+/// The `SubSettingsGroupHandle`s of the Graphics page (`UserSettingsManager.graphicsOptions`): the master check box and the rows its gear
+/// (`editSubSettingsButton`) opens in a `SubPanel`, in the order of the group's `Settings` list.
+pub const SUB_GROUPS: &[(&str, &[&str])] = &[
+    (
+        "Show Grid",
+        &[
+            "Fine Grid Color",
+            "Fine Grid Step",
+            "Fine Grid Line Width",
+            "Coarse Grid Color",
+            "Coarse Grid Step Factor",
+            "Coarse Line Width Factor",
+        ],
+    ),
+    ("Show Experimental Background", &["Texture Color"]),
+];
+
+/// The rows of the sub-panel whose master check box is setting `master`.
+#[must_use]
+pub fn sub_group_rows(master: usize) -> Option<&'static [&'static str]> {
+    let label = DEFS.get(master)?.label;
+    SUB_GROUPS
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(label))
+        .map(|(_, rows)| *rows)
+}
+
+/// How much taller an open sub-panel of `rows` rows makes the page (reference px): the header (60) and its gap (10), the rows (40, 20
+/// apart) and the bottom padding (20). ASSUMPTION: the `SubPanel` prefab's padding and spacing are not in the captures (it was captured
+/// closed), these are the ones of the same prefab in the in-world settings panel (`dyn_panel`).
+#[must_use]
+pub fn sub_panel_height(rows: usize) -> f32 {
+    70.0 + 60.0 * rows as f32
+}
+
 /// Index of the definition with this row label.
 #[must_use]
 pub fn index_of(label: &str) -> Option<usize> {
@@ -723,6 +758,16 @@ impl UserSettings {
     /// Restores the default of a setting.
     pub fn reset(&mut self, index: usize) {
         self.set(index, DEFS[index].default);
+    }
+
+    /// `SubSettingsGroupHandle.ResetValue`: restores the master check box and every row of its sub-panel.
+    pub fn reset_group(&mut self, master: usize) {
+        self.reset(master);
+        for row in sub_group_rows(master).unwrap_or(&[]) {
+            if let Some(index) = index_of(row) {
+                self.reset(index);
+            }
+        }
     }
 
     /// Sets a slider from a fraction `0..=1` of its track. True when the value changed (a held slider asks every frame: the settings

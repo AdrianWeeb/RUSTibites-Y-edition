@@ -756,6 +756,15 @@ impl RuntimeUi {
             MenuView::Main | MenuView::Loading | MenuView::ScenarioEditor => return None,
         };
         let session = self.filtered_menu_session(name)?;
+        // The Graphics page with the gears' sub-panels open (the capture holds them closed).
+        let session = if menu.view() == MenuView::Settings
+            && menu.settings_tab() == 0
+            && !menu.sub_open().is_empty()
+        {
+            std::sync::Arc::new(super::sub_settings::expand(&session, menu.sub_open()))
+        } else {
+            session
+        };
         let mut frame = self.build_session_frame_filtered(
             name,
             &session,

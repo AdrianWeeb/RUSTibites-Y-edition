@@ -1256,7 +1256,7 @@ pub struct EditorBuild {
     pub root: Node,
     /// Click regions.
     pub hits: Vec<DynHit>,
-    /// Tooltips of the generated controls (the animator creator's rows).
+    /// Tooltips of the generated rows and of the animator creator.
     pub tips: Vec<DynTip>,
 }
 
@@ -1326,6 +1326,7 @@ pub fn build(captured: &Node, input: &EditorInput<'_>) -> Option<EditorBuild> {
     }
 
     let mut hits: Vec<DynHit> = Vec::new();
+    let mut tips: Vec<DynTip> = Vec::new();
     // The animator creator (`SettingsChangerCreator`) hangs over the Animation tab, outside its scroll view, and is on top of everything else.
     let mut creator = None;
     let groups = if tab == TAB_CHALLENGE {
@@ -1421,6 +1422,8 @@ pub fn build(captured: &Node, input: &EditorInput<'_>) -> Option<EditorBuild> {
             dyn_panel::replace_content(panel, list.nodes);
         }
         hits.extend(list.hits);
+        // The rows' name labels show the settings' help texts.
+        tips.extend(list.tips);
         if tab == TAB_ANIMS
             && let Some(lists) = dyn_input.lists.as_ref()
         {
@@ -1483,7 +1486,6 @@ pub fn build(captured: &Node, input: &EditorInput<'_>) -> Option<EditorBuild> {
             dyn_panel::set_rect(label, x0, y0, left, y1);
         }
     }
-    let mut tips = Vec::new();
     if let Some((nodes, popup_hits, popup_tips)) = creator {
         for mut node in nodes {
             node.sibling_index = root.children.len() as i32;

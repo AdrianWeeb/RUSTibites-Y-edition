@@ -1710,12 +1710,14 @@ pub(super) fn run_window(
                         screen_height(),
                         raw_input,
                     );
-                    // A button held down is drawn in its pressed colour.
+                    // A button held down is drawn in its pressed colour, one under the pointer in its highlighted one.
+                    let (x, y) = mouse_position();
                     if let Some(id) = app.interaction.active
                         && is_mouse_button_down(MouseButton::Left)
                     {
-                        let (x, y) = mouse_position();
                         Arc::make_mut(&mut frame).tint_pressed(id, Vec2::new(x, y));
+                    } else if !is_mouse_button_down(MouseButton::Left) {
+                        Arc::make_mut(&mut frame).tint_hovered(Vec2::new(x, y));
                     }
                     Some(frame)
                 }

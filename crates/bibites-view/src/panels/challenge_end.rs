@@ -13,6 +13,10 @@ use bibites_io::storage::ChallengeRecordOutcome;
 
 use crate::app::App;
 use crate::text_sdf::SdfFonts;
+
+/// The scene path of the `Continue As Sim` button's `TooltipTrigger`.
+const CONTINUE_TIP: &str =
+    "UICanvas/MainUI/TopLayer/Popuholder/ChallengeEndPopup/buttonHolder/Continue As Sim";
 use crate::ui::{ControlCommand, FontRole, Rgba, UiAction, UiAssets, UiDraw, UiFrame};
 
 /// Hit ids: the blocker, the popup, "Continue as a Simulation", "Return To Menu".
@@ -438,9 +442,7 @@ pub fn draw(
         });
         frame.hit(id, at(rect[0], rect[1]), extent(rect[2], rect[3]), action);
     }
-    if let Some(tip) = crate::tooltip::find(
-        "UI/MainUI/TopLayer/Popuholder/ChallengeEndPopup/buttonHolder/Continue As Sim",
-    ) {
+    if let Some(tip) = crate::tooltip::find(CONTINUE_TIP) {
         frame.tips.push(crate::tooltip::TipRect {
             pos: at(laid.continue_button[0], laid.continue_button[1]),
             size: extent(laid.continue_button[2], laid.continue_button[3]),
@@ -453,6 +455,14 @@ pub fn draw(
 mod tests {
     use super::*;
     use bibites_core::settings::ChallengeParameters;
+
+    /// SPEC-015: the button's trigger is found (its path once had a wrong root and never matched).
+    #[test]
+    fn the_continue_buttons_tooltip_resolves() {
+        let tip = crate::tooltip::find(CONTINUE_TIP).expect("the scene's trigger");
+        assert_eq!(tip.title, "Continue as a Simulation");
+        assert!(tip.ui);
+    }
 
     /// Every glyph is half an em wide.
     fn mono(text: &str, px: f32, _bold: bool) -> f32 {

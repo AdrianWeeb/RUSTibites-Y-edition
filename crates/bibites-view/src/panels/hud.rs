@@ -2860,6 +2860,23 @@ mod tests {
         for label in ["Bibites", "Plants", "Meats", "Free"] {
             assert!(texts(&frame).contains(&label.to_owned()), "{label}");
         }
+        // Each row has the curve's colour in its swatch (the 34 x 8 inner rectangle).
+        for description in app.world.data_logger.groups[app.graphs_stream_index()]
+            .streams
+            .iter()
+        {
+            let c = description.color;
+            let color = [c[0], c[1], c[2]].map(|v| (v * 255.0).round() as u8);
+            assert!(
+                frame.draws.iter().any(|draw| matches!(
+                    draw,
+                    UiDraw::Rect { size, color: tint, .. }
+                        if tint[..3] == color && (size.x - 34.0).abs() < 0.01
+                )),
+                "{}",
+                description.label
+            );
+        }
         // Its rows carry the curves' descriptions as tooltips.
         assert_eq!(frame.tips.len(), 4);
         assert_eq!(frame.tips[0].tip.title, "Bibites");
