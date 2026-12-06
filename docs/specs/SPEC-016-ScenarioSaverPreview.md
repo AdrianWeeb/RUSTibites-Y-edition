@@ -47,4 +47,4 @@ Tests sintéticos (sin `testdata/`), en `crates/bibites-view/src/editors/scenari
 
 ## 6. Registro
 Auditoría inicial y confirmación de la causa: sección 1. Tests de sección 3 rojos antes del cambio y verdes después. Verificación visual de la posición del botón refrescar: pendiente (etapa 4, opcional); la caja del botón es una aproximación de la esquina de la vista previa.
-Hashes de commit: se registran tras el commit de cierre.
+Hash de commit (etapas 2-3): `0a88ace`.
