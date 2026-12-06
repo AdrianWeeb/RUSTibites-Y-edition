@@ -2064,6 +2064,7 @@ impl RuntimeUi {
                 UiAction::Menu(crate::ui::MenuCommand::EditorAnswer(false)),
             ],
             first_hit: 43_300,
+            refresh: None,
         };
         self.emit_saver_form(frame, &form, ui, width, height, metrics);
     }
@@ -2080,7 +2081,7 @@ impl RuntimeUi {
         height: f32,
     ) {
         use crate::scenario_saver::{
-            ACTION_CLOSE, ACTION_DESCRIPTION, ACTION_NAME, ACTION_SAVE, Field,
+            ACTION_CLOSE, ACTION_DESCRIPTION, ACTION_NAME, ACTION_REFRESH, ACTION_SAVE, Field,
         };
         let Some(saver) = app.scenario_saver.as_ref() else {
             return;
@@ -2106,6 +2107,7 @@ impl RuntimeUi {
                 UiAction::ScenarioSaver(ACTION_CLOSE),
             ],
             first_hit: 45_010,
+            refresh: Some(UiAction::ScenarioSaver(ACTION_REFRESH)),
         };
         self.emit_saver_form(frame, &form, ui, width, height, metrics);
     }
@@ -2274,6 +2276,23 @@ impl RuntimeUi {
         if let Some(node) = find_mut(&mut root, &|n: &Node| n.path.ends_with("/preview/Image")) {
             set_active(node, false);
         }
+        // The upload control has no flow yet (SPEC-016 D2): it stays hidden. The refresh control is the one that works.
+        if let Some(node) = find_mut(&mut root, &|n: &Node| n.name == "Upload new image") {
+            set_active(node, false);
+        }
+        let refresh_rect = [preview_x + 2.0, content_top + 38.1, 26.0, 26.0];
+        if form.refresh.is_some()
+            && let Some(node) = find_mut(&mut root, &|n: &Node| n.name == "ResetToPreview")
+        {
+            set_rect(
+                node,
+                refresh_rect[0],
+                refresh_rect[1],
+                refresh_rect[2],
+                refresh_rect[3],
+            );
+            set_active(node, true);
+        }
         // With a picture the "no preview" line goes.
         if form.picture.is_some()
             && let Some(node) = find_mut(&mut root, &|n: &Node| n.name == "noPreview")
@@ -2356,6 +2375,9 @@ impl RuntimeUi {
             [px + 1030.0, py, 70.0, 70.0],
             form.actions[3],
         );
+        if let Some(refresh) = form.refresh {
+            hit(frame, first + 4, refresh_rect, refresh);
+        }
     }
 
     /// Builds the exact game title menu (or settings menu) without an in-world
@@ -2927,6 +2949,8 @@ struct SaverForm<'a> {
     actions: [UiAction; 4],
     /// The first click-area id of the form's four controls.
     first_hit: UiId,
+    /// The refresh control of the preview (the world's saver only; the title editor has none).
+    refresh: Option<UiAction>,
 }
 
 /// Title, text and button labels (dismiss first, accept second) of a confirmation, exactly as
