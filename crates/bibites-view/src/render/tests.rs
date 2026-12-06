@@ -1826,3 +1826,49 @@ fn the_arms_of_every_size_tier_hang_from_the_body_where_the_games_prefab_puts_th
         wrong.join("\n")
     );
 }
+
+/// Golden of the game's synapse pixel program (`Shader Graphs/synapseActivation`) at a fixed input, tolerance 0. The texture is a synthetic
+/// radial blob; the values are the program's own output, pinned so that a change to the port shows up.
+#[test]
+fn the_synapse_program_golden_at_fixed_inputs() {
+    let cb0 = vec![[0.0f32; 4]; 5];
+    let cb1 = [
+        [0.2f32, 0.8, 0.1, 0.5],
+        [0.2, 0.8, 0.1, 1.0],
+        [1.0, 1.0, 1.0, 1.0],
+        [0.6, 0.0, 0.0, 0.0],
+        [0.0; 4],
+        [0.0; 4],
+    ];
+    let tex = |uv: [f32; 2]| {
+        let d = ((uv[0] - 0.5).powi(2) + (uv[1] - 0.5).powi(2)).sqrt();
+        let a = (1.0 - d * 2.0).clamp(0.0, 1.0);
+        [a, a * 0.5, a * 0.25, a]
+    };
+    let at = |uv: [f32; 2]| crate::internals_shaders::synapse_pixel(uv, [1.0; 4], &cb0, &cb1, &tex);
+    assert_eq!(at([0.5, 0.5]), Some([0.2, 0.8, 0.1, 1.0]));
+    assert_eq!(
+        at([0.2, 0.7]),
+        Some([0.078_089_14, 0.312_356_56, 0.039_044_57, 0.390_445_68])
+    );
+    assert_eq!(at([0.9, 0.1]), Some([0.0, 0.0, 0.0, 0.0]));
+}
+
+/// Golden of the experimental background's program with the camera fixed, at a fixed time (tolerance 0). The camera globals are the
+/// estimates of `background_cells`; the test pins what the program gives for them and that moving the camera moves the picture (parallax).
+#[test]
+fn the_background_program_golden_with_the_camera_fixed() {
+    let color = [26u8, 51, 77, 255];
+    let cell = [128u8, 128, 128, 255];
+    let still = Camera::new(Vec2::new(0.0, 0.0), 0.5, Vec2::new(1280.0, 800.0));
+    let moved = Camera::new(Vec2::new(300.0, -120.0), 0.5, Vec2::new(1280.0, 800.0));
+    let world = Vec2::new(10.0, 20.0);
+    assert_eq!(
+        super::gpu::background_cells(world, &still, 1.5, color, cell),
+        Some([0.101_960_786, 0.2, 0.301_960_8, 1.0])
+    );
+    assert_eq!(
+        super::gpu::background_cells(world, &moved, 1.5, color, cell),
+        Some([0.108_554_37, 0.204_977_51, 0.305_257_6, 1.0])
+    );
+}
