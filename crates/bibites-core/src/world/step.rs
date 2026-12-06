@@ -591,7 +591,9 @@ impl World {
             for hit in hits.hits {
                 let id = BibiteId::from_handle(hit.handle);
                 if let Some(view) = self.bibites.view(id) {
-                    if !view.dead {
+                    // `RadioArea.OnTriggerEnter2D` keeps every `bibitePart` collider inside the circle, dead or not
+                    // (`RadioArea.cs:60-72`), and `FixedUpdate` doses their genes: a corpse is dosed while corpses are on.
+                    if !view.dead || self.settings.scenario.corpses_enabled {
                         self.rad_targets.push(BibiteTarget { id, pos: view.pos });
                     }
                 }

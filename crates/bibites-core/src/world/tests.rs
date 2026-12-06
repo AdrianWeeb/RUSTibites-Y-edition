@@ -2021,6 +2021,70 @@ mod tests {
         assert!(!scanned, "nothing dead is scanned");
     }
 
+    /// `OnDeathStatusChange` lays the completed eggs of the womb inside `Die` (`BibiteBody.cs:788-798`); with corpses on the dead body lays
+    /// them on its first turn.
+    #[test]
+    fn a_dying_body_lays_its_completed_eggs_with_corpses_on() {
+        assert_eq!(eggs_laid_by_a_body_that_dies(true), 2);
+    }
+
+    /// SPEC-022 gap, open: with corpses off the game lays the eggs before the body bursts, Rust removes the record in `die_now` first and
+    /// the eggs are lost (the egg store is not reachable from there). Run it with `--ignored` to see the gap.
+    #[test]
+    #[ignore = "SPEC-022: eggs of a body that bursts at once (corpses off, swallowed) are lost; fix needs the egg store in die_now"]
+    fn a_dying_body_lays_its_completed_eggs_with_corpses_off() {
+        assert_eq!(eggs_laid_by_a_body_that_dies(false), 2);
+    }
+
+    fn eggs_laid_by_a_body_that_dies(corpses_enabled: bool) -> usize {
+        let mut settings = default_settings();
+        settings.scenario.corpses_enabled = corpses_enabled;
+        let mut world = World::new(settings, ScenarioData::default(), 31).expect("world");
+        let id = spawn_test_bibite(&mut world, Vec2::new(0.0, 10.0));
+        {
+            let record = world.bibites.get_mut(id).unwrap();
+            record.egg_layer.is_mature = true;
+            record.egg_layer.capacity = record.egg_layer.capacity.max(2);
+            record.egg_layer.progress = 2.0;
+        }
+        assert!(world.kill_bibite(id));
+        world.run(3);
+        world.eggs.ids().count()
+    }
+
+    /// SPEC-022 stage 2 (CORE-P1-3): `RadioArea` keeps every collider in its circle and doses their genes (`RadioArea.cs:31-72`), dead
+    /// bodies included; with corpses off nothing dead is left to dose.
+    #[test]
+    fn a_rad_tower_doses_a_corpse_only_while_corpses_are_enabled() {
+        use crate::tools::RadTower;
+        let dose_of_a_corpse = |corpses_enabled: bool| {
+            let mut settings = default_settings();
+            settings.scenario.corpses_enabled = corpses_enabled;
+            let mut world = World::new(settings, ScenarioData::default(), 37).expect("world");
+            let id = spawn_test_bibite(&mut world, Vec2::ZERO);
+            assert!(world.kill_bibite(id));
+            world.run(2);
+            let corpse = world.bibites.get(id).is_some_and(|record| record.body.dead);
+            let mut tower = RadTower::new(1, Vec2::ZERO, 2000.0);
+            tower.radius = 100.0;
+            tower.count_rate = 1.0;
+            tower.intensity_rate = 1.0;
+            world.add_rad_tower(tower);
+            world.run(40);
+            let dose = world
+                .bibites
+                .get(id)
+                .map_or(0.0, |record| record.mutation_factor.probability_increase);
+            (corpse, dose)
+        };
+        let (corpse, dose) = dose_of_a_corpse(true);
+        assert!(corpse, "with corpses on the body stays as a corpse");
+        assert!(dose > 0.0, "the corpse's genes are dosed");
+        let (corpse, dose) = dose_of_a_corpse(false);
+        assert!(!corpse, "with corpses off the body is gone");
+        assert_eq!(dose, 0.0);
+    }
+
     #[test]
     fn color_killer_candidates_carry_the_games_body_colour_not_the_raw_pigment_genes() {
         use crate::tools::ColorKiller;
