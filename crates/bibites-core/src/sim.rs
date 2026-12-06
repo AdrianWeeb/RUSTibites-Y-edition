@@ -786,8 +786,14 @@ impl Phase {
 /// A timed stage inside the body and physics phases (observational only, like the phases).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
+    /// Sensing: the store's summaries and the list of due bibites.
+    SenseDue = 0,
+    /// Sensing: the bibites' places in the spatial hash.
+    SenseHash,
+    /// Sensing: the lookups of the due bibites and writing their senses back.
+    SenseQuery,
     /// Body: `resolve_pending_deaths`.
-    BodyDeaths = 0,
+    BodyDeaths,
     /// Body: pass A (energy, cadence, due list, starvation).
     BodyPassA,
     /// Body: the due brains' inputs.
@@ -832,11 +838,14 @@ pub enum Stage {
 }
 
 /// Number of timed stages.
-pub const STAGE_COUNT: usize = 21;
+pub const STAGE_COUNT: usize = 24;
 
 impl Stage {
     /// All stages in tick order.
     pub const ALL: [Stage; STAGE_COUNT] = [
+        Stage::SenseDue,
+        Stage::SenseHash,
+        Stage::SenseQuery,
         Stage::BodyDeaths,
         Stage::BodyPassA,
         Stage::BodyAssemble,
@@ -864,6 +873,7 @@ impl Stage {
     #[must_use]
     pub fn phase(self) -> Phase {
         match self {
+            Stage::SenseDue | Stage::SenseHash | Stage::SenseQuery => Phase::Sensing,
             Stage::BodyDeaths
             | Stage::BodyPassA
             | Stage::BodyAssemble
@@ -879,6 +889,9 @@ impl Stage {
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
+            Stage::SenseDue => "due-list",
+            Stage::SenseHash => "hash-refresh",
+            Stage::SenseQuery => "query+apply",
             Stage::BodyDeaths => "deaths",
             Stage::BodyPassA => "pass-a",
             Stage::BodyAssemble => "assemble",
@@ -901,6 +914,49 @@ impl Stage {
             Stage::PhysWriteBack => "write-back",
             Stage::PhysBridge => "bridge-after",
         }
+    }
+}
+
+/// How much work the ticks held (observational only): what decides how well a tick can be split among workers. Reset with the
+/// phase timings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LoadStats {
+    /// Bibites whose senses were due, summed over the ticks.
+    pub sense_due: u64,
+    /// Solver passes that had at least one island (bodies joined by contacts, welds or grabs).
+    pub solver_ticks: u64,
+    /// Islands, summed over those passes.
+    pub islands: u64,
+    /// Bodies in islands, summed over those passes.
+    pub island_bodies: u64,
+    /// Bodies in the largest island of each pass, summed over the passes.
+    pub largest_island_bodies: u64,
+    /// Bodies in the largest island seen.
+    pub largest_island: u32,
+}
+
+impl LoadStats {
+    /// Counts one solver pass from the number of bodies of each of its islands.
+    pub fn record_islands(&mut self, sizes: &[u32]) {
+        let Some(&largest) = sizes.iter().max() else {
+            return;
+        };
+        self.solver_ticks += 1;
+        self.islands += sizes.len() as u64;
+        self.island_bodies += sizes.iter().map(|&size| u64::from(size)).sum::<u64>();
+        self.largest_island_bodies += u64::from(largest);
+        self.largest_island = self.largest_island.max(largest);
+    }
+
+    /// Moves the counts into `total` and zeroes them.
+    pub fn drain_into(&mut self, total: &mut Self) {
+        total.sense_due += self.sense_due;
+        total.solver_ticks += self.solver_ticks;
+        total.islands += self.islands;
+        total.island_bodies += self.island_bodies;
+        total.largest_island_bodies += self.largest_island_bodies;
+        total.largest_island = total.largest_island.max(self.largest_island);
+        *self = Self::default();
     }
 }
 

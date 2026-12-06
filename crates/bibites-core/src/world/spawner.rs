@@ -1126,7 +1126,8 @@ impl World {
         self.phase_timings
             .add(phase, start.elapsed().as_nanos() as u64);
         if matches!(phase, Phase::Body | Phase::Physics) {
-            self.bibite_scratch.drain_clocks(&mut self.phase_timings);
+            self.bibite_scratch
+                .drain_clocks(&mut self.phase_timings, &mut self.load_stats);
         }
     }
 
@@ -1136,8 +1137,15 @@ impl World {
         &self.phase_timings
     }
 
-    /// Resets the phase timing accumulators (bench harnesses).
+    /// How much work the ticks held since the last reset of the phase timings.
+    #[must_use]
+    pub fn load_stats(&self) -> crate::sim::LoadStats {
+        self.load_stats
+    }
+
+    /// Resets the phase timing accumulators and the load counters (bench harnesses).
     pub fn reset_phase_timings(&mut self) {
+        self.load_stats = crate::sim::LoadStats::default();
         self.phase_timings.reset();
     }
 

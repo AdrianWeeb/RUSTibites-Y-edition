@@ -2,6 +2,10 @@
 
 Una sección por hito, con sus specs y hashes. Método: `AGENTS.md`.
 
+## Rendimiento
+
+- **SPEC-023 LargeWorldPerformance (en curso), etapa 1:** instrumentos de medida, sin cambio de simulación: `bench --pellets`, tres etapas dentro de `sensing`, contadores de carga (`World::load_stats`: senses pendientes e islas del solver) y protocolo antes/después en `PROFILING.md`. Línea base y hallazgos en la spec.
+
 ## Paridad
 
 - **SPEC-022 ParityResidualsAndTesterReports (CORE-P1-3, UI-P1-3, UI-P1-4; cerrada, UI-P1-4 sin datos):** `ColorKiller` y `RadTower` tratan los cadáveres como el juego (candidatos y dosis con `corpsesEnabled`; la kill sobre un cadáver es un no-op que cuenta), y los huevos completos de un cuerpo que se rompe al instante (cadáveres desactivados, o tragado) se ponen dentro de `die_now`, bajo el límite de nacimientos; antes se perdían (`lay_eggs_into`; `die_now`, `resolve_pending_deaths` y `resolve_bite` reciben el almacén de huevos y la población). Shader de sinapsis (D28): las entradas están en `UISynaps.cs` y el cbuffer sale del orden de propiedades; el pase 4 solo lee `_Color`, `_Selected`, `_HighlightAmount` y el alfa del sprite. Las tiras del editor se pintan con `synapse_texel`, comparada con `synapse_pixel` en los 84 texels: destapó el azul del resaltado redondeado (`0,011904` → `0x3c435205`). Conteo por collider de `ColorKiller` = D29 (necesita el prefab). UI-P1-4: sin logs de testers, sigue abierto. Tests `color_killer_scans_a_corpse_only_while_corpses_are_enabled`, `a_rad_tower_doses_a_corpse_only_while_corpses_are_enabled`, `a_dying_body_lays_its_completed_eggs_with_corpses_on` y `_off`, `a_swallowed_body_lays_its_completed_eggs_unless_the_birth_limit_is_reached`, `the_strips_texel_colour_is_the_synapse_program_of_the_game`. Commits `c0d58c0`, `b2bb672`, `0348c08` y `b69b1cd`; fusión en `develop` (`e0206d3`).

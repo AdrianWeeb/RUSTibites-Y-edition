@@ -75,6 +75,32 @@ Reading it:
   always report binary SHA-256 + load with the numbers (see
   [Reporting template](#reporting-template)).
 
+## Before/after protocol for large worlds (SPEC-023)
+
+1. Close the viewer and other heavy applications (an open viewer used about 3 cores and moved results by up to 3x); use the performance power plan.
+2. Build once per side (`cargo build --locked --profile perf -p bibites-cli`) and keep both executables.
+3. Run before and after alternately, 5 times each, at 1 thread, 6 threads and automatic. Report the median and the range, in ticks/s and ms per phase.
+4. Compare `state_fingerprint` (`--json`) between before and after. On synthetic worlds compare the same repetition: each repetition uses another seed.
+5. A change is kept only with at least 10% gain in the phase it touches and no more than 3% loss in the total of any reference world.
+
+Reference worlds (synthetic, dense):
+
+```powershell
+target\perf\rustibites.exe bench --bibites 2000 --pellets 10000 --ticks 300 --repeat 1
+```
+
+```powershell
+target\perf\rustibites.exe bench --bibites 5000 --pellets 10000 --ticks 200 --repeat 1
+```
+
+```powershell
+target\perf\rustibites.exe bench --bibites 10000 --pellets 20000 --ticks 100 --repeat 1
+```
+
+Local saves are measured with `bench --scenario <save.zip>` and are never committed.
+
+The human output also prints the stages inside `sensing`, the senses due per tick and the island sizes of the solver. A pass whose largest island holds most of the bodies cannot be split among workers.
+
 ## Tier 2: ignored audits (`perf_*` tests, no profiler needed)
 
 `bibites-core` ships manual audits behind `#[ignore]`, all compiled into the

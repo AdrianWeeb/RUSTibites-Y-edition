@@ -10,6 +10,7 @@ use bibites_core::body::{BibiteSpawn, SpawnVitals};
 use bibites_core::brain::Brain;
 use bibites_core::genome::{Genome, GenomeMeta};
 use bibites_core::math::Vec2;
+use bibites_core::pellet::MaterialKind;
 use bibites_core::settings::SimSettings;
 use bibites_core::world::{ScenarioData, TemplateSource, World};
 
@@ -173,7 +174,7 @@ pub fn bench(args: &BenchArgs) -> Result<(), String> {
         let seed = 0x5255_5354_0000_0000 ^ u64::from(repetition);
         let prepared = match &args.scenario {
             Some(path) => prepare_zip(path, seed, None, None)?,
-            None => prepare_synthetic(args.bibites, seed)?,
+            None => prepare_synthetic(args.bibites, args.pellets, seed)?,
         };
         let mut world = prepared.world;
         // Propagates the thread count to the sensing pool and brain-tick path.
@@ -564,7 +565,7 @@ fn load_template_dir(
 /// The world area scales with `sqrt(N)` so every population is benchmarked at
 /// the same density as the 2,000-bibite reference world (4,000 × 4,000 units);
 /// zone count scales with area, keeping pellet/zone density constant.
-fn prepare_synthetic(count: usize, seed: u64) -> Result<PreparedWorld, String> {
+fn prepare_synthetic(count: usize, pellets: usize, seed: u64) -> Result<PreparedWorld, String> {
     let mut settings = SimSettings::game_defaults();
     let scale = (count as f32 / 2_000.0).sqrt();
     settings.independents.simulation_size = (2_000.0 * scale).min(20_000.0);
@@ -573,11 +574,36 @@ fn prepare_synthetic(count: usize, seed: u64) -> Result<PreparedWorld, String> {
         .map_err(|error| format!("could not build world: {error}"))?;
     let _ = world.seed_scenario_world();
     let spawned = spawn_synthetic_bibites(&mut world, count)?;
+    spawn_synthetic_pellets(&mut world, pellets)?;
+    let label = if pellets == 0 {
+        format!("synthetic {count} bibites")
+    } else {
+        format!("synthetic {count} bibites + {pellets} pellets")
+    };
     Ok(PreparedWorld {
         world,
         spawned,
-        label: format!("synthetic {count} bibites"),
+        label,
     })
+}
+
+/// Amount in `u²` of each plant pellet of a dense synthetic world.
+const SYNTHETIC_PELLET_AMOUNT: f32 = 20.0;
+
+/// Adds `count` plant pellets at deterministic random positions inside the world bounds.
+fn spawn_synthetic_pellets(world: &mut World, count: usize) -> Result<(), String> {
+    let min = world.bounds.min();
+    let max = world.bounds.max();
+    for index in 0..count {
+        let mut rng = world
+            .rng
+            .fork(0x09E1_1E75 ^ (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let pos = Vec2::new(rng.f32_range(min.x, max.x), rng.f32_range(min.y, max.y));
+        world
+            .spawn_pellet_with_amount(MaterialKind::Plant, pos, SYNTHETIC_PELLET_AMOUNT)
+            .ok_or_else(|| format!("could not place synthetic pellet {index}"))?;
+    }
+    Ok(())
 }
 
 /// Builds a world containing a single bibite from a genome file.
@@ -976,6 +1002,20 @@ fn print_phase_table(world: &World) {
             sleep.woken as f64 / sleep.ticks as f64
         );
     }
+    let load = world.load_stats();
+    let ticks = timings.ticks.max(1) as f64;
+    println!("senses due per tick: {:.1}", load.sense_due as f64 / ticks);
+    if load.solver_ticks > 0 {
+        let passes = load.solver_ticks as f64;
+        println!(
+            "islands per solver pass: {:.1} holding {:.1} bodies; largest {:.1} bodies on average ({:.1}% of the held), {} at most",
+            load.islands as f64 / passes,
+            load.island_bodies as f64 / passes,
+            load.largest_island_bodies as f64 / passes,
+            load.largest_island_bodies as f64 / load.island_bodies.max(1) as f64 * 100.0,
+            load.largest_island
+        );
+    }
     // Which of the bibites' pass-B turns ran on the worker pool (parallel ticks only).
     let lanes = world.pass_b_lanes();
     let turns = (lanes.light + lanes.heavy).max(1) as f64;
@@ -1216,6 +1256,24 @@ mod tests {
         assert!(
             min_distance > 1.0,
             "spawn positions are clustered (min distance {min_distance})"
+        );
+    }
+}
+
+#[cfg(test)]
+mod synthetic_world_tests {
+    use super::prepare_synthetic;
+
+    /// SPEC-023 stage 1: the dense reference worlds add exactly the asked plant pellets, the same ones every time.
+    #[test]
+    fn dense_synthetic_worlds_add_the_asked_pellets_deterministically() {
+        let plain = prepare_synthetic(20, 0, 7).expect("world").world;
+        let dense = prepare_synthetic(20, 500, 7).expect("world").world;
+        let again = prepare_synthetic(20, 500, 7).expect("world").world;
+        assert_eq!(dense.pellets.len(), plain.pellets.len() + 500);
+        assert_eq!(
+            bibites_core::sim::state_fingerprint(&dense),
+            bibites_core::sim::state_fingerprint(&again)
         );
     }
 }

@@ -228,6 +228,7 @@ pub(super) fn solve_soft_step(
         island_bodies[island as usize] += 1;
     }
     let island_count = island_bodies.len();
+    scratch.load.record_islands(&island_bodies);
     let mut body_start = vec![0u32; island_count + 1];
     for i in 0..island_count {
         body_start[i + 1] = body_start[i] + island_bodies[i];

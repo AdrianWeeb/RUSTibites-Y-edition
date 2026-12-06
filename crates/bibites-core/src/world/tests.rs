@@ -5108,6 +5108,46 @@ mod tests {
         );
     }
 
+    /// SPEC-023 stage 1: the load counters are read from the world's own work, so they do not depend on the thread count.
+    #[test]
+    fn load_stats_count_due_senses_and_islands_like_the_serial_world() {
+        let run = |threads: usize| {
+            let mut world = packed_world(400, 90.0);
+            world.set_parallel_gates(crate::sim::ParallelGates::EAGER);
+            world.set_threads(threads);
+            world.run(30);
+            world
+        };
+        let serial = run(1);
+        let stats = serial.load_stats();
+        assert!(stats.sense_due > 0, "{stats:?}");
+        assert!(stats.solver_ticks > 0, "{stats:?}");
+        assert!(stats.islands >= stats.solver_ticks, "{stats:?}");
+        assert!(stats.largest_island >= 2, "{stats:?}");
+        assert!(
+            stats.island_bodies >= u64::from(stats.largest_island),
+            "{stats:?}"
+        );
+        assert!(
+            stats.largest_island_bodies >= u64::from(stats.largest_island),
+            "{stats:?}"
+        );
+        assert_eq!(stats, run(4).load_stats());
+    }
+
+    #[test]
+    fn resetting_phase_timings_clears_the_load_stats_and_sensing_stages_are_timed() {
+        use crate::sim::Stage;
+        let mut world = packed_world(400, 90.0);
+        world.run(30);
+        let timings = world.phase_timings();
+        for stage in [Stage::SenseDue, Stage::SenseHash, Stage::SenseQuery] {
+            assert!(timings.stage_nanos[stage as usize] > 0, "{}", stage.name());
+        }
+        world.reset_phase_timings();
+        assert_eq!(world.load_stats(), crate::sim::LoadStats::default());
+    }
+
     /// Bodies whose boxes start at exactly the same x (a line of upright bibites) have an x order that is all ties: the
     /// sort and the sweep are cut differently in parallel, yet the contacts, the order of the solver and everything
     /// after it must come out the same.

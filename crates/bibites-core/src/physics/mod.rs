@@ -52,7 +52,7 @@
 //! not allocate once warm.
 
 use crate::math::{Vec2, clamp};
-use crate::sim::{Stage, StageClock};
+use crate::sim::{LoadStats, Stage, StageClock};
 use rayon::prelude::*;
 use std::time::Instant;
 
@@ -1598,6 +1598,8 @@ pub struct PhysicsScratch {
     pub min_island_constraints: usize,
     /// Wall time of the step's stages (observational only; the world drains it into its phase timings).
     pub clock: StageClock,
+    /// Island sizes of the step's solver (observational only; drained with the clock).
+    pub load: LoadStats,
 }
 
 impl PhysicsScratch {
@@ -1656,6 +1658,7 @@ impl PhysicsScratch {
             min_island_bodies: 0,
             min_island_constraints: 0,
             clock: StageClock::default(),
+            load: LoadStats::default(),
             welds_in: Vec::new(),
             joint_carried: Vec::new(),
             broken_welds: Vec::new(),
