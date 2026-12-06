@@ -500,8 +500,11 @@ impl World {
     /// Resolves world-inflicted kills (`kill` queues death intent) into corpses
     /// and `Death` events in the same tick.
     pub fn step_death_resolution(&mut self) {
+        let population = self.bibites.len();
         self.bibites.resolve_pending_deaths(
             &mut self.pellets,
+            &mut self.eggs,
+            population,
             &self.settings,
             &mut self.rng,
             &mut self.events,
@@ -591,7 +594,9 @@ impl World {
             for hit in hits.hits {
                 let id = BibiteId::from_handle(hit.handle);
                 if let Some(view) = self.bibites.view(id) {
-                    if !view.dead {
+                    // `RadioArea.OnTriggerEnter2D` keeps every `bibitePart` collider inside the circle, dead or not
+                    // (`RadioArea.cs:60-72`), and `FixedUpdate` doses their genes: a corpse is dosed while corpses are on.
+                    if !view.dead || self.settings.scenario.corpses_enabled {
                         self.rad_targets.push(BibiteTarget { id, pos: view.pos });
                     }
                 }
@@ -706,7 +711,10 @@ impl World {
                 let Some(view) = self.bibites.view(id) else {
                     continue;
                 };
-                if view.dead {
+                // With corpses on, `Die` leaves the body and its collider in the world (`BibiteBody.cs:794-813`), and
+                // `GetBodyColor` reads only the genes: a corpse is a candidate like any bibite. With them off the body bursts
+                // into meat at once, so a dead record that is still here is on its way out.
+                if view.dead && !self.settings.scenario.corpses_enabled {
                     continue;
                 }
                 // `OverlapCircleNonAlloc` finds colliders, not centres: the circle must touch the bibite's own colliders.
@@ -743,6 +751,10 @@ impl World {
             &mut self.rng,
         );
         for &id in kills {
+            // The laser fires and the killer counts it, but `Die` on a corpse returns at once (`BibiteBody.cs:767-770`).
+            if self.bibites.view(id).is_some_and(|view| view.dead) {
+                continue;
+            }
             self.bibites.kill(id, DeathCause::Hazard);
         }
     }

@@ -1886,6 +1886,8 @@ impl BibiteStore {
                         DeathCause::Collision,
                         false,
                         pellets,
+                        eggs,
+                        scratch.population,
                         rng,
                         settings,
                         events,
@@ -1897,7 +1899,17 @@ impl BibiteStore {
         scratch.suppress_collision_damage = false;
         let deaths = std::mem::take(&mut scratch.deaths);
         for death in &deaths {
-            self.die_now(death.id, death.cause, false, pellets, rng, settings, events);
+            self.die_now(
+                death.id,
+                death.cause,
+                false,
+                pellets,
+                eggs,
+                scratch.population,
+                rng,
+                settings,
+                events,
+            );
         }
         scratch.deaths = deaths;
         scratch.bibite_ids = bibite_ids;
@@ -1918,6 +1930,8 @@ impl BibiteStore {
         cause: DeathCause,
         swallowed: bool,
         pellets: &mut PelletStore,
+        eggs: &mut EggStore,
+        population: usize,
         rng: &mut crate::rng::Rng,
         settings: &SimSettings,
         events: &mut Vec<BibiteEvent>,
@@ -1928,6 +1942,20 @@ impl BibiteStore {
             };
             if record.body.dead {
                 return;
+            }
+            // `BibiteEggLayingOrgan.OnDeathStatusChange` runs inside `Die`, before the body bursts into meat (corpses off) or is destroyed
+            // (swallowed): the completed eggs of the womb are laid then, under the birth limit. A body that stays as a corpse lays them on its
+            // first turn instead (`tick.rs`), the same tick.
+            if (!settings.scenario.corpses_enabled || swallowed)
+                && record.born
+                && record.egg_layer.n_eggs() > 0
+                && !birth_limit_hit(settings, population, eggs.len())
+            {
+                let count = record.egg_layer.n_eggs();
+                let laid = lay_eggs_into(record, eggs, rng, settings, events, count);
+                if laid > 0 {
+                    record.egg_layer.on_eggs_laid(laid);
+                }
             }
             let extra = record.egg_layer.progress * record.egg_layer.egg_energy
                 + record.fat.amount * settings.materials.fat.energy_density;

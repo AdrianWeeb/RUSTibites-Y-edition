@@ -1339,8 +1339,11 @@ mod b2b2_tests {
         let id = spawn_adult(&mut store, &genome, &brain, Vec2::ZERO);
         store.kill(id, DeathCause::Hazard);
         let mut services = Services::new();
+        let mut eggs = EggStore::default();
         store.resolve_pending_deaths(
             &mut services.pellets,
+            &mut eggs,
+            0,
             &settings,
             &mut services.rng,
             &mut services.events,
@@ -1825,7 +1828,14 @@ mod holder_tests {
         pellets.set_held(pellet, true);
         store.kill(holder, DeathCause::Hazard);
         let mut events = Vec::new();
-        store.resolve_pending_deaths(&mut pellets, &settings, &mut rng, &mut events);
+        store.resolve_pending_deaths(
+            &mut pellets,
+            &mut EggStore::default(),
+            0,
+            &settings,
+            &mut rng,
+            &mut events,
+        );
         let record = store.get(holder).expect("a corpse stays");
         assert!(record.body.dead && record.is_corpse);
         assert_eq!(record.n_held_targets, 0, "the corpse holds nothing");
@@ -1861,6 +1871,8 @@ mod holder_tests {
             DeathCause::Swallowed,
             true,
             &mut pellets,
+            &mut EggStore::default(),
+            0,
             &mut rng,
             &settings,
             &mut events,
@@ -1870,6 +1882,54 @@ mod holder_tests {
             "the swallowed bibite is destroyed"
         );
         assert!(!pellets.is_held(pellet), "its pellet is let go of");
+    }
+
+    /// SPEC-022 stage 2b: a swallowed body lays the completed eggs of its womb inside `Die` (`OnDeathStatusChange` fires before the
+    /// `swallowed` branch destroys it), unless the birth limit is reached; the limit leaves the eggs where they were.
+    #[test]
+    fn a_swallowed_body_lays_its_completed_eggs_unless_the_birth_limit_is_reached() {
+        let laid_by_a_swallowed_body = |limit: Option<f32>| {
+            let mut settings = SimSettings::game_defaults();
+            if let Some(limit) = limit {
+                settings.independents.limit_bibite_birth = true;
+                settings.independents.bibite_limit = limit as _;
+            }
+            let mut store = BibiteStore::with_settings(settings.clone());
+            let mut pellets = PelletStore::default();
+            let mut eggs = EggStore::default();
+            let mut rng = Rng::from_seed(5);
+            let mother = spawn_adult_at(&mut store, Vec2::ZERO);
+            {
+                let record = store.get_mut(mother).unwrap();
+                record.egg_layer.is_mature = true;
+                record.egg_layer.capacity = record.egg_layer.capacity.max(2);
+                record.egg_layer.progress = 2.0;
+            }
+            let population = store.len();
+            let mut events = Vec::new();
+            store.die_now(
+                mother,
+                DeathCause::Swallowed,
+                true,
+                &mut pellets,
+                &mut eggs,
+                population,
+                &mut rng,
+                &settings,
+                &mut events,
+            );
+            assert!(
+                store.get(mother).is_none(),
+                "the swallowed body is destroyed"
+            );
+            eggs.len()
+        };
+        assert_eq!(laid_by_a_swallowed_body(None), 2);
+        assert_eq!(
+            laid_by_a_swallowed_body(Some(1.0)),
+            0,
+            "the limit is reached"
+        );
     }
 
     /// `Hurting` calls `Die` at once (`BibiteBody.cs:736-764`): of two bites on one victim in the same step the first is the only kill, and the
@@ -1894,7 +1954,15 @@ mod holder_tests {
             direction: Vec2::ZERO,
         };
         let mut events = Vec::new();
-        store.resolve_bite(bite(a), &mut pellets, &mut rng, &settings, &mut events);
+        store.resolve_bite(
+            bite(a),
+            &mut pellets,
+            &mut EggStore::default(),
+            0,
+            &mut rng,
+            &settings,
+            &mut events,
+        );
         {
             let record = store.get(victim).expect("a corpse stays");
             assert!(record.body.dead && record.is_corpse, "dead at once");
@@ -1910,6 +1978,8 @@ mod holder_tests {
                 ..bite(b)
             },
             &mut pellets,
+            &mut EggStore::default(),
+            0,
             &mut rng,
             &settings,
             &mut events,
@@ -1941,7 +2011,14 @@ mod holder_tests {
         store.kill(broken, DeathCause::Starvation);
         store.kill(healthy, DeathCause::Starvation);
         let mut events = Vec::new();
-        store.resolve_pending_deaths(&mut pellets, &settings, &mut rng, &mut events);
+        store.resolve_pending_deaths(
+            &mut pellets,
+            &mut EggStore::default(),
+            0,
+            &settings,
+            &mut rng,
+            &mut events,
+        );
         assert!(
             store.get(broken).is_none(),
             "the bibite of NaN size is destroyed"
@@ -3480,7 +3557,14 @@ mod b2a_tests {
         let mut pellets = PelletStore::default();
         let mut rng = Rng::from_seed(1);
         let mut events = Vec::new();
-        store.resolve_pending_deaths(&mut pellets, &settings, &mut rng, &mut events);
+        store.resolve_pending_deaths(
+            &mut pellets,
+            &mut EggStore::default(),
+            0,
+            &settings,
+            &mut rng,
+            &mut events,
+        );
         let record = store.get(id).unwrap();
         assert!(record.is_corpse);
         assert!(record.body.dead);
@@ -3526,7 +3610,14 @@ mod b2a_tests {
         let mut pellets = PelletStore::default();
         let mut rng = Rng::from_seed(1);
         let mut events = Vec::new();
-        store.resolve_pending_deaths(&mut pellets, &settings, &mut rng, &mut events);
+        store.resolve_pending_deaths(
+            &mut pellets,
+            &mut EggStore::default(),
+            0,
+            &settings,
+            &mut rng,
+            &mut events,
+        );
         store.refresh_summaries();
         assert_eq!(store.summaries[slot_a].bits & SlotSummary::LIVE, 0);
         assert_eq!(store.summaries[slot_a].bits & SlotSummary::SENSIBLE, 0);

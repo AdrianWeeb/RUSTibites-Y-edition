@@ -1977,6 +1977,113 @@ mod tests {
         assert!(!dead, "no contact, no victim");
     }
 
+    /// SPEC-022 stage 2 (CORE-P1-3): with corpses on, a corpse keeps its collider and `GetBodyColor` reads only the genes, so the
+    /// killer scans it and the (no-op) kill still counts; with corpses off nothing dead is scanned.
+    #[test]
+    fn color_killer_scans_a_corpse_only_while_corpses_are_enabled() {
+        use crate::tools::ColorKiller;
+        let scanned_corpse = |corpses_enabled: bool| {
+            let mut settings = default_settings();
+            settings.scenario.corpses_enabled = corpses_enabled;
+            let mut world = World::new(settings, ScenarioData::default(), 29).expect("world");
+            let victim = spawn_test_bibite(&mut world, Vec2::new(0.0, 10.0));
+            {
+                let record = world.bibites.get_mut(victim).unwrap();
+                record.genome.set_gene(Gene::ColorR, 0.0);
+                record.genome.set_gene(Gene::ColorG, 0.0);
+                record.genome.set_gene(Gene::ColorB, 1.0);
+                record.color = [0.0, 0.0, 1.0];
+            }
+            world.bibites.kill(victim, DeathCause::Hazard);
+            world.run(2);
+            let is_corpse = world.bibites.view(victim).is_some_and(|view| view.dead);
+            let mut killer = ColorKiller::new(1, Vec2::ZERO);
+            killer.hue = 0.0;
+            killer.tolerance = 0.1;
+            killer.radius = 2000.0;
+            killer.period = 0.1;
+            world.add_color_killer(killer);
+            let deaths = world.stats.deaths_total;
+            world.step_tools(0.1);
+            world.run(2);
+            let scanned = world
+                .color_candidates
+                .iter()
+                .any(|candidate| candidate.id == victim);
+            (is_corpse, scanned, world.stats.deaths_total == deaths)
+        };
+        let (is_corpse, scanned, no_new_death) = scanned_corpse(true);
+        assert!(is_corpse, "with corpses on the body stays as a corpse");
+        assert!(scanned, "a corpse is a candidate for the killer");
+        assert!(no_new_death, "killing a corpse is no new death");
+        let (is_corpse, scanned, _) = scanned_corpse(false);
+        assert!(!is_corpse, "with corpses off the body bursts into meat");
+        assert!(!scanned, "nothing dead is scanned");
+    }
+
+    /// `OnDeathStatusChange` lays the completed eggs of the womb inside `Die` (`BibiteBody.cs:788-798`); with corpses on the dead body lays
+    /// them on its first turn.
+    #[test]
+    fn a_dying_body_lays_its_completed_eggs_with_corpses_on() {
+        assert_eq!(eggs_laid_by_a_body_that_dies(true), 2);
+    }
+
+    /// With corpses off the game lays the eggs before the body bursts into meat (`Die` fires the event before `ExplodeToMeat`); `die_now`
+    /// lays them before it removes the record (SPEC-022 stage 2b).
+    #[test]
+    fn a_dying_body_lays_its_completed_eggs_with_corpses_off() {
+        assert_eq!(eggs_laid_by_a_body_that_dies(false), 2);
+    }
+
+    fn eggs_laid_by_a_body_that_dies(corpses_enabled: bool) -> usize {
+        let mut settings = default_settings();
+        settings.scenario.corpses_enabled = corpses_enabled;
+        let mut world = World::new(settings, ScenarioData::default(), 31).expect("world");
+        let id = spawn_test_bibite(&mut world, Vec2::new(0.0, 10.0));
+        {
+            let record = world.bibites.get_mut(id).unwrap();
+            record.egg_layer.is_mature = true;
+            record.egg_layer.capacity = record.egg_layer.capacity.max(2);
+            record.egg_layer.progress = 2.0;
+        }
+        assert!(world.kill_bibite(id));
+        world.run(3);
+        world.eggs.ids().count()
+    }
+
+    /// SPEC-022 stage 2 (CORE-P1-3): `RadioArea` keeps every collider in its circle and doses their genes (`RadioArea.cs:31-72`), dead
+    /// bodies included; with corpses off nothing dead is left to dose.
+    #[test]
+    fn a_rad_tower_doses_a_corpse_only_while_corpses_are_enabled() {
+        use crate::tools::RadTower;
+        let dose_of_a_corpse = |corpses_enabled: bool| {
+            let mut settings = default_settings();
+            settings.scenario.corpses_enabled = corpses_enabled;
+            let mut world = World::new(settings, ScenarioData::default(), 37).expect("world");
+            let id = spawn_test_bibite(&mut world, Vec2::ZERO);
+            assert!(world.kill_bibite(id));
+            world.run(2);
+            let corpse = world.bibites.get(id).is_some_and(|record| record.body.dead);
+            let mut tower = RadTower::new(1, Vec2::ZERO, 2000.0);
+            tower.radius = 100.0;
+            tower.count_rate = 1.0;
+            tower.intensity_rate = 1.0;
+            world.add_rad_tower(tower);
+            world.run(40);
+            let dose = world
+                .bibites
+                .get(id)
+                .map_or(0.0, |record| record.mutation_factor.probability_increase);
+            (corpse, dose)
+        };
+        let (corpse, dose) = dose_of_a_corpse(true);
+        assert!(corpse, "with corpses on the body stays as a corpse");
+        assert!(dose > 0.0, "the corpse's genes are dosed");
+        let (corpse, dose) = dose_of_a_corpse(false);
+        assert!(!corpse, "with corpses off the body is gone");
+        assert_eq!(dose, 0.0);
+    }
+
     #[test]
     fn color_killer_candidates_carry_the_games_body_colour_not_the_raw_pigment_genes() {
         use crate::tools::ColorKiller;
@@ -2085,8 +2192,11 @@ mod tests {
         world.red_death_mut().set_fill(0.75);
         world.step_red_death_phase(0.5);
         assert!(world.bibites.get(victim).unwrap().body.dying);
+        let population = world.bibites.len();
         world.bibites.resolve_pending_deaths(
             &mut world.pellets,
+            &mut world.eggs,
+            population,
             &world.settings,
             &mut world.rng,
             &mut Vec::new(),

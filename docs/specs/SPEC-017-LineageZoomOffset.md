@@ -44,4 +44,4 @@ Referencia: `Here/BibitesAssembly/UIScripts/UIReferences/LineagePanel/LineageWin
 - **Etapa 2:** no necesaria. Sin desfase confirmado no hay cambio de pintado ni de fórmula.
 - **Test 2:** `the_zoomed_out_fit_places_each_time_line_by_the_plain_formula` (`crates/bibites-view/src/lineage/lineage_view.rs`): tras `zoom_to(min)` cada línea del eje cae en `bottom - pos - altura * zoom`, sin término de medio píxel.
 - **Reabrir** solo con una captura del juego con el zoom anotado (o con el estado de la captura reproducido en Rust), para separar el desfase del zoom.
-- **Hash del commit:** pendiente de la fusión.
+- **Commits:** etapa 1 `5120ccb`, fusión `ed25355`, cierre `81e67d4`.

@@ -60,3 +60,6 @@ assets/icon/original.ico
 /assets/viewer/banner.png
 # Build output of a crate
 /crates/*/target/
+
+# Local game saves the viewer copies for its own runs (large, not ours)
+crates/bibites-view/userdata/
