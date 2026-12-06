@@ -15,7 +15,6 @@ Single prioritized tracking board for remaining simulation, format, and viewer/U
 
 | ID | Gap / Description | C# Reference (`Here/`) | Rust File(s) | Verification Criteria & Regression Test |
 |---|---|---|---|---|
-| **CORE-P0-4** | **Sense input last-digit precision:** ~70% of FOV inputs match bit-for-bit against live game captures (~85% allowing save rotation rounding); ~1 in 8 ticks has an unexplained ULP/last-digit closeness difference; energy/fullness/speed/angVel inputs need live capture verification. | `FieldOfView.cs`, `NEATBrain.cs` | `crates/bibites-core/src/senses.rs`, `crates/bibites-core/src/world/fov.rs` | `crates/bibites-cli/examples/sense_vs_game.rs` achieves ≥99% exact FOV closeness agreement on live game capture (`scripts/check.ps1 -WithParity`). |
 
 ---
 
