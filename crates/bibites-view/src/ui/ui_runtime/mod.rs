@@ -1354,7 +1354,19 @@ impl RuntimeUi {
         } else {
             Vec::new()
         };
+        // What the canvas does to the panel: the game's layout makes it as tall as the canvas under the header (`background` grows with it) and the list's
+        // view with it; the width stays 1000 (the panel is flush right, moved by `dyn_panel_offset`).
+        let scale = UiFrame::scaler(width, height);
+        let reference = Vec2::new(width / scale, height / scale);
+        let panel_dh = self
+            .reflow_paths("main_world_dynamic_parameters", reference)
+            .delta("/DynamicSettingsPanel/background")
+            .map_or(0.0, |delta| delta[3]);
         let input = crate::dyn_panel::DynInput {
+            reflow: crate::dyn_panel::ListReflow {
+                dw: 0.0,
+                dh: panel_dh,
+            },
             settings: &app.world.settings,
             state: &app.dyn_panel,
             tps_defaults: app.tps_defaults,
@@ -1436,7 +1448,6 @@ impl RuntimeUi {
             22_000,
             None,
         );
-        let scale = UiFrame::scaler(width, height);
         // The click areas are laid out for the capture's 1920 x 1080 canvas; the panel (its nodes, drawn above) is flush with the right edge of
         // the canvas there is: they move with it, `dx` reference px right (the sliders' tracks they carry too).
         let dx = dyn_panel_offset(Vec2::new(width / scale, height / scale));
@@ -1445,7 +1456,7 @@ impl RuntimeUi {
         frame.hit(
             21_900,
             Vec2::new((px0 + dx) * scale, py0 * scale),
-            Vec2::new((px1 - px0) * scale, (py1 - py0) * scale),
+            Vec2::new((px1 - px0) * scale, (py1 - py0 + panel_dh) * scale),
             UiAction::Consume,
         );
         for (index, hit) in build.hits.iter().enumerate() {
@@ -1513,6 +1524,7 @@ impl RuntimeUi {
         let captured = session.canvases.iter().find_map(find_editor)?;
         let tps = menu.tps_defaults();
         let scale = UiFrame::scaler(width, height);
+        let reflow = self.editor_reflow(Vec2::new(width / scale, height / scale));
         let key = crate::scenario_editor::state_key(editor, tps)
             ^ u64::from(width.to_bits()).rotate_left(17)
             ^ u64::from(height.to_bits());
@@ -1548,6 +1560,7 @@ impl RuntimeUi {
                 tps_defaults: tps,
                 measure: &measure,
                 library: &library,
+                reflow,
             };
             let build = crate::scenario_editor::build(captured, &input)?;
             let mut only = HashSet::new();
@@ -1608,6 +1621,7 @@ impl RuntimeUi {
             &mut frame,
             &crate::scenario_editor::preview_shapes(&editor.settings, &editor.scenario),
             menu.user_settings().color("Fertility Color"),
+            reflow.preview_square(),
             scale,
         );
         if let Some(popup) = editor.popup.as_ref() {
@@ -2696,6 +2710,53 @@ impl RuntimeUi {
         )
     }
 
+    /// What the canvas `reference` does to the scenario editor's places (see `scenario_editor::EditorReflow`): the layout's solution for the nodes they follow.
+    pub(crate) fn editor_reflow(&self, reference: Vec2) -> crate::scenario_editor::EditorReflow {
+        let paths = self.reflow_paths("main_menu_scenario_editor", reference);
+        let delta = |suffix: &str| paths.delta(suffix).unwrap_or([0.0; 4]);
+        let line = delta("/ZonePreview/Estimation/Line");
+        crate::scenario_editor::EditorReflow {
+            list: delta("/Holder/Panels/SimTab/Scroll View"),
+            right_dx: delta("/Right Side Buttons/StartButton")[0],
+            challenge_dx: delta("/LeftSide Buttons/ChallengeOptions")[0],
+            preview: delta("/Preview Holder/ZonePreview"),
+            estimation_dx: [line[0], line[0] + line[2]],
+        }
+    }
+
+    /// What the canvas `reference` gives the screen the viewer fills with nodes of its own (`source`: the captured session it is made from), by path.
+    pub(crate) fn reflow_paths(
+        &self,
+        source: &str,
+        reference: Vec2,
+    ) -> crate::ui_layout::PathRects {
+        self.session_by_name(source)
+            .map(|session| {
+                crate::ui_layout::solve_by_path(
+                    &active_canvas_roots(session),
+                    [reference.x, reference.y],
+                )
+            })
+            .unwrap_or_default()
+    }
+
+    /// The rectangles of the chrome of a generated screen (`session`, the copy the viewer replays) in the canvas `reference`: the ones its captured
+    /// original has there. The rows, the scroll bars' handles and the texts the viewer places itself are left out.
+    fn reflowed_chrome(
+        &self,
+        source: &str,
+        session: &RuntimeSession,
+        reference: Vec2,
+    ) -> crate::ui_layout::Relaid {
+        let paths = self.reflow_paths(source, reference);
+        paths.relaid_for(&active_canvas_roots(session), &|node| {
+            node.path.contains("/Content/")
+                || node.path.ends_with("/Content")
+                || node.path.ends_with("/Sliding Area/Handle")
+                || node.path.contains("/Estimation/")
+        })
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn build_session_frame_filtered(
         &self,
@@ -2734,10 +2795,10 @@ impl RuntimeUi {
             _ => None,
         };
         // A canvas that is not the capture's (a window of another shape, another UI scale): every captured rectangle is laid out again for it.
-        // (The two screens the viewer fills with nodes of its own - the in-world settings panel's rows and the scenario editor's - hold nodes that no capture
-        // has a layout for: they keep the composition by anchors and shifts.)
-        let relaid = if matches!(session_name, "dyn_panel" | "scenario_editor") {
-            crate::ui_layout::Relaid::default()
+        // (The two screens the viewer fills with nodes of its own - the in-world settings panel's rows and the scenario editor's - are laid out from the
+        // capture they are made from: their chrome takes the rectangles it has there and the rows are placed by the lists' geometry, see `reflowed_chrome`.)
+        let relaid = if let Some(source) = generated_screen_source(session_name) {
+            self.reflowed_chrome(source, session, reference)
         } else {
             crate::ui_layout::relayout(&active_canvas_roots(session), [reference.x, reference.y])
         };
@@ -3226,6 +3287,18 @@ pub(crate) use menu_panels::*;
 
 #[cfg(test)]
 mod tests;
+
+/// The captured session a generated screen is made from (`None`: the session is replayed as captured).
+pub(crate) fn generated_screen_source(session_name: &str) -> Option<&'static str> {
+    match session_name {
+        "dyn_panel" => Some("main_world_dynamic_parameters"),
+        "scenario_editor" => Some("main_menu_scenario_editor"),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod reflow_tests;
 
 #[cfg(test)]
 mod title_hit_probe;

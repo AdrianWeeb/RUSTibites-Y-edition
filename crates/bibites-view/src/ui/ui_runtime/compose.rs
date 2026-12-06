@@ -409,6 +409,11 @@ pub(super) fn emit_node(
     if node.path.ends_with("/Right Panels/DynamicSettingsPanel") {
         context.shift = [Some(dyn_panel_offset(context.reference)), Some(0.0)];
     }
+    // The scenario editor's rows (and the animator creator) are placed by the editor's own geometry for the canvas: nothing of the editor is moved by the
+    // anchors of the nodes it is made of (its chrome has the rectangles the layout solved, see `reflowed_chrome`).
+    if context.session == "scenario_editor" && node.path == "UI/ScenarioEditor" {
+        context.shift = [Some(0.0), Some(0.0)];
+    }
     context.depth += 1;
     emit_node_inner(context, node, composed, semantics);
     context.local_scale = saved;
