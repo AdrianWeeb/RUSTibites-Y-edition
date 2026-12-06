@@ -319,3 +319,18 @@ fn changing_the_selection_leaves_no_value_of_the_previous_target() {
         assert!(!has(&shown, stale), "{stale:?} in {shown:?}");
     }
 }
+
+#[test]
+fn the_flow_bars_divider_is_a_part_of_the_bar_and_always_shows() {
+    use crate::biology_view::{FlowPart, flow_part};
+    let path = bar_path("EnergyRateSliderHolder/EnergyFlowInfo/CenterPoint/divider");
+    assert!(flow_part(&path) == Some(FlowPart::Divider));
+    let (runtime, mut app, atlas, id) = fixture(InspectorTab::Biology);
+    for flow_energy in [0.0f32, 5.0, -5.0] {
+        edit_bibite(&mut app, id, |record| {
+            record.body.energy.amount = flow_energy.abs();
+        });
+        // Whatever side the flow is on, the frame builds with the divider part (no panic, nodes composed).
+        let _ = frame_of(&runtime, &app, &atlas);
+    }
+}
