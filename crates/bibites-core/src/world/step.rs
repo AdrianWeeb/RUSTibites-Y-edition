@@ -706,7 +706,10 @@ impl World {
                 let Some(view) = self.bibites.view(id) else {
                     continue;
                 };
-                if view.dead {
+                // With corpses on, `Die` leaves the body and its collider in the world (`BibiteBody.cs:794-813`), and
+                // `GetBodyColor` reads only the genes: a corpse is a candidate like any bibite. With them off the body bursts
+                // into meat at once, so a dead record that is still here is on its way out.
+                if view.dead && !self.settings.scenario.corpses_enabled {
                     continue;
                 }
                 // `OverlapCircleNonAlloc` finds colliders, not centres: the circle must touch the bibite's own colliders.
@@ -743,6 +746,10 @@ impl World {
             &mut self.rng,
         );
         for &id in kills {
+            // The laser fires and the killer counts it, but `Die` on a corpse returns at once (`BibiteBody.cs:767-770`).
+            if self.bibites.view(id).is_some_and(|view| view.dead) {
+                continue;
+            }
             self.bibites.kill(id, DeathCause::Hazard);
         }
     }

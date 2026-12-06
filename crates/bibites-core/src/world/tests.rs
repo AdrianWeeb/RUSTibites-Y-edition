@@ -1977,6 +1977,50 @@ mod tests {
         assert!(!dead, "no contact, no victim");
     }
 
+    /// SPEC-022 stage 2 (CORE-P1-3): with corpses on, a corpse keeps its collider and `GetBodyColor` reads only the genes, so the
+    /// killer scans it and the (no-op) kill still counts; with corpses off nothing dead is scanned.
+    #[test]
+    fn color_killer_scans_a_corpse_only_while_corpses_are_enabled() {
+        use crate::tools::ColorKiller;
+        let scanned_corpse = |corpses_enabled: bool| {
+            let mut settings = default_settings();
+            settings.scenario.corpses_enabled = corpses_enabled;
+            let mut world = World::new(settings, ScenarioData::default(), 29).expect("world");
+            let victim = spawn_test_bibite(&mut world, Vec2::new(0.0, 10.0));
+            {
+                let record = world.bibites.get_mut(victim).unwrap();
+                record.genome.set_gene(Gene::ColorR, 0.0);
+                record.genome.set_gene(Gene::ColorG, 0.0);
+                record.genome.set_gene(Gene::ColorB, 1.0);
+                record.color = [0.0, 0.0, 1.0];
+            }
+            world.bibites.kill(victim, DeathCause::Hazard);
+            world.run(2);
+            let is_corpse = world.bibites.view(victim).is_some_and(|view| view.dead);
+            let mut killer = ColorKiller::new(1, Vec2::ZERO);
+            killer.hue = 0.0;
+            killer.tolerance = 0.1;
+            killer.radius = 2000.0;
+            killer.period = 0.1;
+            world.add_color_killer(killer);
+            let deaths = world.stats.deaths_total;
+            world.step_tools(0.1);
+            world.run(2);
+            let scanned = world
+                .color_candidates
+                .iter()
+                .any(|candidate| candidate.id == victim);
+            (is_corpse, scanned, world.stats.deaths_total == deaths)
+        };
+        let (is_corpse, scanned, no_new_death) = scanned_corpse(true);
+        assert!(is_corpse, "with corpses on the body stays as a corpse");
+        assert!(scanned, "a corpse is a candidate for the killer");
+        assert!(no_new_death, "killing a corpse is no new death");
+        let (is_corpse, scanned, _) = scanned_corpse(false);
+        assert!(!is_corpse, "with corpses off the body bursts into meat");
+        assert!(!scanned, "nothing dead is scanned");
+    }
+
     #[test]
     fn color_killer_candidates_carry_the_games_body_colour_not_the_raw_pigment_genes() {
         use crate::tools::ColorKiller;
