@@ -1248,7 +1248,38 @@ pub struct EditorInput<'a> {
     pub measure: &'a dyn Fn(&str, f32) -> f32,
     /// The template library as `(file name, display name)`: the names the default bibites show.
     pub library: &'a [(String, String)],
+    /// What the canvas does to the editor (nothing at the capture's 1920 x 1080).
+    pub reflow: EditorReflow,
 }
+
+/// What a canvas that is not the capture's does to the places the editor puts itself, in reference px (the layout's solution for the nodes they follow, see
+/// `ui_layout`: the list and the preview share the width the window has more or less, the buttons hang from the right edge, the top stays at the top).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct EditorReflow {
+    /// The list's `Scroll View`: `[dx, dy, dw, dh]` of its left edge, top edge, width and height.
+    pub list: [f32; 4],
+    /// How far the buttons on the right (Start, Back, Save) move right.
+    pub right_dx: f32,
+    /// How far the Challenge tab's button (the last of the left row, flush with the list's right edge) moves right.
+    pub challenge_dx: f32,
+    /// The preview's square (`ZonePreview` under `Preview Holder`): `[dx, dy, dw, dh]`.
+    pub preview: [f32; 4],
+    /// How far the left and the right edge of the estimation lines (under the preview) move right.
+    pub estimation_dx: [f32; 2],
+}
+
+impl EditorReflow {
+    /// The preview's square in a canvas that is not the capture's (reference px, `x0, y0, x1, y1`, y down).
+    #[must_use]
+    pub fn preview_square(&self) -> [f32; 4] {
+        let [dx, dy, dw, dh] = self.preview;
+        let [x0, y0, x1, y1] = PREVIEW_SQUARE;
+        [x0 + dx, y0 + dy, x1 + dx + dw, y1 + dy + dh]
+    }
+}
+
+/// The preview's square in the capture (`ZonePreview` under `Preview Holder`), reference px, y down.
+pub const PREVIEW_SQUARE: [f32; 4] = [1173.0, 190.0, 1880.0, 897.0];
 
 /// Result of [`build`].
 pub struct EditorBuild {
@@ -1356,6 +1387,10 @@ pub fn build(captured: &Node, input: &EditorInput<'_>) -> Option<EditorBuild> {
     });
     if !groups.is_empty() {
         let dyn_input = DynInput {
+            reflow: dyn_panel::ListReflow {
+                dw: input.reflow.list[2],
+                dh: input.reflow.list[3],
+            },
             settings: &state.settings,
             state: &state.dyn_state,
             tps_defaults: input.tps_defaults,
@@ -1383,12 +1418,16 @@ pub fn build(captured: &Node, input: &EditorInput<'_>) -> Option<EditorBuild> {
                     .map(|(reference, text)| (*reference, text.as_str())),
             }),
         };
-        let viewport_h = SCROLL_GEOMETRY.viewport[3] - SCROLL_GEOMETRY.viewport[1];
+        let (scroll_geometry, wide_geometry) = (
+            SCROLL_GEOMETRY.grown(dyn_input.reflow.dw, dyn_input.reflow.dh),
+            WIDE_GEOMETRY.grown(dyn_input.reflow.dw, dyn_input.reflow.dh),
+        );
+        let viewport_h = scroll_geometry.viewport[3] - scroll_geometry.viewport[1];
         // The scroll bar only exists when the content does not fit.
-        let mut geometry = SCROLL_GEOMETRY;
+        let mut geometry = scroll_geometry;
         let mut list = dyn_panel::layout_list(&templates, &groups, &dyn_input, &geometry);
         if list.content_h <= viewport_h && tab != TAB_SIM && tab != TAB_ENERGY {
-            geometry = WIDE_GEOMETRY;
+            geometry = wide_geometry;
             // The rows of a tab without a scroll bar are 12 px wider (the zones tab's own).
             let wide = dyn_panel::find(captured, &|n: &Node| {
                 n.name == "ZoneEditorPanel" && n.path.contains("/Panels/")
@@ -1400,7 +1439,7 @@ pub fn build(captured: &Node, input: &EditorInput<'_>) -> Option<EditorBuild> {
             list = dyn_panel::layout_list(&wide, &groups, &dyn_input, &geometry);
         }
         // The tabs captured without a scroll bar borrow the simulation tab's when they need one.
-        let scrollbar = (geometry.content_x[1] == SCROLL_GEOMETRY.content_x[1]
+        let scrollbar = (geometry.content_x[1] == scroll_geometry.content_x[1]
             && !matches!(tab, TAB_SIM | TAB_ENERGY | TAB_BIBITES))
         .then(|| {
             dyn_panel::find(captured, &|n: &Node| {
@@ -1433,9 +1472,16 @@ pub fn build(captured: &Node, input: &EditorInput<'_>) -> Option<EditorBuild> {
 
     // Header buttons.
     let rect = |(x0, x1): (f32, f32)| [x0, BUTTON_Y.0, x1 - x0, BUTTON_Y.1 - BUTTON_Y.0];
+    let moved = |(x0, x1): (f32, f32), dx: f32| (x0 + dx, x1 + dx);
     for (index, span) in TAB_BUTTONS.iter().enumerate() {
+        // The Challenge button (the last) hangs from the list's right edge.
+        let dx = if index == TAB_CHALLENGE as usize {
+            input.reflow.challenge_dx
+        } else {
+            0.0
+        };
         hits.push(DynHit {
-            rect: rect(*span),
+            rect: rect(moved(*span, dx)),
             action: UiAction::DynTab(index as u8),
         });
     }
@@ -1445,7 +1491,7 @@ pub fn build(captured: &Node, input: &EditorInput<'_>) -> Option<EditorBuild> {
         (SAVE_BUTTON, MenuCommand::EditorSave),
     ] {
         hits.push(DynHit {
-            rect: rect(span),
+            rect: rect(moved(span, input.reflow.right_dx)),
             action: UiAction::Menu(command),
         });
     }
@@ -1472,6 +1518,7 @@ pub fn build(captured: &Node, input: &EditorInput<'_>) -> Option<EditorBuild> {
         {
             let size = info.texts.first().map_or(32.0, |t| t.font_size);
             if let Some([_, y0, x1, y1]) = dyn_panel::rect_of(info) {
+                let x1 = x1 + input.reflow.estimation_dx[1];
                 let left = x1 - (input.measure)(&text, size).ceil();
                 dyn_panel::set_rect(info, left, y0, x1, y1);
                 value_left = Some(left);
@@ -1483,7 +1530,7 @@ pub fn build(captured: &Node, input: &EditorInput<'_>) -> Option<EditorBuild> {
                 dyn_panel::find_mut(&mut root, &|n: &Node| in_line(n, "Text (TMP)"))
             && let Some([x0, y0, _, y1]) = dyn_panel::rect_of(label)
         {
-            dyn_panel::set_rect(label, x0, y0, left, y1);
+            dyn_panel::set_rect(label, x0 + input.reflow.estimation_dx[0], y0, left, y1);
         }
     }
     if let Some((nodes, popup_hits, popup_tips)) = creator {

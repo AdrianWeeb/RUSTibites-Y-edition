@@ -53,6 +53,34 @@ pub struct ListGeometry {
     pub bottom_pad: f32,
 }
 
+impl ListGeometry {
+    /// The geometry in a canvas where the list's view is `dw` wider and `dh` taller than in the capture (the layout's solution for the view's
+    /// `Scroll View`; a canvas that is smaller gives negative numbers). The view keeps at least [`MIN_VIEW_HEIGHT`] reference px.
+    #[must_use]
+    pub fn grown(mut self, dw: f32, dh: f32) -> Self {
+        let dh = dh.max(MIN_VIEW_HEIGHT - (self.viewport[3] - self.viewport[1]));
+        self.viewport[2] += dw;
+        self.viewport[3] += dh;
+        self.content_x[1] += dw;
+        self.scrollbar[0] += dw;
+        self.scrollbar[2] += dw;
+        self.scrollbar[3] += dh;
+        self
+    }
+}
+
+/// The least height (reference px) a list's view keeps in a canvas too low for the captured one.
+pub const MIN_VIEW_HEIGHT: f32 = 160.0;
+
+/// How much wider and taller a canvas that is not the capture's makes a list's view (reference px; see [`ListGeometry::grown`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ListReflow {
+    /// Width gained by the view.
+    pub dw: f32,
+    /// Height gained by the view.
+    pub dh: f32,
+}
+
 /// Geometry of the in-world dynamic settings panel.
 pub const DYN_GEOMETRY: ListGeometry = ListGeometry {
     viewport: VIEWPORT,
@@ -829,6 +857,8 @@ pub struct DynInput<'a> {
     pub edit: Option<&'a ValueEdit>,
     /// Zone lists, when the panel edits a scenario.
     pub lists: Option<ListsInput<'a>>,
+    /// What the canvas does to the list's view (nothing at the capture's 1920 x 1080).
+    pub reflow: ListReflow,
 }
 
 /// Result of [`build`].
@@ -851,6 +881,8 @@ pub fn state_key(input: &DynInput<'_>) -> u64 {
     input.state.scroll.to_bits().hash(&mut hasher);
     input.state.open_subs.hash(&mut hasher);
     input.tps_defaults.hash(&mut hasher);
+    input.reflow.dw.to_bits().hash(&mut hasher);
+    input.reflow.dh.to_bits().hash(&mut hasher);
     // The open edit field: its row, its text, whether it is selected and which blink the caret is in.
     input
         .edit

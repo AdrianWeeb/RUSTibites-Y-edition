@@ -2562,7 +2562,8 @@ pub fn build_with_extras(
         ANIMATION_GEOMETRY
     } else {
         DYN_GEOMETRY
-    };
+    }
+    .grown(input.reflow.dw, input.reflow.dh);
     let mut list = layout_list(&templates, &groups, input, &geometry);
     // `ScrollRect.verticalScrollbarVisibility = AutoHideAndExpandViewport`: when the content fits, the scroll bar is hidden and the viewport (so the
     // rows) is 25 wider (the Zones tab: 952 against 927).

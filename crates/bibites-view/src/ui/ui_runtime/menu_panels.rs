@@ -927,11 +927,11 @@ pub(super) fn emit_editor_zone_preview(
     frame: &mut UiFrame,
     shapes: &[crate::scenario_editor::PreviewShape],
     base: Rgba,
+    square: [f32; 4],
     scale: f32,
 ) {
-    /// The preview square (reference px): `ZonePreview` under `Preview Holder`.
-    const PARENT: [f32; 4] = [1173.0, 190.0, 1880.0, 897.0];
-    emit_zone_preview(frame, shapes, base, PARENT, scale);
+    // The preview square (reference px): `ZonePreview` under `Preview Holder`, where the canvas puts it (`EditorReflow::preview_square`).
+    emit_zone_preview(frame, shapes, base, square, scale);
 }
 
 /// The zone shapes of a `ZonePreview`: flat fills with the zone shader's colour and opacity on the
