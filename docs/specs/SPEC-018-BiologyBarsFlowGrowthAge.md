@@ -1,6 +1,6 @@
 # SPEC-018 — BiologyBarsFlowGrowthAge
 
-- **Estado:** en curso
+- **Estado:** cerrada
 - **Rama:** `fix/spec-018-biology-bars`
 - **Ítem:** — (reporte de tester, captura 1: barras del panel Biología)
 
@@ -27,16 +27,16 @@ Corregir tres fallos visuales de las barras del panel Biología que se ven en el
 | Etapa | Descripción | Commit |
 |---|---|---|
 | 0 | Reproducir y confirmar causa de 1 y 2 con `Here/` (sin código) | — |
-| 1 | Corregir el orden de dibujo o la marca de flow (si 1 se confirma) | hecha, sin hash aún |
-| 2 | Corregir la escala de growth/age (si 2 se confirma) | — |
-| 3 | Alineación de flow (solo si D2 aprobado) | — |
+| 1 | Corregir el orden de dibujo o la marca de flow (si 1 se confirma) | `43b85f6` |
+| 2 | Corregir la escala de growth/age (si 2 se confirma) | no aplica (sin defecto) |
+| 3 | Alineación de flow (solo si D2 aprobado) | no aplica (D2 no aprobado) |
 
 ## 5. Criterio de cierre
-- [ ] Tests de la sección 3 en verde
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/CHANGELOG.md` actualizado
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests de la sección 3 en verde
+- [x] `scripts\check.ps1` exit 0
+- [x] Invariantes de `AGENTS.md` auditadas
+- [x] `docs/CHANGELOG.md` actualizado
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
 ### Etapa 0 (lectura de `Here/`, sin código)
