@@ -130,8 +130,7 @@ impl std::fmt::Debug for UiAssets {
 
 impl UiAssets {
     /// No records and no textures: every sprite lookup misses, so drawing falls back to flat
-    /// rectangles. For tests of the layout and the hit regions.
-    #[cfg(test)]
+    /// rectangles. For tests of the layout and the hit regions (also the black-box ones in `tests/`).
     #[must_use]
     pub fn empty() -> Self {
         Self {
