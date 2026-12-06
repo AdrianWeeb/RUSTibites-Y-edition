@@ -548,6 +548,23 @@ mod tests {
         ]
     }
 
+    /// SPEC-017: the zoomed-out fit puts every time line at `bottom - pos - height * zoom`, with no half-pixel term.
+    #[test]
+    fn the_zoomed_out_fit_places_each_time_line_by_the_plain_formula() {
+        let mut view = View::default();
+        view.rebuild(&infos(), TreeSettings::default());
+        view.zoom_to(view.min_zoom());
+        let axis = crate::lineage_tree::time_axis();
+        let g = view.geometry();
+        let bottom = g.viewport[1] + g.viewport[3];
+        for i in -1..20 {
+            let height = axis.height_of_point(i, view.step());
+            let y = view.to_screen(0.0, height)[1];
+            let expected = bottom - view.pos[1] - height * view.zoom;
+            assert!((y - expected).abs() < 1e-3, "line {i}: {y} != {expected}");
+        }
+    }
+
     #[test]
     fn opening_fits_the_width_and_rests_on_now() {
         let mut view = View::default();
