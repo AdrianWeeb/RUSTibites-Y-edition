@@ -4,6 +4,7 @@ Una sección por hito, con sus specs y hashes. Método: `AGENTS.md`.
 
 ## Paridad
 
+- **SPEC-005 SenseInputPrecision (CORE-P0-4):** auditoría de `FieldOfView` y de `NEATBrain.UpdateSenses` contra Rust sin capturas: las rutas rápidas del test de visión (`target_in_view`, `FovSensor::test_in_view`) igualan bit a bit una transcripción literal de `TargetIsInView` en 60 000 casos (`f60073d`); las entradas de energía y vida son la división cruda del juego y el daño recibido conserva NaN como `Mathf.Min` (`f1100f8`). Sin verificar con capturas: la constante `DEG_TO_RAD_FACTOR` y la velocidad angular de un save (verificación local opcional con `sense_vs_game`).
 - **SPEC-001 SlowMotionSteps (CORE-P0-3):** velocidad por debajo de 1x como el juego (`fixedDeltaTime = base * speed`): `World::set_speed`, acumulador de pasos (`3, 3, 4` a 0.3x) con tolerancia 1e-3 de `1/n` (D25 en `DEVIATIONS.md`), `dt` de paso en cuerpos y física y checkpoint `0x010E`. Etapas: `06127d7` (auditoría), `abca3cb` y `d46f690` (velocidad y acumulador), `2cec9ce` (dt de paso).
 - **SPEC-002 SaveFloorAndDataBin (CORE-P0-5):** parámetros de reto (`challenge`) en `WorldContents`/`World`/`ScenarioData` y conservados al exportar save y escenario (`b76bc46`); `data.bin` exportado siempre con los cuatro bloques desde el estado vivo (`84f0d84`); suelo de carga `0.4.0.0` como el juego, con las migraciones `pelletSpawner` → zonas (`< 0.5a4`) y `plantGrowth` → `pelletGrowth` (`< 0.5.0.6`) (`cef19c1`).
 

@@ -1592,6 +1592,144 @@ mod tests {
         assert!(almost(view.distance, 179.0));
     }
 
+    // ----- SPEC-005: the fast paths of the FOV test are the game's test -----
+
+    /// `FieldOfView.TargetIsInView` written the game's way with no early rejection at all: the reference the two optimised tests (`target_in_view` and
+    /// `FovSensor::test_in_view`, which skip the arc cosine for clearly unseen candidates) must equal bit for bit.
+    fn literal_target_in_view(
+        subject_pos: Vec2,
+        up: Vec2,
+        params: &FovParams,
+        target_pos: Vec2,
+        object_radius: f32,
+    ) -> Option<InView> {
+        let dir = target_pos - subject_pos;
+        let distance = unity::magnitude(dir);
+        if f64::from(distance) - f64::from(object_radius) > f64::from(params.view_radius) {
+            return None;
+        }
+        let half_angle = params.view_angle / 2.0;
+        let angle = unity::signed_angle(up, dir);
+        if angle.abs() < half_angle {
+            let effective = unity::max(
+                (f64::from(distance) - f64::from(object_radius)) as f32,
+                0.001,
+            );
+            return Some(InView {
+                distance: effective,
+                angle_deg: angle,
+                direction: unity::normalized(dir) * effective,
+            });
+        }
+        let cone = unity::cos(
+            (unity::DEG_TO_RAD_FACTOR * (f64::from(angle.abs()) - f64::from(half_angle))) as f32,
+        );
+        let k1 = (2.0 * f64::from(distance) * f64::from(cone)) as f32;
+        let k2 = (f64::from(distance) * f64::from(distance)
+            - f64::from(object_radius) * f64::from(object_radius)) as f32;
+        let discriminant = (f64::from(k1) * f64::from(k1) - 4.0 * f64::from(k2)) as f32;
+        if discriminant <= 0.0 {
+            return None;
+        }
+        let root = f64::from(discriminant).sqrt() as f32;
+        let effective = unity::max(0.001, (f64::from(k1) / 2.0 - f64::from(root) / 2.0) as f32);
+        if effective > params.view_radius {
+            return None;
+        }
+        let clamped = (f64::from(unity::sign(angle)) * f64::from(params.view_angle) / 2.0) as f32;
+        Some(InView {
+            distance: effective,
+            angle_deg: clamped,
+            direction: unity::rotate(up, (unity::DEG_TO_RAD_FACTOR * f64::from(clamped)) as f32)
+                * effective,
+        })
+    }
+
+    fn same_view(a: Option<InView>, b: Option<InView>) -> bool {
+        match (a, b) {
+            (None, None) => true,
+            (Some(a), Some(b)) => {
+                a.distance.to_bits() == b.distance.to_bits()
+                    && a.angle_deg.to_bits() == b.angle_deg.to_bits()
+                    && a.direction.x.to_bits() == b.direction.x.to_bits()
+                    && a.direction.y.to_bits() == b.direction.y.to_bits()
+            }
+            _ => false,
+        }
+    }
+
+    #[test]
+    fn fast_view_tests_equal_the_literal_game_test() {
+        // splitmix64: a fixed stream, so a failure names the same case every run.
+        let mut state = 0x5EED_0005_u64;
+        let mut next = move || {
+            state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            ((z ^ (z >> 31)) >> 40) as f32 / (1u64 << 24) as f32
+        };
+        let angles = [20.0, 75.0, 120.0, 179.0, 180.0, 200.0, 225.0, 300.0, 360.0];
+        let mut visible = 0usize;
+        let mut cone_edge = 0usize;
+        for case in 0..60_000 {
+            let view_angle = angles[(next() * angles.len() as f32) as usize % angles.len()];
+            let params = FovParams {
+                view_radius: 5.0 + next() * 300.0,
+                view_angle,
+                ..FovParams::game_defaults()
+            };
+            let subject = Vec2::new(next() * 400.0 - 200.0, next() * 400.0 - 200.0);
+            let up = unity::transform_up(next() * std::f32::consts::TAU);
+            // Candidates around the subject, a third of them hugging the cone edge, and radii from nothing to a large body.
+            let mut bearing = (next() * 2.0 - 1.0) * std::f32::consts::PI;
+            if case % 3 == 0 {
+                let edge = view_angle / 2.0 * std::f32::consts::PI / 180.0;
+                bearing = edge.copysign(bearing) + (next() - 0.5) * 0.02;
+            }
+            let reach = params.view_radius * (0.05 + next() * 1.3);
+            let (sin, cos) = bearing.sin_cos();
+            let heading = Vec2::new(up.x * cos - up.y * sin, up.x * sin + up.y * cos);
+            let target = subject + heading * reach;
+            let radius = if case % 5 == 0 {
+                next() * 60.0
+            } else {
+                next() * 6.0
+            };
+
+            let literal = literal_target_in_view(subject, up, &params, target, radius);
+            let direct = target_in_view(subject, up, &params, target, radius);
+            let sensor = FovSensor::new(
+                subject,
+                up,
+                params,
+                FovMask {
+                    bibite: true,
+                    plant: true,
+                    meat: true,
+                },
+            );
+            let fast = sensor.test_in_view(target, radius);
+            assert!(
+                same_view(literal, direct),
+                "case {case}: target_in_view {direct:?} != literal {literal:?} ({params:?} up {up:?} subject {subject:?} target {target:?} r {radius})"
+            );
+            assert!(
+                same_view(literal, fast),
+                "case {case}: FovSensor::test_in_view {fast:?} != literal {literal:?} ({params:?} up {up:?} subject {subject:?} target {target:?} r {radius})"
+            );
+            if let Some(view) = literal {
+                visible += 1;
+                if view.angle_deg.abs() == view_angle / 2.0 {
+                    cone_edge += 1;
+                }
+            }
+        }
+        // The cases must reach both branches, or the equality above proves little.
+        assert!(visible > 10_000, "only {visible} visible cases");
+        assert!(cone_edge > 500, "only {cone_edge} cone-edge cases");
+    }
+
     // ----- weights / accumulators -----
 
     #[test]
