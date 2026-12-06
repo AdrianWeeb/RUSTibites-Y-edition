@@ -1931,6 +1931,52 @@ mod tests {
         assert!(world.stats.deaths_total >= 1);
     }
 
+    /// `OverlapCircleNonAlloc` finds colliders, not centres (`ColorKiller.cs:80`): a bibite whose body touches the circle while its
+    /// centre is outside it is a victim; one the circle does not reach is spared.
+    #[test]
+    fn color_killer_reaches_a_bibite_whose_collider_touches_but_whose_centre_is_outside() {
+        use crate::tools::ColorKiller;
+        let centre_distance = 300.0;
+        let killed_with_radius = |radius_of: &dyn Fn(f32) -> f32| {
+            let mut world =
+                World::new(default_settings(), ScenarioData::default(), 17).expect("world");
+            let blue = spawn_test_bibite(&mut world, Vec2::new(0.0, centre_distance));
+            let length = {
+                let record = world.bibites.get_mut(blue).unwrap();
+                record.genome.set_gene(Gene::ColorR, 0.0);
+                record.genome.set_gene(Gene::ColorG, 0.0);
+                record.genome.set_gene(Gene::ColorB, 1.0);
+                record.color = [0.0, 0.0, 1.0];
+                record.body.geometry.body_length
+            };
+            let radius = radius_of(length);
+            let mut killer = ColorKiller::new(1, Vec2::ZERO);
+            killer.hue = 0.0;
+            killer.tolerance = 0.1;
+            killer.radius = radius;
+            killer.period = 0.1;
+            world.add_color_killer(killer);
+            let touches = world
+                .bibites
+                .get(blue)
+                .unwrap()
+                .touches_circle(Vec2::ZERO, radius);
+            world.step_tools(0.1);
+            world.run(3);
+            let dead = world
+                .bibites
+                .get(blue)
+                .is_none_or(|record| record.body.dead || record.body.dying);
+            (touches, dead)
+        };
+        let (touches, dead) = killed_with_radius(&|length| centre_distance - 0.25 * length);
+        assert!(touches, "the circle reaches the body's collider");
+        assert!(dead, "a collider inside the circle is a victim");
+        let (touches, dead) = killed_with_radius(&|length| centre_distance - 3.0 * length);
+        assert!(!touches, "the circle stops short of the body");
+        assert!(!dead, "no contact, no victim");
+    }
+
     #[test]
     fn color_killer_candidates_carry_the_games_body_colour_not_the_raw_pigment_genes() {
         use crate::tools::ColorKiller;

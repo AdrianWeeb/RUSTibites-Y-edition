@@ -788,9 +788,8 @@ impl ToolStore {
                 let Tool::Killer(killer) = &self.tools[index] else {
                     continue;
                 };
-                if candidate.pos.distance(killer.base.pos) > killer.radius {
-                    continue;
-                }
+                // No distance-to-centre filter here: `OverlapCircleNonAlloc` (`ColorKiller.cs:80`) finds colliders, and
+                // the world only hands over the bibites whose colliders touch the circle.
                 self.kill_scanned[slot] += 1;
                 // Rainbow/translucent bibites are partly immune
                 // (`Random.value > bodyColor.a`).
