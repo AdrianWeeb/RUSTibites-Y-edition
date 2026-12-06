@@ -14,7 +14,7 @@ Referencia: `UIScripts/BibiteBrainEditor.cs`, `UIScripts/BrainEditorScroll.cs`, 
 - **D2:** headless y deterministas (sin ventana ni temporización real).
 
 ### Decisiones abiertas
-1. **Capa de inyección:** macroquad no ofrece inyección de eventos; ¿existe ya una abstracción de entrada en `host/` que se pueda simular, o hay que crearla (posible refactor estructural, que iría en su propio commit)?
+1. **Capa de inyección (resuelta):** no existe una abstracción de entrada simulable en `host/`; se crea (etapa 2), en commit propio si implica refactor estructural.
 2. **Cobertura mínima:** ¿basta añadir/conectar/borrar nodo + pan/zoom de linaje, o se incluyen deshacer, selección múltiple y atajos de teclado?
 
 ## 3. Pruebas

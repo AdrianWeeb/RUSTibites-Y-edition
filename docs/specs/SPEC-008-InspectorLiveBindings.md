@@ -1,6 +1,6 @@
 # SPEC-008 — InspectorLiveBindings
 
-- **Estado:** en curso (aprobada por el usuario con «redáctalo y procede»)
+- **Estado:** cerrada
 - **Rama:** `feat/spec-008-inspector-live-bindings`
 - **Ítem:** UI-P0-3 de `docs/PARITY_REMAINING.md`
 
@@ -31,7 +31,7 @@ Textos activos bajo `BibitePanels/` y `statusbars/` en las capturas nativas `def
 Hallazgo: no quedan «marcadores estáticos» por cablear en las rutas auditadas; la brecha real es la **falta de pruebas ejecutables sin `testdata/`** y D2, no verificado. Cualquier fallo que los tests nuevos destapen se corrige en la misma spec.
 
 ## 4. Pruebas
-En `crates/bibites-view/src/ui/ui_runtime/tests.rs`, con un fixture sintético (mundo inicial `LoadedWorld::load(None, …)` + la captura nativa versionada; si la captura falta, el test falla, no se omite):
+En `crates/bibites-view/src/ui/ui_runtime/inspector_live_tests.rs` (6 tests), con un fixture sintético (mundo inicial `LoadedWorld::load(None, …)` + la captura nativa versionada; si la captura falta, el test falla, no se omite):
 1. Bibite seleccionada: cambiar salud/energía/madurez/edad/flujo/estadísticas en el estado → texto y rellenos renderizados cambian igual (Stats, Biology, barras de estado).
 2. Cerebro: cambiar el valor de una neurona → el diagrama y los contadores siguen al estado.
 3. Huevo seleccionado: progreso de eclosión, energía almacenada y estadísticas siguen al estado.
@@ -40,17 +40,17 @@ En `crates/bibites-view/src/ui/ui_runtime/tests.rs`, con un fixture sintético (
 ## 5. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Spec y auditoría (esta sección 3) | — |
-| 2 | Fixture sintético + test 1 (Stats, Biology, barras de estado) | — |
-| 3 | Test 2 (cerebro) | — |
-| 4 | Tests 3-4 (huevo y D2) + correcciones | — |
+| 1 | Spec y auditoría (esta sección 3) | `4e3edac` |
+| 2 | Fixture sintético + test 1 (Stats, Biology, barras de estado) | `4e3edac` |
+| 3 | Test 2 (cerebro) | `4e3edac` |
+| 4 | Tests 3-4 (huevo y D2) + correcciones | `4e3edac` |
 
 ## 6. Criterio de cierre
-- [ ] Tests sintéticos de la sección 4 en verde
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/PARITY_REMAINING.md` y `docs/CHANGELOG.md` actualizados
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests sintéticos de la sección 4 en verde
+- [x] `scripts\check.ps1` exit 0
+- [x] Invariantes de `AGENTS.md` auditadas
+- [x] `docs/PARITY_REMAINING.md` y `docs/CHANGELOG.md` actualizados
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 7. Registro
-Hashes de etapa y notas de auditoría.
+Etapas 1-4 en un solo commit `4e3edac` (solo tests y spec; los tests no destaparon fallos: no se tocó código de producción). `scripts\check.ps1` verde. El test de neurona viva sigue en `inspector_brain.rs` (hover).
