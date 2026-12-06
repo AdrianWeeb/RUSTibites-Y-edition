@@ -99,6 +99,8 @@ target\perf\rustibites.exe bench --bibites 10000 --pellets 20000 --ticks 100 --r
 
 Local saves are measured with `bench --scenario <save.zip>` and are never committed.
 
+In the window: set `RUSTIBITES_LOG_FRAMES=1` and run `rustibites-view <save.zip> --speed 5 --fit world`; once a second it prints fps, ticks/s and the ms per frame of each part (`join` is the wait for the ticks). Point `RUSTIBITES_DATA_DIR` at a scratch folder to fix the settings (`Minimum FPS` is otherwise inherited from the installed game).
+
 The human output also prints the stages inside `sensing`, the senses due per tick and the island sizes of the solver. A pass whose largest island holds most of the bodies cannot be split among workers.
 
 ## Tier 2: ignored audits (`perf_*` tests, no profiler needed)

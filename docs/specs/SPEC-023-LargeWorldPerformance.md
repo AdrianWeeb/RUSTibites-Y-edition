@@ -46,6 +46,7 @@ Sin referencia nueva en `Here/`: no cambia ningún comportamiento de simulación
 | 4 | Turnos de pass-b en orden denso (boca y agarre, ≈21 % en Blood Ocean): al pool los que no comparten estado | — |
 | 5 | Registro de bibite (≈2 KB): separar datos calientes y fríos para `body`, `sensing` y el puente de física | — |
 | 6 | Solver: según el histograma de islas, reducir el coste de armarlas y resolver juntas las pequeñas; si domina una isla gigante, se documenta y se cierra sin código | — |
+| 7 | Medición del visor (pedida por el usuario, se hace tras la 3): `RUSTIBITES_LOG_FRAMES` con Blood Ocean y el mundo `Test` a x2, x5, x10 y x100, con la vista inicial y con el mundo entero. Solo mide; un cambio de dibujo requiere ampliar el alcance antes | medida, sin código |
 
 Una etapa por sesión. Las etapas 2–6 se reordenan según lo que mida la etapa 1. Si una se atasca, pasa a su propia spec.
 
@@ -95,3 +96,21 @@ Lo que decide las etapas siguientes (una ejecución por caso):
 - **Escritura en serie en vez del pool:** 0,26 contra 0,30 ms con 6 hilos, un 4 % de la fase. Liberar las cachés de visión antiguas no pesa.
 - **`hash-refresh` en el pool** (prototipo: actualizar en sitio y dejar en serie los que cambian de celda): 0,49 contra 0,18 ms, peor. Una variante que no recorra toda la rejilla exigiría `unsafe`; no se probó.
 - Lo que queda (lista de pendientes, hash y escritura) son accesos a registros y entradas dispersos: es materia de la etapa 5.
+
+**Etapa 7 (medida, sin código).** Visor en perfil `perf`, ventana 1920x1080 en pantalla de 145 Hz, `RUSTIBITES_LOG_FRAMES=1`, una ejecución de 20 s por caso, mediana de las líneas de un segundo tras el arranque. `Test` = 212 bibites y 17k pellets.
+
+| Mundo y vista | Velocidad | fps / tps (por defecto) | fps / tps con `--sim-thread` |
+|---|---|---|---|
+| Blood Ocean, mundo entero | x2 | 116 / 41 | 145 / 40 |
+| Blood Ocean, mundo entero | x5 | 46 / 101 | 145 / 71 |
+| Blood Ocean, mundo entero | x10, x100 | 5 / 125 | 145 / 71 |
+| Blood Ocean, vista inicial | x5 | 99 / 101 | 145 / 74 |
+| Blood Ocean, vista inicial | x10, x100 | 5 / 121 | 145 / 74 y 114 |
+| `Test`, ambas vistas | x2, x5, x10 | 145 / 40, 101, 201 | 145 / igual |
+| `Test`, ambas vistas | x100 | 6 / 1.650–1.695 | 145 / 1.610–1.630 |
+
+- **Los 5 fps los fija un ajuste:** el visor hereda `Minimum FPS = 5` de las preferencias del juego instalado (el valor propio es 15). Cuando la velocidad pedida no cabe, el cuadro espera lotes de ticks de hasta 190 ms (`join`).
+- **Con `Minimum FPS = 30`:** Blood Ocean x10 37 fps / 110 tps, x100 34 / 119; `Test` x100 32 / 1.595. De 5 a 33–37 fps a cambio de un 5–12 % de tps.
+- **Dibujo y escena no son el cuello:** juntos suman 7 ms o menos por cuadro; el resto es esperar a los ticks.
+- **`--sim-thread`** mantiene 145 fps, pero en Blood Ocean pierde tps (71–114 contra 101–125).
+- **Fallo de dibujo (fuera de alcance):** macroquad recorta cada lote a 10.000 vértices y 5.000 índices (`geometry() exceeded max drawcall size`), y `gpu.rs` junta hasta 60.000 vértices de bibites y 16.000 puntos. Con muchas entidades en pantalla la ventana deja sin pintar parte de ellas; confirmado comparando con `--screenshot`. Los tiempos de `draw scene` de arriba son por tanto menores que los de un dibujo completo.
