@@ -1,6 +1,6 @@
 # SPEC-014 — VisualShaderPolish
 
-- **Estado:** en curso
+- **Estado:** cerrada (la etapa 3 se saca a [SPEC-017](SPEC-017-LineageZoomOffset.md))
 - **Rama:** `feat/spec-014-visual-shader-polish`
 - **Ítem:** UI-P1-3 de `docs/PARITY_REMAINING.md`
 
@@ -30,16 +30,16 @@ Headless en `crates/bibites-view/src/host/tests.rs` y `crates/bibites-view/src/r
 |---|---|---|
 | 1 | Auditoría: DXBC disponible, globals del parallax en `BackgroundManager`, capturas de referencia | sin commit (ver registro) |
 | 2 | Exportador de sprites: `SpriteGeneratorSavePath` y Output Pixel Ratio (test 3) | hecha, ver registro |
-| 3 | Árbol de linaje 0,5 px (test 2) | abierta: causa no identificada, ver registro |
+| 3 | Árbol de linaje 0,5 px (test 2) | sacada a [SPEC-017](SPEC-017-LineageZoomOffset.md): causa no identificada, requiere medición en Rust |
 | 4 | Parallax del fondo experimental (test 1) | hecha, ver registro |
 | 5 | Sinapsis (test 1), zona de radio, láser y partículas de Red Death (test 1) | hecha, ver registro |
 
 ## 5. Criterio de cierre
-- [ ] Tests sintéticos de la sección 3 en verde
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/PARITY_REMAINING.md` y `docs/CHANGELOG.md` actualizados
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests sintéticos de la sección 3 en verde (tests 1 y 3; test 2 movido a SPEC-017)
+- [x] `scripts\check.ps1` exit 0 (antes de la fusión)
+- [x] Invariantes de `AGENTS.md` auditadas (`synapse.rs` en `render/internals_shaders/`, dentro de las carpetas permitidas)
+- [x] `docs/PARITY_REMAINING.md` y `docs/CHANGELOG.md` actualizados
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
 - **Etapa 1 (auditoría):** no hay DXBC en el repo ni capturas del juego; `Here/` solo trae C#. `BackgroundManager.cs` no fija globals de cámara para el parallax (solo `_SimSize`, `_ShadeFadeDistance`, `_ShadeStart`, `_ShadeEnd`), así que los valores de cámara del puerto son estimados, como dice la spec. El tablero citaba `SpriteExporter.cs`; la fuente real es `SpriteGenerator.cs`.
@@ -50,4 +50,5 @@ Headless en `crates/bibites-view/src/host/tests.rs` y `crates/bibites-view/src/r
   - Sinapsis: `synapseActivation`, pase de píxel 4, desensamblado con `shader_asm.py` y traducido con `dxbc_to_rust_tex.py` a `internals_shaders/synapse.rs` (`synapse_pixel`). Golden `the_synapse_program_golden_at_fixed_inputs` (tolerancia 0) con una mancha radial sintética. No está conectado al editor de cerebro: el editor pinta las conexiones con `synapse_colour`, y el juego enlaza la textura y `cb0[4].x` (sesgo) de otra forma que no he podido comprobar. Se anota como D28.
   - Zona de radio y láser: ya usan `radio_pixel` y `laser_pixel` del juego; la pasada de la etapa 5 no cambia nada en ellos.
   - Partículas de Red Death: no tienen shader propio (son un sistema de partículas en CPU que imita `ColorModule` y `SizeModule`). Sus tests existentes cubren color, tamaño y desvanecimiento (`phero_particles.rs`). No hay golden nuevo.
-- **Etapa 3 (sigue abierta):** la fórmula de ajuste coincide con C# y no contiene ningún desfase. Si el desfase de 0,5 px existe en el juego, viene del redondeo de píxel de Unity al pintar el canvas; eso no se puede medir sin una captura del árbol alejado. El test 2 no se ha escrito. Con esto la spec no cierra: queda `en curso`.
+- **Cierre de la spec:** la etapa 3 (desfase de 0,5 px) no tiene causa ni test; se saca a [SPEC-017](SPEC-017-LineageZoomOffset.md) según el método de `AGENTS.md`. Esta spec cierra con las etapas 2, 4 y 5 hechas (commits `4bb201e`, `051b022`, merge `9204c75` en `develop`). El test 2 del apartado 3 pasa a SPEC-017.
+- **Etapa 3 (detalle):** la fórmula de ajuste coincide con C# y no contiene ningún desfase. Si el desfase de 0,5 px existe en el juego, viene del redondeo de píxel de Unity al pintar el canvas; eso no se puede medir sin una captura del árbol alejado. El test 2 no se ha escrito. Con esto la spec no cierra: queda `en curso`.

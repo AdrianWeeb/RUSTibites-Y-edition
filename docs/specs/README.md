@@ -3,7 +3,7 @@
 Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`template/SPEC-000-Template.md`](template/SPEC-000-Template.md).
 `docs/spec/` (singular) contiene las specs históricas por módulo y no se mezcla con este índice.
 
-**Foco actual:** lote 1 cerrado (SPEC-002, SPEC-003, SPEC-007, SPEC-011, SPEC-012, SPEC-013 y SPEC-015), SPEC-004, SPEC-005, SPEC-006, SPEC-008, SPEC-009 y SPEC-010. En curso: SPEC-014 (etapas 2, 4 y 5 hechas; queda la 3, el desfase de 0,5 px del linaje, pendiente de una captura del juego). Una etapa o spec por chat.
+**Foco actual:** lote 1 cerrado (SPEC-002, SPEC-003, SPEC-007, SPEC-011, SPEC-012, SPEC-013 y SPEC-015), SPEC-004, SPEC-005, SPEC-006, SPEC-008, SPEC-009, SPEC-010 y SPEC-014 cerradas. Borrador: SPEC-017 (desfase de 0,5 px del linaje, requiere medir en Rust). Una etapa o spec por chat.
 
 | Spec | Título | Estado | Ítem de `PARITY_REMAINING.md` |
 |---|---|---|---|
@@ -20,7 +20,8 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-011](SPEC-011-PelletRotationAndSpawnSpecies.md) | PelletRotationAndSpawnSpecies | cerrada | CORE-P1-2 |
 | [SPEC-012](SPEC-012-SliderHandleCapture.md) | SliderHandleCapture | cerrada | UI-P1-1 |
 | [SPEC-013](SPEC-013-SettingsPopupsAndTooltips.md) | SettingsPopupsAndTooltips | cerrada | UI-P1-2 |
-| [SPEC-014](SPEC-014-VisualShaderPolish.md) | VisualShaderPolish | en curso | UI-P1-3 |
+| [SPEC-014](SPEC-014-VisualShaderPolish.md) | VisualShaderPolish | cerrada | UI-P1-3 |
+| [SPEC-017](SPEC-017-LineageZoomOffset.md) | LineageZoomOffset | borrador | UI-P1-3 (etapa 3 de SPEC-014) |
 | [SPEC-015](SPEC-015-TooltipCoverage.md) | TooltipCoverage | cerrada | — (fallo nuevo) |
 
 UI-P1-4 (informes de testers sin reproducir) no tiene spec: se abre cuando haya datos de reproducción.
