@@ -630,20 +630,31 @@ impl World {
                 continue;
             }
             let accumulator = acc_entry(&mut self.red_bibite_acc, id, bloom.base_damage);
+            // A retired entry (NaN): the bibite died in the bloom, so it is out of the damage list until it leaves and
+            // enters again.
+            if accumulator.is_nan() {
+                continue;
+            }
             let damage = bloom.damage_tick(accumulator);
-            // Corpses stay in the bloom's damage list too: `Hurting` on a dead
-            // body below zero health bursts it into meat
-            // (`RedDeathBloomManager.cs:237-252`, `BibiteBody.cs:762-777`).
-            let report = match self.bibites.get_mut(id) {
-                Some(record) => record.body.hurt(damage),
+            // `Hurting` on a dead body below zero health bursts it into meat (`BibiteBody.cs:762-777`).
+            let (report, was_dead) = match self.bibites.get_mut(id) {
+                Some(record) => (record.body.hurt(damage), record.body.dead),
                 None => continue,
             };
             if report.exploded {
                 self.bibites
                     .explode_corpse(id, &mut self.pellets, &mut self.rng, &self.settings);
                 remove_acc(&mut self.red_bibite_acc, id);
-            } else if report.died {
-                self.bibites.kill(id, DeathCause::Hazard);
+            } else {
+                if report.died {
+                    self.bibites.kill(id, DeathCause::Hazard);
+                }
+                // `if (bibiteBody.dead) bibiteDamages.Remove(bibiteBody)` (`RedDeathBloomManager.cs:173-176`): a corpse
+                // takes one hit and is out of the list; only a new `OnTriggerEnter2D` adds it again, which here is
+                // crossing the safe radius.
+                if report.died || was_dead {
+                    *acc_entry(&mut self.red_bibite_acc, id, bloom.base_damage) = f32::NAN;
+                }
             }
         }
         // Pellets.

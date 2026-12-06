@@ -986,6 +986,47 @@ mod tests {
         assert!(world.zones.zones[0].owned_pellets.is_empty());
     }
 
+    /// A chunk ripped off a zone's pellet becomes a child of that zone's holder at the end of the step (`MatterPellet.RipChunkOff`).
+    #[test]
+    fn a_ripped_chunk_is_handed_to_the_zone_of_its_pellet() {
+        use crate::pellet::MaterialKind;
+        use crate::zone::{SpawnDistribution, ZoneConfig, ZoneStore};
+        let bounds = WorldBounds::new(100.0);
+        let globals = globals_with(ZoneGlobals::game_defaults(), |settings| {
+            settings.independents.biomass_density = 0.1;
+        });
+        let config = zone_with(ZoneConfig::default_zone(), |zone| {
+            zone.radius_is_relative = false;
+            zone.radius_absolute = 10.0;
+            zone.distribution = SpawnDistribution::Flat;
+        });
+        let zones = ZoneStore::from_configs(vec![config], bounds, globals, 1);
+        let mut world = World::from_zone_store(bounds, zones, 1);
+        let zone_id = world.zones.zones[0].id;
+        let id = world
+            .spawn_pellet(PelletSpawn {
+                material: MaterialKind::Plant,
+                amount: 6.0,
+                pos: Vec2::ZERO,
+                velocity: Vec2::ZERO,
+                rotation: 0.0,
+                angular_velocity: 0.0,
+                owner_zone: Some(zone_id),
+                held: false,
+            })
+            .expect("spawn");
+        let mut rng = crate::rng::Rng::from_seed(3);
+        let chunk = world
+            .pellets
+            .rip_chunk(id, 2.0, Some(Vec2::X), 0.1, &mut rng)
+            .expect("rip")
+            .new_pellet;
+        world.tick();
+        let zone = &world.zones.zones[0];
+        assert!(zone.owned_pellets.contains(&chunk) && zone.chunk_pellets.contains(&chunk));
+        assert!(world.pellets.take_ripped_chunks().is_empty(), "drained");
+    }
+
     #[test]
     fn world_phero_tower_syncs_spot_and_hash() {
         use crate::math::PI;
@@ -1890,6 +1931,52 @@ mod tests {
         assert!(world.stats.deaths_total >= 1);
     }
 
+    /// `OverlapCircleNonAlloc` finds colliders, not centres (`ColorKiller.cs:80`): a bibite whose body touches the circle while its
+    /// centre is outside it is a victim; one the circle does not reach is spared.
+    #[test]
+    fn color_killer_reaches_a_bibite_whose_collider_touches_but_whose_centre_is_outside() {
+        use crate::tools::ColorKiller;
+        let centre_distance = 300.0;
+        let killed_with_radius = |radius_of: &dyn Fn(f32) -> f32| {
+            let mut world =
+                World::new(default_settings(), ScenarioData::default(), 17).expect("world");
+            let blue = spawn_test_bibite(&mut world, Vec2::new(0.0, centre_distance));
+            let length = {
+                let record = world.bibites.get_mut(blue).unwrap();
+                record.genome.set_gene(Gene::ColorR, 0.0);
+                record.genome.set_gene(Gene::ColorG, 0.0);
+                record.genome.set_gene(Gene::ColorB, 1.0);
+                record.color = [0.0, 0.0, 1.0];
+                record.body.geometry.body_length
+            };
+            let radius = radius_of(length);
+            let mut killer = ColorKiller::new(1, Vec2::ZERO);
+            killer.hue = 0.0;
+            killer.tolerance = 0.1;
+            killer.radius = radius;
+            killer.period = 0.1;
+            world.add_color_killer(killer);
+            let touches = world
+                .bibites
+                .get(blue)
+                .unwrap()
+                .touches_circle(Vec2::ZERO, radius);
+            world.step_tools(0.1);
+            world.run(3);
+            let dead = world
+                .bibites
+                .get(blue)
+                .is_none_or(|record| record.body.dead || record.body.dying);
+            (touches, dead)
+        };
+        let (touches, dead) = killed_with_radius(&|length| centre_distance - 0.25 * length);
+        assert!(touches, "the circle reaches the body's collider");
+        assert!(dead, "a collider inside the circle is a victim");
+        let (touches, dead) = killed_with_radius(&|length| centre_distance - 3.0 * length);
+        assert!(!touches, "the circle stops short of the body");
+        assert!(!dead, "no contact, no victim");
+    }
+
     #[test]
     fn color_killer_candidates_carry_the_games_body_colour_not_the_raw_pigment_genes() {
         use crate::tools::ColorKiller;
@@ -1953,6 +2040,89 @@ mod tests {
         world.run(20);
         let after = world.pellets.get(pellet).map_or(0.0, |view| view.amount);
         assert!(after < before, "bloom should remove pellet amount");
+    }
+
+    /// `RedDeathBloomManager.cs:161-178`: a bibite that is dead after its `Hurting` leaves the damage list, so a corpse takes one
+    /// hit and no more, until it leaves the trigger and enters again (crossing the safe radius here).
+    #[test]
+    fn red_death_hits_a_corpse_once_until_it_re_enters() {
+        let mut world = World::new(default_settings(), ScenarioData::default(), 19).expect("world");
+        let corpse = spawn_test_bibite(&mut world, Vec2::new(2500.0, 0.0));
+        {
+            let record = world.bibites.get_mut(corpse).unwrap();
+            record.body.dead = true;
+            record.is_corpse = true;
+            record.body.health.amount = record.body.health.max_amount;
+        }
+        world.red_death_mut().set_enabled(true);
+        world.red_death_mut().set_fill(0.75); // safe radius 2000
+        let health = |world: &World| world.bibites.get(corpse).unwrap().body.health.amount;
+        let full = health(&world);
+        // The first interval is the one hit.
+        assert!(world.step_red_death_timer(0.5));
+        world.step_red_death_phase(0.5);
+        let after_first = health(&world);
+        assert!(after_first < full, "the corpse takes the first hit");
+        for _ in 0..2 {
+            world.step_red_death_phase(0.5);
+            assert_eq!(health(&world), after_first, "and no hit after it");
+        }
+        // Leaving and entering again is a new `OnTriggerEnter2D`.
+        world.bibites.get_mut(corpse).unwrap().pos = Vec2::ZERO;
+        world.step_red_death_phase(0.5);
+        world.bibites.get_mut(corpse).unwrap().pos = Vec2::new(2500.0, 0.0);
+        world.step_red_death_phase(0.5);
+        assert!(health(&world) < after_first, "a new entry is hit again");
+    }
+
+    /// A bibite that dies of the bloom is not seeded again the next interval.
+    #[test]
+    fn red_death_does_not_seed_a_bibite_it_killed() {
+        let mut world = World::new(default_settings(), ScenarioData::default(), 19).expect("world");
+        let victim = spawn_test_bibite(&mut world, Vec2::new(2500.0, 0.0));
+        world.bibites.get_mut(victim).unwrap().body.health.amount = 0.001;
+        world.red_death_mut().set_enabled(true);
+        world.red_death_mut().set_fill(0.75);
+        world.step_red_death_phase(0.5);
+        assert!(world.bibites.get(victim).unwrap().body.dying);
+        world.bibites.resolve_pending_deaths(
+            &mut world.pellets,
+            &world.settings,
+            &mut world.rng,
+            &mut Vec::new(),
+        );
+        let corpse_health = world.bibites.get(victim).unwrap().body.health.amount;
+        world.step_red_death_phase(0.5);
+        assert_eq!(
+            world.bibites.get(victim).unwrap().body.health.amount,
+            corpse_health,
+            "the dead victim is out of the damage list"
+        );
+    }
+
+    /// `safeRadius` and the `RadTower` taper keep the game's `f32` / double steps bit for bit.
+    #[test]
+    fn red_death_radius_and_rad_taper_keep_the_games_float_steps() {
+        let mut world = World::new(default_settings(), ScenarioData::default(), 19).expect("world");
+        world.red_death_mut().set_enabled(true);
+        for fill in [0.1_f32, 0.3, 0.75] {
+            world.red_death_mut().set_fill(fill);
+            let shade_end = world.red_death().shade_end;
+            let t_radius = 1.0_f32 - (1.0_f32 - fill).sqrt();
+            assert_eq!(
+                world.red_death().safe_radius.to_bits(),
+                (shade_end * (1.0_f32 - t_radius)).to_bits(),
+                "fill {fill}"
+            );
+        }
+        let mut tower = crate::tools::RadTower::new(1, Vec2::ZERO, 2000.0);
+        tower.radius = 100.0;
+        tower.taper = 0.37;
+        for distance in [3.0_f32, 41.0, 77.7, 99.9] {
+            let ratio = distance / tower.radius;
+            let expected = 1.0_f32 - f64::from(ratio).powf(f64::from(1.0_f32 / tower.taper)) as f32;
+            assert_eq!(tower.taper_factor(distance).to_bits(), expected.to_bits());
+        }
     }
 
     #[test]
@@ -6143,6 +6313,52 @@ mod tests {
             start.elapsed().as_secs_f64() * 1000.0
         );
     }
+    /// `SpawnEggFromTemplate` runs `Mutate((int)genes[9])` (`WorldObjectsSpawner.cs:162`): the easter-egg roll comes before the fixed
+    /// count, so a template egg can carry a flag, and the same seed gives the same egg.
+    #[test]
+    fn a_template_egg_rolls_the_easter_egg_before_its_fixed_mutations() {
+        use crate::brain::Brain;
+        use crate::genome::{Gene, Genome, GenomeMeta};
+        let flags = |m: &GenomeMeta| {
+            usize::from(m.is_rad)
+                + usize::from(m.is_rain)
+                + usize::from(m.is_source)
+                + usize::from(m.is_killer)
+        };
+        let mut genome = Genome::starter();
+        genome.set_gene(Gene::AverageMutationNumber, 0.0);
+        let template = TemplateSource::new(
+            "egg-template",
+            genome,
+            GenomeMeta::default(),
+            Brain::starter(),
+        );
+        let egg_meta = |allow: bool, period: u32| {
+            let mut settings = default_settings();
+            settings.allow_easter_eggs = allow;
+            settings.easter_eggs_period = period;
+            let mut world = World::new(settings, ScenarioData::default(), 7).expect("world");
+            let spawned = world
+                .spawn_template_at(
+                    &template,
+                    Vec2::ZERO,
+                    None,
+                    GrowthAtSpawn::Egg,
+                    Tagging::NoTagging,
+                    "",
+                )
+                .expect("spawn egg");
+            let TemplateSpawn::Egg(id) = spawned else {
+                panic!("egg growth spawned a live bibite");
+            };
+            world.eggs.get(id).expect("egg").meta.clone()
+        };
+        assert_eq!(flags(&egg_meta(true, 1)), 1, "the roll always hits");
+        assert_eq!(flags(&egg_meta(false, 1)), 0, "off: no roll");
+        assert_eq!(flags(&egg_meta(true, 1_000_000)), 0, "a rare roll misses");
+        assert_eq!(egg_meta(true, 1), egg_meta(true, 1), "deterministic");
+    }
+
     #[test]
     fn ui_template_spawn_stats_and_selection_helpers() {
         use crate::brain::Brain;

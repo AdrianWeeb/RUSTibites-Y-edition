@@ -514,6 +514,9 @@ pub struct ZoneData {
     pub pellet_biomass: f32,
     /// Pellets owned by this zone, roughly creation order (recycle order).
     pub owned_pellets: Vec<PelletId>,
+    /// Chunks ripped off the zone's pellets (`MatterPellet.RipChunkOff`): children of the pellet holder that `RecyclePellets` walks
+    /// (they are in `owned_pellets`, in creation order) but not in `zonePellets`, so the biomass recount skips them.
+    pub chunk_pellets: Vec<PelletId>,
     /// Seconds since the last biomass recount.
     pub time_since_recount: f32,
     /// Resolved target zone index for `Attached` movement.
@@ -571,6 +574,7 @@ impl ZoneData {
             pellet_progress: 0.0,
             pellet_biomass: 0.0,
             owned_pellets: Vec::new(),
+            chunk_pellets: Vec::new(),
             time_since_recount: 0.0,
             target_index: None,
             rng,
@@ -795,18 +799,27 @@ impl ZoneData {
                         .then(|| pellets.energy(*id).unwrap_or(0.0))
                 })
                 .collect();
+            let counted: Vec<f32> = self
+                .owned_pellets
+                .iter()
+                .zip(&energies)
+                .filter(|(id, energy)| energy.is_some() && !self.chunk_pellets.contains(id))
+                .map(|(_, energy)| energy.unwrap_or(0.0))
+                .collect();
             let mut live = energies.iter();
             self.owned_pellets
                 .retain(|_| live.next().is_some_and(|energy| energy.is_some()));
-            self.pellet_biomass = energies.iter().flatten().copied().sum();
+            self.pellet_biomass = counted.iter().copied().sum();
         } else {
             self.owned_pellets.retain(|id| pellets.contains(*id));
             self.pellet_biomass = self
                 .owned_pellets
                 .iter()
+                .filter(|id| !self.chunk_pellets.contains(id))
                 .map(|id| pellets.energy(*id).unwrap_or(0.0))
                 .sum();
         }
+        self.chunk_pellets.retain(|id| pellets.contains(*id));
         self.time_since_recount = 0.0;
     }
 
@@ -815,6 +828,14 @@ impl ZoneData {
         if let Some(index) = self.owned_pellets.iter().position(|owned| *owned == id) {
             self.owned_pellets.remove(index);
         }
+        self.chunk_pellets.retain(|chunk| *chunk != id);
+    }
+
+    /// A chunk ripped off one of this zone's pellets (`MatterPellet.RipChunkOff`): a child of the zone's pellet holder, so
+    /// `RecyclePellets` walks it in creation order, but not in `zonePellets`, so the biomass recount skips it.
+    pub fn adopt_chunk(&mut self, id: PelletId) {
+        self.owned_pellets.push(id);
+        self.chunk_pellets.push(id);
     }
 }
 
@@ -1562,6 +1583,7 @@ impl ZoneData {
             let pellet = self.owned_pellets[index];
             if !pellets.contains(pellet) {
                 self.owned_pellets.remove(index);
+                self.chunk_pellets.retain(|chunk| *chunk != pellet);
                 continue;
             }
             let energy = pellets.energy(pellet).unwrap_or(0.0);
@@ -1589,6 +1611,7 @@ impl ZoneData {
             } else {
                 hash.remove(pellet.handle(), crate::world::SpatialClass::Pellet);
                 self.owned_pellets.remove(index);
+                self.chunk_pellets.retain(|chunk| *chunk != pellet);
                 recycled += 1;
             }
         }
@@ -1635,6 +1658,8 @@ pub struct ZoneRuntimeCheckpoint {
     pub pellet_biomass: f32,
     /// Owned pellet ids in recycle order.
     pub owned_pellets: Vec<PelletId>,
+    /// Chunks of the list that the zone does not count (see [`ZoneData::chunk_pellets`]).
+    pub chunk_pellets: Vec<PelletId>,
     /// Time since last recount.
     pub time_since_recount: f32,
     /// Resolved Attached target index.
@@ -1662,6 +1687,7 @@ impl ZoneData {
             pellet_progress: self.pellet_progress,
             pellet_biomass: self.pellet_biomass,
             owned_pellets: self.owned_pellets.clone(),
+            chunk_pellets: self.chunk_pellets.clone(),
             time_since_recount: self.time_since_recount,
             target_index: self.target_index,
         }
@@ -1692,6 +1718,7 @@ impl ZoneData {
         self.pellet_progress = checkpoint.pellet_progress;
         self.pellet_biomass = checkpoint.pellet_biomass;
         self.owned_pellets.clone_from(&checkpoint.owned_pellets);
+        self.chunk_pellets.clone_from(&checkpoint.chunk_pellets);
         self.time_since_recount = checkpoint.time_since_recount;
         self.target_index = checkpoint.target_index;
         Ok(())
@@ -1748,9 +1775,15 @@ impl ZoneStore {
             put_f32(&mut out, checkpoint.pellet_progress);
             put_f32(&mut out, checkpoint.pellet_biomass);
             put_u32(&mut out, checkpoint.owned_pellets.len() as u32);
-            for pellet in checkpoint.owned_pellets {
+            for pellet in &checkpoint.owned_pellets {
                 put_u32(&mut out, pellet.handle().slot());
-                put_u32(&mut out, pellet.handle().generation());
+                // The top bit of the generation marks a chunk the zone does not count (generations stay far below it).
+                let flag = if checkpoint.chunk_pellets.contains(pellet) {
+                    CHUNK_FLAG
+                } else {
+                    0
+                };
+                put_u32(&mut out, pellet.handle().generation() | flag);
             }
             put_f32(&mut out, checkpoint.time_since_recount);
             match checkpoint.target_index {
@@ -1826,10 +1859,15 @@ impl ZoneStore {
             let pellet_biomass = reader.f32()?;
             let n_owned = reader.u32()? as usize;
             let mut owned_pellets = Vec::with_capacity(n_owned);
+            let mut chunk_pellets = Vec::new();
             for _ in 0..n_owned {
                 let slot = reader.u32()?;
-                let generation = reader.u32()?;
-                owned_pellets.push(PelletId::from_handle(Handle::new(slot, generation)));
+                let raw = reader.u32()?;
+                let id = PelletId::from_handle(Handle::new(slot, raw & !CHUNK_FLAG));
+                owned_pellets.push(id);
+                if raw & CHUNK_FLAG != 0 {
+                    chunk_pellets.push(id);
+                }
             }
             let time_since_recount = reader.f32()?;
             let target_index = if reader.u8()? == 1 {
@@ -1854,6 +1892,7 @@ impl ZoneStore {
                 pellet_progress,
                 pellet_biomass,
                 owned_pellets,
+                chunk_pellets,
                 time_since_recount,
                 target_index,
             });
@@ -1861,6 +1900,9 @@ impl ZoneStore {
         Ok(checkpoints)
     }
 }
+
+/// Top bit of a pellet generation in the zone checkpoint: the pellet is a chunk the zone does not count.
+const CHUNK_FLAG: u32 = 0x8000_0000;
 
 fn put_u32(out: &mut Vec<u8>, value: u32) {
     out.extend_from_slice(&value.to_le_bytes());
@@ -2276,6 +2318,56 @@ mod tests {
         assert!(flat < exterior, "flat {flat} exterior {exterior}");
         assert!(centric < radius * 0.8);
         assert!(exterior > radius * 0.8);
+    }
+
+    /// `RipChunkOff` makes the chunk a child of the pellet holder without adding it to `zonePellets`: the recount skips it and
+    /// `RecyclePellets` walks it in creation order (`Zone.cs:338-380`).
+    #[test]
+    fn a_ripped_chunk_is_recycled_in_order_but_not_counted() {
+        let globals = globals_with(default_globals(), |settings| {
+            settings.independents.biomass_density = 0.1;
+        });
+        let config = zone_with(ZoneConfig::default_zone(), |zone| {
+            zone.radius_relative = 0.0;
+            zone.radius_absolute = 10.0;
+            zone.radius_is_relative = false;
+        });
+        let mut store = ZoneStore::from_configs(vec![config], bounds(100.0), globals.clone(), 9);
+        let mut hash = hash_for(&store);
+        let zone = &mut store.zones[0];
+        let mut pellets = PelletStore::new();
+        let mut spawn = |zone: &mut ZoneData, hash: &mut SpatialHash| {
+            let pos = zone.pos + Vec2::new(1.0, 0.0);
+            let id = pellets.spawn(PelletSpawn::new(MaterialKind::Plant, 6.0, pos));
+            let radius = pellets.radius(id).unwrap();
+            hash.insert(id.handle(), crate::world::SpatialClass::Pellet, pos, radius);
+            id
+        };
+        let a = spawn(zone, &mut hash);
+        zone.owned_pellets.push(a);
+        let b = spawn(zone, &mut hash);
+        zone.owned_pellets.push(b);
+        let chunk = spawn(zone, &mut hash);
+        zone.adopt_chunk(chunk);
+        let c = spawn(zone, &mut hash);
+        zone.owned_pellets.push(c);
+        assert_eq!(zone.owned_pellets, vec![a, b, chunk, c]);
+        zone.recount(&pellets);
+        assert!(almost(zone.pellet_biomass, 90.0), "{}", zone.pellet_biomass);
+        // The chunk survives the checkpoint.
+        let decoded = ZoneStore::decode_runtime(&store.encode_runtime()).unwrap();
+        assert_eq!(decoded[0].chunk_pellets, vec![chunk]);
+        assert_eq!(decoded[0].owned_pellets, vec![a, b, chunk, c]);
+        let zone = &mut store.zones[0];
+        // An overage of 118.6 E eats A, B and the chunk whole, then part of C.
+        zone.pellet_biomass = 150.0;
+        let report =
+            zone.update_production(0.0, &globals, &store.bounds, &mut pellets, &mut hash, None);
+        assert_eq!(report.recycled, 3);
+        assert!(!pellets.contains(a) && !pellets.contains(b) && !pellets.contains(chunk));
+        assert!(pellets.contains(c), "C is only partly recycled");
+        assert_eq!(zone.owned_pellets, vec![c]);
+        assert!(zone.chunk_pellets.is_empty());
     }
 
     #[test]

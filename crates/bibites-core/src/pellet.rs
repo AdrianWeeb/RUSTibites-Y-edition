@@ -608,6 +608,8 @@ pub struct PelletStore {
     /// What a pellet created now starts with in `rotation_frozen`: `!pelletCollision`.
     spawn_rotation_frozen: bool,
     owner: Vec<Option<ZoneId>>,
+    /// Chunks ripped off a zone's pellets since the world last drained them (`take_ripped_chunks`): the world hands them to the zone.
+    ripped_chunks: Vec<(PelletId, ZoneId)>,
     decaying: BitSet,
     fresh_remaining: Vec<f32>,
     decay_amount: Vec<f32>,
@@ -660,6 +662,7 @@ impl PelletStore {
             rotation_frozen: BitSet::new(),
             spawn_rotation_frozen: false,
             owner: Vec::new(),
+            ripped_chunks: Vec::new(),
             decaying: BitSet::new(),
             fresh_remaining: Vec::new(),
             decay_amount: Vec::new(),
@@ -1423,10 +1426,18 @@ impl PelletStore {
             owner_zone: owner,
             held: false,
         })?;
+        if let Some(zone) = owner {
+            self.ripped_chunks.push((new_pellet, zone));
+        }
         Some(RipChunkResult {
             new_pellet,
             removed_amount: chunk_amount,
         })
+    }
+
+    /// The chunks ripped off zone pellets since the last call, in creation order.
+    pub fn take_ripped_chunks(&mut self) -> Vec<(PelletId, ZoneId)> {
+        std::mem::take(&mut self.ripped_chunks)
     }
 
     /// The interface-contract meat pile spawner
