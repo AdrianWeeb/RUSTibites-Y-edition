@@ -2640,6 +2640,87 @@ mod holder_tests {
             }
         }
     }
+
+    /// SPEC-004: the pairs of bibites a mouth holds, run with 1, 3 and 8 threads, give the same bodies; a prey that pulls away harder than the jaw holds is let go of
+    /// (`OnLinkBroke`) and one that does not stays held; no velocity is NaN.
+    #[test]
+    fn a_prey_pulling_away_breaks_the_hold_only_above_the_jaws_strength_and_threads_agree() {
+        let run = |threads: usize, pull: f32| {
+            let _ten = phys::ten_steps_for_this_test();
+            let settings = SimSettings::game_defaults();
+            let mut store = BibiteStore::with_settings(settings.clone());
+            let mut pellets = PelletStore::default();
+            let mut eggs = EggStore::new();
+            let mut rng = Rng::from_seed(11);
+            let mut scratch = BibiteScratch::new();
+            let mut pairs = Vec::new();
+            for index in 0..8 {
+                let at = Vec2::new(index as f32 * 80.0, 0.0);
+                let holder = spawn_adult_at(&mut store, at);
+                let prey = spawn_adult_at(&mut store, at + Vec2::new(0.0, 6.5));
+                let record = store.get_mut(holder).unwrap();
+                record.held_targets[0] = bibite_tag(prey);
+                record.n_held_targets = 1;
+                pairs.push((holder, prey));
+            }
+            store.set_parallel_gates(ParallelGates::EAGER);
+            let pool = (threads > 1).then(|| ThreadPool::new(threads));
+            let mut events = Vec::new();
+            for _ in 0..40 {
+                for &(holder, prey) in &pairs {
+                    store.get_mut(holder).unwrap().mouth.desire_grab = 1.0;
+                    // Away from the holder: along its own forward axis, where the prey is.
+                    let record = store.get_mut(prey).unwrap();
+                    record.pending_force = Vec2::Y.rotate(record.rot) * pull;
+                }
+                store.step_physics_with_executor(
+                    &mut pellets,
+                    &mut eggs,
+                    &settings,
+                    &mut rng,
+                    &mut scratch,
+                    &mut events,
+                    ParallelExecutor::new(pool.as_ref()),
+                );
+            }
+            let held = pairs
+                .iter()
+                .filter(|(holder, prey)| store.get(*holder).unwrap().is_held(bibite_tag(*prey)))
+                .count();
+            let state: Vec<_> = pairs
+                .iter()
+                .flat_map(|&(holder, prey)| [holder, prey])
+                .map(|id| {
+                    let record = store.get(id).unwrap();
+                    assert!(record.vel.x.is_finite() && record.vel.y.is_finite());
+                    (record.pos, record.vel, record.rot, record.n_held_targets)
+                })
+                .collect();
+            (held, state)
+        };
+        let (held_soft, soft) = run(1, 5.0);
+        assert_eq!(
+            held_soft, 8,
+            "a pull below the jaw's strength does not break the hold"
+        );
+        let (held_hard, hard) = run(1, 100_000.0);
+        assert_eq!(
+            held_hard, 0,
+            "a pull far above the jaw's strength breaks every hold"
+        );
+        for (threads, pull, serial) in [
+            (3, 5.0, &soft),
+            (8, 5.0, &soft),
+            (3, 100_000.0, &hard),
+            (8, 100_000.0, &hard),
+        ] {
+            assert_eq!(
+                &run(threads, pull).1,
+                serial,
+                "{threads} threads, pull {pull}"
+            );
+        }
+    }
 }
 
 #[cfg(test)]
