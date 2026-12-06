@@ -43,7 +43,7 @@ Sin referencia nueva en `Here/`: no cambia ningún comportamiento de simulación
 | 1 | Medición: protocolo en `docs/PROFILING.md`, mundos de referencia sintéticos densos de 2k, 5k y 10k en `bench`, y contadores de tamaño de islas, bibites con sensing pendiente y desglose de `sensing` | `3b31bd0` |
 | 2 | Escalado de `physics`: elegir serie o pool por etapa (`x-order`, `build-eggs+held`, copias) y revisar el número de hilos en CPU híbrida | medida, sin código (D2); `x-order` descartada |
 | 3 | Escalado de `sensing`: causa raíz con los contadores de la etapa 1 y parche | medida, sin código (D2) |
-| 4 | Turnos de pass-b en orden denso (boca y agarre, ≈21 % en Blood Ocean): al pool los que no comparten estado | — |
+| 4 | Turnos de pass-b en orden denso (boca y agarre, ≈21 % en Blood Ocean): al pool los que no comparten estado | medida, sin código (D2) |
 | 5 | Registro de bibite (≈2 KB): separar datos calientes y fríos para `body`, `sensing` y el puente de física | — |
 | 6 | Solver: según el histograma de islas, reducir el coste de armarlas y resolver juntas las pequeñas; si domina una isla gigante, se documenta y se cierra sin código | — |
 | 7 | Medición del visor (pedida por el usuario, se hace tras la 3): `RUSTIBITES_LOG_FRAMES` con Blood Ocean y el mundo `Test` a x2, x5, x10 y x100, con la vista inicial y con el mundo entero. Solo mide; un cambio de dibujo requiere ampliar el alcance antes | medida, sin código (`605a179`) |
@@ -123,3 +123,12 @@ Lo que decide las etapas siguientes (una ejecución por caso):
 - **Modo lento intermitente:** en algunos arranques el tick cuesta 15 ms (≈63–74 tps) durante toda la ejecución. Apareció en la matriz de la etapa 7 y en 1 de 8 arranques repetidos; no volvió en 34 arranques posteriores ni en 30 ejecuciones de `bench`. La línea base de la etapa 1 ya mostraba un mínimo de 75 tps sin visor.
 - **Causa del modo lento:** sin determinar; no se capturó con el estado del repartidor de hilos registrado.
 - **Ruido de la máquina:** durante estas medidas corría `zig build test` de otro proyecto.
+
+**Etapa 4 (medida; descartada sin código ni prototipo).** Blood Ocean, perfil `perf`, 16 hilos, contadores temporales no commiteados.
+
+- **Ya está en el pool casi todo:** el 21 % de la etapa es la proporción de turnos en orden denso, no de tiempo. De ellos, la cabeza va en el barrido (99,9 %) y el final en el pool (89 %); en serie quedan las instantáneas de la boca y el mordisco (≈780 turnos).
+- **Tiempo:** `pass-b` 0,77 ms, de los que el tramo en serie son 0,46 ms (≈0,6–1,0 µs por turno).
+- **Sin estado compartido** (solo bibites en la boca, sin tragar, soltar, vomitar ni emitir): 41 % de los turnos y 43 % del tiempo del tramo, ≈0,2 ms. El resto escribe en pellets, números aleatorios o estómago.
+- **Techo:** ≈12 % de `body` (1,7 ms) sin contar ningún sobrecoste, ≈2 % del tick. Repartirlo exige otra pasada para las instantáneas, otra sobre los registros y mezclar las colas de mordiscos en orden denso, así que no llega al 10 % de D2. Es una estimación: no se hizo prototipo.
+- **Ruido:** la misma ejecución dio entre 77 y 122 tps (navegador y un proceso `python` activos); las proporciones se mantuvieron.
+- **Hueco de pruebas:** el atajo `mouth_is_idle` del barrido está apagado con `cfg(test)`, así que los tests unitarios serie contra pool no lo ejercitan.
