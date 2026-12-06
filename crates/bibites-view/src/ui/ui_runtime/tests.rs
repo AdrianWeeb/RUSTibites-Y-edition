@@ -5357,3 +5357,77 @@ fn the_inspector_brain_tab_resolves_the_games_tooltips_without_testdata() {
         "the species distance: {titles:?}"
     );
 }
+
+/// SPEC-015: the scenario editor dropped the tooltips of its generated rows (`list.tips` of `layout_list`), so only the animator creator had any.
+/// Every tab's rows show the setting's name and help text over the rectangle of the row's name, on the screen.
+#[test]
+fn the_scenario_editors_rows_carry_their_tooltips() {
+    use crate::scenario_editor as se;
+    let native = workspace_path("assets/game/ui_runtime_native.json.gz");
+    let Ok(runtime) = RuntimeUi::load_native(&native) else {
+        eprintln!("skipping: the native runtime dump is absent");
+        return;
+    };
+    let atlas = UiAssets::empty();
+    let dir = std::env::temp_dir().join(format!("rustibites-editor-tips-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    // A plain scenario made from the game's defaults (no `testdata/`).
+    let json = bibites_io::serialize_scenario_settings(
+        &bibites_core::settings::SimSettings::game_defaults(),
+    )
+    .expect("settings json");
+    let settings = bibites_io::parse_scenario_settings(&json).expect("parse settings");
+    let scenario = dir.join("Default.zip");
+    bibites_io::storage::create_scenario(
+        &scenario,
+        "Default",
+        "",
+        &settings,
+        bibites_core::world::ScenarioData::default(),
+    )
+    .expect("write the scenario");
+    let mut menu = crate::menu::MenuState::new(Some(scenario), &dir);
+    menu.reload_scenarios();
+    menu.open_editor_for_capture();
+    assert!(menu.editor().is_some(), "the editor opened");
+    let (width, height) = (1920.0, 1080.0);
+    for (name, tab) in [
+        ("Sim", se::TAB_SIM),
+        ("Energy", se::TAB_ENERGY),
+        ("Zones", se::TAB_ZONES),
+        ("Bibites", se::TAB_BIBITES),
+        ("Animations", se::TAB_ANIMS),
+    ] {
+        // The editor opens on the Sim tab: selecting it again changes nothing.
+        let changed = menu.editor_action(UiAction::DynTab(tab));
+        assert!(changed || tab == se::TAB_SIM, "{name}");
+        let frame = runtime
+            .build_menu_view_frame(&menu, &atlas, width, height, None)
+            .expect("the editor's frame");
+        let rows: Vec<_> = frame
+            .tips
+            .iter()
+            .filter(|rect| rect.tip.path.is_empty())
+            .collect();
+        if tab == se::TAB_ANIMS {
+            // No animator yet: the tab holds only its header buttons (`Add`, `Remove All`), whose tooltips are the scene's.
+            assert!(!frame.tips.is_empty(), "{name}: no tooltips");
+            continue;
+        }
+        assert!(!rows.is_empty(), "{name}: no row tooltips");
+        for rect in rows {
+            assert!(!rect.tip.title.is_empty(), "{name}: {rect:?}");
+            assert!(
+                rect.size.x > 0.0
+                    && rect.size.y > 0.0
+                    && rect.pos.x >= 0.0
+                    && rect.pos.y >= 0.0
+                    && rect.pos.x + rect.size.x <= width
+                    && rect.pos.y + rect.size.y <= height,
+                "{name}: {rect:?}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
