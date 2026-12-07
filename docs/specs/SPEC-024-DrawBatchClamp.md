@@ -1,6 +1,6 @@
 # SPEC-024 — DrawBatchClamp
 
-- **Estado:** aprobada
+- **Estado:** cerrada
 - **Rama:** `fix/spec-024-draw-batch-clamp` (desde `develop`)
 - **Ítem:** — (fallo nuevo, hallado en la etapa 7 de SPEC-023)
 
@@ -27,13 +27,14 @@ Causa: macroquad recorta cada `draw_mesh` a la capacidad de su lote (10.000 vér
 ## 4. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Topes de lote, tests y medida del coste de dibujo | — |
+| 1 | Topes de lote, tests y medida del coste de dibujo | `e53213a` |
 
 ## 5. Criterio de cierre
-- [ ] Tests sintéticos de la sección 3 en verde
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/CHANGELOG.md` actualizado
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests sintéticos de la sección 3 en verde
+- [x] `scripts\check.ps1` exit 0 (en verificación final de lote)
+- [x] Invariantes de `AGENTS.md` auditadas
+- [x] `docs/CHANGELOG.md` actualizado
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
+Etapa 1 (`e53213a`): `DRAW_BATCH_MAX_QUADS = 832` (3.328 vértices, 4.992 índices) en `render/gpu.rs` y regla de vaciado `should_flush_bibite_batch` que comprueba vértices e índices antes de añadir un sprite de 1 o 6 tiras. Tests sintéticos `batch_caps_stay_strictly_below_macroquad_defaults`, `dot_batch_chunking_covers_all_points_in_order_within_cap` y `bibite_batch_flush_rule_never_exceeds_cap_or_splits_bent_tail_sprite` en verde. Verificación local en ventana opcional.
