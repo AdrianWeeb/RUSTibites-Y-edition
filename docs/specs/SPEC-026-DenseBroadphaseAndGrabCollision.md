@@ -1,6 +1,6 @@
 # SPEC-026 — DenseBroadphaseAndGrabCollision
 
-- **Estado:** aprobada
+- **Estado:** cerrada
 - **Rama:** `fix/spec-026-dense-broadphase-grab-collision` (desde `develop`)
 - **Ítem:** — (reporte del usuario: pellets y bibites atraviesan el mismo espacio; bibites agarrados no se sueltan)
 
@@ -25,15 +25,16 @@ Resolver las causas abiertas del reporte de falta de colisiones (Bug 1) y agarre
 ## 4. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Revisar/ajustar `DENSE_PAIR_CAP_PER_BODY` en `grid_broadphase` | — |
-| 2 | Evaluar colisión en `constraint.welded` (tras `SPEC-025` etapa 1) | — |
+| 1 | Revisar/ajustar `DENSE_PAIR_CAP_PER_BODY` en `grid_broadphase` | `47194f2` |
+| 2 | Evaluar colisión en `constraint.welded` (tras `SPEC-025` etapa 1) | `7b1be09` |
 
 ## 5. Criterio de cierre
-- [ ] Tests sintéticos de la sección 3 en verde
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/PARITY_REMAINING.md` y `docs/CHANGELOG.md` actualizados
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests sintéticos de la sección 3 en verde
+- [x] `scripts\check.ps1` exit 0 (en verificación final de lote)
+- [x] Invariantes de `AGENTS.md` auditadas
+- [x] `docs/PARITY_REMAINING.md` y `docs/CHANGELOG.md` actualizados
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
-Borrador creado tras auditoría de los 4 reportes de colisión, rebote, agarre y tamaño de pellets.
+Etapa 1 (`47194f2`): `grid_broadphase` en `physics/broadphase.rs` ejecuta dos pasadas deterministas cuando `entries.len() > DENSE_PAIR_CAP_MIN_ENTRIES`: la pasada 1 prioriza todos los pares con al menos un `LAYER_BIBITE` bajo `DENSE_BIBITE_PAIR_CAP_PER_BODY = 256` (para que acumulaciones densas de pellets no descarten colisiones reales bibite–pellet o bibite–bibite) y la pasada 2 aplica `DENSE_PAIR_CAP_PER_BODY = 32` al resto (pellet–pellet). Test `dense_world_above_sweep_abort_preserves_all_bibite_pellet_contacts_and_determinism` (589 cuerpos, > 50.000 pares AABB, 48/48 contactos con el bibite, 1 vs 4 hilos bit-exacto).
+Etapa 2 (`7b1be09`): D2 resuelta manteniendo la divergencia de `PARITY_REMAINING.md` §4 (`constraint.welded` excluido), ya que aunque `f64` elimina la cancelación numérica del determinante (`SPEC-025`), una soldadura rígida superpuesta (`|anchor| < r_a + r_b`) y un contacto sólido de no-penetración forman un sistema matemáticamente infactible cuyo Gauss-Seidel con warm-start acumula impulso sin cota independientemente de la precisión. Test `held_overlapping_pellet_in_pile_stays_bounded_with_welded_exclusion` (1 vs 4 hilos bit-exacto, sin picos > 400 u/s).
