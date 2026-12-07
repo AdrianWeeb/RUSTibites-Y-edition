@@ -1805,14 +1805,18 @@ pub(super) fn emit_texts(context: &mut FrameContext<'_>, node: &Node, composed: 
             && (node.name == "desc" || node.name == "title");
         // (The title menu itself is replayed without a menu state: the Patreon note wraps there too.)
         let patreon_note = node.path.ends_with("/Patreon Holder/Button/Text (TMP)");
+        let saver_desc = node
+            .path
+            .ends_with("/DescriptionItem/Description/Text Area/Text");
         let tab_paragraph = in_tab || patreon_note;
-        let content_ref: &str = if text.word_wrap
-            && (patreon_note
-                || (context.menu.is_some()
-                    && (node.path.ends_with("/Details/Description")
-                        || node.path.ends_with("/BibitePreview/Desc")
-                        || node.path.contains("/ParametersPanel/Content/Options/")
-                        || in_tab)))
+        let content_ref: &str = if (saver_desc
+            || (text.word_wrap
+                && (patreon_note
+                    || (context.menu.is_some()
+                        && (node.path.ends_with("/Details/Description")
+                            || node.path.ends_with("/BibitePreview/Desc")
+                            || node.path.contains("/ParametersPanel/Content/Options/")
+                            || in_tab)))))
             && width > 0.0
         {
             let measure = |line: &str| -> f32 {
@@ -1829,7 +1833,11 @@ pub(super) fn emit_texts(context: &mut FrameContext<'_>, node: &Node, composed: 
                         )
                     })
             };
-            let slack = if tab_paragraph { 0.0 } else { 20.0 };
+            let slack = if tab_paragraph || saver_desc {
+                0.0
+            } else {
+                20.0
+            };
             let limit = (width - slack * context.scale).max(1.0);
             let mut made = wrap_words(&content, limit, &measure);
             if tab_paragraph && line_height > 0.0 {
