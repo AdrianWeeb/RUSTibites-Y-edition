@@ -1644,7 +1644,10 @@ impl MenuState {
                     .filter(|path| path.is_dir());
                 match folder {
                     Some(folder) => {
-                        let _ = std::process::Command::new("explorer").arg(folder).spawn();
+                        #[cfg(not(test))]
+                        crate::app::open_folder_in_os(&folder);
+                        #[cfg(test)]
+                        let _ = folder;
                     }
                     None => self.status = "Scenarios folder not found".to_owned(),
                 }
@@ -1741,7 +1744,10 @@ impl MenuState {
                     .filter(|path| path.is_dir());
                 match folder {
                     Some(folder) => {
-                        let _ = std::process::Command::new("explorer").arg(folder).spawn();
+                        #[cfg(not(test))]
+                        crate::app::open_folder_in_os(&folder);
+                        #[cfg(test)]
+                        let _ = folder;
                     }
                     None => self.status = "Bibites folder not found".to_owned(),
                 }

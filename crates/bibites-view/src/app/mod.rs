@@ -2186,6 +2186,8 @@ fn densest_bibite(world: &World) -> Vec2 {
 }
 
 mod core;
+#[cfg_attr(test, allow(unused_imports))]
+pub(crate) use core::open_folder_in_os;
 mod sim_editors;
 mod slider_hold;
 mod tools_hud;

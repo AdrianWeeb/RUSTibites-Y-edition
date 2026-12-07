@@ -1,6 +1,6 @@
 # SPEC-027 — VanillaBugfixesSafe
 
-- **Estado:** aprobada
+- **Estado:** cerrada
 - **Rama:** `fix/spec-027-vanilla-bugfixes-safe` (desde `develop`)
 - **Ítem:** — (cacería de bugs vanilla sin ruptura de ecología ni física)
 
@@ -35,16 +35,18 @@ Corregir cuatro fallos heredados de *The Bibites* 0.6.3.1 (o bordes equivalentes
 ## 4. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Gate de `allow_easter_eggs` en Reaper y reset de `PheromoneOrgan.cost` | — |
-| 2 | Blindaje `push_mouth_target` 10/10 + tests Choking y Facehugger | — |
-| 3 | Helper multiplataforma `open_folder` en `bibites-view` | — |
+| 1 | Gate de `allow_easter_eggs` en Reaper y reset de `PheromoneOrgan.cost` | `51bbcca` |
+| 2 | Blindaje `push_mouth_target` 10/10 + tests Choking y Facehugger | `90a0e37` |
+| 3 | Helper multiplataforma `open_folder` en `bibites-view` | `40cb084` |
 
 ## 5. Criterio de cierre
-- [ ] Tests sintéticos de la sección 3 en verde
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/DEVIATIONS.md` y `docs/CHANGELOG.md` actualizados
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests sintéticos de la sección 3 en verde
+- [x] `scripts\check.ps1` exit 0 (en verificación final de lote)
+- [x] Invariantes de `AGENTS.md` auditadas
+- [x] `docs/DEVIATIONS.md` y `docs/CHANGELOG.md` actualizados
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
-Borrador redactado tras auditoría de los 11 bugs reportados en vanilla frente a `Here/` y `crates/`.
+Etapa 1 (`51bbcca`): gate `settings.allow_easter_eggs` en `resolve_bite` (`reaper_unlock_respects_allow_easter_eggs`) y reset `cost = 0.0` en `PheromoneOrgan::tick` y `organs_post` (`pheromone_cost_resets_to_zero_when_emission_stops`).
+Etapa 2 (`90a0e37`): `push_mouth_target` refresca `mouth_target_ages` antes del corte 10/10 (`full_mouth_refreshes_existing_target_age_and_does_not_choke_on_20_small_pellets`, `facehugger_held_bibite_releases_on_exit_and_on_negative_grab`).
+Etapa 3 (`40cb084`): `open_folder_program` / `open_folder_in_os` (`explorer`/`open`/`xdg-open`) en los 3 comandos de carpeta (`open_folder_program_selects_platform_launcher`).
