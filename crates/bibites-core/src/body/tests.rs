@@ -1347,7 +1347,9 @@ mod b2b2_tests {
                 p.body.health.amount = prey_health;
                 p.vel = Vec2::ZERO;
             }
-            let target = store.snapshot_target(prey_tag, &PelletStore::default()).unwrap();
+            let target = store
+                .snapshot_target(prey_tag, &PelletStore::default())
+                .unwrap();
             let mut services = Services::new();
             let mut eggs = EggStore::default();
             {

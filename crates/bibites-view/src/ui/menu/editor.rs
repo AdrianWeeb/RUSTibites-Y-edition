@@ -1007,10 +1007,12 @@ mod tests {
 
         let settings = bibites_core::settings::SimSettings::game_defaults();
         let mut scenario = bibites_core::world::ScenarioData::default();
-        let mut zone = bibites_core::settings::ZoneSettings::default();
-        zone.pos_x = -0.4;
-        zone.pos_y = 0.0;
-        zone.radius_relative = 0.35;
+        let zone = bibites_core::settings::ZoneSettings {
+            pos_x: -0.4,
+            pos_y: 0.0,
+            radius_relative: 0.35,
+            ..Default::default()
+        };
         scenario.zones.push(zone);
 
         let base_img = vec![0x89, b'P', b'N', b'G', 0, 1, 2, 3];

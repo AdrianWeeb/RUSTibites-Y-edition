@@ -2085,12 +2085,8 @@ mod trigger_completeness_tests {
             let mut bodies = Vec::new();
             for pair in 0..8usize {
                 let x = pair as f32 * 80.0;
-                let mut holder = PhysicsBody::new_dynamic(
-                    (pair * 2 + 1) as u64,
-                    LAYER_BIBITE,
-                    10.0,
-                    200.0,
-                );
+                let mut holder =
+                    PhysicsBody::new_dynamic((pair * 2 + 1) as u64, LAYER_BIBITE, 10.0, 200.0);
                 holder.pos = Vec2::new(x, 0.0);
                 holder.ang_vel = 0.5;
                 let _ = holder.add_collider(Collider::solid(Shape::circle(3.0)));
@@ -2107,10 +2103,12 @@ mod trigger_completeness_tests {
                 bodies.push(pellet);
             }
             let config = PhysicsConfig::default();
-            let mut scratch = PhysicsScratch::default();
-            scratch.threads = threads;
-            scratch.min_island_bodies = 1;
-            scratch.min_island_constraints = 1;
+            let mut scratch = PhysicsScratch {
+                threads,
+                min_island_bodies: 1,
+                min_island_constraints: 1,
+                ..Default::default()
+            };
             for _ in 0..60 {
                 for pair in 0..8usize {
                     scratch.add_weld(WeldDef {
@@ -2141,7 +2139,11 @@ mod trigger_completeness_tests {
             assert_eq!(a.rot.to_bits(), b.rot.to_bits(), "body {idx} rot");
             assert_eq!(a.vel.x.to_bits(), b.vel.x.to_bits(), "body {idx} vel.x");
             assert_eq!(a.vel.y.to_bits(), b.vel.y.to_bits(), "body {idx} vel.y");
-            assert_eq!(a.ang_vel.to_bits(), b.ang_vel.to_bits(), "body {idx} ang_vel");
+            assert_eq!(
+                a.ang_vel.to_bits(),
+                b.ang_vel.to_bits(),
+                "body {idx} ang_vel"
+            );
         }
     }
 }
