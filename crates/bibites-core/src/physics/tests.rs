@@ -2076,4 +2076,74 @@ mod trigger_completeness_tests {
             b.pos
         );
     }
+
+    #[test]
+    fn tiny_held_pellet_at_long_lever_stays_bounded_and_deterministic() {
+        // SPEC-025 A: a tiny pellet (inv_mass ~ 280, inv_inertia ~ 12_000) welded at a long lever (~17 u)
+        // with angular error used to suffer ~377 % determinant cancellation in f32 and launch the pair to 400 u/s.
+        let run = |threads: usize| -> Vec<PhysicsBody> {
+            let mut bodies = Vec::new();
+            for pair in 0..8usize {
+                let x = pair as f32 * 80.0;
+                let mut holder =
+                    PhysicsBody::new_dynamic((pair * 2 + 1) as u64, LAYER_BIBITE, 10.0, 200.0);
+                holder.pos = Vec2::new(x, 0.0);
+                holder.ang_vel = 0.5;
+                let _ = holder.add_collider(Collider::solid(Shape::circle(3.0)));
+                let mut pellet = PhysicsBody::new_dynamic(
+                    (pair * 2 + 2) as u64,
+                    LAYER_PELLETS,
+                    1.0 / 280.0,
+                    1.0 / 12_000.0,
+                );
+                pellet.pos = Vec2::new(x, 17.0);
+                pellet.rot = 0.08;
+                let _ = pellet.add_collider(Collider::solid(Shape::circle(0.1)));
+                bodies.push(holder);
+                bodies.push(pellet);
+            }
+            let config = PhysicsConfig::default();
+            let mut scratch = PhysicsScratch {
+                threads,
+                min_island_bodies: 1,
+                min_island_constraints: 1,
+                ..Default::default()
+            };
+            for _ in 0..60 {
+                for pair in 0..8usize {
+                    scratch.add_weld(WeldDef {
+                        holder: (pair * 2) as u32,
+                        held: (pair * 2 + 1) as u32,
+                        anchor: Vec2::new(0.0, 17.0),
+                        angle: 0.0,
+                        break_force: 0.0,
+                    });
+                }
+                step(&mut bodies, &config, 1.0 / 40.0, &mut scratch);
+            }
+            bodies
+        };
+
+        let serial = run(1);
+        let parallel = run(4);
+        for (idx, (a, b)) in serial.iter().zip(parallel.iter()).enumerate() {
+            assert!(
+                a.vel.length() < 25.0 && a.ang_vel.abs() < 20.0,
+                "body {idx} launched: vel={:?} (|v|={}), ang_vel={}",
+                a.vel,
+                a.vel.length(),
+                a.ang_vel
+            );
+            assert_eq!(a.pos.x.to_bits(), b.pos.x.to_bits(), "body {idx} pos.x");
+            assert_eq!(a.pos.y.to_bits(), b.pos.y.to_bits(), "body {idx} pos.y");
+            assert_eq!(a.rot.to_bits(), b.rot.to_bits(), "body {idx} rot");
+            assert_eq!(a.vel.x.to_bits(), b.vel.x.to_bits(), "body {idx} vel.x");
+            assert_eq!(a.vel.y.to_bits(), b.vel.y.to_bits(), "body {idx} vel.y");
+            assert_eq!(
+                a.ang_vel.to_bits(),
+                b.ang_vel.to_bits(),
+                "body {idx} ang_vel"
+            );
+        }
+    }
 }

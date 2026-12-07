@@ -2056,7 +2056,7 @@ impl RuntimeUi {
             focus,
             problem: menu.editor_name_problem(),
             exists: !official && menu.editor_name_exists(),
-            picture: None,
+            picture: editor.save_preview.clone(),
             actions: [
                 UiAction::Menu(crate::ui::MenuCommand::EditorFocus(0)),
                 UiAction::Menu(crate::ui::MenuCommand::EditorFocus(1)),

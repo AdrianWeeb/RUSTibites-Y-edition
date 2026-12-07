@@ -151,6 +151,10 @@ pub struct EditorState {
     pub save_name: String,
     /// Description typed into the save form.
     pub save_description: String,
+    /// Captured zone-preview PNG bytes for the saved bundle (`img.png`).
+    pub save_preview_png: Option<Vec<u8>>,
+    /// Captured zone-preview texture displayed in the save form.
+    pub save_preview: Option<std::sync::Arc<crate::ui::UiTexture>>,
     /// The settings animator editor's state (the creator panel, the picked and dragged points, the graphs' frames).
     pub animator: crate::animator_session::Session,
     /// The card whose name is being typed (`ze::zone_ref` reference) and the text so far.
@@ -197,6 +201,8 @@ impl EditorState {
             open_items: Vec::new(),
             save_name: String::new(),
             save_description: String::new(),
+            save_preview_png: None,
+            save_preview: None,
             animator: crate::animator_session::Session::default(),
             name_edit: None,
             name_caret: crate::text_field::Caret::default(),
@@ -917,6 +923,88 @@ pub fn preview_shapes(settings: &SimSettings, scenario: &ScenarioData) -> Vec<Pr
         }
     }
     shapes
+}
+
+/// Side length (px) of the editor's captured zone-preview PNG (`img.png`), matching `ScenarioSaver`.
+pub const EDITOR_PREVIEW_SIDE: u32 = 400;
+
+/// Rasterises the editor's zone preview (`preview_shapes`) onto a square RGBA image for `img.png`
+/// and the save form's preview box (`SPEC-025` C).
+#[must_use]
+pub fn render_zone_preview_image(
+    settings: &SimSettings,
+    scenario: &ScenarioData,
+    base: [u8; 4],
+    bg: [u8; 4],
+    side: u32,
+) -> crate::render::Image {
+    let side = side.max(1);
+    let mut rgba = vec![0_u8; (side * side * 4) as usize];
+    for pixel in rgba.chunks_exact_mut(4) {
+        pixel[0] = bg[0];
+        pixel[1] = bg[1];
+        pixel[2] = bg[2];
+        pixel[3] = 255;
+    }
+    let side_f = side as f32;
+    let mid = side_f * 0.5;
+    for shape in preview_shapes(settings, scenario) {
+        let cx = mid + shape.centre[0] * mid;
+        let cy = mid + shape.centre[1] * mid;
+        let (w, h) = (shape.size[0] * side_f, shape.size[1] * side_f);
+        if w <= 0.0 || h <= 0.0 {
+            continue;
+        }
+        let x0 = (cx - w * 0.5).floor().max(0.0) as u32;
+        let y0 = (cy - h * 0.5).floor().max(0.0) as u32;
+        let x1 = (cx + w * 0.5).ceil().min(side_f) as u32;
+        let y1 = (cy + h * 0.5).ceil().min(side_f) as u32;
+        if x1 <= x0 || y1 <= y0 {
+            continue;
+        }
+        let colour = [
+            (f32::from(base[0]) * shape.palette).clamp(0.0, 255.0),
+            (f32::from(base[1]) * shape.palette).clamp(0.0, 255.0),
+            (f32::from(base[2]) * shape.palette).clamp(0.0, 255.0),
+        ];
+        let edge = (w.min(h) * 0.5).max(1.0);
+        for py in y0..y1 {
+            for px in x0..x1 {
+                let rx = px as f32 + 0.5;
+                let ry = py as f32 + 0.5;
+                let coverage = match shape.kind {
+                    PreviewKind::Rect => 1.0,
+                    PreviewKind::Disc | PreviewKind::Ring { .. } => {
+                        let nx = (rx - cx) / (w * 0.5);
+                        let ny = (ry - cy) / (h * 0.5);
+                        let distance = (nx * nx + ny * ny).sqrt();
+                        let mut coverage = ((1.0 - distance) * edge).clamp(0.0, 1.0);
+                        if let PreviewKind::Ring { inside } = shape.kind {
+                            coverage = coverage.min(((distance - inside) * edge).clamp(0.0, 1.0));
+                        }
+                        coverage
+                    }
+                };
+                let src_a = (shape.opacity * coverage).clamp(0.0, 1.0);
+                if src_a <= 0.0 {
+                    continue;
+                }
+                let inv_a = 1.0 - src_a;
+                let at = ((py * side + px) * 4) as usize;
+                for c in 0..3 {
+                    rgba[at + c] = (colour[c] * src_a + f32::from(rgba[at + c]) * inv_a)
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
+                }
+                rgba[at + 3] = 255;
+            }
+        }
+    }
+    crate::render::Image {
+        width: side,
+        height: side,
+        rgba,
+    }
 }
 
 /// Formats of the three estimation lines (`BiomassPreview`'s `FloatValueTextHandle`s).

@@ -417,51 +417,28 @@ pub(super) fn solve_island(
                     weld_vel_cache.push(WeldVelCache {
                         ra: Vec2::ZERO,
                         rb: Vec2::ZERO,
-                        c11: 0.0,
-                        c12: 0.0,
-                        c13: 0.0,
-                        c22: 0.0,
-                        c23: 0.0,
-                        c33: 0.0,
-                        inv: 0.0,
+                        inv_k: [0.0; 6],
                         valid: false,
                     });
                     continue;
                 }
                 let (ra, rb) = weld_arms(solver, weld);
                 let (a, b) = (&solver[weld.holder as usize], &solver[weld.held as usize]);
-                let (ma, mb, ia, ib) = (a.inv_mass, b.inv_mass, a.inv_inertia, b.inv_inertia);
-                let k11 = ma + mb + ra.y * ra.y * ia + rb.y * rb.y * ib;
-                let k12 = -ra.y * ra.x * ia - rb.y * rb.x * ib;
-                let k13 = -ra.y * ia - rb.y * ib;
-                let k22 = ma + mb + ra.x * ra.x * ia + rb.x * rb.x * ib;
-                let k23 = ra.x * ia + rb.x * ib;
-                let k33 = ia + ib;
-                let c11 = k22 * k33 - k23 * k23;
-                let c12 = k13 * k23 - k12 * k33;
-                let c13 = k12 * k23 - k13 * k22;
-                let det = k11 * c11 + k12 * c12 + k13 * c13;
-                let valid = det.abs() >= 1e-24;
-                let (c22, c23, c33, inv) = if valid {
-                    (
-                        k11 * k33 - k13 * k13,
-                        k12 * k13 - k11 * k23,
-                        k11 * k22 - k12 * k12,
-                        1.0 / det,
-                    )
-                } else {
-                    (0.0, 0.0, 0.0, 0.0)
+                let (inv_k, valid) = match weld_inv_mass_matrix(
+                    a.inv_mass,
+                    b.inv_mass,
+                    a.inv_inertia,
+                    b.inv_inertia,
+                    ra,
+                    rb,
+                ) {
+                    Some(inv_k) => (inv_k, true),
+                    None => ([0.0; 6], false),
                 };
                 weld_vel_cache.push(WeldVelCache {
                     ra,
                     rb,
-                    c11,
-                    c12,
-                    c13,
-                    c22,
-                    c23,
-                    c33,
-                    inv,
+                    inv_k,
                     valid,
                 });
             }
@@ -773,7 +750,48 @@ pub(super) fn warm_start_weld(solver: &mut [SolverBody], weld: &WeldState) {
     warm_start_weld_cached(solver, weld, ra, rb);
 }
 
-/// One solve of a weld using precomputed arms and 3×3 inverse mass cofactors (bit-exact with `solve_weld`).
+/// Symmetric inverse of the 3×3 weld effective-mass matrix `K`, computed in `f64` to avoid `f32`
+/// determinant cancellation when a tiny body is welded at a long lever, returned in `f32`.
+#[inline]
+fn weld_inv_mass_matrix(
+    ma: f32,
+    mb: f32,
+    ia: f32,
+    ib: f32,
+    ra: Vec2,
+    rb: Vec2,
+) -> Option<[f32; 6]> {
+    let (ma, mb, ia, ib) = (f64::from(ma), f64::from(mb), f64::from(ia), f64::from(ib));
+    let (rax, ray) = (f64::from(ra.x), f64::from(ra.y));
+    let (rbx, rby) = (f64::from(rb.x), f64::from(rb.y));
+    let k11 = ma + mb + ray * ray * ia + rby * rby * ib;
+    let k12 = -ray * rax * ia - rby * rbx * ib;
+    let k13 = -ray * ia - rby * ib;
+    let k22 = ma + mb + rax * rax * ia + rbx * rbx * ib;
+    let k23 = rax * ia + rbx * ib;
+    let k33 = ia + ib;
+    let c11 = k22 * k33 - k23 * k23;
+    let c12 = k13 * k23 - k12 * k33;
+    let c13 = k12 * k23 - k13 * k22;
+    let det = k11 * c11 + k12 * c12 + k13 * c13;
+    if det.abs() < 1e-24 {
+        return None;
+    }
+    let c22 = k11 * k33 - k13 * k13;
+    let c23 = k12 * k13 - k11 * k23;
+    let c33 = k11 * k22 - k12 * k12;
+    let inv = 1.0 / det;
+    Some([
+        (c11 * inv) as f32,
+        (c12 * inv) as f32,
+        (c13 * inv) as f32,
+        (c22 * inv) as f32,
+        (c23 * inv) as f32,
+        (c33 * inv) as f32,
+    ])
+}
+
+/// One solve of a weld using precomputed arms and 3×3 inverse mass matrix (bit-exact with `solve_weld`).
 #[inline]
 pub(super) fn solve_weld_cached(
     solver: &mut [SolverBody],
@@ -806,10 +824,11 @@ pub(super) fn solve_weld_cached(
             cdot_angle + bias_rate * c_angle,
         ]
     };
+    let [m11, m12, m13, m22, m23, m33] = cache.inv_k;
     let x = [
-        (cache.c11 * rhs[0] + cache.c12 * rhs[1] + cache.c13 * rhs[2]) * cache.inv,
-        (cache.c12 * rhs[0] + cache.c22 * rhs[1] + cache.c23 * rhs[2]) * cache.inv,
-        (cache.c13 * rhs[0] + cache.c23 * rhs[1] + cache.c33 * rhs[2]) * cache.inv,
+        m11 * rhs[0] + m12 * rhs[1] + m13 * rhs[2],
+        m12 * rhs[0] + m22 * rhs[1] + m23 * rhs[2],
+        m13 * rhs[0] + m23 * rhs[1] + m33 * rhs[2],
     ];
     let impulse = Vec2::new(-mass_scale * x[0], -mass_scale * x[1]) - weld.linear * impulse_scale;
     let impulse_angle = -mass_scale * x[2] - impulse_scale * weld.angular;
@@ -839,12 +858,9 @@ pub(super) fn solve_weld(
     // The angle and the two anchors' coincidence are one constraint of three rows, solved together (`b2WeldJoint`'s 3 x 3 block): a light body held at a long lever by a
     // heavy one couples the rows strongly, and solving them one after the other did not converge (the light body rang, and with a stiff joint it blew up).
     let (ma, mb, ia, ib) = (a.inv_mass, b.inv_mass, a.inv_inertia, b.inv_inertia);
-    let k11 = ma + mb + ra.y * ra.y * ia + rb.y * rb.y * ib;
-    let k12 = -ra.y * ra.x * ia - rb.y * rb.x * ib;
-    let k13 = -ra.y * ia - rb.y * ib;
-    let k22 = ma + mb + ra.x * ra.x * ia + rb.x * rb.x * ib;
-    let k23 = ra.x * ia + rb.x * ib;
-    let k33 = ia + ib;
+    let Some([m11, m12, m13, m22, m23, m33]) = weld_inv_mass_matrix(ma, mb, ia, ib, ra, rb) else {
+        return;
+    };
     let c = (b.pos + rb) - (a.pos + ra);
     let c_angle = (b.rot - a.rot) - weld.angle;
     let cdot = (b.vel + rb.perp() * b.ang_vel) - (a.vel + ra.perp() * a.ang_vel);
@@ -854,22 +870,10 @@ pub(super) fn solve_weld(
         cdot.y + bias_rate * c.y,
         cdot_angle + bias_rate * c_angle,
     ];
-    // x = K^-1 rhs by cofactors.
-    let c11 = k22 * k33 - k23 * k23;
-    let c12 = k13 * k23 - k12 * k33;
-    let c13 = k12 * k23 - k13 * k22;
-    let det = k11 * c11 + k12 * c12 + k13 * c13;
-    if det.abs() < 1e-24 {
-        return;
-    }
-    let c22 = k11 * k33 - k13 * k13;
-    let c23 = k12 * k13 - k11 * k23;
-    let c33 = k11 * k22 - k12 * k12;
-    let inv = 1.0 / det;
     let x = [
-        (c11 * rhs[0] + c12 * rhs[1] + c13 * rhs[2]) * inv,
-        (c12 * rhs[0] + c22 * rhs[1] + c23 * rhs[2]) * inv,
-        (c13 * rhs[0] + c23 * rhs[1] + c33 * rhs[2]) * inv,
+        m11 * rhs[0] + m12 * rhs[1] + m13 * rhs[2],
+        m12 * rhs[0] + m22 * rhs[1] + m23 * rhs[2],
+        m13 * rhs[0] + m23 * rhs[1] + m33 * rhs[2],
     ];
     let impulse = Vec2::new(-mass_scale * x[0], -mass_scale * x[1]) - weld.linear * impulse_scale;
     let impulse_angle = -mass_scale * x[2] - impulse_scale * weld.angular;
@@ -887,29 +891,15 @@ pub(super) fn solve_weld_position(solver: &mut [SolverBody], weld: &WeldState) {
     let (ra, rb) = weld_arms(solver, weld);
     let (a, b) = two_mut(solver, weld.holder as usize, weld.held as usize);
     let (ma, mb, ia, ib) = (a.inv_mass, b.inv_mass, a.inv_inertia, b.inv_inertia);
-    let k11 = ma + mb + ra.y * ra.y * ia + rb.y * rb.y * ib;
-    let k12 = -ra.y * ra.x * ia - rb.y * rb.x * ib;
-    let k13 = -ra.y * ia - rb.y * ib;
-    let k22 = ma + mb + ra.x * ra.x * ia + rb.x * rb.x * ib;
-    let k23 = ra.x * ia + rb.x * ib;
-    let k33 = ia + ib;
+    let Some([m11, m12, m13, m22, m23, m33]) = weld_inv_mass_matrix(ma, mb, ia, ib, ra, rb) else {
+        return;
+    };
     let c = (b.pos + rb) - (a.pos + ra);
     let c_angle = (b.rot - a.rot) - weld.angle;
-    let c11 = k22 * k33 - k23 * k23;
-    let c12 = k13 * k23 - k12 * k33;
-    let c13 = k12 * k23 - k13 * k22;
-    let det = k11 * c11 + k12 * c12 + k13 * c13;
-    if det.abs() < 1e-24 {
-        return;
-    }
-    let c22 = k11 * k33 - k13 * k13;
-    let c23 = k12 * k13 - k11 * k23;
-    let c33 = k11 * k22 - k12 * k12;
-    let inv = 1.0 / det;
     let x = [
-        (c11 * c.x + c12 * c.y + c13 * c_angle) * inv,
-        (c12 * c.x + c22 * c.y + c23 * c_angle) * inv,
-        (c13 * c.x + c23 * c.y + c33 * c_angle) * inv,
+        m11 * c.x + m12 * c.y + m13 * c_angle,
+        m12 * c.x + m22 * c.y + m23 * c_angle,
+        m13 * c.x + m23 * c.y + m33 * c_angle,
     ];
     let impulse = Vec2::new(-x[0], -x[1]);
     let impulse_angle = -x[2];

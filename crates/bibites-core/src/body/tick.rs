@@ -1707,8 +1707,12 @@ impl BibiteStore {
                 };
                 let report = target.body.attack(damage, bite.drain);
                 let pos = target.pos;
-                let mass = target.current_mass(settings).max(0.001);
-                target.vel += bite.direction * (bite.knockback / mass);
+                // `BibiteMouth.MaybeAttack` (cs:651): skip knockback when the
+                // victim's health is `<= 0` after the bite.
+                if bite.knockback > 0.0 && target.body.health.amount > 0.0 {
+                    let mass = target.current_mass(settings).max(0.001);
+                    target.vel += bite.direction * (bite.knockback / mass);
+                }
                 // `otherBody.dying` (`BibiteMouth.cs:730`): set when death starts and
                 // cleared again by the first corpse tick, so biting a corpse does
                 // not count.

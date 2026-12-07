@@ -1464,18 +1464,12 @@ struct WeldState {
     holder_tag: u64,
 }
 
-/// Precomputed per-weld velocity-iteration cache (arms & 3×3 inverse mass cofactors, invariant during velocity iterations).
+/// Precomputed per-weld velocity-iteration cache (arms & 3×3 inverse mass matrix, invariant during velocity iterations).
 #[derive(Clone, Copy)]
 struct WeldVelCache {
     ra: Vec2,
     rb: Vec2,
-    c11: f32,
-    c12: f32,
-    c13: f32,
-    c22: f32,
-    c23: f32,
-    c33: f32,
-    inv: f32,
+    inv_k: [f32; 6],
     valid: bool,
 }
 

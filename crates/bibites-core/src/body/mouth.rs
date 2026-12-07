@@ -125,8 +125,11 @@ pub(super) fn tick_mouth(
             drain: ongoing,
             // Only the initial bite imparts the throw impulse; sustained
             // (ongoing) attack ticks apply damage without re-knocking the
-            // victim (the game lets the first impulse decay under drag).
-            knockback: if ongoing {
+            // victim, and `BibiteMouth.MaybeAttack` skips the push when the
+            // prey is held by the biter (`CheckIfTargetIsGrabbed`, requiring
+            // `desireToGrab > 0`). The `otherBody.health <= 0` guard runs in
+            // `resolve_bite` right after damage is applied.
+            knockback: if ongoing || (grabbed && record.mouth.desire_grab > 0.0) {
                 0.0
             } else {
                 bite_knockback_impulse(
