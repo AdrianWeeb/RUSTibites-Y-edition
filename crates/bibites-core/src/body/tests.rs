@@ -4409,4 +4409,155 @@ mod spec_027_tests {
         assert_eq!(murders_on, 50);
         assert!(killer_on, "reaper must unlock when allow_easter_eggs is true");
     }
+
+    #[test]
+    fn full_mouth_refreshes_existing_target_age_and_does_not_choke_on_20_small_pellets() {
+        let mut settings = SimSettings::game_defaults();
+        // Keep the 20 tiny pellets clustered right inside the mouth trigger at the same time.
+        settings.scenario.pellet_collision = false;
+        let mut store = BibiteStore::with_settings(settings.clone());
+        let base_nodes = Brain::starter().to_node_records();
+        let mut brain = Brain::from_records(&base_nodes, &[]).expect("clean brain");
+        let accel_out = crate::brain::FIRST_OUTPUT + crate::brain::Output::Accelerate.index();
+        let eat_out = crate::brain::FIRST_OUTPUT + crate::brain::Output::Want2Eat.index();
+        brain.set_node_bias_at(accel_out, 0.0);
+        brain.set_node_bias_at(eat_out, 5.0);
+        let mut spawn = BibiteSpawn::new(Genome::starter(), GenomeMeta::default(), brain);
+        spawn.vitals = SpawnVitals::Adult;
+        let id = store.spawn(spawn).unwrap();
+
+        // 1. Unit check: with 10/10 targets in mouth, pushing an already-present tag refreshes age to 0.
+        {
+            let record = store.get_mut(id).unwrap();
+            for i in 1u64..=10 {
+                record.push_mouth_target(i);
+            }
+            assert_eq!(record.n_mouth_targets, 10);
+            record.age_mouth_targets();
+            assert_eq!(record.mouth_target_ages[0], 1);
+            record.push_mouth_target(1);
+            assert_eq!(
+                record.mouth_target_ages[0], 0,
+                "existing mouth target age must refresh even when mouth is 10/10 full"
+            );
+            // Clean up before simulation check and prime jaw as ready to swallow.
+            record.mouth_targets = [0; 10];
+            record.mouth_target_ages = [0; 10];
+            record.n_mouth_targets = 0;
+            record.mouth.n_in_mouth = 0;
+            record.mouth.bite_progress = record.mouth_derived.bite_period;
+        }
+
+        // 2. End-to-end choking check: 20 x 1E plant pellets clustered at the mouth tip.
+        let tip = mouth_tip(store.get(id).unwrap());
+        let mut pellets = PelletStore::default();
+        for i in 0..20 {
+            let angle = (i as f32) * (std::f32::consts::TAU / 20.0);
+            let offset = Vec2::new(angle.cos(), angle.sin()) * 0.25;
+            pellets
+                .spawn_with_energy(crate::pellet::MaterialKind::Plant, 1.0, tip + offset)
+                .unwrap();
+        }
+        let mut eggs = EggStore::new();
+        let mut pheromones = PheromoneStore::default();
+        let mut rng = Rng::from_seed(0x0027_0002);
+        let mut scratch = BibiteScratch::new();
+        let mut events = Vec::new();
+        for _ in 0..90 {
+            store.step_physics(
+                &mut pellets,
+                &mut eggs,
+                &settings,
+                &mut rng,
+                &mut scratch,
+                &mut events,
+            );
+            let mut ctx = BibiteTickCtx {
+                pellets: &mut pellets,
+                pheromones: &mut pheromones,
+                eggs: &mut eggs,
+                zones: &[],
+                settings: &settings,
+                rng: &mut rng,
+                scratch: &mut scratch,
+                events: &mut events,
+            };
+            store.tick(&mut ctx);
+        }
+        let rec = store.get(id).unwrap();
+        let eaten = rec.feeding.plant_swallow_events;
+        assert!(
+            eaten >= 15,
+            "bibite must not choke on 20 small 1E pellets (swallowed={eaten}, remaining={}, n_mouth={}, desire_eat={}, can_swallow={}, bite_prog={}, bite_per={}, avail={})",
+            pellets.len(),
+            rec.n_mouth_targets,
+            rec.mouth.desire_eat,
+            rec.mouth.can_swallow,
+            rec.mouth.bite_progress,
+            rec.mouth_derived.bite_period,
+            rec.stomach.available_space(),
+        );
+    }
+
+    #[test]
+    fn facehugger_held_bibite_releases_on_exit_and_on_negative_grab() {
+        let settings = SimSettings::game_defaults();
+        let mut store = BibiteStore::with_settings(settings.clone());
+
+        let mut grab_brain = Brain::starter();
+        let grab_out = crate::brain::FIRST_OUTPUT + crate::brain::Output::Grab.index();
+        grab_brain.set_node_bias_at(grab_out, -5.0);
+
+        let mut spawn_a = BibiteSpawn::new(Genome::starter(), GenomeMeta::default(), grab_brain);
+        spawn_a.vitals = SpawnVitals::Adult;
+        let holder = store.spawn(spawn_a).unwrap();
+
+        let mut spawn_b =
+            BibiteSpawn::new(Genome::starter(), GenomeMeta::default(), Brain::starter());
+        spawn_b.vitals = SpawnVitals::Adult;
+        spawn_b.pos = Vec2::new(100.0, 0.0);
+        let prey = store.spawn(spawn_b).unwrap();
+        let prey_tag = bibite_tag(prey);
+
+        // Simulate a held prey that has left the mouth trigger (n_mouth_targets == 0).
+        {
+            let h = store.get_mut(holder).unwrap();
+            h.add_held(prey_tag);
+            h.n_mouth_targets = 0;
+            assert_eq!(h.n_held_targets, 1);
+        }
+
+        let mut pellets = PelletStore::default();
+        let mut eggs = EggStore::new();
+        let mut pheromones = PheromoneStore::default();
+        let mut rng = Rng::from_seed(0x0027_0003);
+        let mut scratch = BibiteScratch::new();
+        let mut events = Vec::new();
+        for _ in 0..5 {
+            store.step_physics(
+                &mut pellets,
+                &mut eggs,
+                &settings,
+                &mut rng,
+                &mut scratch,
+                &mut events,
+            );
+            let mut ctx = BibiteTickCtx {
+                pellets: &mut pellets,
+                pheromones: &mut pheromones,
+                eggs: &mut eggs,
+                zones: &[],
+                settings: &settings,
+                rng: &mut rng,
+                scratch: &mut scratch,
+                events: &mut events,
+            };
+            store.tick(&mut ctx);
+        }
+        assert_eq!(
+            store.get(holder).unwrap().n_held_targets,
+            0,
+            "held bibite that exited mouth / received negative grab must be released"
+        );
+    }
 }

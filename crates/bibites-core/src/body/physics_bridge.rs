@@ -2038,20 +2038,20 @@ impl BibiteRecord {
 
     pub(super) fn push_mouth_target(&mut self, tag: u64) {
         let count = self.n_mouth_targets as usize;
-        if count >= self.mouth_targets.len() {
-            return;
-        }
         if let Some(index) = self.mouth_targets[..count]
             .iter()
             .position(|target| *target == tag)
         {
             self.mouth_target_ages[index] = 0;
-        } else {
-            self.mouth_targets[count] = tag;
-            self.mouth_target_ages[count] = 0;
-            self.n_mouth_targets += 1;
-            self.mouth.n_in_mouth = self.n_mouth_targets as usize;
+            return;
         }
+        if count >= self.mouth_targets.len() {
+            return;
+        }
+        self.mouth_targets[count] = tag;
+        self.mouth_target_ages[count] = 0;
+        self.n_mouth_targets += 1;
+        self.mouth.n_in_mouth = self.n_mouth_targets as usize;
     }
 }
 
