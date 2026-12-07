@@ -136,6 +136,10 @@ pub(super) const SWEEP_ABORT_PAIRS: usize = 50_000;
 /// and spread populations are bit-identical to the uncapped result. This is a
 /// documented performance approximation for the dense benchmark profile.
 pub(super) const DENSE_PAIR_CAP_PER_BODY: usize = 32;
+/// Higher safety cap for pairs involving at least one bibite (`LAYER_BIBITE`) in
+/// dense worlds above [`SWEEP_ABORT_PAIRS`] (SPEC-026 D1), so dense pellet piles
+/// never starve real bibite–bibite or bibite–pellet collisions.
+pub(super) const DENSE_BIBITE_PAIR_CAP_PER_BODY: usize = 256;
 pub(super) const DENSE_PAIR_CAP_MIN_ENTRIES: usize = 512;
 
 /// Max candidate bodies supplemented per sensor collider in a dense world.
@@ -972,8 +976,14 @@ pub(super) fn build_grid_broadphase(scratch: &mut PhysicsScratch) {
     }
     scratch.pair_keys.sort_unstable();
     scratch.pair_keys.dedup();
-    let cap = if scratch.entries.len() > DENSE_PAIR_CAP_MIN_ENTRIES {
+    let dense = scratch.entries.len() > DENSE_PAIR_CAP_MIN_ENTRIES;
+    let pellet_cap = if dense {
         DENSE_PAIR_CAP_PER_BODY
+    } else {
+        usize::MAX
+    };
+    let bibite_cap = if dense {
+        DENSE_BIBITE_PAIR_CAP_PER_BODY
     } else {
         usize::MAX
     };
@@ -983,22 +993,54 @@ pub(super) fn build_grid_broadphase(scratch: &mut PhysicsScratch) {
         .map(|entry| entry.body as usize)
         .max()
         .unwrap_or(0);
-    let mut per_body = vec![0usize; max_body + 1];
+    let mut bibite_per_body = vec![0usize; max_body + 1];
+    let mut pellet_per_body = vec![0usize; max_body + 1];
+
+    // Pass 1 (SPEC-026 D1): prioritize all pairs involving a bibite so dense
+    // pellet piles cannot crowd out bibite-bibite or bibite-pellet contacts.
     for key in &scratch.pair_keys {
         let a = (key >> 32) as usize;
         let b = (*key & 0xFFFF_FFFF) as usize;
         let first = scratch.entries[a];
         let second = scratch.entries[b];
+        if first.layer != LAYER_BIBITE && second.layer != LAYER_BIBITE {
+            continue;
+        }
         let body_a = first.body as usize;
         let body_b = second.body as usize;
-        if per_body[body_a] >= cap || per_body[body_b] >= cap {
+        if bibite_per_body[body_a] >= bibite_cap || bibite_per_body[body_b] >= bibite_cap {
+            scratch.dense_cap_hit = true;
+            continue;
+        }
+        bibite_per_body[body_a] += 1;
+        bibite_per_body[body_b] += 1;
+        scratch.pairs.push(BodyPair {
+            body_a: first.body,
+            body_b: second.body,
+            tag_a: first.tag,
+            tag_b: second.tag,
+        });
+    }
+
+    // Pass 2: remaining pairs (pellet-pellet, etc.) under the solid pile cap.
+    for key in &scratch.pair_keys {
+        let a = (key >> 32) as usize;
+        let b = (*key & 0xFFFF_FFFF) as usize;
+        let first = scratch.entries[a];
+        let second = scratch.entries[b];
+        if first.layer == LAYER_BIBITE || second.layer == LAYER_BIBITE {
+            continue;
+        }
+        let body_a = first.body as usize;
+        let body_b = second.body as usize;
+        if pellet_per_body[body_a] >= pellet_cap || pellet_per_body[body_b] >= pellet_cap {
             // Solid cap for pathological dense worlds; the separate sensor
             // broadphase below re-adds any missing mouth/trigger pairs.
             scratch.dense_cap_hit = true;
             continue;
         }
-        per_body[body_a] += 1;
-        per_body[body_b] += 1;
+        pellet_per_body[body_a] += 1;
+        pellet_per_body[body_b] += 1;
         scratch.pairs.push(BodyPair {
             body_a: first.body,
             body_b: second.body,

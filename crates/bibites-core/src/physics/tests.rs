@@ -2146,4 +2146,137 @@ mod trigger_completeness_tests {
             );
         }
     }
+
+    #[test]
+    fn dense_world_above_sweep_abort_preserves_all_bibite_pellet_contacts_and_determinism() {
+        // SPEC-026 A: > 512 bodies and > 50_000 AABB overlaps force the grid broadphase.
+        // A bibite surrounded by 48 overlapping pellets must still collide with all 48
+        // (previously capped at 32 pairs per body), identically on 1 vs 4 threads.
+        let run = |threads: usize| -> (usize, Vec<PhysicsBody>) {
+            let mut bodies = Vec::with_capacity(600);
+            // 1. A dense pile of 540 pellets at x = 200 to exceed SWEEP_ABORT_PAIRS (540*539/2 = 145_530 > 50_000).
+            for i in 0..540usize {
+                let mut pellet =
+                    PhysicsBody::new_dynamic((i + 1) as u64, LAYER_PELLETS, 1.0, 1.0);
+                pellet.pos = Vec2::new(200.0 + (i % 10) as f32 * 0.05, (i / 10) as f32 * 0.01);
+                let _ = pellet.add_collider(Collider::solid(Shape::circle(4.0)));
+                bodies.push(pellet);
+            }
+            // 2. One bibite at the origin surrounded by 48 overlapping pellets.
+            let bibite_idx = bodies.len();
+            let bibite_tag = 10_000u64;
+            let mut bibite = PhysicsBody::new_dynamic(bibite_tag, LAYER_BIBITE, 10.0, 100.0);
+            bibite.pos = Vec2::ZERO;
+            let _ = bibite.add_collider(Collider::solid(Shape::circle(5.0)));
+            bodies.push(bibite);
+            for i in 0..48usize {
+                let angle = (i as f32) * (std::f32::consts::TAU / 48.0);
+                let mut pellet =
+                    PhysicsBody::new_dynamic(20_000 + i as u64, LAYER_PELLETS, 1.0, 1.0);
+                pellet.pos = Vec2::new(angle.cos(), angle.sin()) * 4.5;
+                let _ = pellet.add_collider(Collider::solid(Shape::circle(1.0)));
+                bodies.push(pellet);
+            }
+            let config = PhysicsConfig::default();
+            let mut scratch = PhysicsScratch {
+                threads,
+                min_broadphase: 1,
+                min_island_bodies: 1,
+                min_island_constraints: 1,
+                ..Default::default()
+            };
+            step(&mut bodies, &config, 1.0 / 30.0, &mut scratch);
+            assert!(
+                scratch.dense_cap_hit,
+                "fixture must exercise the dense grid fallback (> 50_000 AABB pairs)"
+            );
+            let bibite_contacts = scratch
+                .contacts()
+                .iter()
+                .filter(|c| c.body_a == bibite_idx || c.body_b == bibite_idx)
+                .count();
+            (bibite_contacts, bodies)
+        };
+
+        let (contacts_1, bodies_1) = run(1);
+        let (contacts_4, bodies_4) = run(4);
+        assert_eq!(
+            contacts_1, 48,
+            "bibite surrounded by 48 overlapping pellets must keep all 48 contacts in a dense world"
+        );
+        assert_eq!(contacts_1, contacts_4);
+        for (idx, (a, b)) in bodies_1.iter().zip(bodies_4.iter()).enumerate() {
+            assert_eq!(a.pos.x.to_bits(), b.pos.x.to_bits(), "body {idx} pos.x");
+            assert_eq!(a.pos.y.to_bits(), b.pos.y.to_bits(), "body {idx} pos.y");
+            assert_eq!(a.vel.x.to_bits(), b.vel.x.to_bits(), "body {idx} vel.x");
+            assert_eq!(a.vel.y.to_bits(), b.vel.y.to_bits(), "body {idx} vel.y");
+        }
+    }
+
+    #[test]
+    fn held_overlapping_pellet_in_pile_stays_bounded_with_welded_exclusion() {
+        // SPEC-026 B / D2: a spinning holder with an overlapping welded pellet inside a
+        // dense pile stays bounded (no > 400 u/s spikes) and bit-deterministic (1 vs 4 threads)
+        // with `constraint.welded` excluded (divergence in PARITY_REMAINING.md §4 kept because
+        // overlapping rigid weld + solid contact is mathematically infeasible even in f64).
+        let run = |threads: usize| -> Vec<PhysicsBody> {
+            let mut bodies = Vec::new();
+            let mut holder = PhysicsBody::new_dynamic(1, LAYER_BIBITE, 10.0, 150.0);
+            holder.pos = Vec2::ZERO;
+            holder.ang_vel = 4.0;
+            let _ = holder.add_collider(Collider::solid(Shape::circle(3.0)));
+            bodies.push(holder);
+
+            // Held pellet overlapping the holder's collider (|anchor| = 2.0 < 3.0 + 1.0).
+            let mut held = PhysicsBody::new_dynamic(2, LAYER_PELLETS, 0.5, 0.5);
+            held.pos = Vec2::new(0.0, 2.0);
+            let _ = held.add_collider(Collider::solid(Shape::circle(1.0)));
+            bodies.push(held);
+
+            // Surrounding pile of 12 light pellets.
+            for i in 0..12usize {
+                let angle = (i as f32) * (std::f32::consts::TAU / 12.0);
+                let mut p = PhysicsBody::new_dynamic(10 + i as u64, LAYER_PELLETS, 0.5, 0.5);
+                p.pos = Vec2::new(angle.cos(), angle.sin()) * 4.2;
+                let _ = p.add_collider(Collider::solid(Shape::circle(1.0)));
+                bodies.push(p);
+            }
+
+            let config = PhysicsConfig::default();
+            let mut scratch = PhysicsScratch {
+                threads,
+                min_island_bodies: 1,
+                min_island_constraints: 1,
+                ..Default::default()
+            };
+            for _ in 0..120 {
+                scratch.add_weld(WeldDef {
+                    holder: 0,
+                    held: 1,
+                    anchor: Vec2::new(0.0, 2.0),
+                    angle: 0.0,
+                    break_force: 0.0,
+                });
+                step(&mut bodies, &config, 1.0 / 30.0, &mut scratch);
+                for (idx, body) in bodies.iter().enumerate() {
+                    assert!(
+                        body.vel.length() < 400.0 && body.vel.is_finite(),
+                        "body {idx} spiked: vel={:?} (|v|={})",
+                        body.vel,
+                        body.vel.length()
+                    );
+                }
+            }
+            bodies
+        };
+
+        let serial = run(1);
+        let parallel = run(4);
+        for (idx, (a, b)) in serial.iter().zip(parallel.iter()).enumerate() {
+            assert_eq!(a.pos.x.to_bits(), b.pos.x.to_bits(), "body {idx} pos.x");
+            assert_eq!(a.pos.y.to_bits(), b.pos.y.to_bits(), "body {idx} pos.y");
+            assert_eq!(a.vel.x.to_bits(), b.vel.x.to_bits(), "body {idx} vel.x");
+            assert_eq!(a.vel.y.to_bits(), b.vel.y.to_bits(), "body {idx} vel.y");
+        }
+    }
 }
