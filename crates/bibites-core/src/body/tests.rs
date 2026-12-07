@@ -1334,6 +1334,68 @@ mod b2b2_tests {
     }
 
     #[test]
+    fn bite_knockback_skips_held_and_zero_health_prey() {
+        // SPEC-025 B (`BibiteMouth.MaybeAttack`): no push if the prey is held by the biter
+        // (`CheckIfTargetIsGrabbed`, with `desireToGrab > 0`) or if its health is `<= 0`.
+        let run_case = |hold: bool, desire_grab: f32, prey_health: f32| -> Vec2 {
+            let (mut store, settings, genome, brain) = fixture();
+            let biter = spawn_adult(&mut store, &genome, &brain, Vec2::ZERO);
+            let prey = spawn_adult(&mut store, &genome, &brain, Vec2::new(10.0, 0.0));
+            let prey_tag = bibite_tag(prey);
+            {
+                let p = store.get_mut(prey).unwrap();
+                p.body.health.amount = prey_health;
+                p.vel = Vec2::ZERO;
+            }
+            let target = store.snapshot_target(prey_tag, &PelletStore::default()).unwrap();
+            let mut services = Services::new();
+            let mut eggs = EggStore::default();
+            {
+                let b = store.get_mut(biter).unwrap();
+                b.mouth.desire_attack = 1.0;
+                b.mouth.desire_eat = 0.0;
+                b.mouth.desire_grab = desire_grab;
+                b.mouth.can_swallow = false;
+                b.mouth.bite_strength = 5000.0;
+                b.mouth.bite_opening = 5.0;
+                b.mouth.bite_progress = b.mouth_derived.bite_period + 1.0;
+                b.mouth_targets[0] = prey_tag;
+                b.mouth_target_ages[0] = 0;
+                b.n_mouth_targets = 1;
+                if hold {
+                    b.add_held(prey_tag);
+                }
+                let mut ctx = services.ctx(&settings);
+                tick_mouth(b, &mut ctx, &[target]);
+            }
+            let bites = std::mem::take(&mut services.scratch.bites);
+            assert_eq!(bites.len(), 1, "expected one bite");
+            for bite in bites {
+                store.resolve_bite(
+                    bite,
+                    &mut services.pellets,
+                    &mut eggs,
+                    2,
+                    &mut services.rng,
+                    &settings,
+                    &mut services.events,
+                );
+            }
+            store.get(prey).map_or(Vec2::ZERO, |p| p.vel)
+        };
+
+        // Held prey with desire_grab > 0 -> no knockback.
+        assert_eq!(run_case(true, 0.5, 100.0), Vec2::ZERO);
+        // Unheld prey already at 0 health -> no knockback.
+        assert_eq!(run_case(false, 0.0, 0.0), Vec2::ZERO);
+        // Unheld prey killed to <= 0 health by the bite -> no knockback.
+        assert_eq!(run_case(false, 0.0, 0.001), Vec2::ZERO);
+        // Live, unheld prey -> receives knockback in +x direction.
+        let pushed = run_case(false, 0.0, 100.0);
+        assert!(pushed.x > 0.0, "expected +x knockback, got {pushed:?}");
+    }
+
+    #[test]
     fn death_resolver_turns_kill_into_corpse_and_event() {
         let (mut store, settings, genome, brain) = fixture();
         let id = spawn_adult(&mut store, &genome, &brain, Vec2::ZERO);
