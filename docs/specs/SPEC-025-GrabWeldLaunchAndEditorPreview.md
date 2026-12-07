@@ -1,6 +1,6 @@
 # SPEC-025 — GrabWeldLaunchAndEditorPreview
 
-- **Estado:** en curso
+- **Estado:** cerrada
 - **Rama:** `fix/spec-025-grab-weld-launch` (desde `develop`)
 - **Ítem:** — (reporte del usuario: previews de escenarios, lanzamientos y agarres)
 
@@ -34,15 +34,19 @@ Medido sobre dos autosaves del usuario (6.000 ticks, saltos de más de 150 u/s e
 ## 4. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Soldadura en `f64` (A) | — |
-| 2 | Empujón de mordisco (B) | — |
-| 3 | Imagen del editor de escenarios (C) | — |
+| 1 | Soldadura en `f64` (A) | `78e99be` |
+| 2 | Empujón de mordisco (B) | `2c46ed7` |
+| 3 | Imagen del editor de escenarios (C) | `f77ec60` |
 
 ## 5. Criterio de cierre
-- [ ] Tests sintéticos de la sección 3 en verde
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/PARITY_REMAINING.md` y `docs/CHANGELOG.md` actualizados
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests sintéticos de la sección 3 en verde
+- [x] `scripts\check.ps1` exit 0
+- [x] Invariantes de `AGENTS.md` auditadas
+- [x] `docs/PARITY_REMAINING.md` y `docs/CHANGELOG.md` actualizados
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
+- Etapa 1 (`78e99be`): `weld_inv_mass_matrix` en `f64` compartida por `solve_island` (`WeldVelCache::inv_k`), `solve_weld` y `solve_weld_position` (`crates/bibites-core/src/physics/{mod.rs,solver.rs}`). Test sintético `tiny_held_pellet_at_long_lever_stays_bounded_and_deterministic` (1 vs 4 hilos bit-exacto). Fingerprint dorado sin cambios (`13596153303087941477`).
+- Etapa 2 (`2c46ed7`): `body/mouth.rs` omite el empujón de mordisco cuando `grabbed && desire_grab > 0.0` (`CheckIfTargetIsGrabbed`) y `body/tick.rs` (`resolve_bite`) lo omite cuando `target.body.health.amount <= 0.0` tras el daño. Test sintético `bite_knockback_skips_held_and_zero_health_prey`.
+- Etapa 3 (`f77ec60`): `render_zone_preview_image` (400×400) en `editors/scenario_editor.rs`, captura al abrir `EditorSave` y reemplazo de `img.png` en `write_editor_bundle` (`ui/menu/editor.rs`) + `picture` en `emit_save_form` (`ui/ui_runtime/mod.rs`). Test sintético `editor_save_writes_updated_zone_preview_png`.
+- Pulido fmt/clippy de tests (`d13fdbc`). `scripts\check.ps1` exit 0 (993+ tests en verde). Invariantes auditadas: sin archivos planos nuevos, sin `testdata/` ni `Here/` commiteados.
