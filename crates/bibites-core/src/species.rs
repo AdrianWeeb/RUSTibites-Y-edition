@@ -3616,8 +3616,10 @@ mod birth_path_golden {
     use crate::genome::{Genome, GenomeMeta, MutationFactor};
     use crate::rng::Rng;
 
-    /// The vector without the species' names (see the loop over `registry.records()`); 0x8dbf_8f7e_8145_a174 while the names were in it.
-    const EXPECTED_HASH: u64 = 0x1deb_4e72_9188_fe19;
+    /// The vector without the species' names (see the loop over `registry.records()`).
+    /// Moved from `0x1deb_4e72_9188_fe19` in SPEC-028 (D30) when `Brain::add_synapse`
+    /// began drawing inputs from `[0, N_INPUTS)` so `Phero3Heading` can evolve.
+    const EXPECTED_HASH: u64 = 0x46a3_fa54_32e8_a896;
 
     fn mix(hash: &mut u64, value: u64) {
         *hash ^= value;

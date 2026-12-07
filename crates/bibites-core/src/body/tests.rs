@@ -4403,11 +4403,17 @@ mod spec_027_tests {
     fn reaper_unlock_respects_allow_easter_eggs() {
         let (killer_off, murders_off) = run_lethal_bite_at_murder_threshold(false);
         assert_eq!(murders_off, 50);
-        assert!(!killer_off, "reaper must not unlock when allow_easter_eggs is false");
+        assert!(
+            !killer_off,
+            "reaper must not unlock when allow_easter_eggs is false"
+        );
 
         let (killer_on, murders_on) = run_lethal_bite_at_murder_threshold(true);
         assert_eq!(murders_on, 50);
-        assert!(killer_on, "reaper must unlock when allow_easter_eggs is true");
+        assert!(
+            killer_on,
+            "reaper must unlock when allow_easter_eggs is true"
+        );
     }
 
     #[test]

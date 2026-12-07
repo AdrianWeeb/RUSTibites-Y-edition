@@ -2156,8 +2156,7 @@ mod trigger_completeness_tests {
             let mut bodies = Vec::with_capacity(600);
             // 1. A dense pile of 540 pellets at x = 200 to exceed SWEEP_ABORT_PAIRS (540*539/2 = 145_530 > 50_000).
             for i in 0..540usize {
-                let mut pellet =
-                    PhysicsBody::new_dynamic((i + 1) as u64, LAYER_PELLETS, 1.0, 1.0);
+                let mut pellet = PhysicsBody::new_dynamic((i + 1) as u64, LAYER_PELLETS, 1.0, 1.0);
                 pellet.pos = Vec2::new(200.0 + (i % 10) as f32 * 0.05, (i / 10) as f32 * 0.01);
                 let _ = pellet.add_collider(Collider::solid(Shape::circle(4.0)));
                 bodies.push(pellet);

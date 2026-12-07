@@ -41,4 +41,4 @@ Corregir de forma directa dos bugs inequívocos heredados de *The Bibites* 0.6.3
 
 ## 6. Registro
 Etapa 1 (`ea6b3e6`): `Brain::add_synapse` selecciona en `[0, N_INPUTS)` (`add_synapse_can_select_phero3_heading_and_all_inputs`).
-Etapa 2 (`98a63ba`): `FovSensor` comprueba y actualiza `closest_distance` (`<=`) antes de fijar `target_color` (`nearest_bibite_color_ignores_farther_bibites_regardless_of_order`); `DEVIATIONS.md` actualizado con D30 (cierra Q8 y el off-by-one de Q10). Fingerprint dorado intacto (`13596153303087941477`), 1 vs 4 hilos bit-exacto.
+Etapa 2 (`98a63ba`): `FovSensor` comprueba y actualiza `closest_distance` (`<=`) antes de fijar `target_color` (`nearest_bibite_color_ignores_farther_bibites_regardless_of_order`); `DEVIATIONS.md` actualizado con D30 (cierra Q8 y el off-by-one de Q10). Fingerprint dorado de `synthetic_determinism.rs` intacto (`13596153303087941477`), 1 vs 4 hilos bit-exacto; golden de 64 generaciones `birth_path_golden::EXPECTED_HASH` en `species.rs` actualizado a `0x46a3_fa54_32e8_a896` (antes `0x1deb_4e72_9188_fe19`) al incluir `Phero3Heading` en el muestreo de `add_synapse`.
