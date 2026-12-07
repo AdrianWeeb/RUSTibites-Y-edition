@@ -2096,4 +2096,29 @@ mod editor_api_tests {
         assert!(!brain.remove_hidden_node(hidden));
         assert!(!brain.remove_synapse_at(999));
     }
+
+    #[test]
+    fn add_synapse_can_select_phero3_heading_and_all_inputs() {
+        let base_nodes = Brain::starter().to_node_records();
+        let mut rng = Rng::from_seed(0x0028_0001);
+        let mut counts = [0u32; N_INPUTS];
+        for _ in 0..3_300 {
+            let mut brain = Brain::from_records(&base_nodes, &[]).expect("empty brain");
+            brain.add_synapse(&mut rng);
+            assert_eq!(brain.synapse_count(), 1);
+            let node_in = brain.to_synapse_records()[0].node_in as usize;
+            assert!(node_in < N_INPUTS, "unexpected input index {node_in}");
+            counts[node_in] += 1;
+        }
+        let phero3_heading = Input::Phero3Heading as usize;
+        assert_eq!(phero3_heading, 32);
+        assert!(
+            counts[phero3_heading] >= 50,
+            "Phero3Heading (index 32) should be selected ~100 times in 3300 draws, got {}",
+            counts[phero3_heading]
+        );
+        for (idx, &count) in counts.iter().enumerate() {
+            assert!(count > 0, "input {idx} was never selected");
+        }
+    }
 }
