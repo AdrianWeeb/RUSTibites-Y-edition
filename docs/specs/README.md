@@ -33,7 +33,7 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-025](SPEC-025-GrabWeldLaunchAndEditorPreview.md) | GrabWeldLaunchAndEditorPreview | cerrada | — (reporte del usuario, lanzamientos y previews) |
 | [SPEC-026](SPEC-026-DenseBroadphaseAndGrabCollision.md) | DenseBroadphaseAndGrabCollision | aprobada | — (reporte del usuario, colisiones densas y agarres) |
 | [SPEC-027](SPEC-027-VanillaBugfixesSafe.md) | VanillaBugfixesSafe | aprobada | — (cacería de bugs vanilla sin impacto en ecología) |
-| [SPEC-028](SPEC-028-VanillaSimBugfixes.md) | VanillaSimBugfixes | aprobada | — (cacería de bugs vanilla: `Phero3Heading` y color más cercano) |
+| [SPEC-028](SPEC-028-VanillaSimBugfixes.md) | VanillaSimBugfixes | cerrada | — (cacería de bugs vanilla: `Phero3Heading` y color más cercano) |
 | [SPEC-029](SPEC-029-PherosenseCadencePerf.md) | PherosenseCadencePerf | borrador | — (optimización diferida, fuera de la jornada actual) |
 
 UI-P1-4 (informes de testers sin reproducir) sigue sin spec propia: SPEC-022 no encontró datos de reproducción; se abre cuando los haya.
