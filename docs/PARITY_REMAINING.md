@@ -41,7 +41,7 @@ Single prioritized tracking board for remaining simulation, format, and viewer/U
 See [`DEVIATIONS.md`](DEVIATIONS.md) for full rationale:
 - **Custom 2D physics solver vs Box2D:** Exact contact-level trajectories are intentionally not a bit-for-bit parity target; statistical/behavioral invariants are.
 - **Starvation death timing (1-tick deferral):** Starvation deaths resolve at the start of the next tick rather than mid-organ update (~20–33 ms difference); kept to preserve bit-exact capture baselines unless an ecology test shows impact.
-- **Collision contacts inside rigid grab groups:** Kept excluded from the solver to prevent velocity wind-up explosions seen in dense piles.
+- **Collision contacts inside rigid grab groups:** Kept excluded from the solver to prevent velocity wind-up explosions seen in dense piles (re-confirmed in SPEC-026 D2: even with the `f64` weld matrix from SPEC-025, an overlapping rigid weld `|anchor| < r_a + r_b` and a solid non-penetration contact are mathematically infeasible in Gauss-Seidel and wind up warm-started impulses unconditionally).
 
 ---
 

@@ -2212,4 +2212,71 @@ mod trigger_completeness_tests {
             assert_eq!(a.vel.y.to_bits(), b.vel.y.to_bits(), "body {idx} vel.y");
         }
     }
+
+    #[test]
+    fn held_overlapping_pellet_in_pile_stays_bounded_with_welded_exclusion() {
+        // SPEC-026 B / D2: a spinning holder with an overlapping welded pellet inside a
+        // dense pile stays bounded (no > 400 u/s spikes) and bit-deterministic (1 vs 4 threads)
+        // with `constraint.welded` excluded (divergence in PARITY_REMAINING.md §4 kept because
+        // overlapping rigid weld + solid contact is mathematically infeasible even in f64).
+        let run = |threads: usize| -> Vec<PhysicsBody> {
+            let mut bodies = Vec::new();
+            let mut holder = PhysicsBody::new_dynamic(1, LAYER_BIBITE, 10.0, 150.0);
+            holder.pos = Vec2::ZERO;
+            holder.ang_vel = 4.0;
+            let _ = holder.add_collider(Collider::solid(Shape::circle(3.0)));
+            bodies.push(holder);
+
+            // Held pellet overlapping the holder's collider (|anchor| = 2.0 < 3.0 + 1.0).
+            let mut held = PhysicsBody::new_dynamic(2, LAYER_PELLETS, 0.5, 0.5);
+            held.pos = Vec2::new(0.0, 2.0);
+            let _ = held.add_collider(Collider::solid(Shape::circle(1.0)));
+            bodies.push(held);
+
+            // Surrounding pile of 12 light pellets.
+            for i in 0..12usize {
+                let angle = (i as f32) * (std::f32::consts::TAU / 12.0);
+                let mut p = PhysicsBody::new_dynamic(10 + i as u64, LAYER_PELLETS, 0.5, 0.5);
+                p.pos = Vec2::new(angle.cos(), angle.sin()) * 4.2;
+                let _ = p.add_collider(Collider::solid(Shape::circle(1.0)));
+                bodies.push(p);
+            }
+
+            let config = PhysicsConfig::default();
+            let mut scratch = PhysicsScratch {
+                threads,
+                min_island_bodies: 1,
+                min_island_constraints: 1,
+                ..Default::default()
+            };
+            for _ in 0..120 {
+                scratch.add_weld(WeldDef {
+                    holder: 0,
+                    held: 1,
+                    anchor: Vec2::new(0.0, 2.0),
+                    angle: 0.0,
+                    break_force: 0.0,
+                });
+                step(&mut bodies, &config, 1.0 / 30.0, &mut scratch);
+                for (idx, body) in bodies.iter().enumerate() {
+                    assert!(
+                        body.vel.length() < 400.0 && body.vel.is_finite(),
+                        "body {idx} spiked: vel={:?} (|v|={})",
+                        body.vel,
+                        body.vel.length()
+                    );
+                }
+            }
+            bodies
+        };
+
+        let serial = run(1);
+        let parallel = run(4);
+        for (idx, (a, b)) in serial.iter().zip(parallel.iter()).enumerate() {
+            assert_eq!(a.pos.x.to_bits(), b.pos.x.to_bits(), "body {idx} pos.x");
+            assert_eq!(a.pos.y.to_bits(), b.pos.y.to_bits(), "body {idx} pos.y");
+            assert_eq!(a.vel.x.to_bits(), b.vel.x.to_bits(), "body {idx} vel.x");
+            assert_eq!(a.vel.y.to_bits(), b.vel.y.to_bits(), "body {idx} vel.y");
+        }
+    }
 }
