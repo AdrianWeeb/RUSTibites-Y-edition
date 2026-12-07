@@ -289,9 +289,9 @@ pub(super) fn run_ui_controls(args: &Args) -> Result<(), String> {
 pub(super) fn load_ui_runtime(args: &Args) -> Result<ui_runtime::RuntimeUi, String> {
     if let Some(path) = &args.ui_runtime {
         if path.as_os_str() == "auto" {
-            let native = Path::new(NATIVE_ATLAS);
+            let native = ui::resolve_repo_path(NATIVE_ATLAS);
             if native.is_file() {
-                return ui_runtime::RuntimeUi::load_native(native);
+                return ui_runtime::RuntimeUi::load_native(&native);
             }
             return ui_runtime::RuntimeUi::discover()?.ok_or(
                 "runtime UI atlas not found (tools/ui/ui_runtime_atlas.json.gz)".to_owned(),
@@ -307,9 +307,9 @@ pub(super) fn load_ui_runtime(args: &Args) -> Result<ui_runtime::RuntimeUi, Stri
         return ui_runtime::RuntimeUi::load_native(path);
     }
     // Prefer the native 1920 recapture for session rendering when present.
-    let native = Path::new(NATIVE_ATLAS);
+    let native = ui::resolve_repo_path(NATIVE_ATLAS);
     if native.is_file() {
-        return ui_runtime::RuntimeUi::load_native(native);
+        return ui_runtime::RuntimeUi::load_native(&native);
     }
     ui_runtime::RuntimeUi::discover()?
         .ok_or("runtime UI atlas not found (tools/ui/ui_runtime_atlas.json.gz)".to_owned())
@@ -320,8 +320,8 @@ pub(super) const NATIVE_ATLAS: &str = "assets/game/ui_runtime_native.json.gz";
 
 /// Registers native sprite names from parity's sprite manifest as UI aliases.
 pub fn load_native_sprite_manifest(ui: &mut ui::UiAssets) -> Result<usize, String> {
-    let path = Path::new("assets/game/reference/functional_ui_native/sprite_manifest.json");
-    let Ok(text) = std::fs::read_to_string(path) else {
+    let path = ui.resolve("assets/game/reference/functional_ui_native/sprite_manifest.json");
+    let Ok(text) = std::fs::read_to_string(&path) else {
         return Ok(0);
     };
     let value: serde_json::Value =
@@ -334,12 +334,14 @@ pub fn load_native_sprite_manifest(ui: &mut ui::UiAssets) -> Result<usize, Strin
         let Some(file) = entry.get("file").and_then(serde_json::Value::as_str) else {
             continue;
         };
-        if ui.add_texture_alias(name, Path::new(file)).is_ok() {
+        let resolved = ui.resolve(file);
+        if ui.add_texture_alias(name, &resolved).is_ok() {
             loaded += 1;
         }
     }
     // The lineage tree's sprites (`tools/unity/export_named_sprites.py`), under their sprite names.
-    if let Ok(read) = std::fs::read_dir("assets/game/reference/functional_ui_native/lineage") {
+    let lineage_dir = ui.resolve("assets/game/reference/functional_ui_native/lineage");
+    if let Ok(read) = std::fs::read_dir(&lineage_dir) {
         for entry in read.flatten() {
             let path = entry.path();
             if path.extension().and_then(|ext| ext.to_str()) != Some("png") {
@@ -354,7 +356,8 @@ pub fn load_native_sprite_manifest(ui: &mut ui::UiAssets) -> Result<usize, Strin
         }
     }
     // Achievement icons in both states (the Achievements screen swaps them live).
-    if let Ok(read) = std::fs::read_dir("assets/game/ui/sharedassets0.assets/sheets") {
+    let sheets_dir = ui.resolve("assets/game/ui/sharedassets0.assets/sheets");
+    if let Ok(read) = std::fs::read_dir(&sheets_dir) {
         for entry in read.flatten() {
             let path = entry.path();
             let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
@@ -389,11 +392,8 @@ pub fn load_native_sprite_manifest(ui: &mut ui::UiAssets) -> Result<usize, Strin
     }
     // The other sizes of the pellet sprites (the Biology panel's stomach shows the pellet of the size its amount asks for).
     for name in ["tiny_plant", "tiny_meat", "large_plant", "large_meat"] {
-        if ui.texture_of_alias(name).is_none()
-            && ui
-                .add_texture_alias(name, Path::new(&format!("assets/game/sprites/{name}.png")))
-                .is_ok()
-        {
+        let sprite_path = ui.resolve(&format!("assets/game/sprites/{name}.png"));
+        if ui.texture_of_alias(name).is_none() && ui.add_texture_alias(name, &sprite_path).is_ok() {
             loaded += 1;
         }
     }
@@ -477,10 +477,10 @@ pub(super) fn run_ui_sessions(args: &Args) -> Result<(), String> {
     // Native toolbar icon sprites (button_theme dump): these are missing from
     // the sharedassets extraction, so register them under their sprite names.
     let theme_sprites =
-        Path::new("assets/game/reference/functional_ui_native/in_world/button_theme/sprites");
+        ui.resolve("assets/game/reference/functional_ui_native/in_world/button_theme/sprites");
     let mut theme_loaded = 0_usize;
     if theme_sprites.is_dir()
-        && let Ok(read) = std::fs::read_dir(theme_sprites)
+        && let Ok(read) = std::fs::read_dir(&theme_sprites)
     {
         for entry in read.flatten() {
             let path = entry.path();

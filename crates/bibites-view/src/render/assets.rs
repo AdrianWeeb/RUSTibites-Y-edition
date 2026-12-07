@@ -487,11 +487,22 @@ impl std::fmt::Debug for GameAssets {
 // ---------------------------------------------------------------------------
 
 impl GameAssets {
-    /// Default asset locations, relative to the working directory then the
-    /// crate: `assets/game/` (the in-repo, gitignored/asset-license location).
+    /// Default asset locations, relative to the working directory, executable
+    /// ancestors, then the crate: `assets/game/`.
     #[must_use]
     pub fn default_candidates() -> Vec<PathBuf> {
         let mut candidates = vec![PathBuf::from("assets/game")];
+        if let Ok(exe) = std::env::current_exe() {
+            let mut dir = exe.parent();
+            for _ in 0..4 {
+                if let Some(base) = dir {
+                    candidates.push(base.join("assets").join("game"));
+                    dir = base.parent();
+                } else {
+                    break;
+                }
+            }
+        }
         candidates.push(
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("..")

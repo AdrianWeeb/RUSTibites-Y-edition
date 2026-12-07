@@ -40,11 +40,18 @@ pub(super) fn load_themed_ui(args: &Args) -> Option<ThemedUi> {
                         fonts.using_sdf(),
                     );
                     eprintln!("timing: fonts {:?}", t0.elapsed());
-                    let use_runtime = args.runtime_ui || Path::new(NATIVE_ATLAS).is_file();
+                    let native = {
+                        let from_atlas = atlas.resolve(NATIVE_ATLAS);
+                        if from_atlas.is_file() {
+                            from_atlas
+                        } else {
+                            ui::resolve_repo_path(NATIVE_ATLAS)
+                        }
+                    };
+                    let use_runtime = args.runtime_ui || native.is_file();
                     let runtime = if use_runtime {
-                        let native = Path::new(NATIVE_ATLAS);
                         let (mut runtime, loaded) = if native.is_file() {
-                            match ui_runtime::RuntimeUi::load_native(native) {
+                            match ui_runtime::RuntimeUi::load_native(&native) {
                                 Ok(runtime) => (runtime, true),
                                 Err(error) => {
                                     eprintln!("ui: native runtime atlas failed ({error})");
@@ -71,11 +78,11 @@ pub(super) fn load_themed_ui(args: &Args) -> Option<ThemedUi> {
                             );
                         }
                         if loaded {
-                            let background = Path::new(
+                            let background = atlas.resolve(
                                 "assets/game/reference/functional_ui_native/menu_background/menu_background_title_1920x1080.png",
                             );
                             if background.is_file() {
-                                match atlas.add_texture_alias("menu_background", background) {
+                                match atlas.add_texture_alias("menu_background", &background) {
                                     Ok(_) => eprintln!("ui: native menu background loaded"),
                                     Err(error) => {
                                         eprintln!("ui: native menu background failed: {error}")
