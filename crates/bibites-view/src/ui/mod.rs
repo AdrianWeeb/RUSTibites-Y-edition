@@ -143,16 +143,28 @@ impl UiAssets {
         }
     }
 
-    /// Default locations of `tools/ui/ui_atlas.json` (cwd then crate).
+    /// Default locations of `tools/ui/ui_atlas.json` (cwd, executable ancestors, then crate).
     #[must_use]
     pub fn candidates() -> Vec<PathBuf> {
-        vec![
-            PathBuf::from("tools/ui/ui_atlas.json"),
+        let mut out = vec![PathBuf::from("tools/ui/ui_atlas.json")];
+        if let Ok(exe) = std::env::current_exe() {
+            let mut dir = exe.parent();
+            for _ in 0..4 {
+                if let Some(base) = dir {
+                    out.push(base.join("tools/ui/ui_atlas.json"));
+                    dir = base.parent();
+                } else {
+                    break;
+                }
+            }
+        }
+        out.push(
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("..")
                 .join("..")
                 .join("tools/ui/ui_atlas.json"),
-        ]
+        );
+        out
     }
 
     /// Finds and loads the UI atlas, returning `Ok(None)` when it is absent.
@@ -240,6 +252,23 @@ impl UiAssets {
         } else {
             self.root.join(path)
         }
+    }
+
+    /// Resolves a repository-relative path against `roots` in order, returning the first
+    /// existing entry or falling back to `relative`.
+    #[must_use]
+    pub fn resolve_in_roots(relative: &str, roots: &[PathBuf]) -> PathBuf {
+        let path = Path::new(relative);
+        if path.is_absolute() {
+            return path.to_path_buf();
+        }
+        for root in roots {
+            let candidate = root.join(path);
+            if candidate.exists() {
+                return candidate;
+            }
+        }
+        path.to_path_buf()
     }
 
     /// First available record among `candidates` (graceful fallback chrome).
@@ -2760,6 +2789,24 @@ mod tests {
         let width = fonts.measure(FontRole::Body, "RUSTibites", 16.0);
         assert!(width > 20.0, "measured width {width}");
     }
+
+    #[test]
+    fn resolve_in_roots_finds_assets_outside_cwd() {
+        let dir =
+            std::env::temp_dir().join(format!("rustibites_spec030_roots_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let empty = dir.join("cwd_empty");
+        let repo = dir.join("repo_root");
+        let target = repo.join("assets/game/ui_runtime_native.json.gz");
+        std::fs::create_dir_all(&empty).expect("empty dir");
+        std::fs::create_dir_all(target.parent().expect("parent")).expect("target dir");
+        std::fs::write(&target, b"stub").expect("write stub");
+
+        let found =
+            UiAssets::resolve_in_roots("assets/game/ui_runtime_native.json.gz", &[empty, repo]);
+        assert_eq!(found, target);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
 
 thread_local! {
@@ -2790,4 +2837,34 @@ pub fn set_ui_scale_settings(automatic: bool, resolution: f32, scale: f32) {
             scale.clamp(0.25, 3.0),
         ))
     });
+}
+
+/// Resolves a repository-relative path (such as `assets/game/...`) regardless of
+/// the process working directory: checks the current directory, up to four
+/// ancestors of the running executable (e.g. `target/release/<exe>`), and
+/// `CARGO_MANIFEST_DIR/../..`.
+#[must_use]
+pub fn resolve_repo_path(relative: &str) -> PathBuf {
+    let direct = Path::new(relative);
+    if direct.is_absolute() || direct.exists() {
+        return direct.to_path_buf();
+    }
+    let mut roots = Vec::with_capacity(5);
+    if let Ok(exe) = std::env::current_exe() {
+        let mut dir = exe.parent();
+        for _ in 0..4 {
+            if let Some(base) = dir {
+                roots.push(base.to_path_buf());
+                dir = base.parent();
+            } else {
+                break;
+            }
+        }
+    }
+    roots.push(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join(".."),
+    );
+    UiAssets::resolve_in_roots(relative, &roots)
 }

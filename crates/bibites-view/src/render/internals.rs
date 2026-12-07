@@ -630,7 +630,8 @@ pub fn egg_texture(
         if let Some(texture) = cell.borrow().get(&key) {
             return Some(std::sync::Arc::clone(texture));
         }
-        let file = std::fs::File::open(format!("assets/game/sheets/{sheet}_egg.png")).ok()?;
+        let path = crate::ui::resolve_repo_path(&format!("assets/game/sheets/{sheet}_egg.png"));
+        let file = std::fs::File::open(path).ok()?;
         let mut decoder = png::Decoder::new(std::io::BufReader::new(file));
         decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
         let mut reader = decoder.read_info().ok()?;
@@ -681,7 +682,8 @@ fn egg_sheet_pixels(sheet: &'static str) -> Option<std::rc::Rc<UiTexture>> {
         if let Some(texture) = cell.borrow().get(sheet) {
             return Some(std::rc::Rc::clone(texture));
         }
-        let file = std::fs::File::open(format!("assets/game/sheets/{sheet}_egg.png")).ok()?;
+        let path = crate::ui::resolve_repo_path(&format!("assets/game/sheets/{sheet}_egg.png"));
+        let file = std::fs::File::open(path).ok()?;
         let mut decoder = png::Decoder::new(std::io::BufReader::new(file));
         decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
         let mut reader = decoder.read_info().ok()?;

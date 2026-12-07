@@ -187,7 +187,7 @@ fn locate_video() -> Option<PathBuf> {
     {
         return Some(path);
     }
-    let committed = PathBuf::from("assets/game/menu_video/showOff.webm");
+    let committed = crate::ui::resolve_repo_path("assets/game/menu_video/showOff.webm");
     if committed.is_file() {
         return Some(committed);
     }

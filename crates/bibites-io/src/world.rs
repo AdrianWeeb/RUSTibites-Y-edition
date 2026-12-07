@@ -956,10 +956,17 @@ fn scene_to_json(contents: &WorldContents, base: Option<&Value>) -> Result<Value
         "nPellets".to_string(),
         Value::from(contents.pellets.len() as i64),
     );
+    let live_bibites = contents
+        .bibites
+        .iter()
+        .filter(|bibite| !bibite.dead)
+        .count();
     object.insert(
         "nBibites".to_string(),
-        // `SaveSystem.cs:230`: bibites plus eggs.
-        Value::from((contents.bibites.len() + contents.eggs.len()) as i64),
+        // `SaveSystem.cs:253` + `BibiteBody.cs:773` + `BibiteTracker.cs:197`:
+        // `BibiteTracker.bibites` removes dead bibites on `Die()`, so `nBibites`
+        // counts live bibites plus eggs and excludes corpses (`dead == true`).
+        Value::from((live_bibites + contents.eggs.len()) as i64),
     );
     object.insert(
         "simulatedTime".to_string(),

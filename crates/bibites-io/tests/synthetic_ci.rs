@@ -265,3 +265,51 @@ fn challenge_parameters_survive_world_export_round_trip() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn save_world_contents_excludes_corpses_from_scene_n_bibites() {
+    use bibites_io::storage::read_save_card;
+
+    let mut contents = load_world_contents(fixtures_dir().join("bundles/save_min.zip"), None)
+        .expect("load save_min.zip");
+    let template_bibite = contents.bibites[0].clone();
+    let template_egg = contents.eggs[0].clone();
+
+    // 3 live bibites + 4 corpses + 2 eggs => nBibites must be 3 + 2 = 5,
+    // while all 7 bibite files remain serialized in the archive.
+    contents.bibites.clear();
+    for _ in 0..3 {
+        let mut live = template_bibite.clone();
+        live.dead = false;
+        contents.bibites.push(live);
+    }
+    for _ in 0..4 {
+        let mut corpse = template_bibite.clone();
+        corpse.dead = true;
+        corpse.energy = 0.0;
+        contents.bibites.push(corpse);
+    }
+    contents.eggs = vec![template_egg.clone(), template_egg];
+
+    let dir = scratch_dir("nbibites_corpses");
+    let out = dir.join("corpses_save.zip");
+    save_world_contents(&out, &contents).expect("write corpses_save.zip");
+
+    let card = read_save_card(&out);
+    assert_eq!(
+        card.n_bibites,
+        Some(5),
+        "scene.nBibites must count live bibites + eggs and exclude corpses"
+    );
+
+    let reloaded = load_world_contents(&out, None).expect("reload corpses_save.zip");
+    assert_eq!(
+        reloaded.bibites.len(),
+        7,
+        "all live bibites and corpses must still be serialized in bibites/*.bb8"
+    );
+    assert_eq!(reloaded.bibites.iter().filter(|b| !b.dead).count(), 3);
+    assert_eq!(reloaded.bibites.iter().filter(|b| b.dead).count(), 4);
+    assert_eq!(reloaded.eggs.len(), 2);
+    let _ = std::fs::remove_dir_all(&dir);
+}

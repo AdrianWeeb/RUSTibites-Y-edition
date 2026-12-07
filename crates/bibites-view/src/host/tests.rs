@@ -1181,3 +1181,45 @@ fn the_button_guard_leaves_ordinary_clicks_alone() {
     let after = guard.filter(frame(true, true, false));
     assert!(after.primary_pressed, "the button is no longer held");
 }
+
+#[test]
+fn load_native_sprite_manifest_resolves_against_ui_root() {
+    let dir = std::env::temp_dir().join(format!(
+        "rustibites_spec030_manifest_{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    let manifest_dir = dir.join("assets/game/reference/functional_ui_native");
+    let sprites_dir = manifest_dir.join("sprites");
+    std::fs::create_dir_all(&sprites_dir).expect("create sprites dir");
+
+    // Minimal valid 1x1 RGBA PNG.
+    let png_path = sprites_dir.join("exit_icon.png");
+    {
+        let file = std::fs::File::create(&png_path).expect("create png");
+        let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), 1, 1);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        encoder
+            .write_header()
+            .expect("png header")
+            .write_image_data(&[255, 0, 0, 255])
+            .expect("png data");
+    }
+
+    std::fs::write(
+        manifest_dir.join("sprite_manifest.json"),
+        r#"{"sprites":{"exit_icon":{"file":"assets/game/reference/functional_ui_native/sprites/exit_icon.png"}}}"#,
+    )
+    .expect("write sprite_manifest.json");
+
+    let mut ui = ui::UiAssets::empty();
+    ui.root = dir.clone();
+    let loaded = load_native_sprite_manifest(&mut ui).expect("load manifest");
+    assert_eq!(loaded, 1, "sprite should load relative to ui.root");
+    assert!(
+        ui.texture_of_alias("exit_icon").is_some(),
+        "exit_icon alias must be registered even when CWD != ui.root"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
