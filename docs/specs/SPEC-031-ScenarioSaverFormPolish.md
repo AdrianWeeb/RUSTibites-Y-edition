@@ -1,6 +1,6 @@
 # SPEC-031 — ScenarioSaverFormPolish
 
-- **Estado:** en curso
+- **Estado:** cerrada
 - **Rama:** `fix/spec-031-scenario-saver-form`
 - **Ítem:** — (reporte del usuario en diálogo Save Scenario del Scenario Editor)
 
@@ -29,14 +29,16 @@ Corregir tres defectos visuales en el formulario de guardado de escenarios (`emi
 ## 4. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Habilitar word-wrap en `Scenario Description`, ocultar `ResetToPreview` cuando `refresh == None` y alinear `UiDraw::Pixels` al marco `/Preview Section/preview` + tests sintéticos | — |
+| 1 | Habilitar word-wrap en `Scenario Description`, ocultar `ResetToPreview` cuando `refresh == None` y alinear `UiDraw::Pixels` al marco `/Preview Section/preview` + tests sintéticos | `9409cb7` |
 
 ## 5. Criterio de cierre
-- [ ] Tests sintéticos de la sección 3 en verde
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/CHANGELOG.md` actualizado
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests sintéticos de la sección 3 en verde
+- [x] `scripts\check.ps1` exit 0
+- [x] Invariantes de `AGENTS.md` auditadas
+- [x] `docs/CHANGELOG.md` actualizado
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
-- Borrador pendiente de aprobación.
+- Etapa 1 (`9409cb7`): (1) `compose.rs` habilita `wrap_words` con `slack = 0.0` en `/DescriptionItem/Description/Text Area/Text`; (2) `emit_saver_form` (`ui_runtime/mod.rs`) oculta `ResetToPreview` cuando `form.refresh.is_none()` y corrige `set_rect` con `x1 = x0 + w, y1 = y0 + h` cuando está activo; (3) `UiDraw::Pixels` de la vista previa deriva su posición y tamaño del `NineSlice` efectivo de `/Preview Section/preview` emitido por `replay_replacement` (inset `10 * scale`), manteniéndolo centrado a cualquier `UIScale` y relación de aspecto. Tests sintéticos `saver_form_wraps_long_description_within_box`, `saver_form_hides_reset_to_preview_when_refresh_is_none` y `saver_form_aligns_preview_pixels_inside_frame_at_ui_scales`.
+- Gate `scripts\check.ps1`: exit 0 (`fmt`, `clippy -D warnings`, 1002 tests en `bibites-view` y todo el workspace en verde).
+- Auditoría de invariantes: solo UI en `bibites-view/src/ui/ui_runtime/`, sin archivos planos nuevos, simulación Faithful intacta.
