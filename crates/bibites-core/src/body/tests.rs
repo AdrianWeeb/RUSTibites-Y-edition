@@ -4343,3 +4343,70 @@ mod tests {
         assert!(pool.is_empty());
     }
 }
+
+#[cfg(test)]
+mod spec_027_tests {
+    use super::super::*;
+    use crate::brain::Brain;
+    use crate::genome::Genome;
+    use crate::rng::Rng;
+    use crate::settings::SimSettings;
+
+    fn run_lethal_bite_at_murder_threshold(allow_easter_eggs: bool) -> (bool, u32) {
+        let mut settings = SimSettings::game_defaults();
+        settings.allow_easter_eggs = allow_easter_eggs;
+        let mut store = BibiteStore::with_settings(settings.clone());
+        let mut pellets = PelletStore::default();
+        let mut eggs = EggStore::new();
+        let mut rng = Rng::from_seed(0x0027_0001);
+        let mut events = Vec::new();
+
+        let mut spawn_a =
+            BibiteSpawn::new(Genome::starter(), GenomeMeta::default(), Brain::starter());
+        spawn_a.vitals = SpawnVitals::Adult;
+        let biter = store.spawn(spawn_a).unwrap();
+
+        let mut spawn_b =
+            BibiteSpawn::new(Genome::starter(), GenomeMeta::default(), Brain::starter());
+        spawn_b.vitals = SpawnVitals::Adult;
+        let victim = store.spawn(spawn_b).unwrap();
+
+        let own_area = store.get(biter).unwrap().body.geometry.base_body_area;
+        {
+            let b = store.get_mut(biter).unwrap();
+            b.mouth.total_murders = 49;
+            b.mouth.murdered_area = 50.0 * own_area;
+        }
+        let victim_hp = store.get(victim).unwrap().body.health.amount;
+        let bite = PendingBite {
+            by: biter,
+            target: victim,
+            damage: victim_hp + 50.0,
+            drain: false,
+            knockback: 0.0,
+            direction: Vec2::Y,
+        };
+        store.resolve_bite(
+            bite,
+            &mut pellets,
+            &mut eggs,
+            2,
+            &mut rng,
+            &settings,
+            &mut events,
+        );
+        let b = store.get(biter).unwrap();
+        (b.meta.is_killer, b.mouth.total_murders)
+    }
+
+    #[test]
+    fn reaper_unlock_respects_allow_easter_eggs() {
+        let (killer_off, murders_off) = run_lethal_bite_at_murder_threshold(false);
+        assert_eq!(murders_off, 50);
+        assert!(!killer_off, "reaper must not unlock when allow_easter_eggs is false");
+
+        let (killer_on, murders_on) = run_lethal_bite_at_murder_threshold(true);
+        assert_eq!(murders_on, 50);
+        assert!(killer_on, "reaper must unlock when allow_easter_eggs is true");
+    }
+}

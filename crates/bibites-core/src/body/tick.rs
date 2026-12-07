@@ -1751,11 +1751,12 @@ impl BibiteStore {
         }
         // `BibiteMouth.cs:730-738`: every bite that leaves the target dying
         // (including repeat bites of an already dead body) counts as a murder;
-        // 50 murders worth >= 50x the biter's own base area make a reaper.
+        // 50 murders worth >= 50x the biter's own base area make a reaper when
+        // easter eggs are allowed (SPEC-027).
         if victim_dying {
             if let Some(by) = self.get_mut(bite.by) {
                 let own_area = by.body.geometry.base_body_area;
-                if by.mouth.record_murder(victim_area, own_area) {
+                if by.mouth.record_murder(victim_area, own_area) && settings.allow_easter_eggs {
                     by.meta.is_killer = true;
                 }
             }
@@ -2526,8 +2527,8 @@ pub(super) fn organs_post<S: OrganShared>(
         record.pheromone.progress -= PHEROMONE_EMIT_PERIOD;
         let out = pheromone_channels(settings, outputs);
         let cost = shared.emit_pheromone(record.pos, up, out, settings);
+        record.pheromone.cost = cost;
         if cost > 0.0 {
-            record.pheromone.cost = cost;
             // `BibitePheromoneOrgan.UpdateOrgan`: only a puff that is made costs energy.
             record.body.use_energy(cost, true);
         }
