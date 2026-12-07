@@ -145,8 +145,23 @@ impl MenuState {
             }
             MenuCommand::EditorBack => editor.popup = Some(EditorPopup::ExitWarning),
             MenuCommand::EditorSave => {
+                let fertility = self.user_settings.color("Fertility Color");
+                let bg = self.user_settings.color("Background Color");
                 editor.save_name = editor.title.clone();
                 editor.save_description = editor.description.clone();
+                let image = crate::scenario_editor::render_zone_preview_image(
+                    &editor.settings,
+                    &editor.scenario,
+                    fertility,
+                    bg,
+                    crate::scenario_editor::EDITOR_PREVIEW_SIDE,
+                );
+                editor.save_preview_png = image.to_png_bytes().ok();
+                editor.save_preview = Some(std::sync::Arc::new(crate::ui::UiTexture {
+                    width: image.width,
+                    height: image.height,
+                    rgba: image.rgba,
+                }));
                 editor.popup = Some(EditorPopup::Save { focus: 0 });
             }
             // `DefaultBibitesPanel.AddBibiteButtonPressed`: the template selector opens and the
@@ -507,6 +522,20 @@ fn write_editor_bundle(
             description.to_owned()
         };
         bundle.scenario.name = name.to_owned();
+    }
+    // Replace the base scenario's `img.png` with the editor's zone preview (`SPEC-025` C / D3).
+    if let Some(png) = editor.save_preview_png.as_ref() {
+        bundle.img_png = Some(png.clone());
+    } else {
+        let defaults = crate::user_settings::UserSettings::default();
+        let image = crate::scenario_editor::render_zone_preview_image(
+            &editor.settings,
+            &editor.scenario,
+            defaults.color("Fertility Color"),
+            defaults.color("Background Color"),
+            crate::scenario_editor::EDITOR_PREVIEW_SIDE,
+        );
+        bundle.img_png = image.to_png_bytes().ok();
     }
     bibites_io::write_scenario_bundle(&bundle, path).map_err(|error| error.to_string())
 }
@@ -961,6 +990,88 @@ mod tests {
         assert!(menu.editor_action(UiAction::BibiteReset(index, MINIMUM)));
         let row = &menu.editor().unwrap().scenario.bibite_spawns[usize::from(index)];
         assert_eq!(row.minimum, 10);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn editor_save_writes_updated_zone_preview_png() {
+        // SPEC-025 C: saving from the editor after moving a zone writes a new `img.png`
+        // distinct from the base scenario's image and from the unmoved preview.
+        let dir =
+            std::env::temp_dir().join(format!("rustibites-spec025-preview-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let base_path = dir.join("base.zip");
+        let before_path = dir.join("before.zip");
+        let after_path = dir.join("after.zip");
+
+        let settings = bibites_core::settings::SimSettings::game_defaults();
+        let mut scenario = bibites_core::world::ScenarioData::default();
+        let mut zone = bibites_core::settings::ZoneSettings::default();
+        zone.pos_x = -0.4;
+        zone.pos_y = 0.0;
+        zone.radius_relative = 0.35;
+        scenario.zones.push(zone);
+
+        let base_img = vec![0x89, b'P', b'N', b'G', 0, 1, 2, 3];
+        let base_bundle = bibites_io::ScenarioBundle {
+            settings: settings.clone(),
+            scenario: scenario.clone(),
+            settings_file: bibites_io::ScenarioSettingsFile {
+                scenario: settings.scenario.clone(),
+                independents: None,
+                recommended: Some(settings.independents.clone()),
+                materials: settings.materials,
+                zones: scenario.zones.clone(),
+                zone_groups: Vec::new(),
+                spawns: Vec::new(),
+                changers: Vec::new(),
+                challenge: None,
+                extra: Default::default(),
+                scalar_extras: Default::default(),
+                material_extras: Default::default(),
+                zone_extras: Vec::new(),
+                clamped_fields: Vec::new(),
+            },
+            info: bibites_io::ScenarioInfo {
+                name: "Base".to_owned(),
+                description: String::new(),
+                version: bibites_io::Version::parse(crate::app::GAME_VERSION).expect("version"),
+                version_text: crate::app::GAME_VERSION.to_owned(),
+                is_official: false,
+                rank: None,
+                is_challenge: false,
+                stars: [None, None, None],
+                extra: Default::default(),
+            },
+            templates: Vec::new(),
+            template_bytes: Vec::new(),
+            img_png: Some(base_img.clone()),
+            extra_entries: Vec::new(),
+        };
+        bibites_io::write_scenario_bundle(&base_bundle, &base_path).expect("write base");
+
+        let mut editor = crate::scenario_editor::EditorState::new(
+            base_path,
+            settings,
+            scenario,
+            None,
+            "Base".to_owned(),
+            String::new(),
+        );
+        write_editor_bundle(&editor, &before_path, Some(("Before", ""))).expect("write before");
+        editor.scenario.zones[0].pos_x = 0.45;
+        editor.scenario.zones[0].pos_y = -0.35;
+        write_editor_bundle(&editor, &after_path, Some(("After", ""))).expect("write after");
+
+        let before = bibites_io::load_scenario_bundle(&before_path).expect("load before");
+        let after = bibites_io::load_scenario_bundle(&after_path).expect("load after");
+        let png_before = before.img_png.expect("before img.png");
+        let png_after = after.img_png.expect("after img.png");
+        assert!(png_before.starts_with(b"\x89PNG\r\n\x1a\n"));
+        assert!(png_after.starts_with(b"\x89PNG\r\n\x1a\n"));
+        assert_ne!(png_after, base_img, "must replace base img.png");
+        assert_ne!(png_after, png_before, "moving a zone must change img.png");
         let _ = std::fs::remove_dir_all(dir);
     }
 }
