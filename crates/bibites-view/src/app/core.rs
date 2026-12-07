@@ -1969,7 +1969,7 @@ impl App {
                 let path = self.storage.scenarios_dir();
                 #[cfg(not(test))]
                 {
-                    let _ = std::process::Command::new("explorer").arg(&path).spawn();
+                    open_folder_in_os(&path);
                 }
                 self.last_action = format!("opened {}", path.display());
             }
@@ -2261,5 +2261,35 @@ impl App {
         } else {
             0.0
         }
+    }
+}
+
+/// Platform file-manager launcher for opening a folder in the OS UI (SPEC-027).
+#[must_use]
+pub(crate) fn open_folder_program(os: &str) -> &'static str {
+    match os {
+        "windows" => "explorer",
+        "macos" => "open",
+        _ => "xdg-open",
+    }
+}
+
+/// Spawns the OS file manager on `path` without blocking.
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) fn open_folder_in_os(path: &std::path::Path) {
+    let program = open_folder_program(std::env::consts::OS);
+    let _ = std::process::Command::new(program).arg(path).spawn();
+}
+
+#[cfg(test)]
+mod open_folder_tests {
+    use super::open_folder_program;
+
+    #[test]
+    fn open_folder_program_selects_platform_launcher() {
+        assert_eq!(open_folder_program("windows"), "explorer");
+        assert_eq!(open_folder_program("macos"), "open");
+        assert_eq!(open_folder_program("linux"), "xdg-open");
+        assert_eq!(open_folder_program("freebsd"), "xdg-open");
     }
 }
