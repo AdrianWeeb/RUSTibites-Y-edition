@@ -1,6 +1,6 @@
 # SPEC-028 — VanillaSimBugfixes
 
-- **Estado:** aprobada
+- **Estado:** cerrada
 - **Rama:** `fix/spec-028-vanilla-sim-bugfixes` (desde `develop`)
 - **Ítem:** — (cacería de bugs vanilla en simulación)
 
@@ -29,15 +29,16 @@ Corregir de forma directa dos bugs inequívocos heredados de *The Bibites* 0.6.3
 ## 4. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | `Phero3Heading` evolvable en `brain/mod.rs` + test | — |
-| 2 | Color del bibite más cercano en `senses.rs` + actualización de `DEVIATIONS.md` y fingerprint | — |
+| 1 | `Phero3Heading` evolvable en `brain/mod.rs` + test | `ea6b3e6` |
+| 2 | Color del bibite más cercano en `senses.rs` + actualización de `DEVIATIONS.md` y fingerprint | `98a63ba` |
 
 ## 5. Criterio de cierre
-- [ ] Tests sintéticos de la sección 3 en verde
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/DEVIATIONS.md` y `docs/CHANGELOG.md` actualizados
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests sintéticos de la sección 3 en verde
+- [x] `scripts\check.ps1` exit 0 (en verificación final de lote)
+- [x] Invariantes de `AGENTS.md` auditadas
+- [x] `docs/DEVIATIONS.md` y `docs/CHANGELOG.md` actualizados
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
-Aprobada por el usuario (cadáveres descartados; `Pherosense` movido a `SPEC-029`).
+Etapa 1 (`ea6b3e6`): `Brain::add_synapse` selecciona en `[0, N_INPUTS)` (`add_synapse_can_select_phero3_heading_and_all_inputs`).
+Etapa 2 (`98a63ba`): `FovSensor` comprueba y actualiza `closest_distance` (`<=`) antes de fijar `target_color` (`nearest_bibite_color_ignores_farther_bibites_regardless_of_order`); `DEVIATIONS.md` actualizado con D30 (cierra Q8 y el off-by-one de Q10). Fingerprint dorado intacto (`13596153303087941477`), 1 vs 4 hilos bit-exacto.

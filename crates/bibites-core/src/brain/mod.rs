@@ -3141,9 +3141,10 @@ impl Brain {
 
     /// Adds a random synapse (`NEATBrain.AddSynapse`, `:680-719`).
     ///
-    /// Distribution quirks preserved: input picks use `[0, N_INPUTS-1)` (input
-    /// 32 is never chosen, Q10); with herding disabled the destination is
-    /// re-rolled until it is not the `Herding` output.
+    /// Vanilla 0.6.3.1 had an off-by-one bug (`Random.Range(0, NInputs - 1)`)
+    /// that excluded input 32 (`Phero3Heading`); SPEC-028 fixes this so all
+    /// `[0, N_INPUTS)` inputs are selectable. With herding disabled the
+    /// destination is re-rolled until it is not the `Herding` output.
     fn add_synapse(&mut self, rng: &mut Rng) {
         if self.synapse_count() >= MAX_SYNAPSES || self.topo.kind.len() >= MAX_NODES {
             return;
@@ -3151,7 +3152,7 @@ impl Brain {
         let n_hidden = self.hidden_count();
         let roll = rng.usize_below(N_INPUTS + n_hidden);
         let node_in = if roll < N_INPUTS {
-            rng.usize_below(N_INPUTS - 1) as u32
+            rng.usize_below(N_INPUTS) as u32
         } else {
             (FIRST_HIDDEN + rng.usize_below(n_hidden)) as u32
         };

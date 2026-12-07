@@ -1051,9 +1051,11 @@ impl FovSensor {
                 as f32;
             self.herd_separation += -unity::normalized(view.direction) * factor;
         }
-        self.closest_distance = view.distance;
-        if is_ready {
-            self.target_color = color;
+        if view.distance <= self.closest_distance {
+            self.closest_distance = view.distance;
+            if is_ready {
+                self.target_color = color;
+            }
         }
     }
 
@@ -1099,13 +1101,15 @@ impl FovSensor {
                 as f32;
             self.herd_separation += -unity::normalized(view.direction) * factor;
         }
-        // `FieldOfView.cs:479-488`: `dist2Bibite` is only ever initialised to
-        // +inf and never assigned, so `!(dist2Target > dist2Bibite)` is always
-        // true: the colour is that of the *last* seen bibite whose gene is
-        // ready (not the closest one).
-        self.closest_distance = view.distance;
-        if is_ready {
-            self.target_color = color;
+        // Vanilla 0.6.3.1 (`FieldOfView.cs:222-231`) never updated `dist2Bibite`,
+        // causing `targetR/G/B` to keep the *last* seen bibite's color instead of
+        // the closest one. SPEC-028 fixes this by checking and updating
+        // `closest_distance` (`<=` preserves tie-breaking towards later ready targets).
+        if view.distance <= self.closest_distance {
+            self.closest_distance = view.distance;
+            if is_ready {
+                self.target_color = color;
+            }
         }
     }
 
@@ -1837,6 +1841,27 @@ mod tests {
         let result = sensor.finish();
         assert_eq!(result.target_color, [0.0, 1.0, 0.0]);
         assert_eq!(result.bibite.count, 3);
+    }
+
+    #[test]
+    fn nearest_bibite_color_ignores_farther_bibites_regardless_of_order() {
+        let params = default_params();
+        let near = Vec2::new(0.0, 10.0);
+        let far = Vec2::new(0.0, 30.0);
+        let red = [1.0, 0.0, 0.0];
+        let blue = [0.0, 0.0, 1.0];
+
+        // Near first, then far: must keep near's colour (red).
+        let mut sensor_nf = FovSensor::new(Vec2::ZERO, Vec2::Y, params, FovMask::ALL);
+        sensor_nf.add_bibite(near, 1.0, Vec2::Y, 100.0, red, true);
+        sensor_nf.add_bibite(far, 1.0, Vec2::Y, 100.0, blue, true);
+        assert_eq!(sensor_nf.finish().target_color, red);
+
+        // Far first, then near: must also pick near's colour (red).
+        let mut sensor_fn = FovSensor::new(Vec2::ZERO, Vec2::Y, params, FovMask::ALL);
+        sensor_fn.add_bibite(far, 1.0, Vec2::Y, 100.0, blue, true);
+        sensor_fn.add_bibite(near, 1.0, Vec2::Y, 100.0, red, true);
+        assert_eq!(sensor_fn.finish().target_color, red);
     }
 
     #[test]
