@@ -1,6 +1,6 @@
 # SPEC-030 — CwdAssetsAndSaveNBibites
 
-- **Estado:** en curso
+- **Estado:** cerrada
 - **Rama:** `fix/spec-030-cwd-assets-and-save-nbibites`
 - **Ítem:** — (reporte del usuario: lanzamiento directo del binario y conteo `nBibites` en savefiles)
 
@@ -35,15 +35,18 @@ Corregir dos fallos independientes reportados al abrir `target/release/rustibite
 ## 4. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Excluir cadáveres (`body.dead`) del conteo `nBibites` en `scene_to_json` + test sintético | — |
-| 2 | Resolver rutas de `assets/game/` en `bibites-view` sin depender del CWD + tests sintéticos | — |
+| 1 | Excluir cadáveres (`body.dead`) del conteo `nBibites` en `scene_to_json` + test sintético | `f63807f` |
+| 2 | Resolver rutas de `assets/game/` en `bibites-view` sin depender del CWD + tests sintéticos | `d0f151a` |
 
 ## 5. Criterio de cierre
-- [ ] Tests sintéticos de la sección 3 en verde
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/PARITY_REMAINING.md` (si aplica) y `docs/CHANGELOG.md` actualizados
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests sintéticos de la sección 3 en verde
+- [x] `scripts\check.ps1` exit 0
+- [x] Invariantes de `AGENTS.md` auditadas
+- [x] `docs/PARITY_REMAINING.md` (si aplica) y `docs/CHANGELOG.md` actualizados
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
-- Pendiente de ejecución.
+- Etapa 1 (`f63807f`): `crates/bibites-io/src/world.rs` (`scene_to_json`) filtra `!bibite.dead` al calcular `nBibites` (paridad con `SaveSystem.cs:253` + `BibiteBody.cs:773` + `BibiteTracker.cs:197`). Test sintético `save_world_contents_excludes_corpses_from_scene_n_bibites` en `crates/bibites-io/tests/synthetic_ci.rs`.
+- Etapa 2 (`d0f151a`): `ui::resolve_repo_path` y `UiAssets::resolve_in_roots` en `crates/bibites-view/src/ui/mod.rs`, búsqueda por ancestros de `current_exe()` en `UiAssets::candidates` y `GameAssets::default_candidates`, y resolución vía `atlas.resolve` / `ui.resolve` / `resolve_repo_path` en `host/window.rs`, `host/headless.rs`, `render/internals.rs` y `ui/menu_video.rs`. Tests sintéticos `resolve_in_roots_finds_assets_outside_cwd` y `load_native_sprite_manifest_resolves_against_ui_root`.
+- Gate `scripts\check.ps1`: exit 0 (`fmt`, `clippy -D warnings`, todos los tests y doctests en verde).
+- Auditoría de invariantes: sin archivos planos nuevos en `src/`, simulación Faithful intacta.
