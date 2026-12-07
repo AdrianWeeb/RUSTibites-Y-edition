@@ -40,6 +40,73 @@ fn dot_mesh_keeps_pixel_alignment_and_u16_indices_within_each_batch() {
 }
 
 #[test]
+fn batch_caps_stay_strictly_below_macroquad_defaults() {
+    let conf = macroquad::conf::Conf::default();
+    let max_verts = conf.draw_call_vertex_capacity;
+    let max_indices = conf.draw_call_index_capacity;
+    assert!(
+        BIBITE_BATCH_MAX_VERTICES < max_verts,
+        "bibite vertices {BIBITE_BATCH_MAX_VERTICES} must be < {max_verts}"
+    );
+    assert!(
+        BIBITE_BATCH_MAX_INDICES < max_indices,
+        "bibite indices {BIBITE_BATCH_MAX_INDICES} must be < {max_indices}"
+    );
+    assert!(
+        DOT_BATCH_MAX_VERTICES < max_verts,
+        "dot vertices {DOT_BATCH_MAX_VERTICES} must be < {max_verts}"
+    );
+    assert!(
+        DOT_BATCH_MAX_INDICES < max_indices,
+        "dot indices {DOT_BATCH_MAX_INDICES} must be < {max_indices}"
+    );
+}
+
+#[test]
+fn dot_batch_chunking_covers_all_points_in_order_within_cap() {
+    let total = DOT_BATCH_MAX_POINTS * 3 + 17;
+    let indices: Vec<usize> = (0..total).collect();
+    let mut visited = Vec::with_capacity(total);
+    for chunk in indices.chunks(DOT_BATCH_MAX_POINTS) {
+        assert!(!chunk.is_empty());
+        assert!(chunk.len() <= DOT_BATCH_MAX_POINTS);
+        assert!(chunk.len() * 4 <= DOT_BATCH_MAX_VERTICES);
+        assert!(chunk.len() * 6 <= DOT_BATCH_MAX_INDICES);
+        visited.extend_from_slice(chunk);
+    }
+    assert_eq!(visited, indices);
+}
+
+#[test]
+fn bibite_batch_flush_rule_never_exceeds_cap_or_splits_bent_tail_sprite() {
+    // Sequence of 1-strip and 6-strip sprites crossing multiple batch boundaries,
+    // including the exact boundary where a 6-strip sprite would overflow by 1 strip.
+    let mut pattern = vec![1usize; DRAW_BATCH_MAX_QUADS - 3];
+    pattern.push(TAIL_WARP_MESH_SEGMENTS);
+    pattern.extend(std::iter::repeat_n(TAIL_WARP_MESH_SEGMENTS, 200));
+    pattern.extend(std::iter::repeat_n(1usize, 900));
+
+    let mut cur_v = 0usize;
+    let mut cur_i = 0usize;
+    let mut flushes = 0usize;
+    for &segments in &pattern {
+        if should_flush_bibite_batch(cur_v, cur_i, segments) {
+            assert!(cur_v > 0 && cur_i > 0);
+            assert!(cur_v <= BIBITE_BATCH_MAX_VERTICES);
+            assert!(cur_i <= BIBITE_BATCH_MAX_INDICES);
+            cur_v = 0;
+            cur_i = 0;
+            flushes += 1;
+        }
+        cur_v += segments * 4;
+        cur_i += segments * 6;
+        assert!(cur_v <= BIBITE_BATCH_MAX_VERTICES);
+        assert!(cur_i <= BIBITE_BATCH_MAX_INDICES);
+    }
+    assert!(flushes >= 3);
+}
+
+#[test]
 fn dot_mesh_skips_non_finite_centres_without_changing_the_batch() {
     let camera = Camera::new(Vec2::ZERO, 1.0, Vec2::new(100.0, 100.0));
     let mut mesh = macroquad::models::Mesh {

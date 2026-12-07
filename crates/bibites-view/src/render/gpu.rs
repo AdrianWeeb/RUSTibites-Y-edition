@@ -2159,21 +2159,39 @@ pub(super) fn draw_program_sprite(
 }
 
 pub(super) const TAIL_WARP_MESH_SEGMENTS: usize = 6;
-pub(super) const BIBITE_BATCH_MAX_VERTICES: usize = 60_000;
-pub(super) const DOT_BATCH_MAX_POINTS: usize = 16_000;
+/// Maximum quads per macroquad draw call (SPEC-024): strictly below
+/// `macroquad::conf::Conf::default()` (`10_000` vertices, `5_000` indices)
+/// because macroquad clamps and warns when hitting or exceeding either cap.
+pub(super) const DRAW_BATCH_MAX_QUADS: usize = 832;
+pub(super) const BIBITE_BATCH_MAX_VERTICES: usize = DRAW_BATCH_MAX_QUADS * 4;
+pub(super) const BIBITE_BATCH_MAX_INDICES: usize = DRAW_BATCH_MAX_QUADS * 6;
+pub(super) const DOT_BATCH_MAX_POINTS: usize = DRAW_BATCH_MAX_QUADS;
 pub(super) const DOT_BATCH_MAX_VERTICES: usize = DOT_BATCH_MAX_POINTS * 4;
+pub(super) const DOT_BATCH_MAX_INDICES: usize = DOT_BATCH_MAX_POINTS * 6;
+
+/// Returns `true` when appending a `segments`-strip sprite would exceed either
+/// the vertex or index cap of a single macroquad draw call (SPEC-024 D2/D3).
+#[must_use]
+pub(super) const fn should_flush_bibite_batch(
+    current_vertices: usize,
+    current_indices: usize,
+    segments: usize,
+) -> bool {
+    current_vertices + segments * 4 > BIBITE_BATCH_MAX_VERTICES
+        || current_indices + segments * 6 > BIBITE_BATCH_MAX_INDICES
+}
 
 thread_local! {
     static BIBITE_SPRITE_BATCH: std::mem::ManuallyDrop<std::cell::RefCell<macroquad::models::Mesh>> =
         std::mem::ManuallyDrop::new(std::cell::RefCell::new(macroquad::models::Mesh {
             vertices: Vec::with_capacity(BIBITE_BATCH_MAX_VERTICES),
-            indices: Vec::with_capacity(BIBITE_BATCH_MAX_VERTICES * 3 / 2),
+            indices: Vec::with_capacity(BIBITE_BATCH_MAX_INDICES),
             texture: None,
         }));
     static DOT_BATCH: std::mem::ManuallyDrop<std::cell::RefCell<macroquad::models::Mesh>> =
         std::mem::ManuallyDrop::new(std::cell::RefCell::new(macroquad::models::Mesh {
             vertices: Vec::with_capacity(DOT_BATCH_MAX_VERTICES),
-            indices: Vec::with_capacity(DOT_BATCH_MAX_POINTS * 6),
+            indices: Vec::with_capacity(DOT_BATCH_MAX_INDICES),
             texture: None,
         }));
 }
@@ -2285,7 +2303,7 @@ pub(super) fn append_bibite_sprite_mesh(
 
     BIBITE_SPRITE_BATCH.with(|batch| {
         let mut mesh = batch.borrow_mut();
-        if mesh.vertices.len() + segments * 4 > BIBITE_BATCH_MAX_VERTICES {
+        if should_flush_bibite_batch(mesh.vertices.len(), mesh.indices.len(), segments) {
             draw_mesh(&mesh);
             mesh.vertices.clear();
             mesh.indices.clear();
