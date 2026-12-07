@@ -3,7 +3,7 @@
 Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`template/SPEC-000-Template.md`](template/SPEC-000-Template.md).
 `docs/spec/` (singular) contiene las specs históricas por módulo y no se mezcla con este índice.
 
-**Foco actual:** `SPEC-001`–`SPEC-022`, `SPEC-024`, `SPEC-025`, `SPEC-026`, `SPEC-027` y `SPEC-028` cerradas. Sin specs activas en la jornada de bugs (`SPEC-029` queda en `borrador` para la futura fase de optimización). Una etapa o spec por chat.
+**Foco actual:** `SPEC-030` (`en curso`) — resolución de `assets/game` independiente del CWD y conteo `nBibites` excluyendo cadáveres al guardar. (`SPEC-029` queda en `borrador` para la futura fase de optimización.) Una etapa o spec por chat.
 
 | Spec | Título | Estado | Ítem de `PARITY_REMAINING.md` |
 |---|---|---|---|
@@ -35,6 +35,7 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-027](SPEC-027-VanillaBugfixesSafe.md) | VanillaBugfixesSafe | cerrada | — (cacería de bugs vanilla sin impacto en ecología) |
 | [SPEC-028](SPEC-028-VanillaSimBugfixes.md) | VanillaSimBugfixes | cerrada | — (cacería de bugs vanilla: `Phero3Heading` y color más cercano) |
 | [SPEC-029](SPEC-029-PherosenseCadencePerf.md) | PherosenseCadencePerf | borrador | — (optimización diferida, fuera de la jornada actual) |
+| [SPEC-030](SPEC-030-CwdAssetsAndSaveNBibites.md) | CwdAssetsAndSaveNBibites | en curso | — (reporte del usuario: CWD del `.exe` y `nBibites` en saves) |
 
 UI-P1-4 (informes de testers sin reproducir) sigue sin spec propia: SPEC-022 no encontró datos de reproducción; se abre cuando los haya.
 
