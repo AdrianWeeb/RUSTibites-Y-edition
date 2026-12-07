@@ -3,7 +3,7 @@
 Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`template/SPEC-000-Template.md`](template/SPEC-000-Template.md).
 `docs/spec/` (singular) contiene las specs históricas por módulo y no se mezcla con este índice.
 
-**Foco actual:** lote 1 cerrado (SPEC-002, SPEC-003, SPEC-007, SPEC-011, SPEC-012, SPEC-013 y SPEC-015), SPEC-001, SPEC-004, SPEC-005, SPEC-006, SPEC-008, SPEC-009, SPEC-010, SPEC-014, SPEC-017, SPEC-018, SPEC-019, SPEC-020 y SPEC-021 cerradas. SPEC-022 cerrada. Sin specs abiertas. Una etapa o spec por chat.
+**Foco actual:** lote 1 cerrado (SPEC-002, SPEC-003, SPEC-007, SPEC-011, SPEC-012, SPEC-013 y SPEC-015), SPEC-001, SPEC-004, SPEC-005, SPEC-006, SPEC-008, SPEC-009, SPEC-010, SPEC-014, SPEC-017, SPEC-018, SPEC-019, SPEC-020 y SPEC-021 cerradas. SPEC-022 cerrada. SPEC-025 en curso. Una etapa o spec por chat.
 
 | Spec | Título | Estado | Ítem de `PARITY_REMAINING.md` |
 |---|---|---|---|
@@ -29,6 +29,7 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-020](SPEC-020-LoadedSavePhysicsCost.md) | LoadedSavePhysicsCost | cerrada | — (reporte de tester, rendimiento) |
 | [SPEC-021](SPEC-021-BloomShaderCompile.md) | BloomShaderCompile | cerrada | — (fallo nuevo, halo de Red Death por software) |
 | [SPEC-022](SPEC-022-ParityResidualsAndTesterReports.md) | ParityResidualsAndTesterReports | cerrada | CORE-P1-3, UI-P1-3 (UI-P1-4 sigue abierto sin datos) |
+| [SPEC-025](SPEC-025-GrabWeldLaunchAndEditorPreview.md) | GrabWeldLaunchAndEditorPreview | en curso | — (reporte del usuario, lanzamientos y previews) |
 
 UI-P1-4 (informes de testers sin reproducir) sigue sin spec propia: SPEC-022 no encontró datos de reproducción; se abre cuando los haya.
 
