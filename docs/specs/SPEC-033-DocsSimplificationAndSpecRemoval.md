@@ -1,6 +1,6 @@
 # SPEC-033 — DocsSimplificationAndSpecRemoval
 
-- **Estado:** en curso
+- **Estado:** cerrada
 - **Rama:** `fix/spec-033-docs-simplification`
 - **Ítem:** — (mantenimiento y simplificación de documentación)
 
@@ -40,19 +40,22 @@ Alcance concreto:
 
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Eliminar `docs/spec/` y mover documentos históricos a `docs/archive/` | — |
-| 2 | Modernizar `README.md`, `docs/README.md`, `AGENTS.md`, `docs/specs/README.md`, incorporar `docs/AUDIT_VS_UPSTREAM.md` y actualizar referencias en docs vivos | — |
-| 3 | Limpiar referencias a `docs/spec/` y ruta local en comentarios de `crates/` y `tools/`, y pasar `scripts\check.ps1` | — |
+| 1 | Eliminar `docs/spec/` y mover documentos históricos a `docs/archive/` | `f1fcf94` |
+| 2 | Modernizar `README.md`, `docs/README.md`, `AGENTS.md`, `docs/specs/README.md`, incorporar `docs/AUDIT_VS_UPSTREAM.md` y actualizar referencias en docs vivos | `50b524b` |
+| 3 | Limpiar referencias a `docs/spec/` y ruta local en comentarios de `crates/` y `tools/`, y pasar `scripts\check.ps1` | `df95c32` |
 
 ## 5. Criterio de cierre
 
-- [ ] `docs/spec/` eliminado y documentos históricos movidos a `docs/archive/`
-- [ ] Cero referencias vivas a `docs/spec/` en docs activos, `crates/` y `tools/`
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/CHANGELOG.md` actualizado
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] `docs/spec/` eliminado y documentos históricos movidos a `docs/archive/`
+- [x] Cero referencias vivas a `docs/spec/` en docs activos, `crates/` y `tools/`
+- [x] `scripts\check.ps1` exit 0
+- [x] Invariantes de `AGENTS.md` auditadas
+- [x] `docs/CHANGELOG.md` actualizado
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
 
-- Borrador redactado el 2026-12-07; pendiente de aprobación del usuario antes de crear rama o modificar archivos.
+- **Etapa 1 (`f1fcf94`):** eliminado `docs/spec/` (5 archivos, −8.564 líneas) y movidos a `docs/archive/` los reportes históricos `PARITY_AUDIT_SOURCE.md`, `PARITY_AUDIT_UI.md`, `ASSETS_UI.md`, `COMPATIBILITY.md`, `SAVE_COVERAGE.md` y `BENCHMARKS.md`.
+- **Etapa 2 (`50b524b`):** simplificados `README.md` y `docs/README.md`, incorporado `docs/AUDIT_VS_UPSTREAM.md`, retiradas menciones a `docs/spec/` en `AGENTS.md` y `docs/specs/README.md`, y actualizados todos los enlaces vivos en `docs/{API,ARCHITECTURE,ASSETS,DEVIATIONS,INSTALL,INTERFACES,PARITY,PARITY_REMAINING,PROFILING,USER_GUIDE}.md`.
+- **Etapa 3 (`df95c32`):** limpiadas las referencias obsoletas a `docs/spec/` en 24 archivos de `crates/` y `tools/` (solo comentarios, sin cambios funcionales) y retirada la ruta local `Z:\RUSTibites\Here` en `crates/bibites-core/src/lib.rs`.
+- **Verificación:** `Test-Path docs/spec` = `False`, 0 referencias vivas a `docs/spec/` en docs activos/código/herramientas, y `scripts\check.ps1` exit 0 (`cargo fmt --check`, `cargo clippy -D warnings`, todos los tests y doctests en verde).
