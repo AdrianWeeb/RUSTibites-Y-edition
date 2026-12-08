@@ -1,7 +1,6 @@
 # Specs de RUSTibites
 
 Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`template/SPEC-000-Template.md`](template/SPEC-000-Template.md).
-`docs/spec/` (singular) contiene las specs históricas por módulo y no se mezcla con este índice.
 
 **Foco actual:** `SPEC-033` (en curso — simplificación de documentación y descarte de `docs/spec/`). `SPEC-001`–`SPEC-022` y `SPEC-024`–`SPEC-032` cerradas. Una etapa o spec por chat.
 

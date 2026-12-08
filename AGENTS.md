@@ -36,4 +36,4 @@ Idioma: respuestas, specs y changelog en español; código, identificadores, tes
 - Bench: `cargo run --profile perf -p bibites-cli -- bench --bibites 2000 --ticks 300 --seed 12345 --json`
 
 ## Docs (un dato, un sitio)
-`docs/specs/README.md` índice y foco · `docs/ARCHITECTURE.md` contratos entre crates · `docs/PARITY_REMAINING.md` tablero de paridad · `docs/CHANGELOG.md` hitos y hashes. `docs/spec/` (singular) son specs históricas por módulo.
+`docs/specs/README.md` índice y foco · `docs/ARCHITECTURE.md` contratos entre crates · `docs/PARITY_REMAINING.md` tablero de paridad · `docs/CHANGELOG.md` hitos y hashes.

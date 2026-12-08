@@ -5,8 +5,8 @@ exists on the reference machine, and how to record before/after numbers that
 other people can compare.
 
 This is the "how to investigate" companion to
-[`BENCHMARKS.md`](BENCHMARKS.md) (throughput numbers) and
-[`PERF_DIAGNOSIS.md`](PERF_DIAGNOSIS.md) (the historical bottleneck analysis).
+[`archive/BENCHMARKS.md`](archive/BENCHMARKS.md) (historical throughput numbers) and
+[`archive/PERF_DIAGNOSIS.md`](archive/PERF_DIAGNOSIS.md) (the historical bottleneck analysis).
 The runnable tooling is [`tools/profiling/`](../tools/profiling/README.md).
 
 ## TL;DR: pick a tier
@@ -168,7 +168,7 @@ the whole-engine rows use the bundled fixture genome and are for end-to-end
 regression tracking, not for target sign-off. This capture is already >25% better
 than the previous binary snapshot (`63435014…`: 159.09 vs 221.53 ms probe;
 ~94 vs ~198 ms whole-engine physics). See
-[`BENCHMARKS.md`](BENCHMARKS.md#dense-cluster-benchmark) for the published table
+[`archive/BENCHMARKS.md`](archive/BENCHMARKS.md#dense-cluster-benchmark) for the published table
 and per-world content SHA-256 details.
 
 ## Tier 3: sampling profilers (available/gaps)
@@ -324,6 +324,6 @@ settings, or from a run with a background `cargo build`.
   approval).
 - Phase timers are section-level only; nested attribution requires crate edits.
 - No allocation/memory profiling beyond `size_of` and process peak working set
-  (see `BENCHMARKS.md`).
+  (see `docs/archive/BENCHMARKS.md`).
 - All numbers here are from a shared machine: treat single-run absolute values
   as ±30%, use medians/repeats, and keep the load samples with the artifacts.

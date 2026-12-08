@@ -252,4 +252,4 @@ extraction; 0.2.1 values are recorded above;
 see `docs/RELEASE_CERTIFICATION.md` for the full table. Historical 0.1.0 summary: zip SHA-256
 `b201c1b73631f77f04d6032a6fad07ebb5bbcce7678ea03e8e8df3bb310d8479`; packaged CLI reproduces the canonical
 Default 600/3000 t results and bit-exact save+checkpoint resume; packaged feeding/contact numbers match
-`PARITY_ROUND2 §10.4.1`; packaged viewer headless screenshots are deterministic with and without assets.
+`docs/archive/PARITY_ROUND2.md §10.4.1`; packaged viewer headless screenshots are deterministic with and without assets.
