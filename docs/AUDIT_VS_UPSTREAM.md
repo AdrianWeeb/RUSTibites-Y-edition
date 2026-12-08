@@ -3,8 +3,8 @@
 This document summarizes all work done since the public snapshot on `stormehardy/RUSTibites` (`main` @ `fa07097`) so you can review the fork / Pull Request without having to wade through every single commit.
 
 - **Upstream baseline (`stormehardy/RUSTibites` `main`):** `fa07097` (*RUSTibites Faithful: public snapshot of 2026-11-26, the stomach picture by the world's time and the threads of a big world*)
-- **Audited branch (`develop`):** `01c3be7` (*Merge feat/spec-032-fertility-background-grid*)
-- **Total git delta:** `171` commits (`141` non-merge commits), `643` files touched, `+136,157` insertions / `−100,663` deletions.
+- **Audited branch (`develop`):** `bb74c7c` (*Merge fix/spec-033-docs-simplification*, plus this audit refresh)
+- **Total git delta:** `177` commits (`146` non-merge commits), `667` files touched, `+136.5k` insertions / `−109.6k` deletions.
 
 > [!NOTE]
 > **Why the line diff looks huge:** Most of the `+134k / −100k` churn comes from **splitting oversized monolithic files into smaller domain modules** (`body.rs`, `world.rs`, `physics.rs`, and the flat `bibites-view/src/*.rs` files) so every production file stays under ~3,500 LOC. The core Faithful architecture and bit-exact determinism guarantees remain intact.
@@ -15,14 +15,14 @@ This document summarizes all work done since the public snapshot on `stormehardy
 
 | Area | Files Changed | Insertions | Deletions | Main Highlights |
 |---|---:|---:|---:|---|
-| `crates/bibites-core` | 48 | +47,499 | −38,469 | Modular split of `body/`, `world/`, `physics/`; P0/P1 simulation & physics parity (Box2D restitution, slow-motion, FOV/senses, grab joints, dense broadphase, world tools, pellet rotation, vanilla bugfixes); opt-in `--fast-math`. |
-| `crates/bibites-io` | 14 | +1,135 | −134 | `0.4.0.0` save load floor + legacy migrations, `challenge` preservation, full 4-block `data.bin` export, excluding corpses from `scene.nBibites`, pellet velocity preservation on load, synthetic CI test suites. |
+| `crates/bibites-core` | 48 | +47,585 | −38,508 | Modular split of `body/`, `world/`, `physics/`; P0/P1 simulation & physics parity (Box2D restitution, slow-motion, FOV/senses, grab joints, dense broadphase, world tools, pellet rotation, vanilla bugfixes incl. D30 & D31); opt-in `--fast-math`. |
+| `crates/bibites-io` | 17 | +1,142 | −144 | `0.4.0.0` save load floor + legacy migrations, `challenge` preservation, full 4-block `data.bin` export, excluding corpses from `scene.nBibites`, pellet velocity preservation on load, synthetic CI test suites. |
 | `crates/bibites-view` | 153 | +81,995 | −59,622 | Reorganized into `app/ data/ editors/ host/ lineage/ panels/ render/ ui/`; UI reflow, slider handle capture, sub-settings popups, interactive `SettingsColorPicker` modal + fertility/background/grid parity, Scenario Saver form polish, tooltip coverage, scenario preview rendering, GPU draw-batch clamp, Red Death bloom shader fix, CWD-independent `assets/game/` resolution, drag-and-drop importer. |
-| `crates/bibites-cli` | 17 | +1,162 | −267 | Opt-in `--fast-math` flag, portability fixes, benchmark harness updates. |
+| `crates/bibites-cli` | 17 | +1,163 | −268 | Opt-in `--fast-math` flag, portability fixes, benchmark harness updates. |
 | `crates/bibites-brainsort` | 0 | 0 | 0 | Unchanged from upstream. |
 | `crates/bibites-prefetch` | 0 | 0 | 0 | Unchanged from upstream. |
-| `docs/` | 66 | +4,043 | −2,082 | Spec-driven workflow (`docs/specs/SPEC-001`–`SPEC-032`), consolidated `PARITY_REMAINING.md`, `CHANGELOG.md`, updated 6-crate `ARCHITECTURE.md`, and `DEVIATIONS.md` (through D30). |
-| `tools/` | 336 | +214 | −73 | `pyproject.toml`, removed hardcoded local user paths in favor of env vars, archived closed experiments. |
+| `docs/` | 84 | +4,265 | −10,699 | Spec-driven workflow (`docs/specs/SPEC-001`–`SPEC-033`), removed legacy `docs/spec/` (−8.5k lines), archived superseded reports, simplified `README.md`/`docs/README.md`, consolidated `PARITY_REMAINING.md`, `CHANGELOG.md`, updated 6-crate `ARCHITECTURE.md`, and `DEVIATIONS.md` (through D31). |
+| `tools/` | 338 | +216 | −76 | `pyproject.toml`, removed hardcoded local user paths in favor of env vars, archived closed experiments. |
 | `scripts/` | 1 | +39 | −5 | Unified quality gate `scripts/check.ps1` (`fmt`, `clippy -D warnings`, `cargo test --locked`, optional `-WithParity`). |
 
 ---
@@ -47,7 +47,7 @@ Completed directly on top of `fa07097` before starting the numbered parity specs
 
 ---
 
-## 3. Phase 2 — Parity, Bugfixes & Audits (`SPEC-001` through `SPEC-032`)
+## 3. Phase 2 — Parity, Bugfixes & Audits (`SPEC-001` through `SPEC-033`)
 
 Every closed spec was cross-checked against *The Bibites* `0.6.3.1` decompiled C# reference, backed by deterministic synthetic regression tests, and verified with `scripts/check.ps1`.
 
@@ -70,6 +70,8 @@ Every closed spec was cross-checked against *The Bibites* `0.6.3.1` decompiled C
 | **SPEC-028** | Vanilla bugs | `0cef678` | Simulation vanilla bugfixes (D30): `Phero3Heading` now evolvable in `Brain::add_synapse` (fixed off-by-one) and `FovSensor` now returns the *closest* bibite's color instead of the last seen. |
 | **SPEC-029** | Perf audit | `e0b3c60` | Measured `Pherosense` cadence (`PhaseTimings` D1): confirmed already skipped on unused/non-pre-brain ticks (`world/fov.rs`); closed with no code changes to avoid introducing drift for negligible gain. |
 | **SPEC-030** | User report | `91137c0` | `scene_to_json` excludes corpses from `scene.nBibites` (alive bibites + eggs only, matching `SaveSystem.cs:253`) and resolves `assets/game/` paths independently of CWD so launching `target/release/rustibites-view.exe` directly works properly. |
+| **D31** | Vanilla bug | `df95c32` | Fixed vanilla `NEATBrain.MutateNeurons` (`NEATBrain.cs:664`) subtraction bug (`u -= s.neuron_add_chance()` instead of subtracting `neuron_remove_chance` twice) with synthetic rate test `mutate_neurons_subtracts_add_chance_before_removal_check`. |
+| **SPEC-033** | Docs cleanup | `bb74c7c` | Removed legacy `docs/spec/` (5 files), archived 6 superseded reports in `docs/archive/`, modernized `README.md` and `docs/README.md`, updated all living doc links, and cleaned stale `docs/spec/` comments in `crates/` and `tools/`. |
 
 ### 3.2 Viewer, Rendering & UI (`bibites-view`)
 
@@ -104,7 +106,7 @@ Every closed spec was cross-checked against *The Bibites* `0.6.3.1` decompiled C
 
 ## 5. Remaining Documented Residuals
 
-All numbered specs (`SPEC-001`–`SPEC-022` and `SPEC-024`–`SPEC-032`) are **closed** and merged into `develop`. Only low-priority P1 residuals remain tracked in [`docs/PARITY_REMAINING.md`](PARITY_REMAINING.md):
+All numbered specs (`SPEC-001`–`SPEC-022` and `SPEC-024`–`SPEC-033`) are **closed** and merged into `develop`. Only low-priority P1 residuals remain tracked in [`docs/PARITY_REMAINING.md`](PARITY_REMAINING.md):
 
 - **`CORE-P1-3`:** Minor Unity execution-order nuances not verifiable without additional prefab/capture data (D29).
 - **`UI-P1-3`:** Estimated experimental background camera globals (D27).
