@@ -2,7 +2,7 @@
 
 Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`template/SPEC-000-Template.md`](template/SPEC-000-Template.md).
 
-**Foco actual:** `SPEC-034` en curso (`fix/spec-034-animator-node-popover`). `SPEC-001`–`SPEC-022` y `SPEC-024`–`SPEC-033` cerradas. Una etapa o spec por chat.
+**Foco actual:** `SPEC-001`–`SPEC-022` y `SPEC-024`–`SPEC-034` cerradas. Sin specs pendientes ni activas. Una etapa o spec por chat.
 
 | Spec | Título | Estado | Ítem de `PARITY_REMAINING.md` |
 |---|---|---|---|
@@ -38,7 +38,7 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-031](SPEC-031-ScenarioSaverFormPolish.md) | ScenarioSaverFormPolish | cerrada | — (reporte del usuario: Save Scenario wrap, `ResetToPreview` y preview) |
 | [SPEC-032](SPEC-032-FertilityBackgroundGridParity.md) | FertilityBackgroundGridParity | cerrada | — (UI Preferences / Background: color picker, fertilidad, fondo y grilla) |
 | [SPEC-033](SPEC-033-DocsSimplificationAndSpecRemoval.md) | DocsSimplificationAndSpecRemoval | cerrada | — (simplificación de documentación y descarte de `docs/spec/`) |
-| [SPEC-034](SPEC-034-AnimatorNodeSelectionAndPopover.md) | AnimatorNodeSelectionAndPopover | en curso | — (reporte de usuario: clic vs arrastre de nodos y recorte de `PointEditor`) |
+| [SPEC-034](SPEC-034-AnimatorNodeSelectionAndPopover.md) | AnimatorNodeSelectionAndPopover | cerrada | — (reporte de usuario: clic vs arrastre de nodos y recorte de `PointEditor`) |
 
 UI-P1-4 (informes de testers sin reproducir) sigue sin spec propia: SPEC-022 no encontró datos de reproducción; se abre cuando los haya.
 

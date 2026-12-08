@@ -1,6 +1,6 @@
 # SPEC-034 — AnimatorNodeSelectionAndPopover
 
-- **Estado:** en curso
+- **Estado:** cerrada
 - **Rama:** `fix/spec-034-animator-node-popover`
 - **Ítem:** — (reporte de usuario: selección de nodos y recorte de `PointEditor` en el editor de animadores)
 
@@ -31,17 +31,20 @@ Tests sintéticos (sin `testdata/`):
 
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Umbral de arrastre y `grab_offset` en `Session` (`animator_session.rs`) + tests sintéticos | — |
-| 2 | Posicionamiento de `PointEditor` relativo y acotado al viewport (`animator_cards_ui.rs`) + tests sintéticos | — |
+| 1 | Umbral de arrastre y `grab_offset` en `Session` (`animator_session.rs`) + tests sintéticos | `16b2a61` (fmt `3ade5c2`) |
+| 2 | Posicionamiento de `PointEditor` relativo y acotado al viewport (`animator_cards_ui.rs`) + tests sintéticos | `3cdcd5c` |
 
 ## 5. Criterio de cierre
 
-- [ ] Tests sintéticos de la sección 3 en verde
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/CHANGELOG.md` actualizado (`PARITY_REMAINING.md` no aplica)
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests sintéticos de la sección 3 en verde
+- [x] `scripts\check.ps1` exit 0
+- [x] Invariantes de `AGENTS.md` auditadas
+- [x] `docs/CHANGELOG.md` actualizado (`PARITY_REMAINING.md` no aplica)
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
 
-Auditoría inicial completada contra `Here/BibitesAssembly/UIScripts/UIReferences/Graphs/DraggableGraphPointsHandle.cs`, `EditableLineGraph.cs` y `FollowLikeTooltip.cs`.
+- Auditoría inicial completada contra `Here/BibitesAssembly/UIScripts/UIReferences/Graphs/DraggableGraphPointsHandle.cs`, `EditableLineGraph.cs` y `FollowLikeTooltip.cs`.
+- Etapa 1 (`16b2a61`, rustfmt `3ade5c2`): `PointDrag` + `POINT_DRAG_THRESHOLD_REF_PX = 5.0` + `grab_offset` en `crates/bibites-view/src/editors/animator_session.rs`; tests `clicking_a_node_selects_without_moving_even_off_center_and_under_jitter` y `dragging_a_node_past_threshold_moves_smoothly_without_initial_jump`.
+- Etapa 2 (`3cdcd5c`): `point_editor_origin` relativo y acotado a `ctx.geometry.viewport` + `[ctx.view_top, ctx.view_bottom]` en `crates/bibites-view/src/panels/dyn_panel/animator_cards_ui.rs`; test `point_editor_stays_inside_viewport_for_initial_and_edge_nodes`.
+- Gate `scripts\check.ps1` exit 0 (fmt, clippy `-D warnings`, suite completa). Cero cambios en `bibites-core`/`bibites-io`.
