@@ -262,6 +262,209 @@ enum HeldSlider {
     Setting(u16, u16, u16, f32),
     /// TPS slider `.0` of the New Game panel; its track spans x `.1..=.2` (menu pixels), grabbed `.3` px off the handle's middle.
     Tps(u8, u16, u16, f32),
+    /// 2D Saturation/Value square of the open colour picker (`x0, y0, x1, y1` in menu pixels).
+    ColorSv(u16, u16, u16, u16),
+    /// Vertical Hue bar of the open colour picker (`y0, y1` in menu pixels).
+    ColorHue(u16, u16),
+    /// Horizontal Alpha bar of the open colour picker (`x0, x1` in menu pixels).
+    ColorAlpha(u16, u16),
+}
+
+/// Interactive `SettingsColorPicker` modal state (`SettingsColorPicker.cs` + `HSVPicker`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ColorPickerState {
+    /// Index in `user_settings::DEFS`.
+    pub setting_index: usize,
+    /// Whether the alpha channel is editable (`ColorSetting.allowAlphaChange`).
+    pub allow_alpha: bool,
+    /// Value when the modal opened (restored on Cancel / Escape).
+    pub original: [u8; 4],
+    /// Hue in degrees (`0.0..=360.0`).
+    pub hue: f32,
+    /// Saturation (`0.0..=1.0`).
+    pub sat: f32,
+    /// Value / brightness (`0.0..=1.0`).
+    pub val: f32,
+    /// Alpha byte (`0..=255`; locked to `255` when `!allow_alpha`).
+    pub alpha: u8,
+    /// Editable hex string (`#RRGGBB` or `#RRGGBBAA`).
+    pub hex_input: String,
+    /// Whether the hex text box is focused for typing.
+    pub hex_focused: bool,
+}
+
+impl ColorPickerState {
+    /// Opens a picker initialized from `color`.
+    #[must_use]
+    pub fn open(setting_index: usize, color: [u8; 4], allow_alpha: bool) -> Self {
+        let (hue, sat, val) = rgb_to_hsv(color[0], color[1], color[2]);
+        let alpha = if allow_alpha { color[3] } else { 255 };
+        let mut picker = Self {
+            setting_index,
+            allow_alpha,
+            original: color,
+            hue,
+            sat,
+            val,
+            alpha,
+            hex_input: String::new(),
+            hex_focused: false,
+        };
+        picker.sync_hex_from_hsv();
+        picker
+    }
+
+    /// Current RGBA colour selected in the modal.
+    #[must_use]
+    pub fn current_rgba(&self) -> [u8; 4] {
+        let [r, g, b] = hsv_to_rgb(self.hue, self.sat, self.val);
+        [r, g, b, if self.allow_alpha { self.alpha } else { 255 }]
+    }
+
+    /// Formats `hex_input` from the current HSV + alpha state.
+    pub fn sync_hex_from_hsv(&mut self) {
+        let [r, g, b, a] = self.current_rgba();
+        self.hex_input = if self.allow_alpha {
+            format!("#{r:02X}{g:02X}{b:02X}{a:02X}")
+        } else {
+            format!("#{r:02X}{g:02X}{b:02X}")
+        };
+    }
+
+    /// Updates saturation and value from normalised `[0, 1]` coordinates (`v = 1 - y`).
+    pub fn set_sv(&mut self, sat: f32, val: f32) -> bool {
+        let new_s = sat.clamp(0.0, 1.0);
+        let new_v = val.clamp(0.0, 1.0);
+        let changed = (self.sat - new_s).abs() > 1.0e-5 || (self.val - new_v).abs() > 1.0e-5;
+        self.sat = new_s;
+        self.val = new_v;
+        self.hex_focused = false;
+        self.sync_hex_from_hsv();
+        changed
+    }
+
+    /// Updates hue from normalised `[0, 1]` fraction (`0..=360` deg).
+    pub fn set_hue_fraction(&mut self, fraction: f32) -> bool {
+        let new_h = fraction.clamp(0.0, 1.0) * 360.0;
+        let changed = (self.hue - new_h).abs() > 1.0e-4;
+        self.hue = new_h;
+        self.hex_focused = false;
+        self.sync_hex_from_hsv();
+        changed
+    }
+
+    /// Updates alpha from normalised `[0, 1]` fraction (no-op when `!allow_alpha`).
+    pub fn set_alpha_fraction(&mut self, fraction: f32) -> bool {
+        if !self.allow_alpha {
+            return false;
+        }
+        let new_a = (fraction.clamp(0.0, 1.0) * 255.0).round() as u8;
+        let changed = self.alpha != new_a;
+        self.alpha = new_a;
+        self.hex_focused = false;
+        self.sync_hex_from_hsv();
+        changed
+    }
+
+    /// Appends one hex character (or `#`) into `hex_input` and applies it when valid.
+    pub fn push_hex_char(&mut self, ch: char) -> bool {
+        if !self.hex_focused {
+            return false;
+        }
+        let max_len = if self.allow_alpha { 9 } else { 7 };
+        if ch == '#' && self.hex_input.is_empty() {
+            self.hex_input.push('#');
+            return true;
+        }
+        if !ch.is_ascii_hexdigit() || self.hex_input.len() >= max_len {
+            return false;
+        }
+        if self.hex_input.is_empty() {
+            self.hex_input.push('#');
+        }
+        if self.hex_input.len() < max_len {
+            self.hex_input.push(ch.to_ascii_uppercase());
+            self.apply_hex_if_valid();
+            return true;
+        }
+        false
+    }
+
+    /// Removes the last character from `hex_input`.
+    pub fn pop_hex_char(&mut self) -> bool {
+        if !self.hex_focused || self.hex_input.is_empty() {
+            return false;
+        }
+        self.hex_input.pop();
+        self.apply_hex_if_valid();
+        true
+    }
+
+    fn apply_hex_if_valid(&mut self) {
+        let Some([r, g, b, a]) = crate::user_settings::parse_color(&self.hex_input) else {
+            return;
+        };
+        let (h, s, v) = rgb_to_hsv(r, g, b);
+        self.hue = h;
+        self.sat = s;
+        self.val = v;
+        if self.allow_alpha {
+            self.alpha = a;
+        } else {
+            self.alpha = 255;
+        }
+    }
+}
+
+/// Converts 8-bit RGB to `(hue_deg 0..360, sat 0..1, val 0..1)`.
+#[must_use]
+pub fn rgb_to_hsv(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
+    let rf = f32::from(r) / 255.0;
+    let gf = f32::from(g) / 255.0;
+    let bf = f32::from(b) / 255.0;
+    let max = rf.max(gf).max(bf);
+    let min = rf.min(gf).min(bf);
+    let delta = max - min;
+    let hue = if delta <= 1.0e-6 {
+        0.0
+    } else if (max - rf).abs() <= 1.0e-6 {
+        60.0 * (((gf - bf) / delta).rem_euclid(6.0))
+    } else if (max - gf).abs() <= 1.0e-6 {
+        60.0 * (((bf - rf) / delta) + 2.0)
+    } else {
+        60.0 * (((rf - gf) / delta) + 4.0)
+    };
+    let sat = if max <= 1.0e-6 { 0.0 } else { delta / max };
+    (hue, sat, max)
+}
+
+/// Converts `(hue_deg 0..=360, sat 0..=1, val 0..=1)` to 8-bit RGB.
+#[must_use]
+pub fn hsv_to_rgb(hue: f32, sat: f32, val: f32) -> [u8; 3] {
+    let h = hue.rem_euclid(360.0);
+    let s = sat.clamp(0.0, 1.0);
+    let v = val.clamp(0.0, 1.0);
+    let c = v * s;
+    let x = c * (1.0 - ((h / 60.0).rem_euclid(2.0) - 1.0).abs());
+    let m = v - c;
+    let (rf, gf, bf) = if h < 60.0 {
+        (c, x, 0.0)
+    } else if h < 120.0 {
+        (x, c, 0.0)
+    } else if h < 180.0 {
+        (0.0, c, x)
+    } else if h < 240.0 {
+        (0.0, x, c)
+    } else if h < 300.0 {
+        (x, 0.0, c)
+    } else {
+        (c, 0.0, x)
+    };
+    [
+        ((rf + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+        ((gf + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+        ((bf + m) * 255.0).round().clamp(0.0, 255.0) as u8,
+    ]
 }
 
 /// Half the width of a slider's handle (`base_circle_icon`, 30 x 30 reference px): a press this close to the handle's middle is on it.
@@ -347,6 +550,8 @@ pub struct MenuState {
     scenario_entries: Vec<ScenarioEntry>,
     showing_challenges: bool,
     selected_entry: Option<usize>,
+    /// The open colour picker modal (`SettingsColorPicker`), when editing a colour setting.
+    color_picker: Option<ColorPickerState>,
     /// The open dropdown list (`TMP_Dropdown.Show`): a New Game modifier, a Settings row, or a
     /// zone / default bibite field of the scenario editor.
     dropdown: Option<crate::dropdown::Open>,
@@ -486,6 +691,7 @@ impl MenuState {
             scenario_entries: Vec::new(),
             showing_challenges: false,
             selected_entry: None,
+            color_picker: None,
             dropdown: None,
             click_rect: [0.0; 4],
             ctrl_down: false,
@@ -1272,6 +1478,11 @@ impl MenuState {
 
     /// Esc: go back one screen (main menu remains).
     pub fn back(&mut self) {
+        if self.color_picker.take().is_some() {
+            // `SettingsColorPicker.Cancel`: Escape restores the previous value and closes the modal.
+            self.slider_drag = None;
+            return;
+        }
         if self.tps_open {
             // Esc closes the topmost panel first.
             self.tps_open = false;

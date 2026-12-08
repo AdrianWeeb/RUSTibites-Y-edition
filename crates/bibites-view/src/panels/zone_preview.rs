@@ -141,14 +141,8 @@ pub fn emit(
     let base = app
         .assets
         .as_ref()
-        .map_or([231, 154, 0], |assets| assets.background.zone_base);
-    crate::ui_runtime::emit_zone_preview(
-        frame,
-        &shapes,
-        [base[0], base[1], base[2], 255],
-        BACKGROUND,
-        s,
-    );
+        .map_or([231, 154, 0, 255], |assets| assets.background.zone_base);
+    crate::ui_runtime::emit_zone_preview(frame, &shapes, base, BACKGROUND, s);
     // Each zone's name, biomass and pellet count over its middle (`ZonePreview`'s labels).
     let size = app.world.settings.independents.simulation_size;
     let labels: Vec<crate::species_panel::position::ZoneLabel> = app

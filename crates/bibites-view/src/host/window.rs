@@ -1011,6 +1011,16 @@ pub(super) fn run_window(
                 }
                 let live = !hosted;
                 let mut action = menu::MenuAction::None;
+                if live && state.color_picker_open() {
+                    while let Some(ch) = get_char_pressed() {
+                        if state.color_picker_type(ch) {
+                            menu_dirty = true;
+                        }
+                    }
+                    if is_key_pressed(KeyCode::Backspace) && state.color_picker_backspace() {
+                        menu_dirty = true;
+                    }
+                }
                 if live && is_key_pressed(KeyCode::Up) {
                     if state.is_native_view() {
                         state.native_move(-1);
@@ -1035,7 +1045,7 @@ pub(super) fn run_window(
                     state.back();
                     menu_dirty = true;
                 }
-                if live && is_key_pressed(KeyCode::Enter) {
+                if live && (is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::KpEnter)) {
                     action = if state.is_native_view() {
                         state.native_enter()
                     } else {
@@ -1413,6 +1423,7 @@ pub(super) fn run_window(
                 app.cancel_template_pick();
             }
             let mut start_loading = false;
+            let mut overlay_swallow_escape = false;
             if !overlay_active {
                 overlay_dirty = true;
             }
@@ -1450,6 +1461,27 @@ pub(super) fn run_window(
                     });
                     overlay_dirty = true;
                 }
+                if state.color_picker_open() {
+                    while let Some(ch) = get_char_pressed() {
+                        if state.color_picker_type(ch) {
+                            overlay_dirty = true;
+                        }
+                    }
+                    if is_key_pressed(KeyCode::Backspace) && state.color_picker_backspace() {
+                        overlay_dirty = true;
+                    }
+                    if is_key_pressed(KeyCode::Escape) {
+                        state.color_picker_cancel();
+                        overlay_swallow_escape = true;
+                        overlay_dirty = true;
+                    }
+                    if (is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::KpEnter))
+                        && state.color_picker_submit()
+                    {
+                        apply_user_settings(&mut app, state.user_settings());
+                        overlay_dirty = true;
+                    }
+                }
                 {
                     let (mouse_x, mouse_y) = mouse_position();
                     let point = Vec2::new(
@@ -1480,7 +1512,9 @@ pub(super) fn run_window(
                             point,
                         )
                     });
-                    if !on_slider && state.press_hold(point, args.width as f32, args.height as f32)
+                    if !on_slider
+                        && !state.color_picker_open()
+                        && state.press_hold(point, args.width as f32, args.height as f32)
                     {
                         overlay_dirty = true;
                     }
@@ -1609,9 +1643,9 @@ pub(super) fn run_window(
             // Where the world is for this frame (see `sim_thread`): on its own thread while the window only watches.
             app.frame_world(&raw_input);
             let input = if overlay_active {
-                // The panel swallows the mouse; only Escape (close) gets through.
+                // The panel swallows the mouse; only Escape (close) gets through unless a modal inside it consumed Escape.
                 FrameInput {
-                    quit: raw_input.quit,
+                    quit: raw_input.quit && !overlay_swallow_escape,
                     ..FrameInput::default()
                 }
             } else if let Some(themed) = themed.as_ref() {

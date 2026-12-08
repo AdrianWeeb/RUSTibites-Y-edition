@@ -429,8 +429,8 @@ pub struct BackgroundStyle {
     pub fine_width: f32,
     /// The coarse line's width in world units (the fine width times `GridLineWidth2`, default 5).
     pub coarse_width: f32,
-    /// Zone-shader base colour (measured golden; `docs/design/ZONE_COLOUR.md`).
-    pub zone_base: [u8; 3],
+    /// Zone-shader base colour (RGBA; `UserSettings.FertilityColor`, `docs/design/ZONE_COLOUR.md`).
+    pub zone_base: [u8; 4],
     /// The experimental background's cell colour (`UserSettings.TextureColor`) while `ShowTexture` is on.
     pub texture: Option<[u8; 4]>,
 }
@@ -451,7 +451,7 @@ impl Default for BackgroundStyle {
             // Measured base_srgb from docs/design/ZONE_COLOUR.md; zone opacity
             // is derived per zone from fertility/biomass density and multiplied
             // over black.
-            zone_base: [231, 154, 0],
+            zone_base: [231, 154, 0, 255],
             texture: None,
         }
     }
@@ -536,6 +536,30 @@ impl GameAssets {
     }
 
     /// Loads a manifest and all assets it references from `root`.
+    /// Minimal synthetic asset pack for unit tests that do not need extracted game PNGs.
+    #[cfg(test)]
+    #[must_use]
+    pub fn empty_for_tests() -> Self {
+        Self {
+            root: PathBuf::new(),
+            part_sizes: Vec::new(),
+            egg_sizes: Vec::new(),
+            pellet_sizes: Vec::new(),
+            atlases: Vec::new(),
+            sheets: HashMap::new(),
+            egg_sprites: Vec::new(),
+            plant_sprites: Vec::new(),
+            meat_sprites: Vec::new(),
+            tool_sprites: ToolSprites::default(),
+            bibite_layout: BibiteLayout::default(),
+            camera: CameraDefaults::default(),
+            parameters: Parameters::default(),
+            tint_mode: TintMode::Multiply,
+            background: BackgroundStyle::default(),
+            fallback_cache: std::sync::RwLock::new(HashMap::new()),
+        }
+    }
+
     pub fn load(root: &Path) -> Result<Self, String> {
         let manifest_path = root.join("manifest.json");
         let manifest_text = std::fs::read_to_string(&manifest_path)

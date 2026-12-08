@@ -803,12 +803,12 @@ impl Drawer<'_> {
         let base = app
             .assets
             .as_ref()
-            .map_or([231, 154, 0], |assets| assets.background.zone_base);
+            .map_or([231, 154, 0, 255], |assets| assets.background.zone_base);
         let preview = layout.preview;
         crate::ui_runtime::emit_zone_preview(
             frame,
             &state.view.shapes,
-            [base[0], base[1], base[2], 255],
+            base,
             [
                 preview[0],
                 preview[1],

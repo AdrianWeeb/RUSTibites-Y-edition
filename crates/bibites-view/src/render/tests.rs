@@ -1950,3 +1950,67 @@ fn the_bloom_shader_text_has_no_rust_tokens_and_declares_every_constant_it_uses(
         assert!(source.contains(&declaration), "s{slot} is not declared");
     }
 }
+
+#[test]
+fn fertility_alpha_and_background_texture_propagate_to_scene() {
+    let loaded = crate::app::LoadedWorld::load(None, 7, 1, 1).expect("starter world");
+    let camera = Camera::new(Vec2::ZERO, 1.0, Vec2::new(640.0, 480.0));
+    let mut assets = GameAssets::empty_for_tests();
+    assets.background.color = [10, 20, 30, 255];
+    assets.background.texture = Some([40, 50, 60, 255]);
+    assets.background.zone_base = [11, 128, 0, 255];
+
+    let mut scene_full = Scene::new();
+    build_scene(
+        &mut scene_full,
+        &loaded.world,
+        &camera,
+        None,
+        &SceneOptions::default(),
+        Some(&assets),
+        None,
+    );
+    let full_opacity = scene_full
+        .primitives
+        .iter()
+        .find_map(|p| match *p {
+            Primitive::ZoneDisc { rgb, opacity, .. } => Some((rgb, opacity)),
+            _ => None,
+        })
+        .expect("at least one ZoneDisc in starter world");
+    assert_eq!(full_opacity.0, [11, 128, 0]);
+    assert!(full_opacity.1 > 0.0);
+
+    // Background color & texture color reach `BackgroundCells`.
+    let bg_cells = scene_full.primitives.iter().find_map(|p| match *p {
+        Primitive::BackgroundCells { color, cell, .. } => Some((color, cell)),
+        _ => None,
+    });
+    assert_eq!(bg_cells, Some(([10, 20, 30, 255], [40, 50, 60, 255])));
+
+    // Halving Fertility Color alpha scales ZoneDisc opacity proportionally.
+    assets.background.zone_base = [11, 128, 0, 128];
+    let mut scene_half = Scene::new();
+    build_scene(
+        &mut scene_half,
+        &loaded.world,
+        &camera,
+        None,
+        &SceneOptions::default(),
+        Some(&assets),
+        None,
+    );
+    let half_opacity = scene_half
+        .primitives
+        .iter()
+        .find_map(|p| match *p {
+            Primitive::ZoneDisc { opacity, .. } => Some(opacity),
+            _ => None,
+        })
+        .expect("ZoneDisc with half alpha");
+    let expected = full_opacity.1 * (128.0 / 255.0);
+    assert!(
+        (half_opacity - expected).abs() < 1e-5,
+        "half_opacity={half_opacity} vs expected={expected}"
+    );
+}

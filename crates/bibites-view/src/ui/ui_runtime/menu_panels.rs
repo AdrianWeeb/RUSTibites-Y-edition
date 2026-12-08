@@ -909,6 +909,9 @@ impl RuntimeUi {
                 41_000,
             );
         }
+        if let Some(picker) = menu.color_picker() {
+            emit_color_picker_modal(&mut frame, picker, width, height, s);
+        }
         if !menu.status().is_empty() {
             frame.text(
                 menu.status(),
@@ -919,6 +922,321 @@ impl RuntimeUi {
         }
         Some(frame)
     }
+}
+
+/// Renders the interactive `SettingsColorPicker` modal (SV square, vertical Hue bar,
+/// conditional Alpha bar, live preview swatch, hex input and Cancel/Submit buttons).
+fn emit_color_picker_modal(
+    frame: &mut UiFrame,
+    picker: &crate::menu::ColorPickerState,
+    width: f32,
+    height: f32,
+    s: f32,
+) {
+    use crate::ui::{MenuCommand, UiAction, UiDraw};
+    use std::sync::Arc;
+
+    // Modal backdrop blocks clicks from reaching the Settings rows beneath.
+    frame.rect(Vec2::ZERO, Vec2::new(width, height), [0, 0, 0, 140]);
+    frame.hit(
+        42_000,
+        Vec2::ZERO,
+        Vec2::new(width, height),
+        UiAction::Menu(MenuCommand::ColorPickerBlocker),
+    );
+
+    let panel_w = 420.0 * s;
+    let panel_h = if picker.allow_alpha { 468.0 } else { 424.0 } * s;
+    let px = ((width - panel_w) * 0.5).max(8.0);
+    let py = ((height - panel_h) * 0.5).max(8.0);
+
+    // Outer frame and interior panel matching the game's dark/light Settings aesthetic.
+    frame.rect(
+        Vec2::new(px - 3.0 * s, py - 3.0 * s),
+        Vec2::new(panel_w + 6.0 * s, panel_h + 6.0 * s),
+        [34, 34, 42, 255],
+    );
+    frame.rect(
+        Vec2::new(px, py),
+        Vec2::new(panel_w, panel_h),
+        [224, 224, 228, 255],
+    );
+
+    let title = crate::user_settings::DEFS
+        .get(picker.setting_index)
+        .map_or("Color Picker", |def| def.label);
+    frame.text(
+        title,
+        Vec2::new(px + 20.0 * s, py + 16.0 * s),
+        22.0 * s,
+        [24, 24, 28, 255],
+    );
+
+    // 1. 2D Saturation / Value square (260 x 260 reference px, 64 x 64 pixel buffer).
+    let sv_x = px + 20.0 * s;
+    let sv_y = py + 54.0 * s;
+    let sv_w = 320.0 * s;
+    let sv_h = 240.0 * s;
+    const SV_RES: u32 = 64;
+    let mut sv_rgba = Vec::with_capacity((SV_RES * SV_RES * 4) as usize);
+    for y in 0..SV_RES {
+        let v = 1.0 - (y as f32 / (SV_RES - 1) as f32);
+        for x in 0..SV_RES {
+            let sat = x as f32 / (SV_RES - 1) as f32;
+            let [r, g, b] = crate::menu::hsv_to_rgb(picker.hue, sat, v);
+            sv_rgba.extend_from_slice(&[r, g, b, 255]);
+        }
+    }
+    frame.rect(
+        Vec2::new(sv_x - 2.0 * s, sv_y - 2.0 * s),
+        Vec2::new(sv_w + 4.0 * s, sv_h + 4.0 * s),
+        [40, 40, 48, 255],
+    );
+    frame.draws.push(UiDraw::Pixels {
+        pos: Vec2::new(sv_x, sv_y),
+        size: Vec2::new(sv_w, sv_h),
+        texture: Arc::new(crate::ui::UiTexture {
+            width: SV_RES,
+            height: SV_RES,
+            rgba: sv_rgba,
+        }),
+    });
+    // Crosshair at (sat, 1 - val).
+    let cur_x = sv_x + picker.sat.clamp(0.0, 1.0) * sv_w;
+    let cur_y = sv_y + (1.0 - picker.val.clamp(0.0, 1.0)) * sv_h;
+    frame.rect(
+        Vec2::new(cur_x - 6.0 * s, cur_y - 6.0 * s),
+        Vec2::new(12.0 * s, 12.0 * s),
+        [0, 0, 0, 220],
+    );
+    frame.rect(
+        Vec2::new(cur_x - 4.0 * s, cur_y - 4.0 * s),
+        Vec2::new(8.0 * s, 8.0 * s),
+        [255, 255, 255, 255],
+    );
+    frame.hit(
+        42_001,
+        Vec2::new(sv_x, sv_y),
+        Vec2::new(sv_w, sv_h),
+        UiAction::Menu(MenuCommand::ColorPickerSv(
+            sv_x.round().max(0.0) as u16,
+            sv_y.round().max(0.0) as u16,
+            (sv_x + sv_w).round().max(0.0) as u16,
+            (sv_y + sv_h).round().max(0.0) as u16,
+        )),
+    );
+
+    // 2. Vertical Hue bar (44 x 240 reference px).
+    let hue_x = sv_x + sv_w + 16.0 * s;
+    let hue_y = sv_y;
+    let hue_w = 44.0 * s;
+    let hue_h = sv_h;
+    const HUE_W: u32 = 4;
+    const HUE_H: u32 = 64;
+    let mut hue_rgba = Vec::with_capacity((HUE_W * HUE_H * 4) as usize);
+    for y in 0..HUE_H {
+        let h = (y as f32 / (HUE_H - 1) as f32) * 360.0;
+        let [r, g, b] = crate::menu::hsv_to_rgb(h, 1.0, 1.0);
+        for _ in 0..HUE_W {
+            hue_rgba.extend_from_slice(&[r, g, b, 255]);
+        }
+    }
+    frame.rect(
+        Vec2::new(hue_x - 2.0 * s, hue_y - 2.0 * s),
+        Vec2::new(hue_w + 4.0 * s, hue_h + 4.0 * s),
+        [40, 40, 48, 255],
+    );
+    frame.draws.push(UiDraw::Pixels {
+        pos: Vec2::new(hue_x, hue_y),
+        size: Vec2::new(hue_w, hue_h),
+        texture: Arc::new(crate::ui::UiTexture {
+            width: HUE_W,
+            height: HUE_H,
+            rgba: hue_rgba,
+        }),
+    });
+    let hue_bar_y = hue_y + (picker.hue.rem_euclid(360.0) / 360.0) * hue_h;
+    frame.rect(
+        Vec2::new(hue_x - 3.0 * s, hue_bar_y - 3.0 * s),
+        Vec2::new(hue_w + 6.0 * s, 6.0 * s),
+        [20, 20, 24, 255],
+    );
+    frame.rect(
+        Vec2::new(hue_x - 1.0 * s, hue_bar_y - 1.5 * s),
+        Vec2::new(hue_w + 2.0 * s, 3.0 * s),
+        [255, 255, 255, 255],
+    );
+    frame.hit(
+        42_002,
+        Vec2::new(hue_x, hue_y),
+        Vec2::new(hue_w, hue_h),
+        UiAction::Menu(MenuCommand::ColorPickerHue(
+            hue_y.round().max(0.0) as u16,
+            (hue_y + hue_h).round().max(0.0) as u16,
+        )),
+    );
+
+    // 3. Optional Alpha bar (`ColorSetting.allowAlphaChange`).
+    let mut row_y = sv_y + sv_h + 16.0 * s;
+    let bar_w = sv_w + 16.0 * s + hue_w;
+    if picker.allow_alpha {
+        let a_h = 26.0 * s;
+        const A_W: u32 = 64;
+        const A_H: u32 = 8;
+        let [cr, cg, cb] = crate::menu::hsv_to_rgb(picker.hue, picker.sat, picker.val);
+        let mut a_rgba = Vec::with_capacity((A_W * A_H * 4) as usize);
+        for y in 0..A_H {
+            for x in 0..A_W {
+                let checker: f32 = if ((x / 4) + (y / 4)) % 2 == 0 {
+                    210.0
+                } else {
+                    140.0
+                };
+                let t = x as f32 / (A_W - 1) as f32;
+                let mix = |fg: u8| ((f32::from(fg) * t + checker * (1.0 - t)).round()) as u8;
+                a_rgba.extend_from_slice(&[mix(cr), mix(cg), mix(cb), 255]);
+            }
+        }
+        frame.rect(
+            Vec2::new(sv_x - 2.0 * s, row_y - 2.0 * s),
+            Vec2::new(bar_w + 4.0 * s, a_h + 4.0 * s),
+            [40, 40, 48, 255],
+        );
+        frame.draws.push(UiDraw::Pixels {
+            pos: Vec2::new(sv_x, row_y),
+            size: Vec2::new(bar_w, a_h),
+            texture: Arc::new(crate::ui::UiTexture {
+                width: A_W,
+                height: A_H,
+                rgba: a_rgba,
+            }),
+        });
+        let a_cur_x = sv_x + (f32::from(picker.alpha) / 255.0) * bar_w;
+        frame.rect(
+            Vec2::new(a_cur_x - 3.0 * s, row_y - 3.0 * s),
+            Vec2::new(6.0 * s, a_h + 6.0 * s),
+            [20, 20, 24, 255],
+        );
+        frame.rect(
+            Vec2::new(a_cur_x - 1.5 * s, row_y - 1.0 * s),
+            Vec2::new(3.0 * s, a_h + 2.0 * s),
+            [255, 255, 255, 255],
+        );
+        frame.hit(
+            42_003,
+            Vec2::new(sv_x, row_y),
+            Vec2::new(bar_w, a_h),
+            UiAction::Menu(MenuCommand::ColorPickerAlpha(
+                sv_x.round().max(0.0) as u16,
+                (sv_x + bar_w).round().max(0.0) as u16,
+            )),
+        );
+        row_y += a_h + 18.0 * s;
+    }
+
+    // 4. Preview swatch + editable hex input box.
+    let swatch_w = 110.0 * s;
+    let swatch_h = 38.0 * s;
+    let rgba = picker.current_rgba();
+    frame.rect(
+        Vec2::new(sv_x - 2.0 * s, row_y - 2.0 * s),
+        Vec2::new(swatch_w + 4.0 * s, swatch_h + 4.0 * s),
+        [40, 40, 48, 255],
+    );
+    frame.rect(
+        Vec2::new(sv_x, row_y),
+        Vec2::new(swatch_w, swatch_h),
+        [200, 200, 204, 255],
+    );
+    frame.rect(Vec2::new(sv_x, row_y), Vec2::new(swatch_w, swatch_h), rgba);
+
+    let hex_x = sv_x + swatch_w + 14.0 * s;
+    let hex_w = bar_w - swatch_w - 14.0 * s;
+    let hex_border = if picker.hex_focused {
+        [52, 128, 224, 255]
+    } else {
+        [72, 72, 82, 255]
+    };
+    frame.rect(
+        Vec2::new(hex_x - 2.0 * s, row_y - 2.0 * s),
+        Vec2::new(hex_w + 4.0 * s, swatch_h + 4.0 * s),
+        hex_border,
+    );
+    frame.rect(
+        Vec2::new(hex_x, row_y),
+        Vec2::new(hex_w, swatch_h),
+        [255, 255, 255, 255],
+    );
+    let shown_hex = if picker.hex_focused {
+        format!("{}|", picker.hex_input)
+    } else {
+        picker.hex_input.clone()
+    };
+    frame.text(
+        &shown_hex,
+        Vec2::new(hex_x + 12.0 * s, row_y + 9.0 * s),
+        20.0 * s,
+        [20, 20, 24, 255],
+    );
+    frame.hit(
+        42_004,
+        Vec2::new(hex_x, row_y),
+        Vec2::new(hex_w, swatch_h),
+        UiAction::Menu(MenuCommand::ColorPickerHexFocus),
+    );
+
+    // 5. Cancel and Submit buttons.
+    let btn_y = row_y + swatch_h + 18.0 * s;
+    let btn_h = 42.0 * s;
+    let btn_w = (bar_w - 16.0 * s) * 0.5;
+
+    let cancel_x = sv_x;
+    frame.rect(
+        Vec2::new(cancel_x - 2.0 * s, btn_y - 2.0 * s),
+        Vec2::new(btn_w + 4.0 * s, btn_h + 4.0 * s),
+        [48, 48, 56, 255],
+    );
+    frame.rect(
+        Vec2::new(cancel_x, btn_y),
+        Vec2::new(btn_w, btn_h),
+        [205, 205, 212, 255],
+    );
+    frame.text(
+        "Cancel",
+        Vec2::new(cancel_x + btn_w * 0.5 - 32.0 * s, btn_y + 11.0 * s),
+        20.0 * s,
+        [24, 24, 28, 255],
+    );
+    frame.hit(
+        42_005,
+        Vec2::new(cancel_x, btn_y),
+        Vec2::new(btn_w, btn_h),
+        UiAction::Menu(MenuCommand::ColorPickerCancel),
+    );
+
+    let submit_x = sv_x + btn_w + 16.0 * s;
+    frame.rect(
+        Vec2::new(submit_x - 2.0 * s, btn_y - 2.0 * s),
+        Vec2::new(btn_w + 4.0 * s, btn_h + 4.0 * s),
+        [48, 48, 56, 255],
+    );
+    frame.rect(
+        Vec2::new(submit_x, btn_y),
+        Vec2::new(btn_w, btn_h),
+        [195, 224, 198, 255],
+    );
+    frame.text(
+        "Submit",
+        Vec2::new(submit_x + btn_w * 0.5 - 34.0 * s, btn_y + 11.0 * s),
+        20.0 * s,
+        [20, 48, 24, 255],
+    );
+    frame.hit(
+        42_006,
+        Vec2::new(submit_x, btn_y),
+        Vec2::new(btn_w, btn_h),
+        UiAction::Menu(MenuCommand::ColorPickerSubmit),
+    );
 }
 
 /// The zone shapes of the scenario editor's preview (`ZonePreview`): flat fills with the zone

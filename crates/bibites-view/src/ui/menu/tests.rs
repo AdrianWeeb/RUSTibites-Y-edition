@@ -1590,3 +1590,93 @@ fn newgame_options_cycle_and_generate_a_world() {
     );
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn color_picker_modal_edits_submits_cancels_and_respects_allow_alpha() {
+    let dir = std::env::temp_dir().join(format!(
+        "rustibites-color-picker-test-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let settings_file = dir.join("settings.json");
+
+    let mut menu = MenuState::new_with_settings(None, &dir, &settings_file);
+    menu.open_view_for_capture(MenuView::Settings);
+
+    let fertility_idx = crate::user_settings::index_of("Fertility Color").expect("Fertility Color");
+    let bg_idx = crate::user_settings::index_of("Background Color").expect("Background Color");
+
+    // Reset to deterministic defaults so host PlayerPrefs cannot interfere.
+    menu.menu_command(crate::ui::MenuCommand::SettingReset(fertility_idx as u16));
+    menu.menu_command(crate::ui::MenuCommand::SettingReset(bg_idx as u16));
+
+    // 1. Open on Fertility Color (allow_alpha = true), edit SV/Hue/Alpha, then Cancel/Escape -> original preserved.
+    let orig_fertility = menu.user_settings().color("Fertility Color");
+    menu.menu_command(crate::ui::MenuCommand::SettingColorOpen(
+        fertility_idx as u16,
+    ));
+    assert!(menu.color_picker_open());
+    assert!(menu.color_picker().expect("picker").allow_alpha);
+    menu.color_picker_cancel();
+    assert!(!menu.color_picker_open());
+    assert_eq!(
+        menu.user_settings().color("Fertility Color"),
+        orig_fertility
+    );
+
+    // Reopen, drag via HeldSlider (SV, Hue, Alpha), then Escape via `back()` -> cancels without leaving Settings.
+    menu.menu_command(crate::ui::MenuCommand::SettingColorOpen(
+        fertility_idx as u16,
+    ));
+    assert!(menu.color_picker_open());
+    menu.slider_drag = Some(HeldSlider::ColorHue(100, 300));
+    assert!(menu.slider_drag_move(Vec2::new(0.0, 100.0))); // Hue 0 deg (red)
+    menu.slider_drag = Some(HeldSlider::ColorSv(100, 100, 300, 300));
+    assert!(menu.slider_drag_move(Vec2::new(300.0, 100.0))); // S=1, V=1
+    menu.slider_drag = Some(HeldSlider::ColorAlpha(100, 300));
+    assert!(menu.slider_drag_move(Vec2::new(200.0, 0.0))); // alpha ~128
+    assert_eq!(menu.color_picker().expect("picker").current_rgba()[0], 255);
+    assert!((i32::from(menu.color_picker().expect("picker").current_rgba()[3]) - 128).abs() <= 1);
+    menu.back();
+    assert!(!menu.color_picker_open());
+    assert_eq!(menu.view(), MenuView::Settings);
+    assert_eq!(
+        menu.user_settings().color("Fertility Color"),
+        orig_fertility
+    );
+
+    // 2. Reopen on Fertility Color, type hex `#11223380`, and Submit via `native_enter()` -> persists.
+    menu.menu_command(crate::ui::MenuCommand::SettingColorOpen(
+        fertility_idx as u16,
+    ));
+    menu.menu_command(crate::ui::MenuCommand::ColorPickerHexFocus);
+    for _ in 0..10 {
+        menu.color_picker_backspace();
+    }
+    for ch in "#11223380".chars() {
+        assert!(menu.color_picker_type(ch));
+    }
+    assert_eq!(
+        menu.color_picker().expect("picker").current_rgba(),
+        [0x11, 0x22, 0x33, 0x80]
+    );
+    let _ = menu.native_enter();
+    assert!(!menu.color_picker_open());
+    assert_eq!(
+        menu.user_settings().color("Fertility Color"),
+        [0x11, 0x22, 0x33, 0x80]
+    );
+
+    // 3. Open on Background Color (`allow_alpha = false`): alpha bar is disabled and alpha stays 255.
+    menu.menu_command(crate::ui::MenuCommand::SettingColorOpen(bg_idx as u16));
+    assert!(!menu.color_picker().expect("picker").allow_alpha);
+    menu.slider_drag = Some(HeldSlider::ColorAlpha(100, 300));
+    assert!(!menu.slider_drag_move(Vec2::new(150.0, 0.0)));
+    assert_eq!(menu.color_picker().expect("picker").current_rgba()[3], 255);
+    menu.menu_command(crate::ui::MenuCommand::ColorPickerSubmit);
+    assert!(!menu.color_picker_open());
+    assert_eq!(menu.user_settings().color("Background Color")[3], 255);
+
+    let _ = std::fs::remove_dir_all(dir);
+}
