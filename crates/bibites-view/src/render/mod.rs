@@ -864,6 +864,7 @@ pub fn build_scene(
                     _ => 1.0,
                 };
                 let base = assets.background.zone_base;
+                let opacity = opacity * (f32::from(base[3]) / 255.0);
                 if zone.is_rect {
                     // A rect has no circle mask and no gradient: the alpha is `opacity * (0.5 + 0.5 * coefficient)` all over.
                     let alpha = opacity * (0.5 + coefficient * 0.5);
@@ -887,7 +888,7 @@ pub fn build_scene(
                     scene.push(Primitive::ZoneDisc {
                         center: zone.pos,
                         radius: zone.radius,
-                        rgb: base,
+                        rgb: [base[0], base[1], base[2]],
                         opacity,
                         coefficient,
                         inside,

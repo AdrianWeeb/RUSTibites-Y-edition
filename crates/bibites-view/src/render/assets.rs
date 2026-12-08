@@ -429,8 +429,8 @@ pub struct BackgroundStyle {
     pub fine_width: f32,
     /// The coarse line's width in world units (the fine width times `GridLineWidth2`, default 5).
     pub coarse_width: f32,
-    /// Zone-shader base colour (measured golden; `docs/design/ZONE_COLOUR.md`).
-    pub zone_base: [u8; 3],
+    /// Zone-shader base colour (RGBA; `UserSettings.FertilityColor`, `docs/design/ZONE_COLOUR.md`).
+    pub zone_base: [u8; 4],
     /// The experimental background's cell colour (`UserSettings.TextureColor`) while `ShowTexture` is on.
     pub texture: Option<[u8; 4]>,
 }
@@ -451,7 +451,7 @@ impl Default for BackgroundStyle {
             // Measured base_srgb from docs/design/ZONE_COLOUR.md; zone opacity
             // is derived per zone from fertility/biomass density and multiplied
             // over black.
-            zone_base: [231, 154, 0],
+            zone_base: [231, 154, 0, 255],
             texture: None,
         }
     }

@@ -15,14 +15,19 @@ pub enum Kind {
     Choice(&'static [&'static str]),
     /// Integer slider `min..=max`.
     Int(i32, i32),
+    /// Logarithmic (base 10) integer slider `min..=max` (`LogIntSettingSlider(..., 10f)`).
+    LogInt(i32, i32),
     /// Float slider shown as a percentage (`min..=max`).
     Percent(f32, f32),
     /// Float slider in seconds (`min..=max`, one decimal).
     Seconds(f32, f32),
     /// Plain float slider `min..=max` (one decimal, the game's `FloatUserSetting` with units).
     Float(f32, f32),
-    /// Colour picker.
-    Color,
+    /// Colour picker (`allow_alpha` matches `ColorSetting.allowAlphaChange`).
+    Color {
+        /// Whether the picker exposes the alpha channel and formats `#RRGGBBAA`.
+        allow_alpha: bool,
+    },
 }
 
 /// A stored value.
@@ -128,13 +133,13 @@ pub const DEFS: &[Def] = &[
     Def {
         label: "Fertility Color",
         key: "FertilityColor",
-        kind: Kind::Color,
+        kind: Kind::Color { allow_alpha: true },
         default: Value::Color([11, 128, 0, 255]),
     },
     Def {
         label: "Background Color",
         key: "Background",
-        kind: Kind::Color,
+        kind: Kind::Color { allow_alpha: false },
         default: Value::Color([0, 0, 48, 255]),
     },
     Def {
@@ -147,7 +152,7 @@ pub const DEFS: &[Def] = &[
     Def {
         label: "Fine Grid Step",
         key: "GridStep1",
-        kind: Kind::Int(10, 1000),
+        kind: Kind::LogInt(10, 1000),
         default: Value::Number(100.0),
     },
     Def {
@@ -159,13 +164,13 @@ pub const DEFS: &[Def] = &[
     Def {
         label: "Fine Grid Color",
         key: "GridColor1",
-        kind: Kind::Color,
+        kind: Kind::Color { allow_alpha: true },
         default: Value::Color([255, 255, 255, 64]),
     },
     Def {
         label: "Coarse Grid Step Factor",
         key: "GridStep2",
-        kind: Kind::Int(10, 100),
+        kind: Kind::LogInt(10, 100),
         default: Value::Number(10.0),
     },
     Def {
@@ -177,7 +182,7 @@ pub const DEFS: &[Def] = &[
     Def {
         label: "Coarse Grid Color",
         key: "GridColor2",
-        kind: Kind::Color,
+        kind: Kind::Color { allow_alpha: true },
         default: Value::Color([255, 255, 255, 102]),
     },
     Def {
@@ -189,7 +194,7 @@ pub const DEFS: &[Def] = &[
     Def {
         label: "Texture Color",
         key: "TextureColor",
-        kind: Kind::Color,
+        kind: Kind::Color { allow_alpha: false },
         default: Value::Color([51, 51, 67, 255]),
     },
     Def {
@@ -503,11 +508,13 @@ fn game_values(prefs: &bibites_io::prefs::GamePrefs) -> BTreeMap<&'static str, V
                         .map(|index| Value::Choice((index.max(0) as usize).min(options.len() - 1)))
                 }
             }
-            Kind::Int(..) => prefs.int(def.key).map(|value| Value::Number(value as f32)),
+            Kind::Int(..) | Kind::LogInt(..) => {
+                prefs.int(def.key).map(|value| Value::Number(value as f32))
+            }
             Kind::Percent(..) | Kind::Seconds(..) | Kind::Float(..) => prefs
                 .float(def.key)
                 .map(|value| Value::Number(value as f32)),
-            Kind::Color => {
+            Kind::Color { .. } => {
                 let channel = |suffix: &str| prefs.float(&format!("{}{suffix}", def.key));
                 match (channel("R"), channel("G"), channel("B")) {
                     (Some(r), Some(g), Some(b)) => {
@@ -640,10 +647,12 @@ impl UserSettings {
                 Kind::Choice(options) => value
                     .as_u64()
                     .map(|index| Value::Choice((index as usize).min(options.len() - 1))),
-                Kind::Int(..) | Kind::Percent(..) | Kind::Seconds(..) | Kind::Float(..) => {
-                    value.as_f64().map(|v| Value::Number(v as f32))
-                }
-                Kind::Color => value.as_str().and_then(parse_color).map(Value::Color),
+                Kind::Int(..)
+                | Kind::LogInt(..)
+                | Kind::Percent(..)
+                | Kind::Seconds(..)
+                | Kind::Float(..) => value.as_f64().map(|v| Value::Number(v as f32)),
+                Kind::Color { .. } => value.as_str().and_then(parse_color).map(Value::Color),
             };
             if let Some(parsed) = parsed {
                 settings.values.insert(def.key, parsed);
@@ -799,6 +808,15 @@ impl UserSettings {
                 (min as f32 + fraction * (max - min) as f32).round(),
                 (max - min) as f32,
             ),
+            Kind::LogInt(min, max) => {
+                let lo = (min.max(1) as f32).log10();
+                let hi = (max.max(min + 1) as f32).log10();
+                let val = 10.0_f32
+                    .powf(lo + fraction * (hi - lo))
+                    .round()
+                    .clamp(min as f32, max as f32);
+                (val, (max - min) as f32)
+            }
             Kind::Percent(min, max) | Kind::Seconds(min, max) | Kind::Float(min, max) => {
                 (min + fraction * (max - min), max - min)
             }
@@ -822,6 +840,16 @@ impl UserSettings {
     /// Slider position `0..=1` of a numeric setting.
     #[must_use]
     pub fn fraction(&self, index: usize) -> f32 {
+        if let Kind::LogInt(min, max) = DEFS[index].kind {
+            let lo = (min.max(1) as f32).log10();
+            let hi = (max.max(min + 1) as f32).log10();
+            return match self.get(index) {
+                Value::Number(value) if hi > lo => {
+                    ((value.max(min.max(1) as f32).log10() - lo) / (hi - lo)).clamp(0.0, 1.0)
+                }
+                _ => 0.0,
+            };
+        }
         let (min, max) = match DEFS[index].kind {
             Kind::Int(min, max) => (min as f32, max as f32),
             Kind::Percent(min, max) | Kind::Seconds(min, max) | Kind::Float(min, max) => (min, max),
@@ -833,6 +861,15 @@ impl UserSettings {
         }
     }
 
+    /// Whether a colour setting allows editing the alpha channel (`ColorSetting.allowAlphaChange`).
+    #[must_use]
+    pub fn color_allows_alpha(index: usize) -> Option<bool> {
+        match DEFS.get(index)?.kind {
+            Kind::Color { allow_alpha } => Some(allow_alpha),
+            _ => None,
+        }
+    }
+
     /// Text shown for a dropdown / slider / colour value.
     #[must_use]
     pub fn display(&self, index: usize) -> String {
@@ -840,7 +877,7 @@ impl UserSettings {
             (Kind::Choice(options), Value::Choice(choice)) => {
                 options.get(choice).copied().unwrap_or_default().to_owned()
             }
-            (Kind::Int(..), Value::Number(value)) => format!("{value:.0}"),
+            (Kind::Int(..) | Kind::LogInt(..), Value::Number(value)) => format!("{value:.0}"),
             (Kind::Seconds(..), Value::Number(value)) => format!("{value:.1} s"),
             (Kind::Float(..), Value::Number(value)) => format!("{value:.1}"),
             (Kind::Percent(..), Value::Number(value)) => {
@@ -851,14 +888,14 @@ impl UserSettings {
                     format!("{percent:.1}%")
                 }
             }
-            (Kind::Color, Value::Color(color)) => {
-                if color[3] == 255 {
-                    format!("#{:02X}{:02X}{:02X}", color[0], color[1], color[2])
-                } else {
+            (Kind::Color { allow_alpha }, Value::Color(color)) => {
+                if allow_alpha {
                     format!(
                         "#{:02X}{:02X}{:02X}{:02X}",
                         color[0], color[1], color[2], color[3]
                     )
+                } else {
+                    format!("#{:02X}{:02X}{:02X}", color[0], color[1], color[2])
                 }
             }
             _ => String::new(),
@@ -1006,8 +1043,22 @@ fn write_whole(path: &std::path::Path, text: &str) {
     let _ = std::fs::write(path, text);
 }
 
-fn parse_color(text: &str) -> Option<[u8; 4]> {
-    let hex = text.strip_prefix('#')?;
+/// Contrasting text colour over a swatch (`SettingsColorPicker.UpdateUIElement`: black if `HSV.V > 0.5`, else white).
+#[must_use]
+pub fn color_text_contrast(color: [u8; 4]) -> [u8; 4] {
+    let v = f32::from(color[0].max(color[1]).max(color[2])) / 255.0;
+    if v > 0.5 {
+        [0, 0, 0, 255]
+    } else {
+        [255, 255, 255, 255]
+    }
+}
+
+/// Parses `#RRGGBB` or `#RRGGBBAA` (leading `#` optional).
+#[must_use]
+pub fn parse_color(text: &str) -> Option<[u8; 4]> {
+    let hex = text.trim();
+    let hex = hex.strip_prefix('#').unwrap_or(hex);
     let byte = |range: std::ops::Range<usize>| u8::from_str_radix(hex.get(range)?, 16).ok();
     match hex.len() {
         6 => Some([byte(0..2)?, byte(2..4)?, byte(4..6)?, 255]),
@@ -1064,9 +1115,9 @@ mod tests {
             Value::Color([255, 255, 255, 102])
         );
         let kind = |label: &str| DEFS[index_of(label).expect(label)].kind;
-        assert_eq!(kind("Fine Grid Step"), Kind::Int(10, 1000));
+        assert_eq!(kind("Fine Grid Step"), Kind::LogInt(10, 1000));
         assert_eq!(kind("Fine Grid Line Width"), Kind::Float(1.0, 10.0));
-        assert_eq!(kind("Coarse Grid Step Factor"), Kind::Int(10, 100));
+        assert_eq!(kind("Coarse Grid Step Factor"), Kind::LogInt(10, 100));
         assert_eq!(kind("Coarse Line Width Factor"), Kind::Int(1, 25));
     }
 
@@ -1163,9 +1214,9 @@ mod tests {
         // One pixel of a 300 px track is a change.
         assert!(settings.set_fraction(width, settings.fraction(width) + 1.0 / 300.0));
         assert!(path.exists());
-        // An integer slider moves by whole units only.
+        // A log-integer slider moves by whole units only (0.5 on 10..1000 log10 is already the default 100).
         let step = index_of("Fine Grid Step").expect("step");
-        assert!(settings.set_fraction(step, 0.5));
+        assert!(settings.set_fraction(step, 0.75));
         let value = settings.number("Fine Grid Step");
         assert!(!settings.set_fraction(step, settings.fraction(step) + 1.0e-7));
         assert_eq!(settings.number("Fine Grid Step"), value);

@@ -1343,8 +1343,8 @@ pub(super) fn emit_images(context: &mut FrameContext<'_>, node: &Node, composed:
             continue;
         };
         let mut tint = image.color.map_or([255, 255, 255, 255], color_to_rgba);
-        // Settings colour pickers show the live colour.
-        if node.name == "ColorDisplay"
+        // Settings colour pickers tint their inner swatch (`ColorDisplay/colorImage`), leaving the outer button frame (`ColorDisplay`) white.
+        if node.name == "colorImage"
             && let (Some(menu), Some(index)) = (context.menu, context.setting_row)
             && let crate::user_settings::Value::Color(color) = menu.user_settings().get(index)
         {
@@ -1753,7 +1753,12 @@ pub(super) fn emit_texts(context: &mut FrameContext<'_>, node: &Node, composed: 
         let px = (text.font_size.max(1.0) * context.scale * context.local_scale).max(6.0);
         // The game draws the time block dark on the light time panel even
         // though the captured TMP colour is white (its outline material).
-        let color = if node.path.ends_with("/timeText") || outline_material_label {
+        let color = if node.name == "colorvalue"
+            && let (Some(menu), Some(index)) = (context.menu, context.setting_row)
+            && let crate::user_settings::Value::Color(swatch) = menu.user_settings().get(index)
+        {
+            crate::user_settings::color_text_contrast(swatch)
+        } else if node.path.ends_with("/timeText") || outline_material_label {
             // The "LiberationSans SDF - Outline" material renders these white TMP
             // labels dark on the light inspector panels (native reference: pure black).
             [0, 0, 0, 255]

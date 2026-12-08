@@ -1336,14 +1336,24 @@ impl App {
                 }
                 UiAction::SetSpeed(speed) => self.set_target_speed(speed),
                 UiAction::ToggleOverlay(kind) => match kind {
-                    OverlayKind::Grid => self.scene_options.grid = !self.scene_options.grid,
-                    OverlayKind::Ruler => self.show_ruler = !self.show_ruler,
-                    OverlayKind::Zones => self.scene_options.zones = !self.scene_options.zones,
+                    OverlayKind::Grid => {
+                        self.scene_options.grid = !self.scene_options.grid;
+                        self.store_save_option("Show Grid", self.scene_options.grid);
+                    }
+                    OverlayKind::Ruler => {
+                        self.show_ruler = !self.show_ruler;
+                        self.store_save_option("Show Ruler", self.show_ruler);
+                    }
+                    OverlayKind::Zones => {
+                        self.scene_options.zones = !self.scene_options.zones;
+                        self.store_save_option("Show Fertility", self.scene_options.zones);
+                    }
                     OverlayKind::Pellets => {
                         self.scene_options.pellets = !self.scene_options.pellets
                     }
                     OverlayKind::Pheromones => {
                         self.scene_options.pheromones = !self.scene_options.pheromones;
+                        self.store_save_option("Show Pheromones", self.scene_options.pheromones);
                     }
                     OverlayKind::Hud => self.show_hud = !self.show_hud,
                     // `VisibilityPanel`: the three switches write their `UserSettings` value (`store_save_option`).

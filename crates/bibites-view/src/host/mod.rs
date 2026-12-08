@@ -649,7 +649,7 @@ fn apply_user_settings(app: &mut App, settings: &user_settings::UserSettings) {
         // `UserSettings.FertilityColor` (zone shader base) and `Background`
         // (camera clear colour).
         let fertility = settings.color("Fertility Color");
-        assets.background.zone_base = [fertility[0], fertility[1], fertility[2]];
+        assets.background.zone_base = fertility;
         assets.background.color = settings.color("Background Color");
         settings.apply_grid(&mut assets.background);
         assets.background.texture = settings
