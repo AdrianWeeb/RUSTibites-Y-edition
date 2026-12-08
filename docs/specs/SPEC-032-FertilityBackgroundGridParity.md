@@ -1,6 +1,6 @@
 # SPEC-032 — FertilityBackgroundGridParity
 
-- **Estado:** en curso
+- **Estado:** cerrada
 - **Rama:** `feat/spec-032-fertility-background-grid`
 - **Ítem:** Paridad UI/Render de *UI Preferences* y *Background* (previo a publicación de fork)
 
@@ -55,19 +55,24 @@ Cerrar las brechas de paridad en las preferencias de **Fertilidad**, **Fondo** y
 
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Auditoría exacta del árbol `ColorPicker(Clone)` en el dump nativo, `PelletSpawnPoint` (alfa de `_fertilityColor`), `BackgroundManager` y `VisibilityPanel` ↔ `UserSettings` | — |
-| 2 | Corrección del swatch `ColorDisplay`, formato `#RRGGBBAA`/`#RRGGBB`, contraste `HSV.V`, alfa de `Fertility Color` en render y sliders `LogInt` de `Grid Options` | — |
-| 3 | Implementación del modal interactivo `SettingsColorPicker` (SV, Hue, Alpha condicional, Hex, Submit/Cancel, Enter/Escape) y sincronización en vivo con el mundo | — |
-| 4 | Tests sintéticos completos, `scripts\check.ps1` y cierre de spec | — |
+| 1 | Auditoría exacta del árbol `ColorPicker(Clone)` en el dump nativo, `PelletSpawnPoint` (alfa de `_fertilityColor`), `BackgroundManager` y `VisibilityPanel` ↔ `UserSettings` | (auditoría en registro) |
+| 2 | Corrección del swatch `ColorDisplay`, formato `#RRGGBBAA`/`#RRGGBB`, contraste `HSV.V`, alfa de `Fertility Color` en render y sliders `LogInt` de `Grid Options` | `46c0ca7` |
+| 3 | Implementación del modal interactivo `SettingsColorPicker` (SV, Hue, Alpha condicional, Hex, Submit/Cancel, Enter/Escape) y sincronización en vivo con el mundo | `ec87256` |
+| 4 | Tests sintéticos completos, `scripts\check.ps1` y cierre de spec | `5e181ec` |
 
 ## 5. Criterio de cierre
 
-- [ ] Tests sintéticos de la sección 3 en verde
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/PARITY_REMAINING.md` y `docs/CHANGELOG.md` actualizados
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests sintéticos de la sección 3 en verde
+- [x] `scripts\check.ps1` exit 0
+- [x] Invariantes de `AGENTS.md` auditadas
+- [x] `docs/PARITY_REMAINING.md` y `docs/CHANGELOG.md` actualizados
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
 
-*(Pendiente de aprobación para iniciar Etapa 1.)*
+- **Etapa 1 (auditoría):**
+  - En `assets/game/ui_runtime_native/main_menu_settings_graphics.json.gz`, `ColorPicker(Clone)/ColorDisplay` es el marco/botón blanco (`Button_UI`) y su hijo `ColorDisplay/colorImage` es el relleno interior (`size_delta: (-8, -8)`, `flatMat`), que en el dump venía teñido de naranja (`#E79B00FF`). `compose.rs` estaba tiñendo `ColorDisplay` en vez de `colorImage`.
+  - `ColorDisplay/colorvalue` aplica contraste negro si `HSV.V > 0.5`, blanco si `<= 0.5` (`SettingsColorPicker.cs:96-97`), y formatea `#RRGGBBAA` si `allowAlphaChange == true` o `#RRGGBB` si `false` (`SettingsColorPicker.cs:89-95`).
+  - `UserSettingsManager.UpdateFertilityColor` pasa RGBA completo a `_FertilityColor`; `assets.background.zone_base` pasa a `[u8; 4]` y escala la opacidad de `ZoneDisc`, zonas rectangulares y vistas previas (`position.rs`, `zone_preview.rs`) por `base[3] / 255.0`.
+  - `UiAction::ToggleOverlay` en `app/core.rs` no persistía `Show Grid`, `Show Fertility`, `Show Ruler` ni `Show Pheromones` en `UserSettings`; se conectó `store_save_option` igual que `StatusBars`, `FieldOfView` y `Targets`.
+- **Etapas 2–4:** implementadas en `46c0ca7`, `ec87256` y `5e181ec`. `scripts\check.ps1` exit 0 (`1007 passed` en `bibites-view`, 0 fallos, cero cambios en `bibites-core`/`bibites-io`).
