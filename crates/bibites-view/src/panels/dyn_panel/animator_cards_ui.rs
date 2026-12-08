@@ -708,10 +708,32 @@ fn paint_graph(
     }
 }
 
+/// Places `PointEditor` (`size = [width, height]`) next to `point_pos = [cx, cy]` inside `viewport = [vx0, vy0, vx1, vy1]`: prefers opening
+/// away from the nearest viewport edge (`FollowLikeTooltip` relative to the viewport rather than screen centre 960/540, which clipped nodes
+/// near the left edge of the right-hand `AnimationsPanel`) and clamps the result inside the viewport so no control is hidden behind the frame.
+fn point_editor_origin(point_pos: [f32; 2], size: [f32; 2], viewport: [f32; 4]) -> [f32; 2] {
+    const GAP: f32 = 10.0;
+    let [cx, cy] = point_pos;
+    let [width, height] = size;
+    let [vx0, vy0, vx1, vy1] = viewport;
+    let left = if cx > 0.5 * (vx0 + vx1) {
+        cx - GAP - width
+    } else {
+        cx + GAP
+    }
+    .clamp(vx0, (vx1 - width).max(vx0));
+    let top = if cy < 0.5 * (vy0 + vy1) {
+        cy + GAP
+    } else {
+        cy - GAP - height
+    }
+    .clamp(vy0, (vy1 - height).max(vy0));
+    [left, top]
+}
+
 /// The panel of the selected point (`PointEditor`, read from the live game's dump: 280 wide, 15 of padding, 4 between its 25 high rows): its time and
-/// value (a click types a new one), the interpolation and, unless it is linear, the easing; a delete button for every point but the first. It is a
-/// `FollowLikeTooltip`: it hangs 10 from the point, to its left when the point is in the right half of the screen (to its right otherwise) and below it
-/// when the point is in the upper half (above it otherwise).
+/// value (a click types a new one), the interpolation and, unless it is linear, the easing; a delete button for every point but the first. It hangs
+/// 10 from the point inside the list's viewport so even the initial node at `x = 0` or nodes near the top/bottom edges stay completely visible.
 #[allow(clippy::too_many_arguments)]
 fn paint_point_editor(
     ctx: &mut Ctx<'_>,
@@ -730,16 +752,12 @@ fn paint_point_editor(
     let height = if linear { 113.0 } else { 142.0 };
     let at = view.to_rect([point.x, point.y], [pw, ph]);
     let (cx, cy) = (px0 + at[0], py0 + ph - at[1]);
-    let left = if cx > 960.0 {
-        cx - 10.0 - 280.0
-    } else {
-        cx + 10.0
-    };
-    let top = if cy < 540.0 {
-        cy + 10.0
-    } else {
-        cy - 10.0 - height
-    };
+    let [vx0, _, vx1, _] = ctx.geometry.viewport;
+    let [left, top] = point_editor_origin(
+        [cx, cy],
+        [280.0, height],
+        [vx0, ctx.view_top, vx1, ctx.view_bottom],
+    );
     let base = format!("{path}/Y+Graph/Graph/PointEditor");
     root.children.push(sprite_node(
         &base,
@@ -1173,4 +1191,55 @@ pub(super) fn creator_panel(
         });
     }
     Some((vec![root], hits, tips))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn point_editor_stays_inside_viewport_for_initial_and_edge_nodes() {
+        let size = [280.0, 142.0];
+        // In-world right-hand AnimationsPanel viewport (`ANIMATION_GEOMETRY`): [936, 150, 1904, 1064].
+        let world_vp = [936.0, 150.0, 1904.0, 1064.0];
+        // Initial node sits at px0 ≈ 1011 (> 960 screen midpoint, previously clipped at left = 721!).
+        let [left, top] = point_editor_origin([1011.0, 620.0], size, world_vp);
+        assert!(
+            left >= world_vp[0] && left + size[0] <= world_vp[2],
+            "initial node popover clipped horizontally: left={left} vp={world_vp:?}"
+        );
+        assert!(
+            left > 1011.0,
+            "initial node popover should open to the right of the node: left={left}"
+        );
+        assert!(
+            top >= world_vp[1] && top + size[1] <= world_vp[3],
+            "initial node popover clipped vertically: top={top} vp={world_vp:?}"
+        );
+
+        // Rightmost node in the in-world panel opens to the left and stays inside the viewport.
+        let [left, _] = point_editor_origin([1854.0, 620.0], size, world_vp);
+        assert!(left >= world_vp[0] && left + size[0] <= world_vp[2]);
+        assert!(left + size[0] < 1854.0);
+
+        // Nodes near top/bottom viewport edges stay clamped inside [vy0, vy1].
+        for cy in [150.0, 155.0, 607.0, 1055.0, 1064.0] {
+            let [_, top] = point_editor_origin([1011.0, cy], size, world_vp);
+            assert!(
+                top >= world_vp[1] && top + size[1] <= world_vp[3],
+                "cy={cy} top={top} vp={world_vp:?}"
+            );
+        }
+
+        // Scenario Editor left-hand viewport (`SCROLL_GEOMETRY`): [26, 90, 1103, 1054].
+        let editor_vp = [26.0, 90.0, 1103.0, 1054.0];
+        for cx in [101.0, 560.0, 1053.0] {
+            let [left, top] = point_editor_origin([cx, 500.0], size, editor_vp);
+            assert!(
+                left >= editor_vp[0] && left + size[0] <= editor_vp[2],
+                "editor cx={cx} left={left} vp={editor_vp:?}"
+            );
+            assert!(top >= editor_vp[1] && top + size[1] <= editor_vp[3]);
+        }
+    }
 }
