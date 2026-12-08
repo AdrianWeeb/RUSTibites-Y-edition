@@ -2,6 +2,7 @@
 """dump_button_theme.py - standalone hidden toolbar/top-right button theme + missing sprite dump."""
 from __future__ import annotations
 
+import os
 import base64
 import ctypes
 import ctypes.wintypes as wt
@@ -66,7 +67,7 @@ def main():
         hide(proc.pid)
         sys.path.insert(0, str(ROOT / "tools" / "parity"))
         import capture as cap
-        B, _, _, _ = cap.import_api(Path(r"C:\Users\Storme\Desktop\Projects\BibitesInfo\BibitesAPI"))
+        B, _, _, _ = cap.import_api(Path(os.environ.get("BIBITES_API_HOME", str(Path.home() / "BibitesAPI"))))
         c = B(port=17800)
         c.load_world(SAVE); c.set_time(paused=True)
         data = httpx.get("http://127.0.0.1:17801/d/button_theme", timeout=120).json()

@@ -95,6 +95,7 @@ pub fn scenario_world_contents(scenario: &ScenarioBundle) -> WorldContents {
         zones: scenario.scenario.zones.clone(),
         zone_groups: scenario.scenario.zone_groups.clone(),
         settings_changers: scenario.scenario.settings_changers.clone(),
+        challenge: scenario.scenario.challenge.clone(),
         rad_towers: scenario.scenario.rad_towers.clone(),
         phero_towers: scenario.scenario.phero_towers.clone(),
         color_killers: scenario.scenario.color_killers.clone(),
@@ -172,6 +173,7 @@ pub fn world_contents_from_save(bundle: &SaveBundle) -> Result<WorldContents> {
         zones: explicit_zones,
         zone_groups,
         settings_changers: bundle.settings_file.changers.clone(),
+        challenge: bundle.settings_file.challenge.clone(),
         rad_towers,
         phero_towers,
         color_killers: parse_color_killers(scene, &zones_for_killers)?,
@@ -187,9 +189,11 @@ pub fn world_contents_from_save(bundle: &SaveBundle) -> Result<WorldContents> {
     })
 }
 
+type ParentLinkPair = (Vec<[Option<u32>; 2]>, Vec<[Option<u32>; 2]>);
+
 /// `SaveSystem.LoadWorld`'s id resolution: a bibite's or egg's `parent1` is looked up among the bibites' own ids (0 means none,
 /// the first bibite with that id wins), and `parent2` only when the first was found. Returns the positions in the bundle's lists.
-fn resolve_parent_links(bundle: &SaveBundle) -> (Vec<[Option<u32>; 2]>, Vec<[Option<u32>; 2]>) {
+fn resolve_parent_links(bundle: &SaveBundle) -> ParentLinkPair {
     let mut slot_of: std::collections::HashMap<i32, u32> =
         std::collections::HashMap::with_capacity(bundle.bibite_ids.len());
     for (slot, id) in bundle.bibite_ids.iter().enumerate() {
@@ -242,6 +246,7 @@ pub fn save_bundle_from_contents(
     settings_file.zone_groups = contents.zone_groups.clone();
     settings_file.spawns = contents.scene.bibite_spawns.clone();
     settings_file.changers = contents.settings_changers.clone();
+    settings_file.challenge = contents.challenge.clone();
 
     let scene = scene_to_json(contents, base.map(|bundle| &bundle.scene))?;
     let pellets = pellets_to_json(contents);
@@ -368,6 +373,7 @@ pub fn scenario_bundle_from_contents(
     settings_file.zone_groups = contents.zone_groups.clone();
     settings_file.spawns = contents.scene.bibite_spawns.clone();
     settings_file.changers = contents.settings_changers.clone();
+    settings_file.challenge = contents.challenge.clone();
     let scenario = bibites_core::world::ScenarioData {
         name: name.to_owned(),
         version: version.to_owned(),
@@ -375,6 +381,7 @@ pub fn scenario_bundle_from_contents(
         zone_groups: contents.zone_groups.clone(),
         bibite_spawns: contents.scene.bibite_spawns.clone(),
         settings_changers: contents.settings_changers.clone(),
+        challenge: contents.challenge.clone(),
         ..bibites_core::world::ScenarioData::default()
     };
     Ok(ScenarioBundle {
@@ -510,10 +517,29 @@ fn parse_pellets(
                 }
                 None => (None, 0.0),
             };
+            let rb2d = pellet.get("rb2d");
+            let velocity = Vec2::new(
+                rb2d.and_then(|body| body.get("vx"))
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0) as f32,
+                rb2d.and_then(|body| body.get("vy"))
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0) as f32,
+            );
+            let rotation_deg = pellet
+                .get("transform")
+                .and_then(|transform| transform.get("rotation"))
+                .and_then(Value::as_f64)
+                .or_else(|| rb2d.and_then(|body| body.get("r")).and_then(Value::as_f64))
+                .unwrap_or(0.0) as f32;
+            let rotation = rotation_deg.to_radians();
             out.push(PelletRecord {
                 material,
                 amount,
                 pos,
+                velocity,
+                rotation,
+                angular_velocity: 0.0,
                 owner_zone,
                 held: false,
                 fresh_time_remaining,
@@ -543,18 +569,19 @@ fn pellets_to_json(contents: &WorldContents) -> Value {
             .map(|zone| zone.name.clone())
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| "free pellets".to_string());
+        let rotation_deg = f64::from(pellet.rotation.to_degrees());
         let mut entry = serde_json::json!({
             "transform": {
                 "position": [f64::from(pellet.pos.x), f64::from(pellet.pos.y)],
-                "rotation": 0.0,
+                "rotation": rotation_deg,
                 "scale": 1.0,
             },
             "rb2d": {
                 "px": f64::from(pellet.pos.x),
                 "py": f64::from(pellet.pos.y),
-                "vx": 0.0,
-                "vy": 0.0,
-                "r": 0.0,
+                "vx": f64::from(pellet.velocity.x),
+                "vy": f64::from(pellet.velocity.y),
+                "r": rotation_deg,
             },
             "pellet": pellet_entry_json(pellet, &contents.settings),
         });
@@ -929,10 +956,17 @@ fn scene_to_json(contents: &WorldContents, base: Option<&Value>) -> Result<Value
         "nPellets".to_string(),
         Value::from(contents.pellets.len() as i64),
     );
+    let live_bibites = contents
+        .bibites
+        .iter()
+        .filter(|bibite| !bibite.dead)
+        .count();
     object.insert(
         "nBibites".to_string(),
-        // `SaveSystem.cs:230`: bibites plus eggs.
-        Value::from((contents.bibites.len() + contents.eggs.len()) as i64),
+        // `SaveSystem.cs:253` + `BibiteBody.cs:773` + `BibiteTracker.cs:197`:
+        // `BibiteTracker.bibites` removes dead bibites on `Die()`, so `nBibites`
+        // counts live bibites plus eggs and excludes corpses (`dead == true`).
+        Value::from((live_bibites + contents.eggs.len()) as i64),
     );
     object.insert(
         "simulatedTime".to_string(),

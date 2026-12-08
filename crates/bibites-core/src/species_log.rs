@@ -334,11 +334,11 @@ impl SpeciesLog {
     #[must_use]
     pub fn at(&self, index: usize) -> SpeciesDataPoint {
         let mut index = index;
-        for scale in 0..LAST {
-            if index < LAYOUT.data_size[scale] {
+        for (scale, &data_size) in LAYOUT.data_size.iter().enumerate().take(LAST) {
+            if index < data_size {
                 return self.point(scale, index);
             }
-            index -= LAYOUT.data_size[scale];
+            index -= data_size;
         }
         self.infinite.get(index).copied().unwrap_or_default()
     }
@@ -523,6 +523,7 @@ impl SpeciesLog {
     /// `IncorporateSpeciesData`: a pruned species' history is merged into this one (the survivor), adding the
     /// counts and energies of the points they share and weighting the positions with the energies.
     pub fn incorporate(&mut self, other: &Self) {
+        #[allow(clippy::needless_range_loop)]
         for scale in
             usize::from(other.scale_of_disappearance)..=usize::from(other.scale_of_apparition)
         {
@@ -713,8 +714,8 @@ impl SpeciesLog {
             *at += EXACT_POINT_BYTES;
             point
         };
-        for slot in 0..LAYOUT.total {
-            log.data[slot] = read_point(&mut at);
+        for slot in log.data.iter_mut().take(LAYOUT.total) {
+            *slot = read_point(&mut at);
         }
         for _ in 0..infinite {
             let point = read_point(&mut at);

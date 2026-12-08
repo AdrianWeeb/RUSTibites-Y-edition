@@ -23,6 +23,7 @@ struct Before {
     targets: Vec<u64>,
     held: Vec<u64>,
     consumed: f64,
+    #[allow(dead_code)]
     ripped: f64,
     swallows: u64,
     bites: u64,
@@ -45,7 +46,9 @@ fn snapshot(world: &World) -> HashMap<BibiteId, Before> {
                     held: record.held_targets[..record.n_held_targets as usize].to_vec(),
                     consumed: f.plant_consumed_u2 + f.meat_consumed_u2 + f.bibite_consumed_u2,
                     ripped: f.plant_ripped_u2 + f.meat_ripped_u2,
-                    swallows: f.plant_swallow_events + f.meat_swallow_events + f.bibite_swallow_events,
+                    swallows: f.plant_swallow_events
+                        + f.meat_swallow_events
+                        + f.bibite_swallow_events,
                     bites: f.plant_bite_events + f.meat_bite_events + f.bibite_bite_events,
                 },
             )
@@ -60,7 +63,14 @@ fn describe(world: &World, tag: u64, from: Vec2) -> (String, f32) {
             Some(view) => (
                 format!(
                     "pellet {:?} amount {:.1} r {:.1} at ({:.1},{:.1}) held {} vel ({:.2},{:.2})",
-                    id, view.amount, view.radius, view.pos.x, view.pos.y, view.held, view.velocity.x, view.velocity.y
+                    id,
+                    view.amount,
+                    view.radius,
+                    view.pos.x,
+                    view.pos.y,
+                    view.held,
+                    view.velocity.x,
+                    view.velocity.y
                 ),
                 (view.pos - from).length() - view.radius,
             ),
@@ -69,17 +79,29 @@ fn describe(world: &World, tag: u64, from: Vec2) -> (String, f32) {
     }
     if let Some(id) = bibite_id_from_tag(tag) {
         return match world.bibites.get(id) {
-            Some(r) => (format!("bibite {:?} at ({:.1},{:.1}) corpse {}", id, r.pos.x, r.pos.y, r.is_corpse), (r.pos - from).length()),
+            Some(r) => (
+                format!(
+                    "bibite {:?} at ({:.1},{:.1}) corpse {}",
+                    id, r.pos.x, r.pos.y, r.is_corpse
+                ),
+                (r.pos - from).length(),
+            ),
             None => (format!("bibite {id:?} GONE"), f32::NAN),
         };
     }
     if let Some(id) = egg_id_from_tag(tag) {
         return match world.eggs.get(id) {
-            Some(e) => (format!("egg {:?} at ({:.1},{:.1})", id, e.pos.x, e.pos.y), (e.pos - from).length()),
+            Some(e) => (
+                format!("egg {:?} at ({:.1},{:.1})", id, e.pos.x, e.pos.y),
+                (e.pos - from).length(),
+            ),
             None => (format!("egg {id:?} GONE"), f32::NAN),
         };
     }
-    (format!("tag {tag:#x} (not a pellet, bibite or egg)"), f32::NAN)
+    (
+        format!("tag {tag:#x} (not a pellet, bibite or egg)"),
+        f32::NAN,
+    )
 }
 
 fn main() {
@@ -108,7 +130,11 @@ fn main() {
         let mut seen: HashMap<BibiteId, Vec<(String, f32)>> = HashMap::new();
         for (id, b) in &before {
             if !b.targets.is_empty() || !b.held.is_empty() {
-                let mut list: Vec<(String, f32)> = b.targets.iter().map(|tag| describe(&world, *tag, b.pos)).collect();
+                let mut list: Vec<(String, f32)> = b
+                    .targets
+                    .iter()
+                    .map(|tag| describe(&world, *tag, b.pos))
+                    .collect();
                 list.extend(b.held.iter().map(|tag| {
                     let (text, d) = describe(&world, *tag, b.pos);
                     (format!("HELD {text}"), d)
@@ -127,11 +153,17 @@ fn main() {
                 continue;
             }
             let f = &record.feeding;
-            let consumed = f.plant_consumed_u2 + f.meat_consumed_u2 + f.bibite_consumed_u2 - b.consumed;
-            let swallows = f.plant_swallow_events + f.meat_swallow_events + f.bibite_swallow_events - b.swallows;
+            let consumed =
+                f.plant_consumed_u2 + f.meat_consumed_u2 + f.bibite_consumed_u2 - b.consumed;
+            let swallows = f.plant_swallow_events + f.meat_swallow_events + f.bibite_swallow_events
+                - b.swallows;
             let bites = f.plant_bite_events + f.meat_bite_events + f.bibite_bite_events - b.bites;
             let targets = seen.get(&id).cloned().unwrap_or_default();
-            let nearest = targets.iter().map(|(_, d)| *d).filter(|d| d.is_finite()).fold(f32::INFINITY, f32::min);
+            let nearest = targets
+                .iter()
+                .map(|(_, d)| *d)
+                .filter(|d| d.is_finite())
+                .fold(f32::INFINITY, f32::min);
             let class: &'static str = if targets.is_empty() {
                 "grew with NO target"
             } else if consumed <= 0.0 && swallows == 0 {
@@ -148,7 +180,18 @@ fn main() {
                     reported += 1;
                     println!(
                         "tick {tick}: {:?} [{class}] stomach {:.2} -> {:.2} (+{:.3}); counted consumed {:.3}, swallows {}, bites {}; corpse {} -> {}; pos ({:.1},{:.1}) rot {:.2}",
-                        id, b.stomach, after, grew, consumed, swallows, bites, b.corpse, record.is_corpse, b.pos.x, b.pos.y, b.rot
+                        id,
+                        b.stomach,
+                        after,
+                        grew,
+                        consumed,
+                        swallows,
+                        bites,
+                        b.corpse,
+                        record.is_corpse,
+                        b.pos.x,
+                        b.pos.y,
+                        b.rot
                     );
                     for (text, d) in &targets {
                         println!("      target: {text}  (distance {d:.1})");
@@ -164,6 +207,9 @@ fn main() {
         println!("  {class}: {count}");
     }
     let mut worst: Vec<_> = repeat.into_iter().collect();
-    worst.sort_by(|a, b| b.1.cmp(&a.1));
-    println!("--- bibites flagged most often: {:?}", &worst[..worst.len().min(15)]);
+    worst.sort_by_key(|a| std::cmp::Reverse(a.1));
+    println!(
+        "--- bibites flagged most often: {:?}",
+        &worst[..worst.len().min(15)]
+    );
 }

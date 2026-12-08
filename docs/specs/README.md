@@ -1,0 +1,45 @@
+# Specs de RUSTibites
+
+Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`template/SPEC-000-Template.md`](template/SPEC-000-Template.md).
+
+**Foco actual:** `SPEC-001`–`SPEC-022` y `SPEC-024`–`SPEC-034` cerradas. Sin specs pendientes ni activas. Una etapa o spec por chat.
+
+| Spec | Título | Estado | Ítem de `PARITY_REMAINING.md` |
+|---|---|---|---|
+| [SPEC-001](SPEC-001-SlowMotionSteps.md) | SlowMotionSteps | cerrada | CORE-P0-3 |
+| [SPEC-002](SPEC-002-SaveFloorAndDataBin.md) | SaveFloorAndDataBin | cerrada | CORE-P0-5 |
+| [SPEC-003](SPEC-003-EarlyContactImpulse.md) | EarlyContactImpulse | cerrada | CORE-P0-1 |
+| [SPEC-004](SPEC-004-BibiteGrabJoints.md) | BibiteGrabJoints | cerrada | CORE-P0-2 |
+| [SPEC-005](SPEC-005-SenseInputPrecision.md) | SenseInputPrecision | cerrada | CORE-P0-4 |
+| [SPEC-006](SPEC-006-UiLayoutReflow.md) | UiLayoutReflow | cerrada | UI-P0-1 |
+| [SPEC-007](SPEC-007-ShowTargetsOverlay.md) | ShowTargetsOverlay | cerrada | UI-P0-2 |
+| [SPEC-008](SPEC-008-InspectorLiveBindings.md) | InspectorLiveBindings | cerrada | UI-P0-3 |
+| [SPEC-009](SPEC-009-EditorInputRegression.md) | EditorInputRegression | cerrada | UI-P0-4 |
+| [SPEC-010](SPEC-010-WorldToolsEdgeSystems.md) | WorldToolsEdgeSystems | cerrada | CORE-P1-1 |
+| [SPEC-011](SPEC-011-PelletRotationAndSpawnSpecies.md) | PelletRotationAndSpawnSpecies | cerrada | CORE-P1-2 |
+| [SPEC-012](SPEC-012-SliderHandleCapture.md) | SliderHandleCapture | cerrada | UI-P1-1 |
+| [SPEC-013](SPEC-013-SettingsPopupsAndTooltips.md) | SettingsPopupsAndTooltips | cerrada | UI-P1-2 |
+| [SPEC-014](SPEC-014-VisualShaderPolish.md) | VisualShaderPolish | cerrada | UI-P1-3 |
+| [SPEC-015](SPEC-015-TooltipCoverage.md) | TooltipCoverage | cerrada | — (fallo nuevo) |
+| [SPEC-016](SPEC-016-ScenarioSaverPreview.md) | ScenarioSaverPreview | cerrada | — (fallo nuevo) |
+| [SPEC-017](SPEC-017-LineageZoomOffset.md) | LineageZoomOffset | cerrada | UI-P1-3 (etapa 3 de SPEC-014, sin desfase confirmado) |
+| [SPEC-018](SPEC-018-BiologyBarsFlowGrowthAge.md) | BiologyBarsFlowGrowthAge | cerrada | — (reporte de tester, barras) |
+| [SPEC-019](SPEC-019-BrainDiagramSynapseCheck.md) | BrainDiagramSynapseCheck | cerrada | — (reporte de tester, cerebro) |
+| [SPEC-020](SPEC-020-LoadedSavePhysicsCost.md) | LoadedSavePhysicsCost | cerrada | — (reporte de tester, rendimiento) |
+| [SPEC-021](SPEC-021-BloomShaderCompile.md) | BloomShaderCompile | cerrada | — (fallo nuevo, halo de Red Death por software) |
+| [SPEC-022](SPEC-022-ParityResidualsAndTesterReports.md) | ParityResidualsAndTesterReports | cerrada | CORE-P1-3, UI-P1-3 (UI-P1-4 sigue abierto sin datos) |
+| [SPEC-024](SPEC-024-DrawBatchClamp.md) | DrawBatchClamp | cerrada | — (fallo nuevo, recorte de lotes en macroquad) |
+| [SPEC-025](SPEC-025-GrabWeldLaunchAndEditorPreview.md) | GrabWeldLaunchAndEditorPreview | cerrada | — (reporte del usuario, lanzamientos y previews) |
+| [SPEC-026](SPEC-026-DenseBroadphaseAndGrabCollision.md) | DenseBroadphaseAndGrabCollision | cerrada | — (reporte del usuario, colisiones densas y agarres) |
+| [SPEC-027](SPEC-027-VanillaBugfixesSafe.md) | VanillaBugfixesSafe | cerrada | — (cacería de bugs vanilla sin impacto en ecología) |
+| [SPEC-028](SPEC-028-VanillaSimBugfixes.md) | VanillaSimBugfixes | cerrada | — (cacería de bugs vanilla: `Phero3Heading` y color más cercano) |
+| [SPEC-029](SPEC-029-PherosenseCadencePerf.md) | PherosenseCadencePerf | cerrada | — (cerrada sin cambios: sin beneficio medido, D1) |
+| [SPEC-030](SPEC-030-CwdAssetsAndSaveNBibites.md) | CwdAssetsAndSaveNBibites | cerrada | — (reporte del usuario: CWD del `.exe` y `nBibites` en saves) |
+| [SPEC-031](SPEC-031-ScenarioSaverFormPolish.md) | ScenarioSaverFormPolish | cerrada | — (reporte del usuario: Save Scenario wrap, `ResetToPreview` y preview) |
+| [SPEC-032](SPEC-032-FertilityBackgroundGridParity.md) | FertilityBackgroundGridParity | cerrada | — (UI Preferences / Background: color picker, fertilidad, fondo y grilla) |
+| [SPEC-033](SPEC-033-DocsSimplificationAndSpecRemoval.md) | DocsSimplificationAndSpecRemoval | cerrada | — (simplificación de documentación y descarte de `docs/spec/`) |
+| [SPEC-034](SPEC-034-AnimatorNodeSelectionAndPopover.md) | AnimatorNodeSelectionAndPopover | cerrada | — (reporte de usuario: clic vs arrastre de nodos y recorte de `PointEditor`) |
+
+UI-P1-4 (informes de testers sin reproducir) sigue sin spec propia: SPEC-022 no encontró datos de reproducción; se abre cuando los haya.
+
+Estados: `borrador` → `aprobada` → `en curso` → `cerrada`.

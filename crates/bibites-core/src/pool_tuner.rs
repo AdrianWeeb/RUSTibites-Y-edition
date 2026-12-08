@@ -789,18 +789,30 @@ mod tests {
     }
 
     #[test]
-    fn a_world_big_enough_for_the_pool_starts_at_the_level_a_calibration_found_and_a_small_one_inline() {
+    fn a_world_big_enough_for_the_pool_starts_at_the_level_a_calibration_found_and_a_small_one_inline()
+     {
         // The prior's level is where a world that has reached the prior's size starts; below the size it starts inline whatever the level.
         for level in 0..POOLED_LEVELS as u8 {
             let mut tuner = PoolTuner::new(Prior { level, ..PRIOR });
-            assert_eq!(tuner.choose(size(5_000)).arm, Arm::Pooled(level), "level {level}");
+            assert_eq!(
+                tuner.choose(size(5_000)).arm,
+                Arm::Pooled(level),
+                "level {level}"
+            );
             assert_eq!(tuner.incumbent(), Arm::Pooled(level));
             let mut small = PoolTuner::new(Prior { level, ..PRIOR });
-            assert_eq!(small.choose(size(500)).arm, Arm::Inline, "level {level}: below the prior's size");
+            assert_eq!(
+                small.choose(size(500)).arm,
+                Arm::Inline,
+                "level {level}: below the prior's size"
+            );
         }
         // A level past the last one is the last one (a stored number from a build with more levels).
         let mut tuner = PoolTuner::new(Prior { level: 9, ..PRIOR });
-        assert_eq!(tuner.choose(size(5_000)).arm, Arm::Pooled(POOLED_LEVELS as u8 - 1));
+        assert_eq!(
+            tuner.choose(size(5_000)).arm,
+            Arm::Pooled(POOLED_LEVELS as u8 - 1)
+        );
         // And it is only a start: a machine where another level is better moves there on its own.
         let mut tuner = PoolTuner::new(Prior { level: 3, ..PRIOR });
         let mut level_one = DESKTOP;

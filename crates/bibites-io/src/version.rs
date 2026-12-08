@@ -8,8 +8,7 @@
 //! smaller one.
 //!
 //! The version written to newly exported files is [`PRESENT`] (`"0.6.3.1"`, the
-//! installed game, confirmed by the parity bridge). See
-//! `docs/spec/04-formats-settings.md` section 8.1.
+//! installed game, confirmed by the parity bridge).
 
 use core::cmp::Ordering;
 use core::fmt;
@@ -212,6 +211,20 @@ pub fn save_compat(from: Version) -> SaveCompat {
     } else {
         SaveCompat::Current
     }
+}
+
+/// The loader's floor: the game refuses anything older than `0.4` (`VersionTracker.CanUpdateFromVersion`), so does the port.
+///
+/// # Errors
+/// The game's own refusal ("incompatible with the present version") for a version below the floor.
+pub fn ensure_loadable(from: Version) -> Result<()> {
+    if save_compat(from) == SaveCompat::Incompatible {
+        return Err(Error::unsupported(format!(
+            "This save file is from an earlier version ({from}) that is incompatible with the present version ({})",
+            present()
+        )));
+    }
+    Ok(())
 }
 
 /// Returns true when `from` predates `threshold` and therefore needs the

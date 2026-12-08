@@ -19,7 +19,7 @@ import sys
 import UnityPy
 from PIL import Image
 
-data_dir = sys.argv[1] if len(sys.argv) > 1 else r'C:\Users\Storme\TheBibites\The Bibites_Data'
+data_dir = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("BIBITES_DATA_DIR", "The Bibites_Data")
 out_path = sys.argv[2] if len(sys.argv) > 2 else 'assets/game/reference/functional_ui_native/sprite_trims.json'
 
 # name -> list of (asset, rect w/h, texture rect w/h, offset x/y)

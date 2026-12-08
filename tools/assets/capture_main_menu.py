@@ -11,6 +11,7 @@ with menu item node paths. Hidden-only; caller removes the plugin after the run.
 """
 from __future__ import annotations
 
+import os
 import argparse
 import base64
 import gzip
@@ -82,7 +83,7 @@ def nodes_matching(dump):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--api-home", default=r"C:\Users\Storme\Desktop\Projects\BibitesInfo\BibitesAPI")
+    ap.add_argument("--api-home", default=os.environ.get("BIBITES_API_HOME", str(Path.home() / "BibitesAPI")))
     args = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     BridgeClient, BridgeError, LiveRuntime, Lab = cap.import_api(Path(args.api_home))

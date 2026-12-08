@@ -1,5 +1,4 @@
-//! Pheromone spots, emission and dissipation (spec
-//! `docs/spec/03-world-ecology.md` §4–§5).
+//! Pheromone spots, emission and dissipation (`Here/Pheromone*.cs`).
 //!
 //! The world contains three independent pheromone channels (red, green, blue)
 //! as `PheromoneSpot` objects. A spot stores a heading and one strength per
@@ -457,8 +456,8 @@ impl PheromoneStore {
     /// Calls `f` for every id removed since the last [`Self::dissipate`] call,
     /// then clears the queue.
     pub fn drain_removed(&mut self, mut f: impl FnMut(PheromoneId)) {
-        for i in 0..self.removed.len() {
-            f(self.removed[i]);
+        for &id in &self.removed {
+            f(id);
         }
         self.removed.clear();
     }

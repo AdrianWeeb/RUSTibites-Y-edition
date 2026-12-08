@@ -11,6 +11,7 @@ window. The game is stopped in `finally`; deploy/remove the plugin around this s
 """
 from __future__ import annotations
 
+import os
 import argparse
 import hashlib
 import json
@@ -22,7 +23,7 @@ ROOT = Path(r"Z:\RUSTibites")
 TOOLS_PARITY = ROOT / "tools" / "parity"
 OUT = ROOT / "assets" / "game" / "ui_runtime.json.gz"
 DEFAULT_SCENARIO = ROOT / "testdata" / "real" / "Default.zip"
-DEFAULT_API_HOME = Path(r"C:\Users\Storme\Desktop\Projects\BibitesInfo\BibitesAPI")
+DEFAULT_API_HOME = Path(os.environ.get("BIBITES_API_HOME", str(Path.home() / "BibitesAPI")))
 
 sys.path.insert(0, str(TOOLS_PARITY))
 import capture as cap  # noqa: E402

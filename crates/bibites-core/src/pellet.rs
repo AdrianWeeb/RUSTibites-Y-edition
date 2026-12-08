@@ -1,5 +1,4 @@
-//! Plant/meat pellets, matter, decay and materials (spec
-//! `docs/spec/03-world-ecology.md` §2).
+//! Plant/meat pellets, matter, decay and materials (`Here/MatterPellet.cs`).
 //!
 //! This module is the authoritative model of the game's "matter" concept:
 //!
@@ -601,7 +600,15 @@ pub struct PelletStore {
     rotation: Vec<f32>,
     angular_velocity: Vec<f32>,
     held: BitSet,
+    /// `Rigidbody2D.freezeRotation` of each pellet. Set when a pellet is created (`MatterPellet.StartPellet` -> `ToggleCollision(pelletCollision)`:
+    /// frozen without collision, free with it, whatever `pelletRotation` says) and rewritten for the pellets that exist when `pelletRotation`
+    /// (`SettingsUpdater.UpdatePelletRotation`) or `pelletCollision` (`UpdatePelletCollision`) changes.
+    rotation_frozen: BitSet,
+    /// What a pellet created now starts with in `rotation_frozen`: `!pelletCollision`.
+    spawn_rotation_frozen: bool,
     owner: Vec<Option<ZoneId>>,
+    /// Chunks ripped off a zone's pellets since the world last drained them (`take_ripped_chunks`): the world hands them to the zone.
+    ripped_chunks: Vec<(PelletId, ZoneId)>,
     decaying: BitSet,
     fresh_remaining: Vec<f32>,
     decay_amount: Vec<f32>,
@@ -651,7 +658,10 @@ impl PelletStore {
             rotation: Vec::new(),
             angular_velocity: Vec::new(),
             held: BitSet::new(),
+            rotation_frozen: BitSet::new(),
+            spawn_rotation_frozen: false,
             owner: Vec::new(),
+            ripped_chunks: Vec::new(),
             decaying: BitSet::new(),
             fresh_remaining: Vec::new(),
             decay_amount: Vec::new(),
@@ -782,6 +792,58 @@ impl PelletStore {
             .map(move |&slot| self.id_at_slot(slot as usize))
     }
 
+    /// Fast dense-order render iteration over pellets whose bounding circle overlaps
+    /// `[view_min, view_max]`. Avoids generation checks, `velocity`/`held`/`owner` loads,
+    /// and `sqrt` for off-screen pellets, and returns `(PelletView, rotation)` directly.
+    pub fn for_each_visible_render(
+        &self,
+        view_min: Vec2,
+        view_max: Vec2,
+        mut f: impl FnMut(PelletView, f32),
+    ) {
+        for &slot_u32 in &self.dense {
+            let slot = slot_u32 as usize;
+            let pos = self.pos[slot];
+            let amount = self.amount[slot];
+            // Quick reject using an upper-bound radius before computing `sqrt`.
+            // Most pellets have `amount <= 400` (`r <= 11.3`), so check a conservative
+            // margin first and only compute `sqrt` when near/inside the viewport.
+            let dx = if pos.x < view_min.x {
+                view_min.x - pos.x
+            } else if pos.x > view_max.x {
+                pos.x - view_max.x
+            } else {
+                0.0
+            };
+            let dy = if pos.y < view_min.y {
+                view_min.y - pos.y
+            } else if pos.y > view_max.y {
+                pos.y - view_max.y
+            } else {
+                0.0
+            };
+            let r_sq = amount.max(0.0) * (1.0 / PI);
+            if dx * dx > r_sq || dy * dy > r_sq {
+                continue;
+            }
+            let radius = r_sq.sqrt();
+            let id = self.id_at_slot(slot);
+            f(
+                PelletView {
+                    id,
+                    amount,
+                    material: self.material[slot],
+                    pos,
+                    velocity: self.velocity[slot],
+                    radius,
+                    held: self.held.get(slot),
+                    zone: self.owner[slot],
+                },
+                self.rotation[slot],
+            );
+        }
+    }
+
     /// Cheap copy of the pellet fields body/world need
     /// (`docs/INTERFACES.md` §6: `get(id)`).
     #[inline]
@@ -797,6 +859,31 @@ impl PelletStore {
             held: self.held.get(slot),
             zone: self.owner[slot],
         })
+    }
+
+    /// Lightweight FOV candidate lookup: rejects `amount < 0.01` and unwanted materials
+    /// before touching `pos` or computing `sqrt(amount / PI)`, and skips `velocity`/`held`/`owner`.
+    #[inline]
+    pub fn fov_candidate(
+        &self,
+        id: PelletId,
+        want_plant: bool,
+        want_meat: bool,
+    ) -> Option<(MaterialKind, Vec2, f32, f32)> {
+        let slot = self.slot_of(id)?;
+        let amount = self.amount[slot];
+        if amount < 0.01 {
+            return None;
+        }
+        let material = self.material[slot];
+        match material {
+            MaterialKind::Plant if want_plant => {}
+            MaterialKind::Meat if want_meat => {}
+            _ => return None,
+        }
+        let pos = self.pos[slot];
+        let radius = (amount / PI).sqrt();
+        Some((material, pos, radius, amount))
     }
 
     /// Pellet amount in `u²`.
@@ -1053,6 +1140,7 @@ impl PelletStore {
         self.fresh_remaining[slot] = props.fresh_time;
         self.decaying.set(slot, props.decay);
         self.held.set(slot, spec.held);
+        self.rotation_frozen.set(slot, self.spawn_rotation_frozen);
         self.alive.set(slot, true);
         self.mark_dirty(slot);
 
@@ -1081,6 +1169,52 @@ impl PelletStore {
             return None;
         }
         self.try_spawn(PelletSpawn::new(material, amount, pos))
+    }
+
+    /// Whether the pellet's rotation is frozen (`Rigidbody2D.freezeRotation`).
+    #[must_use]
+    pub fn is_rotation_frozen(&self, id: PelletId) -> bool {
+        self.slot_of(id)
+            .is_some_and(|slot| self.rotation_frozen.get(slot))
+    }
+
+    /// Whether a pellet created now starts with its rotation frozen (`!pelletCollision`, see [`Self::apply_pellet_collision`]).
+    #[must_use]
+    pub fn spawns_rotation_frozen(&self) -> bool {
+        self.spawn_rotation_frozen
+    }
+
+    /// Sets what new pellets start with, without touching the ones that exist: a world made from a save or a scenario creates its pellets
+    /// through `StartPellet`, so each starts as `ToggleCollision(pelletCollision)` says.
+    pub fn set_spawn_rotation_frozen(&mut self, frozen: bool) {
+        self.spawn_rotation_frozen = frozen;
+    }
+
+    /// `SettingsUpdater.UpdatePelletRotation(enabled)`, which runs when the setting CHANGES (it is subscribed without an initial call): every
+    /// existing pellet gets `freezeRotation = !enabled`, and when disabled its rotation is set to zero. Pellets created afterwards are
+    /// not touched by the setting: `StartPellet` decides them by the collision setting alone.
+    pub fn apply_pellet_rotation(&mut self, enabled: bool) {
+        for position in 0..self.dense.len() {
+            let slot = self.dense[position] as usize;
+            if !enabled {
+                self.rotation[slot] = 0.0;
+                self.angular_velocity[slot] = 0.0;
+            }
+            self.rotation_frozen.set(slot, !enabled);
+            self.mark_phys_dirty(slot);
+        }
+    }
+
+    /// `MatterPellet.ToggleCollision(enabled)` for every existing pellet, as `SettingsUpdater.UpdatePelletCollision` does when the
+    /// setting changes: `freezeRotation = !enabled` (with collision the rotation is released whatever `pelletRotation` says). Pellets
+    /// created afterwards start the same way.
+    pub fn apply_pellet_collision(&mut self, enabled: bool) {
+        self.spawn_rotation_frozen = !enabled;
+        for position in 0..self.dense.len() {
+            let slot = self.dense[position] as usize;
+            self.rotation_frozen.set(slot, !enabled);
+            self.mark_phys_dirty(slot);
+        }
     }
 
     /// Immediately removes a pellet (`docs/INTERFACES.md` §6: `remove(id)`).
@@ -1291,10 +1425,18 @@ impl PelletStore {
             owner_zone: owner,
             held: false,
         })?;
+        if let Some(zone) = owner {
+            self.ripped_chunks.push((new_pellet, zone));
+        }
         Some(RipChunkResult {
             new_pellet,
             removed_amount: chunk_amount,
         })
+    }
+
+    /// The chunks ripped off zone pellets since the last call, in creation order.
+    pub fn take_ripped_chunks(&mut self) -> Vec<(PelletId, ZoneId)> {
+        std::mem::take(&mut self.ripped_chunks)
     }
 
     /// The interface-contract meat pile spawner
@@ -1843,6 +1985,7 @@ impl PelletStore {
 
         self.alive.set(slot, false);
         self.held.set(slot, false);
+        self.rotation_frozen.set(slot, false);
         self.decaying.set(slot, false);
         self.amount[slot] = 0.0;
         self.owner[slot] = None;
@@ -1864,6 +2007,7 @@ impl PelletStore {
         self.generations.push(0);
         self.dense_pos.push(u32::MAX);
         self.held.ensure(slot + 1);
+        self.rotation_frozen.ensure(slot + 1);
         self.decaying.ensure(slot + 1);
         self.alive.ensure(slot + 1);
         self.hash_dirty_bits.ensure(slot + 1);
@@ -2058,6 +2202,7 @@ impl PelletStore {
             push_f32(&mut out, self.rotation[slot]);
             push_f32(&mut out, self.angular_velocity[slot]);
             out.push(u8::from(self.held.get(slot)));
+            out.push(u8::from(self.rotation_frozen.get(slot)));
             match self.owner[slot] {
                 Some(zone) => {
                     out.push(1);
@@ -2082,6 +2227,7 @@ impl PelletStore {
         for position in &self.dense_pos {
             push_u32(&mut out, *position);
         }
+        out.push(u8::from(self.spawn_rotation_frozen));
         out
     }
 
@@ -2102,6 +2248,7 @@ impl PelletStore {
         self.rotation = vec![0.0; capacity];
         self.angular_velocity = vec![0.0; capacity];
         self.held = BitSet::new();
+        self.rotation_frozen = BitSet::new();
         self.owner = vec![None; capacity];
         self.decaying = BitSet::new();
         self.fresh_remaining = vec![0.0; capacity];
@@ -2122,6 +2269,7 @@ impl PelletStore {
             self.rotation[slot] = reader.f32()?;
             self.angular_velocity[slot] = reader.f32()?;
             self.held.set(slot, reader.bool()?);
+            self.rotation_frozen.set(slot, reader.bool()?);
             self.owner[slot] = if reader.u8()? == 1 {
                 Some(ZoneId::from_handle(Handle::new(
                     reader.u32()?,
@@ -2149,6 +2297,7 @@ impl PelletStore {
         for _ in 0..dense_pos_count {
             dense_pos.push(reader.u32()?);
         }
+        let spawn_rotation_frozen = reader.bool()?;
         if !reader.finished() {
             return Err(crate::error::Error::invalid_data(
                 "trailing bytes in pellet checkpoint",
@@ -2190,6 +2339,7 @@ impl PelletStore {
         self.free = free;
         self.dense = dense;
         self.dense_pos = dense_pos;
+        self.spawn_rotation_frozen = spawn_rotation_frozen;
         self.pending_removals.clear();
         self.counts = PelletCounts::default();
         for slot in 0..capacity {
@@ -2742,9 +2892,19 @@ mod tests {
     fn the_decay_pass_is_skipped_while_no_pellet_decays() {
         let mut store = PelletStore::new();
         let plants: Vec<PelletId> = (0..50)
-            .map(|index| store.spawn(PelletSpawn::new(MaterialKind::Plant, 20.0, Vec2::new(index as f32 * 10.0, 0.0))))
+            .map(|index| {
+                store.spawn(PelletSpawn::new(
+                    MaterialKind::Plant,
+                    20.0,
+                    Vec2::new(index as f32 * 10.0, 0.0),
+                ))
+            })
             .collect();
-        assert_eq!(store.decaying.ones(), 0, "plants do not decay with the default materials");
+        assert_eq!(
+            store.decaying.ones(),
+            0,
+            "plants do not decay with the default materials"
+        );
         assert_eq!(store.process_decay(1000.0), DecayReport::default());
         // One rotting pellet is enough for the pass to run, and it is counted once however it comes and goes.
         let meat = store.spawn(PelletSpawn::new(MaterialKind::Meat, 1000.0, Vec2::ZERO));
@@ -2752,7 +2912,10 @@ mod tests {
         assert!(store.register_decay(plants[3]) && store.register_decay(plants[3]));
         assert_eq!(store.decaying.ones(), 2);
         store.process_decay(3000.0);
-        assert!(store.amount(meat).unwrap() < 1000.0, "the pass ran: 3000 s past the 2000 s of freshness chops 60 u2 (6 %) off the meat");
+        assert!(
+            store.amount(meat).unwrap() < 1000.0,
+            "the pass ran: 3000 s past the 2000 s of freshness chops 60 u2 (6 %) off the meat"
+        );
         assert!(store.unregister_decay(plants[3]));
         assert!(store.unregister_decay(plants[3]));
         assert_eq!(store.decaying.ones(), 1);
@@ -2832,7 +2995,11 @@ mod tests {
             assert_eq!(a, b, "round {round}");
             destroyed += a.removed_pellets;
             chopped += u32::from(a.plant_amount > 0.0 || a.meat_amount > 0.0);
-            assert_eq!(walked.capture_checkpoint(), reference.capture_checkpoint(), "round {round}");
+            assert_eq!(
+                walked.capture_checkpoint(),
+                reference.capture_checkpoint(),
+                "round {round}"
+            );
             for store in [&mut walked, &mut reference] {
                 store.spawn(PelletSpawn::new(
                     MaterialKind::Meat,
@@ -2841,7 +3008,10 @@ mod tests {
                 ));
             }
         }
-        assert!(destroyed > 20 && chopped > 20, "the test chopped and destroyed pellets ({chopped} passes with chops, {destroyed} destroyed)");
+        assert!(
+            destroyed > 20 && chopped > 20,
+            "the test chopped and destroyed pellets ({chopped} passes with chops, {destroyed} destroyed)"
+        );
     }
 
     /// The decay pass on the worker pool is the serial one: the whole store byte for byte after every pass, with new pellets taking
@@ -2877,7 +3047,10 @@ mod tests {
                 pooled.capture_checkpoint(),
                 "round {round}: the store"
             );
-            assert!(serial.ids().eq(pooled.ids()), "round {round}: the dense order");
+            assert!(
+                serial.ids().eq(pooled.ids()),
+                "round {round}: the dense order"
+            );
         }
         assert!(destroyed > 100, "only {destroyed} pellets were destroyed");
     }

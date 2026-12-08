@@ -33,8 +33,8 @@
 use crate::pellet::PelletStore;
 use crate::physics::Aabb;
 
-/// How many `f32` bits identify what the grid was laid out for (the world size).
-pub(crate) const STAMP_LEN: usize = 1;
+/// How many `u32` words identify what the grid was laid out for (world size + pellet physics toggles).
+pub(crate) const STAMP_LEN: usize = 2;
 
 /// Largest side of the grid in cells.
 const MAX_GRID_SIDE: f32 = 512.0;
@@ -88,7 +88,7 @@ pub(crate) struct PelletSleep {
     origin: f32,
     inv_cell: f32,
     side: i32,
-    cells: Vec<Vec<u32>>,
+    cells: Vec<Vec<(u32, Aabb)>>,
     /// One bit per cell, set while the cell holds a sleeper. A query asks it first: nearly every cell is empty, and the
     /// vector of an empty cell is a cache miss that the bit (32 KB for the biggest grid) spares.
     occupied: Vec<u64>,
@@ -264,22 +264,17 @@ impl PelletSleep {
         };
         let (x0, y0, x1, y1) = self.cell_range(&query);
         for cy in y0..=y1 {
+            let row = (cy * self.side) as usize;
             for cx in x0..=x1 {
-                let cell = (cy * self.side + cx) as usize;
+                let cell = row + cx as usize;
                 if !self.is_occupied(cell) {
                     continue;
                 }
-                for index in 0..self.cells[cell].len() {
-                    let slot = self.cells[cell][index] as usize;
-                    if self.promoted_mark[slot] {
-                        continue;
-                    }
-                    let Some(sleeper) = &self.sleepers[slot] else {
-                        continue;
-                    };
-                    if overlaps(&sleeper.aabb, &query) {
+                for &(slot_u32, sleeper_aabb) in &self.cells[cell] {
+                    let slot = slot_u32 as usize;
+                    if !self.promoted_mark[slot] && overlaps(&sleeper_aabb, &query) {
                         self.promoted_mark[slot] = true;
-                        self.promoted.push(slot as u32);
+                        self.promoted.push(slot_u32);
                     }
                 }
             }
@@ -300,15 +295,14 @@ impl PelletSleep {
         };
         let (x0, y0, x1, y1) = self.cell_range(&query);
         for cy in y0..=y1 {
+            let row = (cy * self.side) as usize;
             for cx in x0..=x1 {
-                let cell = (cy * self.side + cx) as usize;
+                let cell = row + cx as usize;
                 if !self.is_occupied(cell) {
                     continue;
                 }
-                for &slot in &self.cells[cell] {
-                    if let Some(sleeper) = &self.sleepers[slot as usize]
-                        && overlaps(&sleeper.aabb, &query)
-                    {
+                for &(slot, sleeper_aabb) in &self.cells[cell] {
+                    if overlaps(&sleeper_aabb, &query) {
                         found.push(slot);
                     }
                 }
@@ -329,7 +323,9 @@ impl PelletSleep {
 
     /// Whether the pellet in `slot` rests (and is not in the step unless a box promotes it).
     pub(crate) fn is_asleep(&self, slot: usize) -> bool {
-        self.sleepers.get(slot).is_some_and(|sleeper| sleeper.is_some())
+        self.sleepers
+            .get(slot)
+            .is_some_and(|sleeper| sleeper.is_some())
     }
 
     /// The sleepers marked since the last [`Self::clear_promoted`].
@@ -379,12 +375,14 @@ impl PelletSleep {
         let mut overlapped = [0u32; MAX_OVERLAPS];
         let mut overlapped_count = 0;
         for cy in y0..=y1 {
+            let row = (cy * self.side) as usize;
             for cx in x0..=x1 {
-                let cell = (cy * self.side + cx) as usize;
-                for &other in &self.cells[cell] {
-                    if let Some(sleeper) = &self.sleepers[other as usize]
-                        && overlaps(&sleeper.aabb, &aabb)
-                    {
+                let cell = row + cx as usize;
+                if !self.is_occupied(cell) {
+                    continue;
+                }
+                for &(other, other_aabb) in &self.cells[cell] {
+                    if overlaps(&other_aabb, &aabb) {
                         if !self.relaxed {
                             return;
                         }
@@ -404,9 +402,10 @@ impl PelletSleep {
             }
         }
         for cy in y0..=y1 {
+            let row = (cy * self.side) as usize;
             for cx in x0..=x1 {
-                let cell = (cy * self.side + cx) as usize;
-                self.cells[cell].push(slot as u32);
+                let cell = row + cx as usize;
+                self.cells[cell].push((slot as u32, aabb));
                 self.set_occupied(cell, true);
             }
         }
@@ -454,18 +453,19 @@ impl PelletSleep {
             let mut seen = [0u32; MAX_OVERLAPS];
             let mut seen_count = 0;
             for cy in sleeper.y0..=sleeper.y1 {
+                let row = (cy * self.side) as usize;
                 for cx in sleeper.x0..=sleeper.x1 {
-                    let index = (cy * self.side + cx) as usize;
-                    for &other in &self.cells[index] {
+                    let index = row + cx as usize;
+                    for &(other, other_aabb) in &self.cells[index] {
                         if other as usize != slot
                             && seen_count < MAX_OVERLAPS
                             && !seen[..seen_count].contains(&other)
-                            && let Some(neighbour) = &self.sleepers[other as usize]
-                            && overlaps(&neighbour.aabb, &sleeper.aabb)
+                            && overlaps(&other_aabb, &sleeper.aabb)
                         {
                             seen[seen_count] = other;
                             seen_count += 1;
-                            self.degree[other as usize] = self.degree[other as usize].saturating_sub(1);
+                            self.degree[other as usize] =
+                                self.degree[other as usize].saturating_sub(1);
                         }
                     }
                 }
@@ -473,10 +473,11 @@ impl PelletSleep {
             self.degree[slot] = 0;
         }
         for cy in sleeper.y0..=sleeper.y1 {
+            let row = (cy * self.side) as usize;
             for cx in sleeper.x0..=sleeper.x1 {
-                let index = (cy * self.side + cx) as usize;
+                let index = row + cx as usize;
                 let cell = &mut self.cells[index];
-                if let Some(position) = cell.iter().position(|entry| *entry == slot as u32) {
+                if let Some(position) = cell.iter().position(|entry| entry.0 == slot as u32) {
                     cell.swap_remove(position);
                 }
                 let empty = cell.is_empty();
@@ -516,12 +517,12 @@ mod tests {
     fn a_pellet_that_did_not_move_sleeps_and_one_that_did_stays_awake() {
         let mut store = store_with(3);
         let mut sleep = PelletSleep::default();
-        sleep.begin_tick(&mut store, [1000.0f32.to_bits()], 1000.0);
+        sleep.begin_tick(&mut store, [1000.0f32.to_bits(), 0], 1000.0);
         assert_eq!(sleep.awake_slots().len(), 3);
         sleep.settle(0, true, Some(boxed(0.0, 0.0, 2.5)));
         sleep.settle(1, false, Some(boxed(100.0, 0.0, 2.5)));
         sleep.settle(2, true, None);
-        sleep.begin_tick(&mut store, [1000.0f32.to_bits()], 1000.0);
+        sleep.begin_tick(&mut store, [1000.0f32.to_bits(), 0], 1000.0);
         assert_eq!(sleep.awake_slots(), &[1, 2]);
         assert_eq!(sleep.stats().asleep, 1);
     }
@@ -530,12 +531,12 @@ mod tests {
     fn sleepers_never_overlap_each_other() {
         let mut store = store_with(2);
         let mut sleep = PelletSleep::default();
-        sleep.begin_tick(&mut store, [1000.0f32.to_bits()], 1000.0);
+        sleep.begin_tick(&mut store, [1000.0f32.to_bits(), 0], 1000.0);
         sleep.settle(0, true, Some(boxed(0.0, 0.0, 2.5)));
         // Overlaps the first sleeper's box (touching counts): stays awake.
         sleep.settle(1, true, Some(boxed(4.0, 0.0, 2.5)));
         assert_eq!(sleep.stats().asleep, 1);
-        sleep.begin_tick(&mut store, [1000.0f32.to_bits()], 1000.0);
+        sleep.begin_tick(&mut store, [1000.0f32.to_bits(), 0], 1000.0);
         assert_eq!(sleep.awake_slots(), &[1]);
     }
 
@@ -543,12 +544,12 @@ mod tests {
     fn a_query_promotes_exactly_the_sleepers_it_overlaps_and_a_write_wakes_one() {
         let mut store = store_with(3);
         let mut sleep = PelletSleep::default();
-        sleep.begin_tick(&mut store, [1000.0f32.to_bits()], 1000.0);
+        sleep.begin_tick(&mut store, [1000.0f32.to_bits(), 0], 1000.0);
         for slot in 0..3 {
             sleep.settle(slot, true, Some(boxed(slot as f32 * 100.0, 0.0, 2.5)));
         }
         assert_eq!(sleep.stats().asleep, 3);
-        sleep.begin_tick(&mut store, [1000.0f32.to_bits()], 1000.0);
+        sleep.begin_tick(&mut store, [1000.0f32.to_bits(), 0], 1000.0);
         assert!(sleep.awake_slots().is_empty());
         // A box over the middle one only (cells are 64 wide: the neighbours share no cell with it).
         sleep.promote_overlapping(&boxed(100.0, 0.0, 6.0));
@@ -564,7 +565,7 @@ mod tests {
         // A write through the store wakes its sleeper.
         let id = store.live_id(2).expect("live");
         store.set_velocity(id, Vec2::new(1.0, 0.0));
-        sleep.begin_tick(&mut store, [1000.0f32.to_bits()], 1000.0);
+        sleep.begin_tick(&mut store, [1000.0f32.to_bits(), 0], 1000.0);
         assert_eq!(sleep.awake_slots(), &[2]);
         assert_eq!(sleep.stats().asleep, 2);
     }
@@ -582,17 +583,14 @@ mod tests {
         for cy in y0..=y1 {
             for cx in x0..=x1 {
                 let cell = (cy * sleep.side + cx) as usize;
-                for index in 0..sleep.cells[cell].len() {
-                    let slot = sleep.cells[cell][index] as usize;
+                for &(slot_u32, sleeper_aabb) in &sleep.cells[cell] {
+                    let slot = slot_u32 as usize;
                     if sleep.promoted_mark[slot] {
                         continue;
                     }
-                    let Some(sleeper) = &sleep.sleepers[slot] else {
-                        continue;
-                    };
-                    if overlaps(&sleeper.aabb, &query) {
+                    if overlaps(&sleeper_aabb, &query) {
                         sleep.promoted_mark[slot] = true;
-                        sleep.promoted.push(slot as u32);
+                        sleep.promoted.push(slot_u32);
                     }
                 }
             }
@@ -609,7 +607,7 @@ mod tests {
         use crate::rng::Rng;
         let mut store = store_with(400);
         let mut sleep = PelletSleep::default();
-        sleep.begin_tick(&mut store, [1000.0f32.to_bits()], 1000.0);
+        sleep.begin_tick(&mut store, [1000.0f32.to_bits(), 0], 1000.0);
         let mut rng = Rng::from_seed(5);
         for slot in 0..400 {
             let (x, y) = (rng.f32_range(-900.0, 900.0), rng.f32_range(-900.0, 900.0));
@@ -623,7 +621,7 @@ mod tests {
                 store.set_velocity(id, Vec2::new(1.0, 0.0));
             }
         }
-        sleep.begin_tick(&mut store, [1000.0f32.to_bits()], 1000.0);
+        sleep.begin_tick(&mut store, [1000.0f32.to_bits(), 0], 1000.0);
         assert!(occupancy_is_consistent(&sleep));
         let mut found = 0;
         for query in 0..2_000 {
@@ -650,7 +648,7 @@ mod tests {
         use crate::rng::Rng;
         let mut store = store_with(400);
         let mut sleep = PelletSleep::default();
-        sleep.begin_tick(&mut store, [1000.0f32.to_bits()], 1000.0);
+        sleep.begin_tick(&mut store, [1000.0f32.to_bits(), 0], 1000.0);
         let mut rng = Rng::from_seed(11);
         for slot in 0..400 {
             let (x, y) = (rng.f32_range(-900.0, 900.0), rng.f32_range(-900.0, 900.0));
@@ -703,7 +701,7 @@ mod tests {
         let mut store = store_with(5);
         let mut sleep = PelletSleep::default();
         sleep.set_relaxed(true);
-        sleep.begin_tick(&mut store, [1000.0f32.to_bits()], 1000.0);
+        sleep.begin_tick(&mut store, [1000.0f32.to_bits(), 0], 1000.0);
         // A chain: 0 overlaps 1 and 1 overlaps 2 (boxes 5 wide, 4 apart); 3 is far away.
         sleep.settle(0, true, Some(boxed(0.0, 0.0, 2.5)));
         sleep.settle(1, true, Some(boxed(4.0, 0.0, 2.5)));
@@ -721,7 +719,7 @@ mod tests {
         sleep.clear_promoted();
         // The exact layer lets no sleeper overlap another and closes nothing.
         let mut exact = PelletSleep::default();
-        exact.begin_tick(&mut store, [1000.0f32.to_bits()], 1000.0);
+        exact.begin_tick(&mut store, [1000.0f32.to_bits(), 0], 1000.0);
         exact.settle(0, true, Some(boxed(0.0, 0.0, 2.5)));
         exact.settle(1, true, Some(boxed(4.0, 0.0, 2.5)));
         assert_eq!(exact.stats().asleep, 1);
@@ -735,22 +733,26 @@ mod tests {
         let mut store = store_with(6);
         let mut sleep = PelletSleep::default();
         sleep.set_relaxed(true);
-        sleep.begin_tick(&mut store, [1000.0f32.to_bits()], 1000.0);
+        sleep.begin_tick(&mut store, [1000.0f32.to_bits(), 0], 1000.0);
         // Five boxes that all overlap each other: the fifth would overlap four sleepers.
         for slot in 0..5 {
             sleep.settle(slot, true, Some(boxed(slot as f32 * 0.5, 0.0, 2.5)));
         }
-        assert_eq!(sleep.stats().asleep, 4, "four overlap each other, the fifth stays awake");
+        assert_eq!(
+            sleep.stats().asleep,
+            4,
+            "four overlap each other, the fifth stays awake"
+        );
         // Waking the first one takes it off the others' counts: the fifth can rest now.
         let id = store.live_id(0).expect("live");
         store.set_velocity(id, Vec2::new(1.0, 0.0));
-        sleep.begin_tick(&mut store, [1000.0f32.to_bits()], 1000.0);
+        sleep.begin_tick(&mut store, [1000.0f32.to_bits(), 0], 1000.0);
         assert_eq!(sleep.stats().asleep, 3);
         sleep.settle(4, true, Some(boxed(2.0, 0.0, 2.5)));
         assert_eq!(sleep.stats().asleep, 4);
         // A change of mode forgets the sleepers (the exact layer would not hold overlapping ones).
         sleep.set_relaxed(false);
-        sleep.begin_tick(&mut store, [1000.0f32.to_bits()], 1000.0);
+        sleep.begin_tick(&mut store, [1000.0f32.to_bits(), 0], 1000.0);
         assert_eq!(sleep.stats().asleep, 0);
     }
 
@@ -759,19 +761,26 @@ mod tests {
         let mut store = store_with(2);
         let mut sleep = PelletSleep::default();
         sleep.set_relaxed(true);
-        sleep.begin_tick(&mut store, [1000.0f32.to_bits()], 1000.0);
+        sleep.begin_tick(&mut store, [1000.0f32.to_bits(), 0], 1000.0);
         // (The grid's cells are 64 wide from -1256: there is a cell edge at x = 24.) Both boxes straddle it, so each sleeper is in two cells.
         sleep.settle(0, true, Some(boxed(24.0, 0.0, 2.5)));
         sleep.settle(1, true, Some(boxed(26.0, 0.0, 2.5)));
-        let (first, second) = (sleep.sleepers[0].expect("asleep"), sleep.sleepers[1].expect("asleep"));
+        let (first, second) = (
+            sleep.sleepers[0].expect("asleep"),
+            sleep.sleepers[1].expect("asleep"),
+        );
         assert_ne!(first.x0, first.x1, "the box covers two cells");
         assert_ne!(second.x0, second.x1, "the box covers two cells");
         assert_eq!(sleep.stats().asleep, 2);
-        assert_eq!((sleep.degree[0], sleep.degree[1]), (1, 1), "each overlaps the other once");
+        assert_eq!(
+            (sleep.degree[0], sleep.degree[1]),
+            (1, 1),
+            "each overlaps the other once"
+        );
         // Waking one takes one overlap off the other, not two.
         let id = store.live_id(0).expect("live");
         store.set_velocity(id, Vec2::new(1.0, 0.0));
-        sleep.begin_tick(&mut store, [1000.0f32.to_bits()], 1000.0);
+        sleep.begin_tick(&mut store, [1000.0f32.to_bits(), 0], 1000.0);
         assert_eq!((sleep.degree[0], sleep.degree[1]), (0, 0));
     }
 
@@ -779,10 +788,10 @@ mod tests {
     fn a_replaced_store_or_a_resized_world_starts_everything_awake() {
         let mut store = store_with(2);
         let mut sleep = PelletSleep::default();
-        sleep.begin_tick(&mut store, [1000.0f32.to_bits()], 1000.0);
+        sleep.begin_tick(&mut store, [1000.0f32.to_bits(), 0], 1000.0);
         sleep.settle(0, true, Some(boxed(0.0, 0.0, 2.5)));
         sleep.settle(1, true, Some(boxed(100.0, 0.0, 2.5)));
-        sleep.begin_tick(&mut store, [2000.0f32.to_bits()], 2000.0);
+        sleep.begin_tick(&mut store, [2000.0f32.to_bits(), 0], 2000.0);
         assert_eq!(sleep.awake_slots().len(), 2);
         assert_eq!(sleep.stats().asleep, 0);
     }

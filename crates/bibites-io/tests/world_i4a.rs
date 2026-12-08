@@ -304,12 +304,13 @@ fn real_lol_save_parent_links_survive_the_world_and_the_file() {
             .count();
         living + eggs
     };
-    for slot in 0..bundle.bibites.len() {
-        assert_eq!(
-            bundle.bibite_children[slot].len(),
-            raw_children(slot),
-            "bibite {slot}"
-        );
+    for (slot, children) in bundle
+        .bibite_children
+        .iter()
+        .enumerate()
+        .take(bundle.bibites.len())
+    {
+        assert_eq!(children.len(), raw_children(slot), "bibite {slot}");
     }
     // The ids are unique, shared between the bibites and the eggs, and never 0 (0 means none).
     let all: std::collections::BTreeSet<i32> = bundle
@@ -523,8 +524,12 @@ fn zone_groups_keep_their_zones_through_a_save_file() {
         group.template.fertility = 3.0 + index as f32;
         scenario.zone_groups.push(group);
     }
-    let mut world =
-        World::new(bibites_core::settings::SimSettings::game_defaults(), scenario, 11).unwrap();
+    let mut world = World::new(
+        bibites_core::settings::SimSettings::game_defaults(),
+        scenario,
+        11,
+    )
+    .unwrap();
     world
         .edit_zone_group(1, |group| group.name = "Lakes".to_owned())
         .unwrap();
@@ -533,7 +538,7 @@ fn zone_groups_keep_their_zones_through_a_save_file() {
     assert_eq!(contents.zone_groups.len(), 2);
     assert_eq!(contents.all_zones().len(), 6);
     // (A file needs the game version it was made with.)
-    contents.scene.version = load_world_contents(&fixtures().join("save_min.zip"), None)
+    contents.scene.version = load_world_contents(fixtures().join("save_min.zip"), None)
         .unwrap()
         .scene
         .version;

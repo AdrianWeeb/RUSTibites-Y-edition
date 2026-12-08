@@ -11,6 +11,7 @@ GET /d/ui_overlay, POST /d/select_bibite. Hidden-window only; caller removes the
 """
 from __future__ import annotations
 
+import os
 import argparse
 import base64
 import io
@@ -58,7 +59,7 @@ def main() -> int:
     ap.add_argument("--save", default=str(SAVE))
     ap.add_argument("--out", default=str(OUT))
     ap.add_argument("--select-id", type=int, default=946151190)
-    ap.add_argument("--api-home", default=r"C:\Users\Storme\Desktop\Projects\BibitesInfo\BibitesAPI")
+    ap.add_argument("--api-home", default=os.environ.get("BIBITES_API_HOME", str(Path.home() / "BibitesAPI")))
     args = ap.parse_args()
     out = Path(args.out).absolute()
     out.mkdir(parents=True, exist_ok=True)

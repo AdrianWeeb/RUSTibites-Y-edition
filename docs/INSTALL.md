@@ -224,6 +224,26 @@ To build from source instead, see [USER_GUIDE.md](USER_GUIDE.md) §1
 (`cargo build --release -p bibites-cli`). The release script that produces the
 portable zip is `tools/release/package.ps1`.
 
+### Windows linker requirement for `bibites-view`
+
+Building and testing the interactive viewer (`bibites-view`, via `miniquad`) links
+against Windows system libraries including `imm32`. On Windows, configure one of
+the following toolchains:
+
+- **MSVC (recommended):** install **Visual Studio Build Tools** with the
+  *Desktop development with C++* workload (`link.exe` + Windows SDK) and set
+  `rustup default stable-x86_64-pc-windows-msvc`.
+- **MSYS2 / MinGW-w64 (GNU):** install MSYS2 with the `ucrt64` (or `mingw64`)
+  C toolchain (`gcc.exe` and `libimm32.a`), add `C:\msys64\ucrt64\bin` (or
+  `C:\msys64\mingw64\bin`) to `PATH`, and use `rustup default stable-x86_64-pc-windows-gnu`.
+
+Verify the full local workspace gate (formatting, clippy and all tests including
+`bibites-view`) with:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\check.ps1
+```
+
 
 ## Release certification
 
@@ -232,4 +252,4 @@ extraction; 0.2.1 values are recorded above;
 see `docs/RELEASE_CERTIFICATION.md` for the full table. Historical 0.1.0 summary: zip SHA-256
 `b201c1b73631f77f04d6032a6fad07ebb5bbcce7678ea03e8e8df3bb310d8479`; packaged CLI reproduces the canonical
 Default 600/3000 t results and bit-exact save+checkpoint resume; packaged feeding/contact numbers match
-`PARITY_ROUND2 §10.4.1`; packaged viewer headless screenshots are deterministic with and without assets.
+`docs/archive/PARITY_ROUND2.md §10.4.1`; packaged viewer headless screenshots are deterministic with and without assets.

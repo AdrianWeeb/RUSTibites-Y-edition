@@ -56,7 +56,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import parity_common as pc  # noqa: E402
 
-DEFAULT_API_HOME = Path(r"C:\Users\Storme\Desktop\Projects\BibitesInfo\BibitesAPI")
+DEFAULT_API_HOME = Path(os.environ.get("BIBITES_API_HOME", str(Path.home() / "BibitesAPI")))
 DEFAULT_GAME_DIR = Path(r"C:\Program Files (x86)\Steam\steamapps\common\The Bibites")
 DEFAULT_WORK = HERE.parent.parent / "testdata" / "parity" / "_work"
 DEFAULT_BASES = HERE.parent.parent / "testdata" / "parity" / "bases"

@@ -11,6 +11,7 @@ metadata. Hidden-only; plugin deployed/removed externally.
 """
 from __future__ import annotations
 
+import os
 import argparse
 import base64
 import gzip
@@ -110,7 +111,7 @@ def main():
     ap.add_argument("--runtime", default=str(RUNTIME))
     ap.add_argument("--out", default=str(OUT))
     ap.add_argument("--select-position", default="-5.360003,831.0031")
-    ap.add_argument("--api-home", default=r"C:\Users\Storme\Desktop\Projects\BibitesInfo\BibitesAPI")
+    ap.add_argument("--api-home", default=os.environ.get("BIBITES_API_HOME", str(Path.home() / "BibitesAPI")))
     args = ap.parse_args()
     BridgeClient, BridgeError, LiveRuntime, Lab = cap.import_api(Path(args.api_home))
     session = cap.WorldSession(build_args(argparse.Namespace()), BridgeClient, LiveRuntime, Lab)

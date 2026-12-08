@@ -11,6 +11,7 @@ deployed/removed externally.
 """
 from __future__ import annotations
 
+import os
 import base64
 import hashlib
 import io
@@ -48,7 +49,7 @@ def sha(b):
 def main():
     ap = __import__("argparse").ArgumentParser(description=__doc__, formatter_class=__import__("argparse").RawDescriptionHelpFormatter)
     ap.add_argument("--save", default=str(SAVE))
-    ap.add_argument("--api-home", default=r"C:\Users\Storme\Desktop\Projects\BibitesInfo\BibitesAPI")
+    ap.add_argument("--api-home", default=os.environ.get("BIBITES_API_HOME", str(Path.home() / "BibitesAPI")))
     args = ap.parse_args()
     RAW.mkdir(parents=True, exist_ok=True)
     REF.mkdir(parents=True, exist_ok=True)

@@ -1,9 +1,16 @@
-# RUSTibites integration gate.
+﻿# RUSTibites integration gate.
 #
 # Run before declaring a milestone or merging a subsystem:
 #   powershell -ExecutionPolicy Bypass -File scripts\check.ps1
 #
-# The same three commands are the project's CI contract (ARCHITECTURE §12).
+# Pass -WithParity to also run local suites that require `testdata/` (non-CI):
+#   powershell -ExecutionPolicy Bypass -File scripts\check.ps1 -WithParity
+#
+# The default commands match `.github/workflows/ci.yml` (ARCHITECTURE §12).
+
+param(
+    [switch]$WithParity
+)
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
@@ -14,9 +21,36 @@ cargo fmt --all -- --check
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host "== cargo clippy (deny warnings) ==" -ForegroundColor Cyan
-cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy --locked --workspace --all-targets -- -D warnings
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 Write-Host "== cargo test ==" -ForegroundColor Cyan
-cargo test --workspace
-exit $LASTEXITCODE
+cargo test --locked --workspace
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+if ($WithParity) {
+    Write-Host "== local parity suites (-WithParity) ==" -ForegroundColor Cyan
+    $testdata = Join-Path $root "testdata"
+    if (-not (Test-Path $testdata)) {
+        Write-Error "testdata/ directory not found at '$testdata'. -WithParity requires local game fixtures (see docs/TESTING_POLICY.md)."
+        exit 1
+    }
+
+    Write-Host "-- bibites-io real-data & round-trip tests --" -ForegroundColor DarkCyan
+    cargo test --locked -p bibites-io `
+        --test bundle_i3 `
+        --test world_i4a `
+        --test save_coverage `
+        --test robustness `
+        --test settings_audit `
+        --test template_compat `
+        --test template_feeding `
+        -- --nocapture
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    Write-Host "-- bibites-cli parity & capture tests --" -ForegroundColor DarkCyan
+    cargo test --locked -p bibites-cli -- --nocapture
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+
+exit 0

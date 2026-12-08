@@ -1,6 +1,6 @@
 # PARITY — ground-truth capture and comparison against the installed game
 
-> **CANONICAL TESTING POLICY (2026-10-30):** use `testdata/real/Default.zip` (`docs/TESTING_POLICY.md`) as the canonical world for new captures and parity work. The Ring fixture described in §10 is **historical**; the canonical Default baseline is in `docs/PARITY_ROUND2.md` §10.
+> **CANONICAL TESTING POLICY (2026-10-30):** use `testdata/real/Default.zip` (`docs/TESTING_POLICY.md`) as the canonical world for new captures and parity work. The Ring fixture described in §10 is **historical**; the canonical Default baseline is in `docs/archive/PARITY_ROUND2.md` §10.
 
 Status: **harness implemented and exercised on the installed game** (The Bibites 0.6.3.1, BibitesBridge
 0.7.0). Read §1 for the determinism answer and §11 for what is still open.
@@ -672,7 +672,7 @@ without starting the game. Ring (t=0.2 s) remains a `clean` load.
 **Evolved-world gating policy.** A save with **hidden brain nodes** is not bit-reproducible in the game
 itself: brain evaluation order is not saved (`SAVE_FORMAT.md`), so two loads evaluate hidden-node
 networks in slightly different summation order. Measured on the W1 `lol.zip` fixture
-(`docs/PARITY_ROUND2.md` §2): first differing tick record at tick 7 (Want2Heal, ~3e-9 = 1 ULP),
+(`docs/archive/PARITY_ROUND2.md` §2): first differing tick record at tick 7 (Want2Heal, ~3e-9 = 1 ULP),
 285/301 records drift numerically by tick 300, while counts/events are identical (34/34 lifecycle
 events matched by tick/kind/id). Therefore:
 
@@ -857,10 +857,10 @@ The canonical world is `testdata/real/Default.zip` (`docs/TESTING_POLICY.md`); R
 `capture.py --feeding` group/stream (`rustibites.parity.feeding.v1`, `evidence: polling_proxy`, raw
 snapshot + per-tick `behavior.*` polling proxies) plus the plugin's exact-ish cumulative counters
 (`produced_energy_exact` works; consumed/recycled/decayed are currently 0 due to an inlined
-`MatterPellet.RemoveAmount` hook — see `docs/design/FEEDING_METRICS.md` and `docs/PARITY_ROUND2.md`
+`MatterPellet.RemoveAmount` hook — see `docs/design/FEEDING_METRICS.md` and `docs/archive/PARITY_ROUND2.md`
 §10). Gates: feeding rates/consumed amounts are gated at 10% default / 25% loose with absolute floors
 near zero; `bite_rate_mean` is legacy/informational. **Update (task-101, 2026-10-30):** the
 caller-path Harmony hooks (BibiteMouth.MaybeAttack / MatterDecayProcessor.FixedUpdate /
 Zone.RecyclePellets) and Rust task-99 exact counters have landed, so `compare.py` now gates
 per-side conservation (game `harmony_exact`, Rust `counters`) at 1% relative / 1 E absolute;
-canonical Default PASSES on both sides (see docs/PARITY_ROUND2.md §10).
+canonical Default PASSES on both sides (see `docs/archive/PARITY_ROUND2.md` §10).

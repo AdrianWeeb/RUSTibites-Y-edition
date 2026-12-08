@@ -39,26 +39,50 @@ fn replaced(bytes: Vec<u8>, old: &str, new: &str) -> Vec<u8> {
 #[test]
 fn bibites_and_eggs_with_a_null_position_are_left_out_not_a_load_error() {
     let plain = load_world_contents(fixture(), None).unwrap();
-    assert_eq!((plain.bibites.len(), plain.eggs.len()), (1, 1), "the fixture holds a bibite and an egg");
+    assert_eq!(
+        (plain.bibites.len(), plain.eggs.len()),
+        (1, 1),
+        "the fixture holds a bibite and an egg"
+    );
 
     // Compact, as the port wrote it (`"position":[null,null]` at the start of the file): left out without the parse.
     let path = rewritten("compact", |name, bytes| match name {
-        "bibites/bibite_0.bb8" => replaced(bytes, "\"position\": [\r\n      10.0,\r\n      -20.0\r\n    ]", "\"position\":[null,null]"),
+        "bibites/bibite_0.bb8" => replaced(
+            bytes,
+            "\"position\": [\r\n      10.0,\r\n      -20.0\r\n    ]",
+            "\"position\":[null,null]",
+        ),
         _ => bytes,
     });
     let contents = load_world_contents(&path, None).unwrap();
-    assert_eq!(contents.bibites.len(), 0, "the bibite of NaN position is left out");
+    assert_eq!(
+        contents.bibites.len(),
+        0,
+        "the bibite of NaN position is left out"
+    );
     assert_eq!(contents.eggs.len(), 1, "the egg is not touched");
     let _ = std::fs::remove_file(&path);
 
     // Spelled with spaces: parsed as usual, and still left out (the position reads as NaN).
     let path = rewritten("spaced", |name, bytes| match name {
-        "bibites/bibite_0.bb8" => replaced(bytes, "\"position\": [\r\n      10.0,\r\n      -20.0\r\n    ]", "\"position\": [null, null]"),
-        "eggs/egg_0.bb8" => replaced(bytes, "\"position\": [5.0, 6.0]", "\"position\": [null, null]"),
+        "bibites/bibite_0.bb8" => replaced(
+            bytes,
+            "\"position\": [\r\n      10.0,\r\n      -20.0\r\n    ]",
+            "\"position\": [null, null]",
+        ),
+        "eggs/egg_0.bb8" => replaced(
+            bytes,
+            "\"position\": [5.0, 6.0]",
+            "\"position\": [null, null]",
+        ),
         _ => bytes,
     });
     let contents = load_world_contents(&path, None).unwrap();
-    assert_eq!((contents.bibites.len(), contents.eggs.len()), (0, 0), "both are left out");
+    assert_eq!(
+        (contents.bibites.len(), contents.eggs.len()),
+        (0, 0),
+        "both are left out"
+    );
     let _ = std::fs::remove_file(&path);
 
     // A bibite whose size is not a number (`d2Size` null: a dead body of NaN size) is left out too; the rest of the world loads.
@@ -66,7 +90,7 @@ fn bibites_and_eggs_with_a_null_position_are_left_out_not_a_load_error() {
         "bibites/bibite_0.bb8" => {
             let text = String::from_utf8(bytes).unwrap();
             let at = text.find("\"d2Size\"").expect("the fixture has a d2Size");
-            let end = text[at..].find(|c| c == ',' || c == '\r' || c == '\n').map(|n| at + n).unwrap();
+            let end = text[at..].find([',', '\r', '\n']).map(|n| at + n).unwrap();
             let mut edited = text.clone();
             edited.replace_range(at..end, "\"d2Size\": null");
             edited.into_bytes()
@@ -74,6 +98,10 @@ fn bibites_and_eggs_with_a_null_position_are_left_out_not_a_load_error() {
         _ => bytes,
     });
     let contents = load_world_contents(&path, None).unwrap();
-    assert_eq!((contents.bibites.len(), contents.eggs.len()), (0, 1), "the bibite of no size is left out");
+    assert_eq!(
+        (contents.bibites.len(), contents.eggs.len()),
+        (0, 1),
+        "the bibite of no size is left out"
+    );
     let _ = std::fs::remove_file(&path);
 }

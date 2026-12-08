@@ -1,8 +1,7 @@
 //! Version migrations for genomes and brains.
 //!
 //! Ports of the game's `BibiteUpdater.UpdateGenesToPresentVersion` and
-//! `BrainUpdater.UpdateElementsFromVersion` (`Here/ScriptHelpers/`), following
-//! `docs/spec/04-formats-settings.md` sections 4.7/8.4. All thresholds are
+//! `BrainUpdater.UpdateElementsFromVersion` (`Here/ScriptHelpers/`). All thresholds are
 //! **alpha** versions: a 4-int `new Version(0,6,0,15)` in C# means `0.6a15`.
 //!
 //! One deliberate deviation: the game's `0.6a13` step uses `Random.Range(1,14)`

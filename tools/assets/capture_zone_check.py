@@ -7,6 +7,7 @@ mismatch check. Hidden-only; refs under assets/game/reference/zone_check/.
 """
 from __future__ import annotations
 
+import os
 import json
 import sys
 import zipfile
@@ -39,7 +40,7 @@ def main():
               "globalZoneSpeed": settings.get("globalZoneSpeed"),
               "showFertility": settings.get("showFertility"),
               "backgroundKeys": [k for k in settings if "background" in k.lower() or "fertility" in k.lower() or "color" in k.lower()]}
-    B, _, Lo, La = cap.import_api(Path(r"C:\Users\Storme\Desktop\Projects\BibitesInfo\BibitesAPI"))
+    B, _, Lo, La = cap.import_api(Path(os.environ.get("BIBITES_API_HOME", str(Path.home() / "BibitesAPI"))))
     s = cap.WorldSession(build_args(__import__("argparse").Namespace()), B, Lo, La)
     try:
         c = s.open()

@@ -18,7 +18,13 @@ use bibites_core::world::World;
 
 /// Highest species id ever given out (ids are sequential and never reused): how many species were founded in all.
 fn founded(world: &World) -> u32 {
-    world.species.records().iter().map(|record| record.id.value()).max().unwrap_or(0)
+    world
+        .species
+        .records()
+        .iter()
+        .map(|record| record.id.value())
+        .max()
+        .unwrap_or(0)
 }
 
 /// The live bibites' distances to their species as fractions of `span`, in bins `< .25, < .5, < .75, < 1, < 1.5, >= 1.5`.
@@ -31,7 +37,11 @@ fn distances(world: &World, span: f32) -> ([u32; 6], f32, u32, u32) {
         let Some(species) = record.meta.species else {
             continue;
         };
-        let ratio = world.species.distance_to(species, &record.genome, &record.brain, &world.settings) / span;
+        let ratio =
+            world
+                .species
+                .distance_to(species, &record.genome, &record.brain, &world.settings)
+                / span;
         let bin = match ratio {
             r if r < 0.25 => 0,
             r if r < 0.5 => 1,
@@ -55,7 +65,13 @@ fn report_distances(label: &str, world: &World) {
     let (bins, worst, counted, flagged) = distances(world, span);
     println!(
         "# {label}: {counted} live bibites, distance / span ({span:.2}): <.25 {} | <.5 {} | <.75 {} | <1 {} | <1.5 {} | >=1.5 {}; worst {worst:.2}; past the span {} of which first-step mutants {flagged}",
-        bins[0], bins[1], bins[2], bins[3], bins[4], bins[5], bins[4] + bins[5]
+        bins[0],
+        bins[1],
+        bins[2],
+        bins[3],
+        bins[4],
+        bins[5],
+        bins[4] + bins[5]
     );
 }
 
@@ -64,11 +80,22 @@ fn main() {
     let path = PathBuf::from(args.get(1).expect("save path"));
     let ticks: u64 = args.get(2).expect("ticks").parse().expect("ticks");
     // (At least 1: the loop below takes the tick modulo it.)
-    let every: u64 = args.get(3).expect("every").parse::<u64>().expect("every").max(1);
+    let every: u64 = args
+        .get(3)
+        .expect("every")
+        .parse::<u64>()
+        .expect("every")
+        .max(1);
     let seed: u64 = args.get(4).map_or(1, |s| s.parse().expect("seed"));
     let threads: usize = args.get(5).map_or(0, |s| s.parse().expect("threads"));
-    let scaling: Option<f32> = args.get(6).filter(|s| s.as_str() != "-").map(|s| s.parse().expect("scaling"));
-    let base_span: Option<f32> = args.get(7).filter(|s| s.as_str() != "-").map(|s| s.parse().expect("base span"));
+    let scaling: Option<f32> = args
+        .get(6)
+        .filter(|s| s.as_str() != "-")
+        .map(|s| s.parse().expect("scaling"));
+    let base_span: Option<f32> = args
+        .get(7)
+        .filter(|s| s.as_str() != "-")
+        .map(|s| s.parse().expect("base span"));
     let mut contents = bibites_io::load_world_contents(&path, None).expect("load the save");
     contents.seed = seed;
     let mut world = World::from_contents(contents).expect("world");
@@ -79,7 +106,10 @@ fn main() {
     if let Some(base_span) = base_span {
         world.settings.independents.species_genetic_span = base_span;
     }
-    let (base, factor) = (world.settings.independents.species_genetic_span, world.settings.independents.species_span_scaling_factor);
+    let (base, factor) = (
+        world.settings.independents.species_genetic_span,
+        world.settings.independents.species_span_scaling_factor,
+    );
     println!(
         "# {}: {} bibites, {} eggs, {} active species, {} recorded; speciesGeneticSpan {base}, speciesSpanScalingFactor {factor}; used span {:.3}",
         path.display(),
@@ -91,7 +121,9 @@ fn main() {
     );
     world.reconcile_species_counts();
     report_distances("start", &world);
-    println!("tick,sim_h,bibites,births,active,alive_species,founded,span_held,span_if_recounted,founded_per_1000_births");
+    println!(
+        "tick,sim_h,bibites,births,active,alive_species,founded,span_held,span_if_recounted,founded_per_1000_births"
+    );
     let (start_founded, start_births) = (founded(&world), world.stats().births_total);
     let (mut last_founded, mut last_births) = (start_founded, start_births);
     for tick in 1..=ticks {
@@ -101,11 +133,20 @@ fn main() {
             // (The newest species can be pruned from the tree, which lowers the highest id there is: keep the highest seen.)
             let now_founded = founded(&world).max(last_founded);
             let active = world.species.active_species().len();
-            let alive = world.species.records().iter().filter(|record| record.stats.count > 0).count();
+            let alive = world
+                .species
+                .records()
+                .iter()
+                .filter(|record| record.stats.count > 0)
+                .count();
             let held = world.species.current_used_span(&world.settings);
             let recounted = base + active.saturating_sub(20) as f32 * factor;
             let new_births = births - last_births;
-            let rate = if new_births == 0 { 0.0 } else { f64::from(now_founded - last_founded) * 1000.0 / new_births as f64 };
+            let rate = if new_births == 0 {
+                0.0
+            } else {
+                f64::from(now_founded - last_founded) * 1000.0 / new_births as f64
+            };
             println!(
                 "{tick},{:.2},{},{births},{active},{alive},{now_founded},{held:.3},{recounted:.3},{rate:.2}",
                 world.simulated_time() / 3600.0,
@@ -119,5 +160,8 @@ fn main() {
     report_distances("end", &world);
     let made = founded(&world).max(last_founded) - start_founded;
     let born = world.stats().births_total - start_births;
-    println!("# founded in the run: {made} species in {born} births ({:.2} per 1,000 births)", f64::from(made) * 1000.0 / born.max(1) as f64);
+    println!(
+        "# founded in the run: {made} species in {born} births ({:.2} per 1,000 births)",
+        f64::from(made) * 1000.0 / born.max(1) as f64
+    );
 }

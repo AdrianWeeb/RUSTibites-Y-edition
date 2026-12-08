@@ -235,30 +235,76 @@ pub fn bench(args: &BenchArgs) -> Result<(), String> {
 /// level; prints the numbers it found and, with `--save` or `--out`, keeps them.
 pub fn calibrate(args: &CalibrateArgs) -> Result<(), String> {
     use bibites_core::calibration;
-    let threads = if args.threads == 0 { calibration::available_threads() } else { args.threads };
-    let config = if args.quick { calibration::Config::quick(threads) } else { calibration::Config::full(threads) };
+    let threads = if args.threads == 0 {
+        calibration::available_threads()
+    } else {
+        args.threads
+    };
+    let config = if args.quick {
+        calibration::Config::quick(threads)
+    } else {
+        calibration::Config::full(threads)
+    };
     let cancel = std::sync::atomic::AtomicBool::new(false);
-    println!("calibrating this machine for {threads} threads ({} test) ...", if args.quick { "quick" } else { "full" });
+    println!(
+        "calibrating this machine for {threads} threads ({} test) ...",
+        if args.quick { "quick" } else { "full" }
+    );
     let result = calibration::run(&config, &cancel, &mut |progress| {
-        eprintln!("[{}/{}] {}", progress.done + 1, progress.total, progress.what);
+        eprintln!(
+            "[{}/{}] {}",
+            progress.done + 1,
+            progress.total,
+            progress.what
+        );
     })
     .map_err(|stop| format!("the calibration did not finish: {stop:?}"))?;
-    println!("took {:.1} s; noise between blocks of the same way: {:.0} %{}", result.seconds, result.noise * 100.0, if result.noisy() { " (the machine was busy: run it again)" } else { "" });
+    println!(
+        "took {:.1} s; noise between blocks of the same way: {:.0} %{}",
+        result.seconds,
+        result.noise * 100.0,
+        if result.noisy() {
+            " (the machine was busy: run it again)"
+        } else {
+            ""
+        }
+    );
     if !result.worker_rows.is_empty() {
-        println!("\nworkers ({} bibites; the fastest level at each number of workers), ms per tick:", config.workers_bibites);
+        println!(
+            "\nworkers ({} bibites; the fastest level at each number of workers), ms per tick:",
+            config.workers_bibites
+        );
         for row in &result.worker_rows {
-            println!("  {:>3} workers: {:>8.3}  (level {})", row.workers, row.ns / 1e6, row.level);
+            println!(
+                "  {:>3} workers: {:>8.3}  (level {})",
+                row.workers,
+                row.ns / 1e6,
+                row.level
+            );
         }
     }
     if !result.rows.is_empty() {
         println!("\nsizes with {} workers, ms per tick:", result.workers);
-        println!("  {:>8} {:>8} {:>9} {:>9} {:>9} {:>9} {:>9}   best way", "bibites", "bodies", "inline", "level 0", "level 1", "level 2", "level 3");
+        println!(
+            "  {:>8} {:>8} {:>9} {:>9} {:>9} {:>9} {:>9}   best way",
+            "bibites", "bodies", "inline", "level 0", "level 1", "level 2", "level 3"
+        );
         for row in &result.rows {
             let (level, best) = row.best_pooled();
-            let way = if best < row.ns[0] { format!("level {level}, {:.2}x", row.ns[0] / best) } else { "inline".to_owned() };
+            let way = if best < row.ns[0] {
+                format!("level {level}, {:.2}x", row.ns[0] / best)
+            } else {
+                "inline".to_owned()
+            };
             println!(
                 "  {:>8} {:>8} {:>9.3} {:>9.3} {:>9.3} {:>9.3} {:>9.3}   {way}",
-                row.bibites, row.bodies, row.ns[0] / 1e6, row.ns[1] / 1e6, row.ns[2] / 1e6, row.ns[3] / 1e6, row.ns[4] / 1e6
+                row.bibites,
+                row.bodies,
+                row.ns[0] / 1e6,
+                row.ns[1] / 1e6,
+                row.ns[2] / 1e6,
+                row.ns[3] / 1e6,
+                row.ns[4] / 1e6
             );
         }
     }
@@ -269,13 +315,22 @@ pub fn calibrate(args: &CalibrateArgs) -> Result<(), String> {
     let text = result.to_text();
     let mut targets: Vec<std::path::PathBuf> = args.out.iter().cloned().collect();
     if args.save {
-        targets.push(bibites_io::storage::StoragePaths::default_local().root.join("calibration.txt"));
+        targets.push(
+            bibites_io::storage::StoragePaths::default_local()
+                .root
+                .join("calibration.txt"),
+        );
     }
     for path in targets {
-        if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent).map_err(|error| format!("could not create {}: {error}", parent.display()))?;
+        if let Some(parent) = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
         }
-        std::fs::write(&path, &text).map_err(|error| format!("could not write {}: {error}", path.display()))?;
+        std::fs::write(&path, &text)
+            .map_err(|error| format!("could not write {}: {error}", path.display()))?;
         println!("saved: {}", path.display());
     }
     Ok(())
@@ -327,7 +382,11 @@ fn prepare_save(
         .map(std::path::Path::to_path_buf)
         .or_else(default_templates_dir)
     {
-        let rows: Vec<String> = world.bibite_spawns.iter().map(|row| row.path.clone()).collect();
+        let rows: Vec<String> = world
+            .bibite_spawns
+            .iter()
+            .map(|row| row.path.clone())
+            .collect();
         let templates = load_template_dir(&dir, &rows)?;
         if !templates.is_empty() {
             eprintln!(
@@ -381,7 +440,12 @@ fn prepare_scenario(
         .map(std::path::Path::to_path_buf)
         .or_else(default_templates_dir);
     if let Some(dir) = &external_templates_dir {
-        let rows: Vec<String> = bundle.scenario.bibite_spawns.iter().map(|row| row.path.clone()).collect();
+        let rows: Vec<String> = bundle
+            .scenario
+            .bibite_spawns
+            .iter()
+            .map(|row| row.path.clone())
+            .collect();
         let external = load_template_dir(dir, &rows)?;
         if !external.is_empty() {
             eprintln!(
@@ -445,7 +509,8 @@ fn wanted_template_files(
         .filter(|path| {
             path.file_name().is_some_and(|name| {
                 let name = name.to_string_lossy();
-                rows.iter().any(|row| World::template_name_matches(row, &name))
+                rows.iter()
+                    .any(|row| World::template_name_matches(row, &name))
             })
         })
         .collect()
@@ -974,21 +1039,48 @@ mod tests {
     #[test]
     fn only_the_template_files_a_spawn_row_can_name_are_loaded() {
         use std::path::PathBuf;
-        let files: Vec<PathBuf> = ["A.bb8template", "Basic bibite.bb8template", "Basic bibite 2.bb8template", "Z.bb8template"]
-            .iter()
-            .map(|name| PathBuf::from("T").join(name))
-            .collect();
+        let files: Vec<PathBuf> = [
+            "A.bb8template",
+            "Basic bibite.bb8template",
+            "Basic bibite 2.bb8template",
+            "Z.bb8template",
+        ]
+        .iter()
+        .map(|name| PathBuf::from("T").join(name))
+        .collect();
         let names = |wanted: Vec<PathBuf>| -> Vec<String> {
-            wanted.iter().map(|path| path.file_name().unwrap().to_string_lossy().into_owned()).collect()
+            wanted
+                .iter()
+                .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+                .collect()
         };
-        assert_eq!(names(super::wanted_template_files(files.clone(), &[])), Vec::<String>::new());
-        assert_eq!(names(super::wanted_template_files(files.clone(), &[String::new()])), Vec::<String>::new());
         assert_eq!(
-            names(super::wanted_template_files(files.clone(), &["Basic bibite".to_owned()])),
+            names(super::wanted_template_files(files.clone(), &[])),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            names(super::wanted_template_files(
+                files.clone(),
+                &[String::new()]
+            )),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            names(super::wanted_template_files(
+                files.clone(),
+                &["Basic bibite".to_owned()]
+            )),
             vec!["Basic bibite.bb8template"]
         );
         assert_eq!(
-            names(super::wanted_template_files(files, &["C:\\x\\Z.bb8template".to_owned(), "A".to_owned(), "Q".to_owned()])),
+            names(super::wanted_template_files(
+                files,
+                &[
+                    "C:\\x\\Z.bb8template".to_owned(),
+                    "A".to_owned(),
+                    "Q".to_owned()
+                ]
+            )),
             vec!["A.bb8template", "Z.bb8template"]
         );
     }

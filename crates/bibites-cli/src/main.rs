@@ -47,8 +47,18 @@ fn main() -> ExitCode {
 
 fn dispatch(command: Command) -> Result<(), String> {
     match command {
-        Command::Run(run) => engine::run(&run),
-        Command::Bench(bench) => engine::bench(&bench),
+        Command::Run(run) => {
+            if run.fast_math {
+                bibites_core::math::set_fast_math(true);
+            }
+            engine::run(&run)
+        }
+        Command::Bench(bench) => {
+            if bench.fast_math {
+                bibites_core::math::set_fast_math(true);
+            }
+            engine::bench(&bench)
+        }
         Command::Calibrate(calibrate) => engine::calibrate(&calibrate),
         Command::Info { input } => engine::info(&input),
         Command::Check { input } => engine::check(&input),

@@ -243,16 +243,16 @@ impl ParallelGates {
         pool_bibites: 1_200,
         pool_bodies: 3_000,
         sweep: 256,
-        records: 256,
+        records: 512,
         bodies: 3_000,
-        broadphase: 512,
-        narrow_pairs: 64,
+        broadphase: 1_200,
+        narrow_pairs: 384,
         due_brains: 1_500,
         brains: 128,
-        sensing: 96,
+        sensing: 384,
         scans: 8_192,
         sorts: 4_096,
-        island_bodies: 256,
+        island_bodies: 512,
         island_constraints: 512,
         // From 64 pellets (it was 2,048 until 2026-11-23): in the scenarios with a few hundred to two thousand pellets and a handful of bibites
         // (a world of pellets at rest) the physics step was most of the tick, and with the layer on those ticks run 1.6 to 9 times faster; worlds
@@ -445,7 +445,9 @@ impl ParallelGates {
         crate::pool_tuner::Prior {
             bibites: self.pool_bibites.max(1),
             bodies: self.pool_bodies.max(1),
-            level: self.start_level.min(crate::pool_tuner::POOLED_LEVELS as u8 - 1),
+            level: self
+                .start_level
+                .min(crate::pool_tuner::POOLED_LEVELS as u8 - 1),
         }
     }
 
@@ -468,7 +470,11 @@ impl ParallelGates {
         static BY_HAND: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let gates = Self::from_environment();
         match machine_profile() {
-            Some(profile) if !*BY_HAND.get_or_init(|| std::env::var_os("RUSTIBITES_GATES").is_some()) => gates.with_profile(profile),
+            Some(profile)
+                if !*BY_HAND.get_or_init(|| std::env::var_os("RUSTIBITES_GATES").is_some()) =>
+            {
+                gates.with_profile(profile)
+            }
             _ => gates,
         }
     }
@@ -495,13 +501,17 @@ static MACHINE_PROFILE: std::sync::RwLock<Option<MachineProfile>> = std::sync::R
 /// The calibration of this machine that the process uses, if one was set.
 #[must_use]
 pub fn machine_profile() -> Option<MachineProfile> {
-    *MACHINE_PROFILE.read().unwrap_or_else(std::sync::PoisonError::into_inner)
+    *MACHINE_PROFILE
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Sets (or, with `None`, forgets) the calibration the process uses. The worlds that exist keep what they have until they are told
 /// ([`crate::world::World::apply_machine_profile`]).
 pub fn set_machine_profile(profile: Option<MachineProfile>) {
-    *MACHINE_PROFILE.write().unwrap_or_else(std::sync::PoisonError::into_inner) = profile;
+    *MACHINE_PROFILE
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = profile;
 }
 
 impl Default for ParallelGates {
@@ -1789,7 +1799,7 @@ mod tests {
         assert!(scaled.sorts >= scaled.bodies);
         // A world measures its own ticks to choose between inline and the pool; the fixed gates have the same sizes and do not.
         assert!(scaled.adaptive);
-        assert!(!ParallelGates::FIXED.adaptive);
+        const { assert!(!ParallelGates::FIXED.adaptive) };
         assert_eq!(
             ParallelGates::FIXED,
             ParallelGates {
@@ -1986,7 +1996,12 @@ mod tests {
             })
         );
         // Every gate of the pool has the same layer, so that a world's result does not depend on how its ticks run.
-        for gates in [ParallelGates::SCALED, ParallelGates::FIXED, ParallelGates::ALWAYS, ParallelGates::EAGER] {
+        for gates in [
+            ParallelGates::SCALED,
+            ParallelGates::FIXED,
+            ParallelGates::ALWAYS,
+            ParallelGates::EAGER,
+        ] {
             assert!(gates.settle_rotation);
             assert!(gates.pooled_level(1).settle_rotation && gates.pooled_level(3).settle_rotation);
         }

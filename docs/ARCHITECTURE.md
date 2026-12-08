@@ -39,27 +39,31 @@ the headless core.
 
 ## 2. Crate graph
 
+The workspace consists of **6 crates** (`edition = "2024"`, `rust-version = "1.85"`):
+
 ```
-bibites-core   (no external dependencies, no I/O, no threads-of-its-own)
-    ▲
-    │
-bibites-io     (file formats: .bb8 genomes, .bb8settings, saves, scenarios)
-    ▲
-    │
-bibites-cli    (argument parsing, headless runner, benchmark harness)
+bibites-prefetch (zero external deps; isolated `_mm_prefetch` + SSE2 broadphase helper)
+       ▲ (optional default feature `prefetch`)
+       │
+bibites-core     (`#![forbid(unsafe_code)]`, `rayon = "1.10"`)
+    ▲      ▲
+    │      └──────────────────────────────┐
+bibites-io (`serde`, `serde_json`, `zip`, `sha2`)     bibites-brainsort (zero external deps; pure-Rust BrainSorter)
+    ▲      ▲                                                 ▲
+    │      └──────────────────────────────┐                  │
+bibites-cli (`rustibites`: `serde`,       bibites-view (`lib.rs` + `rustibites-view`:
+             `serde_json`, `sha2`)         `macroquad`, `png`, `serde`, `serde_json`,
+                                           `fontdue`, `flate2`)
 ```
 
-- **`bibites-core`** — pure simulation. Must remain `#![forbid(unsafe_code)]`
-  and dependency-free. It may use `std` threads internally via an explicit
-  runtime configuration, but never spawns threads implicitly at import time.
-- **`bibites-io`** — serde/zip based readers and writers. Depends on
-  `bibites-core`; core never depends on io.
-- **`bibites-cli`** — UX only. All simulation logic belongs in core.
-- **`bibites-view`** (later) — optional viewer, depends on core+io.
+- **`bibites-prefetch`** — zero-dependency helper crate isolating cache-line prefetch hints (`_mm_prefetch`) and the SSE2 8-lane AABB test. It is the only `unsafe` crate the simulation depends on; disabling default features on `bibites-core` (`--no-default-features`) omits it completely without changing simulation results.
+- **`bibites-brainsort`** — zero-dependency pure-Rust port of *The Bibites* `BrainSorter` layout algorithm, consumed by `bibites-view`.
+- **`bibites-core`** — pure headless simulation (`#![forbid(unsafe_code)]`). External dependencies are strictly `rayon = "1.10"` (persistent worker pool for deterministic parallel stages) and optional `bibites-prefetch` (default feature `prefetch`). Never depends on `bibites-io` or rendering crates.
+- **`bibites-io`** — serde/zip-based readers and writers for `.bb8` / `.bb8template`, `.bb8settings`, saves, scenarios, and checkpoints. Dependencies: `bibites-core`, `serde`, `serde_json` (`preserve_order`, `float_roundtrip`), `zip` (`deflate`), `sha2`.
+- **`bibites-cli`** — headless runner and benchmark harness (`rustibites` binary). Dependencies: `bibites-core`, `bibites-io`, `serde`, `serde_json`, `sha2`.
+- **`bibites-view`** — windowed 2D viewer and headless screenshot renderer (`lib.rs` + thin `rustibites-view` entrypoint). Dependencies: `bibites-core`, `bibites-io`, `bibites-brainsort`, `macroquad`, `png`, `serde`, `serde_json` (`raw_value`), `fontdue`, `flate2`.
 
-Adding an external dependency to `bibites-core` requires justification: the
-simulation should stay auditable and portable. `bibites-io` may use `serde`,
-`serde_json`, and a zip/flate crate.
+Adding an external dependency to `bibites-core` requires strong justification: the simulation must remain auditable, deterministic, and portable.
 
 ---
 
@@ -68,18 +72,21 @@ simulation should stay auditable and portable. `bibites-io` may use `serde`,
 Write scopes are enforced socially via the shared task board. One owner per
 module; cross-module changes go through the Lead.
 
-| Area | Files (in `crates/bibites-core/src/`) | Owner | Spec |
+| Area | Files / Directories | Owner | Spec |
 |---|---|---|---|
-| Foundation | `math.rs`, `rng.rs`, `arena.rs`, `ids.rs`, `error.rs`, `clock.rs`, `lib.rs` | Lead | this doc |
-| Brain & genetics | `genome.rs`, `brain.rs`, `species.rs` | brain-dev | `docs/spec/01-brain-genetics.md` |
-| Body & organs | `body.rs`, `organs.rs`, `physics.rs` | body-dev | `docs/spec/02-body-organs-physics.md` |
-| World & ecology | `world.rs`, `zone.rs`, `pellet.rs`, `pheromone.rs`, `senses.rs`, `tools.rs`, `sim.rs` | world-dev | `docs/spec/03-world-ecology.md` |
-| Settings | `settings.rs` | fmt-dev | `docs/spec/04-formats-settings.md` |
-| Formats | `crates/bibites-io/**` | fmt-dev | `docs/spec/04-formats-settings.md` |
+| Foundation | `crates/bibites-core/src/{math,rng,arena,ids,error,clock,pool_tuner,lib}.rs` | Lead | this doc |
+| Brain & genetics | `crates/bibites-core/src/{genome.rs,species.rs,brain/}` | brain-dev | `Here/` (`NEATBrain.cs`, `Genes.cs`) |
+| Body & organs | `crates/bibites-core/src/{body/,organs.rs,physics/}` | body-dev | `Here/` (`BibiteBody.cs`, organs) |
+| World & ecology | `crates/bibites-core/src/{world/,zone.rs,pellet.rs,pheromone.rs,senses.rs,tools.rs,sim.rs}` | world-dev | `Here/` (`Zone.cs`, `MatterPellet.cs`, `FieldOfView.cs`) |
+| Settings | `crates/bibites-core/src/settings.rs` | fmt-dev | `Here/` (`Settings.cs`, `ScenarioSettings.cs`) |
+| Prefetch & BrainSort | `crates/bibites-prefetch/**`, `crates/bibites-brainsort/**` | Lead | this doc |
+| Formats | `crates/bibites-io/**` | fmt-dev | `Here/` (`SaveSystem.cs`, `DataConverter.cs`) |
 | CLI & parity | `crates/bibites-cli/**`, `tools/parity/**` | Lead | this doc |
+| Viewer & UI | `crates/bibites-view/src/{lib.rs,main.rs,app/,data/,editors/,host/,lineage/,panels/,render/,ui/}` | view-dev | `docs/VIEWER.md` |
 
-Modules may grow into directories (`organs/mouth.rs`, …) by replacing the
-placeholder file with a `mod.rs`; the owner controls that subtree.
+Large modules are organized as directories with `pub use` re-exports in `mod.rs`
+(`body/`, `world/`, `physics/`, `brain/` in `bibites-core`, and the domain
+directories in `bibites-view`).
 
 ---
 
@@ -154,8 +161,8 @@ single `World::tick()` call executing systems in a fixed order:
 12. statistics, lineage & species bookkeeping (throttled where the game does)
 ```
 
-The exact order and per-system sub-order must match `docs/spec/03-world-ecology.md`
-(the authoritative reverse-engineered order). Items are marked parallelisable
+The exact order and per-system sub-order must match `Here/` (the authoritative
+0.6.3.1 C# reference) and [`INTERFACES.md`](INTERFACES.md). Items are marked parallelisable
 only when each entity's work is independent and order-independent; the Lead
 must sign off before enabling.
 
@@ -242,7 +249,7 @@ Three layers, from cheapest to strongest:
 1. **Unit tests in core** — formulas, gene tables, brain activations, energy
    accounting, mutation ranges, arena invariants.
 2. **Golden tests** — parser/serializer round-trips on real files from
-   `C:\Users\Storme\AppData\LocalLow\The Bibites\The Bibites`; fixed scenarios
+   `%LOCALAPPDATA%Low\The Bibites\The Bibites` (or `$BIBITES_DATA_DIR`); fixed scenarios
    run N ticks with a fixed seed and compare against checked-in digests.
 3. **Ground-truth parity** — the installed game is instrumented with a small
    BepInEx plugin (`tools/parity/plugin`) that removes the two frame-rate
@@ -276,7 +283,7 @@ acquisition/feeding gap: contacters 8/10 on both engines, fed bibites 8/8 both,
 intake 68 vs 71 (600 t) and 249 vs 263 (3000 t), consumed 216.36 vs 230.24 and
 822.95 vs 868.33 u², u²/bite 3.182 vs 3.243 and 3.305 vs 3.302, median idle gap
 7/7 and 9/9. The residual is +6.4 % / +5.5 % Rust over-consumption, inside the
-single-pass/default 10 % band (`docs/PARITY_ROUND2.md` §10.4.1). The earlier Ring
+single-pass/default 10 % band (`docs/archive/PARITY_ROUND2.md` §10.4.1). The earlier Ring
 comparison (base `ring_parity.zip`, 300 ticks at 15 TPS) remains a historical
 fixture; policy now starts from `testdata/real/Default.zip`:
 
@@ -318,7 +325,7 @@ and migration behaviour are unchanged (no frozen-package/doc-default impact).
 Rust-written saves remain game-loadable, and `.bb8state` is a sibling sidecar,
 never inside the game zip. Details: `crates/bibites-io/tests/settings_audit.rs`;
 the per-section load/save/reload fidelity matrix and version rules are in
-[`SAVE_COVERAGE.md`](SAVE_COVERAGE.md) (newer than 0.6.3.1 and 0.6.4a1 folder
+[`archive/SAVE_COVERAGE.md`](archive/SAVE_COVERAGE.md) (newer than 0.6.3.1 and 0.6.4a1 folder
 saves are rejected as `Unsupported`).
 
 ---
@@ -354,7 +361,7 @@ from HEAD `bbf6701`; the measured commit remains `2fb2ad4`.
 **Canonical Default scenario (final, task-131):** **16,676 ticks/s serial
 (555.9× real time)** — 8 threads 16,117 ticks/s, median 16,293, 14.8 MB peak WS;
 the real-scenario path is dominated by startup (see
-[`BENCHMARKS.md` §Canonical scenario](BENCHMARKS.md#canonical-scenario-defaultzip)),
+[`archive/BENCHMARKS.md` §Canonical scenario](archive/BENCHMARKS.md#canonical-scenario-defaultzip)),
 and the full 1k–20k synthetic matrix is below.
 
 | Population | Serial (ticks/s) | 4 threads | 8 threads | Serial bibite-updates/s | Peak WS |
@@ -378,7 +385,7 @@ PERF-round-3 baseline (`f984d50`, 2026-10-30) was 1,595 / 764 / 253 / 109 ticks/
 serial at 1k/2k/5k/10k with ≈1.0× thread scaling; it was a different build and
 measurement protocol (4-tick isolated-target averages). The current table is the
 reference; full reconciliation is in
-[`BENCHMARKS.md` §Comparison](BENCHMARKS.md#comparison-with-architecture-10).
+[`archive/BENCHMARKS.md` §Comparison](archive/BENCHMARKS.md#comparison-with-architecture-10).
 
 Per-tick phase split (serial, final phase capture, 300 ticks/run,
 `tools/bench/results/final-phases/`):
@@ -425,7 +432,7 @@ them from snapshots taken before the pool ran. Pellets at rest (their pose came 
 nobody holds them) are kept out of the physics step in a grid of sleepers (`pellet_sleep`); a body's box that overlaps a
 sleeper promotes it into the step, and any write to a pellet through the store wakes it, so the world is identical to the
 one the full step gives (checked byte for byte, `RUSTIBITES_GATES=nosleep` for the reference). The pellet spatial-hash sync
-visits only the pellets the store marked since the last sync. See [BENCHMARKS.md](BENCHMARKS.md#parallel-tick-and-resting-pellets-2026-11-05).
+visits only the pellets the store marked since the last sync. See [archive/BENCHMARKS.md](archive/BENCHMARKS.md#parallel-tick-and-resting-pellets-2026-11-05).
 
 **The pool sized to the work, then measured (2026-11-15; the owner: "make multithreading ALWAYS run", then, shown what that cost, "I want it" to the version that sizes the pool to the work, then "the policy should be good for all machines").** The sizes from which a stage used the pool
 (`ParallelGates`: 3,000 records, 4,096 bodies, 20,000 due bibites for sensing, ...) were wrong in both directions: too high for the stages that pay at a few hundred bibites (the narrowphase, the bibites' body build), and the
@@ -446,7 +453,7 @@ mean under 90 % of the inline mean (it also takes cores from everything else on 
 picks other policies in the viewer and the CLI (`pooled:<level>` = one level for every world, to measure the levels one by one); `--threads 1` is the serial tick. Results do not change: serial and pool runs are bit-identical, whichever way and level each tick runs (whole checkpoints compared
 byte for byte, with every size at 1, with the sizes a world starts with, and in worlds that change way and level from tick to tick).
 In the window the frame's ticks run on the tick helper thread (`tick_overlap`) whatever the world's size: the 0.5 ms floor (`OVERLAP_MIN_TICK_SECS`) is gone, and only the first frame after a world is built, before a tick has
-been timed, runs its own ticks. `--sim-thread` stays opt-in (it changes what the window can do while it runs). See [BENCHMARKS.md](BENCHMARKS.md#multithreading-sized-to-the-work-2026-11-15).
+been timed, runs its own ticks. `--sim-thread` stays opt-in (it changes what the window can do while it runs). See [archive/BENCHMARKS.md](archive/BENCHMARKS.md#multithreading-sized-to-the-work-2026-11-15).
 
 **Scans over the records and the bridge's sweep (2026-11-05).** What the physics bridge does to each bibite after the step (the contact counters of the step and the tags it touched, the pose and the
 rigid-body cache written back, the mouth's target list from the triggers, the prune) is one function over one record, `after_step`; the step's contact and trigger events are cut into one row of items per
@@ -459,7 +466,7 @@ code it replaced, on a copy of the records or of the hash. On a pool-sized world
 the sweep, by the worker that has the target's record, before the target's own turn, and the turns that touch the world's stores follow in dense order (`pass_b_dense`). The serial path keeps the passes apart and is
 the reference the pooled one is compared with. In a world with enough pellets for the resting-pellet layer (2,048), the pass that puts back into the step the sleepers a body overlaps computes the box of every body and asks the
 grid of sleepers about it; the pool does that in stretches (`PelletSleep::overlapping` only reads the grid) and the sleepers are marked afterwards in the order the plain loop marks them in (`promote_slots`), and the grid
-keeps an occupancy bit per cell. The bibites that hold something are found by a pooled scan (`BibiteStore::holders`). See [BENCHMARKS.md](BENCHMARKS.md#scans-over-the-records-the-bridge-sweep-and-the-narrowphase-2026-11-05-evening).
+keeps an occupancy bit per cell. The bibites that hold something are found by a pooled scan (`BibiteStore::holders`). See [archive/BENCHMARKS.md](archive/BENCHMARKS.md#scans-over-the-records-the-bridge-sweep-and-the-narrowphase-2026-11-05-evening).
 
 **The physics bridge and the lines of a record (2026-11-05, late night).** At 100,000 bibites the tick is limited by the cache lines each pass pulls through memory (27 GB/s), so the passes over the records are written for the lines
 they touch: `BibiteRecord`'s first four lines are what the bridge needs (line 0: `derived` and the pose, line 1: forces, id, contact counters, flags and the sense throttle, lines 2-3: the colliders), and the bridge is built on one
@@ -471,9 +478,9 @@ the new one. The build makes each bibite's box together with its body (`PhysicsS
 final poses back (`skip_write_back_of`; the sweep after the step reads `PhysicsScratch::solved`); the sweep lists the bibites that have mouth targets for the next body tick (`mouth_candidates`, a superset by construction: only that
 sweep gives a bibite targets); and the broadphase tests the candidates of a body's x range on four columns of the boxes, eight at a time. The brain steps from a compiled plan (`Brain::plan_groups`, `plan_edges`: kind, bias and
 weight copied in CSR order; the editor's setters and the mutations mark it, `compile_plan` rebuilds it). The probes and measurements, what did not help (boxing the records, reading ahead) and what is left are in
-[BENCHMARKS.md](BENCHMARKS.md#100000-bibites-toward-12x-2026-11-05-late-night).
+[archive/BENCHMARKS.md](archive/BENCHMARKS.md#100000-bibites-toward-12x-2026-11-05-late-night).
 
-**The record's run, the summaries and the prefetch hints (2026-11-05, night).** `BibiteRecord` is `repr(C, align(64))` and its fields are placed for the lines the passes touch: lines 0-1 (pose, forces, ids, contact counters, the sense throttle) and 2-3 (colliders) are what the physics bridge needs; then, from a line boundary, one run of 640 bytes holds every organ the turn of a bibite touches each tick, the ones written every tick first (see `docs/BENCHMARKS.md`, "second round"); the lists of contacts and targets, the brain, the genome and the metadata follow. The scans that only ask a bibite's species, rad flag, liveness, readiness or pheromone sensing read `BibiteStore`'s `SlotSummary` array (eight bytes a slot, refreshed lazily for the slots `get_mut` / `insert_record` / `remove` listed, all of them after a restore or `for_each_mut`; a test build checks every summary against a fresh one), and `dense_pos` gives the position of a slot in the dense list in one step (a removal, the rank of the body tick). The dense-order turns, which run on one thread each starting on a cold record, hint the caches for the records three and six turns ahead through the `bibites-prefetch` crate (a single `_mm_prefetch`; the first and only `unsafe` the simulation's crates depend on, behind the default `prefetch` feature of `bibites-core`, off with `--no-default-features` without any change of result). The same crate holds the broadphase sweep's eight-lane box test in SSE2 (the compiler vectorized the equivalent loop in some builds and not in others, a 0.8 ms swing). The physics bridge keeps the bibites' `PhysicsBody`s from one parallel step to the next (`BibiteScratch::kept_bibite_bodies`): `PhysicsBody` is `repr(C, align(64))` with the pose, velocities, mass and damping in its first line, and a body is updated in place while it carries the bibite's tag and the generation of the record's colliders (`BibiteRecord::colliders_gen`, renewed by `refresh_colliders`), so the 108 bytes of colliders are copied only when a bibite grows; the same build pass lists the bibites that hold something. The resting-pellet layer starts only when the pellets are at least a quarter of the bibites. The sensing jobs keep their result buffers from tick to tick and `BibiteStore::apply_senses_chunks` applies them where they are.
+**The record's run, the summaries and the prefetch hints (2026-11-05, night).** `BibiteRecord` is `repr(C, align(64))` and its fields are placed for the lines the passes touch: lines 0-1 (pose, forces, ids, contact counters, the sense throttle) and 2-3 (colliders) are what the physics bridge needs; then, from a line boundary, one run of 640 bytes holds every organ the turn of a bibite touches each tick, the ones written every tick first (see `docs/archive/BENCHMARKS.md`, "second round"); the lists of contacts and targets, the brain, the genome and the metadata follow. The scans that only ask a bibite's species, rad flag, liveness, readiness or pheromone sensing read `BibiteStore`'s `SlotSummary` array (eight bytes a slot, refreshed lazily for the slots `get_mut` / `insert_record` / `remove` listed, all of them after a restore or `for_each_mut`; a test build checks every summary against a fresh one), and `dense_pos` gives the position of a slot in the dense list in one step (a removal, the rank of the body tick). The dense-order turns, which run on one thread each starting on a cold record, hint the caches for the records three and six turns ahead through the `bibites-prefetch` crate (a single `_mm_prefetch`; the first and only `unsafe` the simulation's crates depend on, behind the default `prefetch` feature of `bibites-core`, off with `--no-default-features` without any change of result). The same crate holds the broadphase sweep's eight-lane box test in SSE2 (the compiler vectorized the equivalent loop in some builds and not in others, a 0.8 ms swing). The physics bridge keeps the bibites' `PhysicsBody`s from one parallel step to the next (`BibiteScratch::kept_bibite_bodies`): `PhysicsBody` is `repr(C, align(64))` with the pose, velocities, mass and damping in its first line, and a body is updated in place while it carries the bibite's tag and the generation of the record's colliders (`BibiteRecord::colliders_gen`, renewed by `refresh_colliders`), so the 108 bytes of colliders are copied only when a bibite grows; the same build pass lists the bibites that hold something. The resting-pellet layer starts only when the pellets are at least a quarter of the bibites. The sensing jobs keep their result buffers from tick to tick and `BibiteStore::apply_senses_chunks` applies them where they are.
 
 **The viewer's simulation thread (2026-11-05; `--sim-thread` or `RUSTIBITES_SIM_THREAD=1`, off by default).** In the window's loop the thread that draws also ticks the world, and the HUD, the picking and the display list read
 the world in every frame, so a frame cannot be shorter than a tick (12 ms at 20,000 bibites). `sim_thread.rs` lets the window not need the world while the player only watches. After `LIGHT_FRAMES_BEFORE_AWAY` (20) frames in which
@@ -509,7 +516,7 @@ grid path) a **deterministic per-body candidate cap of 32** applies (31,747 pair
 71,712 contacts in the final probe); normal/spread populations are uncapped and
 bit-identical to the uncapped result. This is a documented benchmark
 approximation, not a general physical claim. See
-[`BENCHMARKS.md` §Dense-cluster](BENCHMARKS.md#dense-cluster-benchmark).
+[`archive/BENCHMARKS.md` §Dense-cluster](archive/BENCHMARKS.md#dense-cluster-benchmark).
 
 **Checkpoint rotation representation (task-117).** `BibiteSave`/`EggSave`
 serialize the game-facing rotation in transform degrees, and
@@ -694,8 +701,8 @@ resolution (`--templates`), and the final benchmark suite for docs/CI.
 
 ## 12. Development workflow
 
-1. **Spec first.** Each subsystem has a written spec in `docs/spec/` extracted
-   from `Here/`, with source references. Implementation follows the spec.
+1. **Spec first.** Every non-trivial change starts with an approved spec in
+   `docs/specs/` verified against `Here/`. Implementation follows the spec.
 2. **Task board.** Work is claimed from the shared task board with explicit
    write scopes. Do not edit another owner's files.
 3. **Small, reviewable increments.** Each system lands with unit tests and a

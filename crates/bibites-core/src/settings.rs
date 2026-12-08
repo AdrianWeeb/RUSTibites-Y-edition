@@ -5,7 +5,7 @@
 //! mutability rules extracted from the decompiled game. It is pure data plus
 //! small accessors: no simulation logic, no I/O and no external dependencies.
 //!
-//! Spec: `docs/spec/04-formats-settings.md`, sections 2, 3.2, 3.3, 3.4 and 7.1;
+//! Reference: `Here/SettingScripts/`;
 //! interface contract: `docs/INTERFACES.md` section 3.
 //!
 //! # Three scopes
@@ -152,8 +152,7 @@ impl SettingValue {
 /// the game's mutability rules.
 ///
 /// The metadata order inside a scope's table is the game's serialization order
-/// (the C# field declaration order), which is also the canonical write order in
-/// `docs/spec/04-formats-settings.md`.
+/// (the C# field declaration order), which is also the canonical write order.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SettingMeta {
     /// The game's JSON key (C# field name), e.g. `"backgroundMutationChance"`
@@ -269,8 +268,7 @@ impl ClampSetting for bool {
 ///
 /// Each entry is
 /// `(field, json_key, type, SettingValue variant, default, min, max, units, clamped, animatable, label)`.
-/// The table order is the canonical serialization order; keep entries in
-/// `docs/spec/04-formats-settings.md` table order.
+/// The table order is the canonical serialization order matching C# declaration order.
 macro_rules! setting_scope {
     (
         $(#[$attr:meta])*
@@ -386,8 +384,7 @@ macro_rules! setting_scope {
             /// Clamps **every** numeric field to its inclusive range; returns
             /// how many changed.
             ///
-            /// This is the import-hardening policy (`docs/spec/04-formats-settings.md`
-            /// Q6/9.7): file loaders apply a file, then call this and log when
+            /// This is the import-hardening policy: file loaders apply a file, then call this and log when
             /// it reports `> 0`. The game's own JSON load does not clamp, so
             /// this is deliberately stricter than [`Self::set_by_key`].
             pub fn clamp_to_ranges(&mut self) -> usize {
@@ -424,6 +421,9 @@ macro_rules! setting_scope {
 /// [`SimSettings::from_parts`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct SimSettings {
+    /// Length of one `FixedUpdate` as a fraction of the tick (`Time.fixedDeltaTime / base`): 1 except inside a slow-motion step, where
+    /// the world sets it to its speed (SPEC-001). Runtime only, never serialized; read through [`SimSettings::step_dt`].
+    pub step_scale: f32,
     /// Simulation ticks per second (default 30; `1 / sim_tps` is the fixed
     /// timestep). Mirrors `independents.sim_tps`.
     pub sim_tps: u32,
@@ -482,6 +482,7 @@ impl SimSettings {
     ) -> Self {
         let pellet_energy_min = scenario_pellet_energy_min();
         let mut settings = Self {
+            step_scale: 1.0,
             sim_tps: 0,
             brain_tps: 0,
             decay_tps: 0,
@@ -536,6 +537,14 @@ impl SimSettings {
     pub fn fixed_dt(&self) -> f32 {
         debug_assert!(self.sim_tps > 0, "sim_tps must be positive");
         1.0 / self.sim_tps as f32
+    }
+
+    /// Length of the `FixedUpdate` being run, in seconds: `1 / sim_tps` times [`SimSettings::step_scale`] (the same value as
+    /// `fixed_dt()` outside slow motion). What the bodies' per-step energy, health, bite and physics terms are made from; the brain
+    /// period stays `brain_tps / sim_tps` (the game's `brainPeriod` does not follow `timeScale`).
+    #[must_use]
+    pub fn step_dt(&self) -> f32 {
+        (1.0 / self.sim_tps.max(1) as f32) * self.step_scale
     }
 
     /// The number of simulation ticks between two brain updates.
@@ -817,7 +826,7 @@ macro_rules! material_fields {
         /// serialized: **Energy** (`energyDensity = 1.0`) and **Health**
         /// (`energyDensity = 0.25`). They are not part of any settings file and
         /// are hardcoded by the body/energy code (provenance: 2026-10-29 parity
-        /// runtime dump; see `docs/spec/04-formats-settings.md` section 3.4).
+        /// runtime dump and `Here/`).
         #[derive(Clone, Copy, Debug, PartialEq)]
         pub struct MaterialSettings {
             /// Plant matter parameters.
@@ -1546,7 +1555,7 @@ impl InterpolationType {
 
 /// One zone of a world/scenario (`ZoneSettings`; spec 3.5).
 ///
-/// The JSON keys are custom (see `docs/spec/04-formats-settings.md` 3.5):
+/// The JSON keys are custom (matching `Here/` `ZoneSettings`):
 /// `name`, `id`, `material`, `distribution`, `fertility`, `biomassDensity`,
 /// `pelletSize`, `renewBiomass` (presence = true), `movement`, `target`,
 /// `speed`, `posX`, `posY`, `radiusIsRelative`, `radius` (or `width`/`height`
@@ -2541,8 +2550,7 @@ impl Default for ChallengeParameters {
 mod tests {
     use super::*;
 
-    /// Every scenario-setting default, in canonical order, exactly as the
-    /// normative table in `docs/spec/04-formats-settings.md` section 3.3.
+    /// Every scenario-setting default, in canonical order matching `Here/`.
     const SCENARIO_DEFAULTS: &[(&str, SettingValue)] = &[
         ("backgroundMutationChance", SettingValue::Float(1.5_f32)),
         ("backgroundMutationVariance", SettingValue::Float(0.05_f32)),
@@ -3248,7 +3256,10 @@ mod tests {
         assert!(changer.validate().is_ok());
 
         changer.points.push(SplinePoint::new(10.0, 3.0));
-        assert!(changer.validate().is_ok(), "two points at one time are a jump, which the game allows");
+        assert!(
+            changer.validate().is_ok(),
+            "two points at one time are a jump, which the game allows"
+        );
         changer.points = vec![SplinePoint::new(0.0, 1.0), SplinePoint::new(-1.0, 2.0)];
         assert!(changer.validate().is_err(), "decreasing x must be rejected");
         changer.points = vec![SplinePoint::new(0.0, 1.0)];
@@ -3258,7 +3269,10 @@ mod tests {
             "a negative start is a phase shift in the game (a published scenario starts at -43200)"
         );
         changer.start = f32::NAN;
-        assert!(changer.validate().is_err(), "a start that is not a number must be rejected");
+        assert!(
+            changer.validate().is_err(),
+            "a start that is not a number must be rejected"
+        );
         changer.start = 0.0;
         changer.points[0].x = f32::NAN;
         assert!(

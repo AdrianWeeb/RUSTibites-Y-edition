@@ -17,7 +17,7 @@ import sys
 import time
 from pathlib import Path
 
-API = Path(os.environ.get("BIBITES_API_HOME", r"C:\Users\Storme\Desktop\Projects\BibitesInfo\BibitesAPI"))
+API = Path(os.environ.get("BIBITES_API_HOME", str(Path.home() / "BibitesAPI")))
 sys.path.insert(0, str(API))
 from bibites_api.live.runtime import LiveRuntime  # noqa: E402
 from bibites_api.lab import Lab  # noqa: E402

@@ -27,7 +27,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PROJECT = HERE.parent.parent
-DEFAULT_API_HOME = Path(r"C:\Users\Storme\Desktop\Projects\BibitesInfo\BibitesAPI")
+DEFAULT_API_HOME = Path(os.environ.get("BIBITES_API_HOME", str(Path.home() / "BibitesAPI")))
 DEFAULT_BASE = PROJECT / "testdata" / "parity" / "bases" / "ring_parity.zip"
 OUT = PROJECT / "testdata" / "parity" / "rotation_sign.json"
 ROTATE_NODE = 34          # NEATBrain.Outputs.Rotate (inputs 0-32, outputs 33-47)

@@ -35,9 +35,10 @@ tools/parity/_*.py
 # Extracted game artwork (local reference only; the tinted icon itself is tracked)
 assets/icon/original.ico
 
-# Python bytecode
+# Python bytecode & packaging
 **/__pycache__/
 *.pyc
+*.egg-info/
 
 # Viewer data written relative to the working directory, light-profile build output
 /userdata/
@@ -48,6 +49,7 @@ assets/icon/original.ico
 /target_perfcore/
 
 # Extracted game art and fonts: built locally from your own copy of the game (tools/release/extract_art.py); never committed
+/assets/game/.art_extracted.json
 /assets/game/**/*.png
 /assets/game/**/*.jpg
 /assets/game/**/*.jpeg
@@ -58,3 +60,6 @@ assets/icon/original.ico
 /assets/viewer/banner.png
 # Build output of a crate
 /crates/*/target/
+
+# Local game saves the viewer copies for its own runs (large, not ours)
+crates/bibites-view/userdata/

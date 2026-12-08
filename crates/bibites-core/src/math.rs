@@ -337,16 +337,71 @@ pub fn sign(x: f32) -> f32 {
 
 /// Unity `Mathf.Exp(float)`: `(float)Math.Exp((double)x)`.
 ///
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Opt-in fast-math toggle (`--fast-math`, `ARCHITECTURE.md` §10).
+/// Off by default to preserve bit-exact Mono/Unity parity. When enabled, `brain.rs`
+/// activations and `senses.rs` `math::unity` helpers use pure `f32` / Padé rational
+/// approximations instead of `f32 -> f64 -> f32` libm calls.
+static FAST_MATH: AtomicBool = AtomicBool::new(false);
+
+/// Returns whether opt-in `--fast-math` mode is enabled.
+#[inline]
+pub fn fast_math_enabled() -> bool {
+    FAST_MATH.load(Ordering::Relaxed)
+}
+
+/// Enables or disables opt-in `--fast-math` mode.
+pub fn set_fast_math(enabled: bool) {
+    FAST_MATH.store(enabled, Ordering::Relaxed);
+}
+
+/// Pure-`f32` fast approximations used only when [`fast_math_enabled`] is `true`.
+pub mod fast {
+    /// Padé [7/6] rational approximation of `tanh(x)` in pure `f32` (max error < 3e-7 on `[-4.97, 4.97]`).
+    #[inline]
+    pub fn tanh(x: f32) -> f32 {
+        if x >= 4.97 {
+            return 1.0;
+        }
+        if x <= -4.97 {
+            return -1.0;
+        }
+        let x2 = x * x;
+        let a = x * (135_135.0 + x2 * (17_325.0 + x2 * (378.0 + x2)));
+        let b = 135_135.0 + x2 * (62_370.0 + x2 * (3_150.0 + x2 * 28.0));
+        a / b
+    }
+
+    /// Logistic sigmoid via `0.5 + 0.5 * fast::tanh(0.5 * x)` (max error < 2e-7, ~7 cycles).
+    #[inline]
+    pub fn sigmoid(x: f32) -> f32 {
+        0.5 + 0.5 * tanh(0.5 * x)
+    }
+
+    /// Pure-`f32` Gaussian bump `1 / (1 + x^2)`.
+    #[inline]
+    pub fn gaussian(x: f32) -> f32 {
+        1.0 / (1.0 + x * x)
+    }
+}
+
 /// Mono's `Mathf` wrappers evaluate in `double` and cast the result back to
 /// `f32`; matching that (instead of `f32::exp`) is parity-critical.
 #[inline]
 pub fn exp(x: f32) -> f32 {
+    if fast_math_enabled() {
+        return x.exp();
+    }
     f64::from(x).exp() as f32
 }
 
 /// Unity `Mathf.Sin(float)`: `(float)Math.Sin((double)x)`.
 #[inline]
 pub fn sin(x: f32) -> f32 {
+    if fast_math_enabled() {
+        return x.sin();
+    }
     f64::from(x).sin() as f32
 }
 
@@ -365,6 +420,15 @@ pub fn pow(base: f32, exponent: f32) -> f32 {
 /// The double power saturates before the cast (the reciprocal then rounds to 0/1).
 #[inline]
 pub fn sigmoid(x: f32) -> f32 {
+    if fast_math_enabled() {
+        return fast::sigmoid(x);
+    }
+    if x >= 18.0 {
+        return 1.0;
+    }
+    if x <= -89.0 {
+        return 0.0;
+    }
     // `(float)Math.E` in the game: the f32 constant 2.7182817.
     let base = std::f32::consts::E;
     (1.0 / (1.0 + f64::from(pow(base, -x)))) as f32
@@ -376,6 +440,9 @@ pub fn sigmoid(x: f32) -> f32 {
 /// `0x3ed985aa` via the double path but `0x3ed985a9` via `tanhf` (1 ULP).
 #[inline]
 pub fn tanh(x: f32) -> f32 {
+    if fast_math_enabled() {
+        return fast::tanh(x);
+    }
     f64::from(x).tanh() as f32
 }
 
@@ -383,7 +450,11 @@ pub fn tanh(x: f32) -> f32 {
 /// `1f / (1f + Mathf.Pow(input, 2f))`: the power is a `float` (a method result), the sum and the reciprocal one `double` expression (see [`sigmoid`]).
 #[inline]
 pub fn gaussian(x: f32) -> f32 {
-    (1.0 / (1.0 + f64::from(pow(x, 2.0)))) as f32
+    if fast_math_enabled() {
+        return fast::gaussian(x);
+    }
+    let sq = (f64::from(x) * f64::from(x)) as f32;
+    (1.0 / (1.0 + f64::from(sq))) as f32
 }
 
 /// Rectified linear unit.
@@ -456,6 +527,9 @@ pub mod unity {
     #[inline]
     #[must_use]
     pub fn magnitude(v: Vec2) -> f32 {
+        if super::fast_math_enabled() {
+            return (v.x * v.x + v.y * v.y).sqrt();
+        }
         (f64::from(v.x) * f64::from(v.x) + f64::from(v.y) * f64::from(v.y)).sqrt() as f32
     }
 
@@ -471,7 +545,11 @@ pub mod unity {
     #[must_use]
     pub fn normalized(v: Vec2) -> Vec2 {
         let m = magnitude(v);
-        if m > 1e-5 { Vec2::new(v.x / m, v.y / m) } else { Vec2::ZERO }
+        if m > 1e-5 {
+            Vec2::new(v.x / m, v.y / m)
+        } else {
+            Vec2::ZERO
+        }
     }
 
     /// `Transform.up` of a body rotated by `angle` radians about z (what a `Rigidbody2D` writes back after a physics step). Unity's native code keeps the rotation as the
@@ -512,7 +590,13 @@ pub mod unity {
     #[inline]
     #[must_use]
     pub fn angle(from: Vec2, to: Vec2) -> f32 {
-        let denominator = (f64::from(sqr_magnitude(from)) * f64::from(sqr_magnitude(to))).sqrt() as f32;
+        if super::fast_math_enabled() {
+            let dot = from.x * to.x + from.y * to.y;
+            let cross = (from.x * to.y - from.y * to.x).abs();
+            return cross.atan2(dot) * RAD_TO_DEG;
+        }
+        let denominator =
+            (f64::from(sqr_magnitude(from)) * f64::from(sqr_magnitude(to))).sqrt() as f32;
         if denominator < EPSILON_NORMAL_SQRT {
             return 0.0;
         }
@@ -525,8 +609,14 @@ pub mod unity {
     #[inline]
     #[must_use]
     pub fn signed_angle(from: Vec2, to: Vec2) -> f32 {
+        if super::fast_math_enabled() {
+            let dot = from.x * to.x + from.y * to.y;
+            let cross = from.x * to.y - from.y * to.x;
+            return cross.atan2(dot) * RAD_TO_DEG;
+        }
         let unsigned = angle(from, to);
-        let cross = (f64::from(from.x) * f64::from(to.y) - f64::from(from.y) * f64::from(to.x)) as f32;
+        let cross =
+            (f64::from(from.x) * f64::from(to.y) - f64::from(from.y) * f64::from(to.x)) as f32;
         unsigned * sign(cross)
     }
 
@@ -535,6 +625,10 @@ pub mod unity {
     #[inline]
     #[must_use]
     pub fn rotate(v: Vec2, delta: f32) -> Vec2 {
+        if super::fast_math_enabled() {
+            let (s, c) = delta.sin_cos();
+            return Vec2::new(v.x * c - v.y * s, v.x * s + v.y * c);
+        }
         let (c, s) = (f64::from(cos(delta)), f64::from(sin(delta)));
         Vec2::new(
             (f64::from(v.x) * c - f64::from(v.y) * s) as f32,

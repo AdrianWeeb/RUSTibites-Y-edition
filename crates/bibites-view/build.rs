@@ -10,8 +10,14 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn main() {
-    let manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is always set by cargo"));
-    let icon_dir = manifest_dir.join("..").join("..").join("assets").join("icon");
+    let manifest_dir = PathBuf::from(
+        std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is always set by cargo"),
+    );
+    let icon_dir = manifest_dir
+        .join("..")
+        .join("..")
+        .join("assets")
+        .join("icon");
     let rc_file = icon_dir.join("rustibites_view.rc");
     let ico_file = icon_dir.join("rustibites.ico");
 
@@ -46,7 +52,9 @@ fn main() {
 
     match status {
         // MSVC's link.exe accepts .res files directly; only the binary needs it (not the unit-test executable).
-        Ok(status) if status.success() => println!("cargo:rustc-link-arg-bins={}", res_file.display()),
+        Ok(status) if status.success() => {
+            println!("cargo:rustc-link-arg-bins={}", res_file.display())
+        }
         Ok(status) => println!("cargo:warning=rc.exe failed with status {status}"),
         Err(error) => println!("cargo:warning=could not run rc.exe: {error}"),
     }
@@ -62,7 +70,10 @@ fn find_resource_compiler() -> Option<PathBuf> {
     }
 
     let program_files_x86 = std::env::var_os("ProgramFiles(x86)")?;
-    let kits = PathBuf::from(program_files_x86).join("Windows Kits").join("10").join("bin");
+    let kits = PathBuf::from(program_files_x86)
+        .join("Windows Kits")
+        .join("10")
+        .join("bin");
     let mut versions: Vec<PathBuf> = std::fs::read_dir(&kits)
         .ok()?
         .filter_map(|entry| entry.ok().map(|entry| entry.path()))

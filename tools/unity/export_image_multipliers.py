@@ -21,7 +21,7 @@ import sys
 
 import UnityPy
 
-data_dir = sys.argv[1] if len(sys.argv) > 1 else r'C:\Users\Storme\TheBibites\The Bibites_Data'
+data_dir = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("BIBITES_DATA_DIR", "The Bibites_Data")
 out_path = sys.argv[2] if len(sys.argv) > 2 else 'assets/game/reference/functional_ui_native/image_multipliers.json'
 
 IMAGE_LEN = 136  # MonoBehaviour header (32) + serialized Image fields (Unity UI 1.0.0)

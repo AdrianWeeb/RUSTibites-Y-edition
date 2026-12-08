@@ -184,11 +184,19 @@ mod tests {
         assert_eq!(clock.time_secs(), made);
         clock.advance(60);
         assert_eq!(clock.tick(), 90);
-        assert!((clock.time_secs() - 2.0).abs() < 1e-6, "{}", clock.time_secs());
+        assert!(
+            (clock.time_secs() - 2.0).abs() < 1e-6,
+            "{}",
+            clock.time_secs()
+        );
         // And back: 15 ticks a second, 15 ticks make another second.
         clock.set_tps(15);
         clock.advance(15);
-        assert!((clock.time_secs() - 3.0).abs() < 1e-6, "{}", clock.time_secs());
+        assert!(
+            (clock.time_secs() - 3.0).abs() < 1e-6,
+            "{}",
+            clock.time_secs()
+        );
         assert!((f64::from(clock.time_secs_f32()) - 3.0).abs() < 1e-5);
     }
 

@@ -3,7 +3,7 @@
 //!
 //! Like [`crate::body`] this module has **no store/genome/brain/settings
 //! dependency**; callers pass primitive parameter structs. All formulas follow
-//! `docs/spec/02-body-organs-physics.md` and cite the decompiled source in the
+//! the decompiled 0.6.3.1 C# reference (`Here/`) cited in the
 //! doc comments. `f32` only, allocation-free, deterministic (no randomness).
 //!
 //! B2 will hold one of each state struct per bibite and call the `update`
@@ -1279,7 +1279,8 @@ pub struct PheromoneEmission {
 pub struct PheromoneOrgan {
     /// Seconds accumulated towards the 1 s emission.
     pub progress: f32,
-    /// `pheromoneCost`: the energy of the last emission (it keeps its value until the next one; the Biology panel's Flow details show it as a rate).
+    /// `pheromoneCost`: the energy of the last 1 s cycle (`0.0` when the cycle
+    /// did not emit; the Biology panel's Flow details show it as a rate).
     pub cost: f32,
 }
 
@@ -1318,13 +1319,16 @@ impl PheromoneOrgan {
         let (r, g, b) = (channel(0), channel(1), channel(2));
         let total = r + g + b;
         if total > PHEROMONE_EMIT_THRESHOLD {
+            let energy_cost = total * cost_per_strength;
+            self.cost = energy_cost;
             Some(PheromoneEmission {
                 r,
                 g,
                 b,
-                energy_cost: total * cost_per_strength,
+                energy_cost,
             })
         } else {
+            self.cost = 0.0;
             None
         }
     }
@@ -2685,6 +2689,19 @@ mod tests {
         assert!(!mouth.record_murder(10.0, 100.0));
         mouth.total_murders = 50;
         assert!(mouth.record_murder(5000.0, 100.0));
+    }
+
+    #[test]
+    fn pheromone_cost_resets_to_zero_when_emission_stops() {
+        let mut phero = PheromoneOrgan::new();
+        let emitted = phero.tick(1.0, [1.0, 0.0, 0.0], [false; 3], 1.0, 0.25);
+        assert!(emitted.is_some());
+        assert_close(phero.cost, 0.25);
+
+        // Next 1 s cycle with zero output: no emission and cost must clear to 0.0.
+        let silent = phero.tick(1.0, [0.0, 0.0, 0.0], [false; 3], 1.0, 0.25);
+        assert!(silent.is_none());
+        assert_eq!(phero.cost, 0.0);
     }
 
     #[test]
