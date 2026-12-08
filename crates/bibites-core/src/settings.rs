@@ -5,7 +5,7 @@
 //! mutability rules extracted from the decompiled game. It is pure data plus
 //! small accessors: no simulation logic, no I/O and no external dependencies.
 //!
-//! Spec: `docs/spec/04-formats-settings.md`, sections 2, 3.2, 3.3, 3.4 and 7.1;
+//! Reference: `Here/SettingScripts/`;
 //! interface contract: `docs/INTERFACES.md` section 3.
 //!
 //! # Three scopes
@@ -152,8 +152,7 @@ impl SettingValue {
 /// the game's mutability rules.
 ///
 /// The metadata order inside a scope's table is the game's serialization order
-/// (the C# field declaration order), which is also the canonical write order in
-/// `docs/spec/04-formats-settings.md`.
+/// (the C# field declaration order), which is also the canonical write order.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SettingMeta {
     /// The game's JSON key (C# field name), e.g. `"backgroundMutationChance"`
@@ -269,8 +268,7 @@ impl ClampSetting for bool {
 ///
 /// Each entry is
 /// `(field, json_key, type, SettingValue variant, default, min, max, units, clamped, animatable, label)`.
-/// The table order is the canonical serialization order; keep entries in
-/// `docs/spec/04-formats-settings.md` table order.
+/// The table order is the canonical serialization order matching C# declaration order.
 macro_rules! setting_scope {
     (
         $(#[$attr:meta])*
@@ -386,8 +384,7 @@ macro_rules! setting_scope {
             /// Clamps **every** numeric field to its inclusive range; returns
             /// how many changed.
             ///
-            /// This is the import-hardening policy (`docs/spec/04-formats-settings.md`
-            /// Q6/9.7): file loaders apply a file, then call this and log when
+            /// This is the import-hardening policy: file loaders apply a file, then call this and log when
             /// it reports `> 0`. The game's own JSON load does not clamp, so
             /// this is deliberately stricter than [`Self::set_by_key`].
             pub fn clamp_to_ranges(&mut self) -> usize {
@@ -829,7 +826,7 @@ macro_rules! material_fields {
         /// serialized: **Energy** (`energyDensity = 1.0`) and **Health**
         /// (`energyDensity = 0.25`). They are not part of any settings file and
         /// are hardcoded by the body/energy code (provenance: 2026-10-29 parity
-        /// runtime dump; see `docs/spec/04-formats-settings.md` section 3.4).
+        /// runtime dump and `Here/`).
         #[derive(Clone, Copy, Debug, PartialEq)]
         pub struct MaterialSettings {
             /// Plant matter parameters.
@@ -1558,7 +1555,7 @@ impl InterpolationType {
 
 /// One zone of a world/scenario (`ZoneSettings`; spec 3.5).
 ///
-/// The JSON keys are custom (see `docs/spec/04-formats-settings.md` 3.5):
+/// The JSON keys are custom (matching `Here/` `ZoneSettings`):
 /// `name`, `id`, `material`, `distribution`, `fertility`, `biomassDensity`,
 /// `pelletSize`, `renewBiomass` (presence = true), `movement`, `target`,
 /// `speed`, `posX`, `posY`, `radiusIsRelative`, `radius` (or `width`/`height`
@@ -2553,8 +2550,7 @@ impl Default for ChallengeParameters {
 mod tests {
     use super::*;
 
-    /// Every scenario-setting default, in canonical order, exactly as the
-    /// normative table in `docs/spec/04-formats-settings.md` section 3.3.
+    /// Every scenario-setting default, in canonical order matching `Here/`.
     const SCENARIO_DEFAULTS: &[(&str, SettingValue)] = &[
         ("backgroundMutationChance", SettingValue::Float(1.5_f32)),
         ("backgroundMutationVariance", SettingValue::Float(0.05_f32)),

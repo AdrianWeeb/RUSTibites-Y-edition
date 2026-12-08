@@ -1,7 +1,6 @@
 //! Scenario and save `.zip` bundles.
 //!
-//! Spec: `docs/spec/04-formats-settings.md` sections 5 (save bundle), 6
-//! (scenario bundle), 8.2; `docs/INTERFACES.md` section 8.
+//! Reference: `Here/SaveSystem.cs` (save/scenario bundles); `docs/INTERFACES.md` section 8.
 //!
 //! * [`load_scenario_bundle`] reads `scenario.info` + settings + bundled
 //!   templates and builds a core [`ScenarioData`] (zones/zone-groups/spawn

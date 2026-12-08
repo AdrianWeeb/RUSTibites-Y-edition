@@ -1,8 +1,8 @@
 //! World sensing: the world-derived brain inputs ([`crate::senses::SenseOutputs`]), field of
 //! view (FOV) math and pheromone-sensing math.
 //!
-//! Spec: `docs/spec/03-world-ecology.md` §3 (FieldOfView), §4 (Pherosense),
-//! Appendix B; interface contract: `docs/INTERFACES.md` §5/§6.
+//! Reference: `Here/` (`FieldOfView.cs`, `Pherosense.cs`);
+//! interface contract: `docs/INTERFACES.md` §5/§6.
 //!
 //! # Split between world and body senses
 //!

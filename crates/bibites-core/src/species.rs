@@ -1,8 +1,7 @@
 //! Species registry, genetic distance and lineage bookkeeping.
 //!
 //! Port of `Here/SimulationScripts.BibiteScripts/Species.cs` and
-//! `Here/ManagementScripts/GlobalLineageManager.cs`; the authoritative write-up
-//! with source references is `docs/spec/01-brain-genetics.md` ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â§9.
+//! `Here/ManagementScripts/GlobalLineageManager.cs`.
 //!
 //! Speciation is **bookkeeping only** ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â it never feeds back into bibite
 //! behaviour. Assignment compares a bibite's genome+brain against each species'
@@ -2273,7 +2272,7 @@ fn capitalize(value: &str) -> String {
 }
 
 /// The gene-distance denominator for a gene, i.e. the editor maximum
-/// (`docs/spec/01-brain-genetics.md` ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â§9.1). Exposed so `bibites-io` can share
+/// (`GlobalLineageManager.cs`). Exposed so `bibites-io` can share
 /// validation of `speciesData.json` templates.
 pub fn gene_distance_denominator(gene: Gene) -> f32 {
     gene.def().max

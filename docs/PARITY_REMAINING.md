@@ -3,7 +3,7 @@
 Single prioritized tracking board for remaining simulation, format, and viewer/UI parity gaps against *The Bibites* `0.6.3.1`.
 
 - **Historical chronological log:** [`archive/PARITY_REMAINING_LOG.md`](archive/PARITY_REMAINING_LOG.md)
-- **Original source audits:** [`PARITY_AUDIT_SOURCE.md`](PARITY_AUDIT_SOURCE.md), [`PARITY_AUDIT_UI.md`](PARITY_AUDIT_UI.md)
+- **Original source audits:** [`archive/PARITY_AUDIT_SOURCE.md`](archive/PARITY_AUDIT_SOURCE.md), [`archive/PARITY_AUDIT_UI.md`](archive/PARITY_AUDIT_UI.md)
 - **Intentional divergences:** [`DEVIATIONS.md`](DEVIATIONS.md)
 
 > [!NOTE]

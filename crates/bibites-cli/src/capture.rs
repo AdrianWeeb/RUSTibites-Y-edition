@@ -135,7 +135,7 @@ pub fn settings_hash(settings: &serde_json::Value) -> String {
                     hasher.update(b"b");
                     hasher.update([u8::from(flag)]);
                 } else if let Some(integer) = value.as_i64() {
-                    // Game integer settings are i32 (docs/spec/04); the Python
+                    // Game integer settings are i32 (see `Here/SettingScripts/`); the Python
                     // harness packs them as `<i`, so out-of-range values are a
                     // capture-side error.
                     debug_assert!(

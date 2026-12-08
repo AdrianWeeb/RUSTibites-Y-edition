@@ -1389,6 +1389,59 @@ mod tests {
             "brain runtime state differs after batch step"
         );
     }
+
+    #[test]
+    fn mutate_neurons_subtracts_add_chance_before_removal_check() {
+        // Case 1: normalized settings with neuron_remove_chance <= neuron_add_chance / 2.
+        // Vanilla 0.6.3.1 subtracted neuron_remove_chance twice, giving 0% removal;
+        // the fixed partition must trigger removal at ~5%.
+        let mut settings = TestSettings::new();
+        settings.brain.neuron_default_chance = 0.75;
+        settings.brain.neuron_change_chance = 0.10;
+        settings.brain.neuron_add_chance = 0.10;
+        settings.brain.neuron_remove_chance = 0.05;
+
+        let base = starter_with_hidden(NodeType::TanH, 0.0, &[(0, 1.0)], &[(0, 1.0)]);
+        let mut rng = Rng::from_seed(0xBAD_C0DE);
+        let trials = 10_000_usize;
+        let mut removals = 0_usize;
+        let mut split_disabled = Vec::new();
+        for _ in 0..trials {
+            let mut brain = base.clone();
+            split_disabled.clear();
+            brain.mutate_neurons(&mut rng, &settings, 0.05, 0.75, &mut split_disabled);
+            if brain.hidden_count() < base.hidden_count() {
+                removals += 1;
+            }
+        }
+        let rate = removals as f64 / trials as f64;
+        assert!(
+            (0.035..=0.065).contains(&rate),
+            "expected ~5% neuron removal rate, got {:.4} ({removals}/{trials})",
+            rate
+        );
+
+        // Case 2: unnormalized settings with sum < 1.0 and neuron_remove_chance == 0.0.
+        // Keeping the final `if u < s.neuron_remove_chance()` guard ensures no removal occurs.
+        settings.brain.neuron_default_chance = 0.50;
+        settings.brain.neuron_change_chance = 0.10;
+        settings.brain.neuron_add_chance = 0.10;
+        settings.brain.neuron_remove_chance = 0.0;
+
+        let mut removals_when_zero = 0_usize;
+        for _ in 0..2_000 {
+            let mut brain = base.clone();
+            split_disabled.clear();
+            brain.mutate_neurons(&mut rng, &settings, 0.05, 0.75, &mut split_disabled);
+            if brain.hidden_count() < base.hidden_count() {
+                removals_when_zero += 1;
+            }
+        }
+        assert_eq!(
+            removals_when_zero, 0,
+            "neuron_remove_chance == 0.0 must never remove neurons even when chances sum < 1.0"
+        );
+    }
 }
 
 #[cfg(test)]

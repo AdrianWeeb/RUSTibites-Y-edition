@@ -1,8 +1,7 @@
 //! NEAT neural network: node/connection model, CSR execution, mutation, distance.
 //!
 //! Faithful port of `Here/SimulationScripts.BibiteScripts/NEATBrain.cs`; the
-//! authoritative write-up with line-by-line references is
-//! `docs/spec/01-brain-genetics.md`.
+//! authoritative reference is `Here/` (`NEATBrain.cs`, `Node.cs`, `Synapse.cs`).
 //!
 //! # Execution model
 //!
@@ -43,7 +42,7 @@ pub const HERDING_OUTPUT_NODE: usize = FIRST_OUTPUT + 2;
 /// `crates/bibites-cli/examples`). The port copies the literal. (`AddSynapse`, `:694`, does compare with `NInputs + 2`, and does not create such a synapse.)
 pub const HERDING_SKIPPED_NODE: usize = 2;
 /// Default brain period (s) at the game's default settings: `brain_tps/sim_tps`
-/// = `2/30` (`docs/spec/01-brain-genetics.md` ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â§3.1).
+/// = `2/30` (`NEATBrain.cs`).
 pub const DEFAULT_BRAIN_PERIOD: f32 = 2.0 / 30.0;
 /// Bit of an [`Input`] inside [`Brain::used_input_mask`].
 #[inline]
@@ -714,7 +713,7 @@ pub struct NodeRuntimeState {
 /// Serialized node record (the `.bb8` node object, or the `.bb8template` subset
 /// when `value`/`last_input`/`last_output` are zero and `desc` is `None`).
 ///
-/// See `docs/spec/01-brain-genetics.md` ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â§1.2 and ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â§10.1 for the JSON mapping.
+/// See `Here/` (`NEATBrain.cs` / `Node.cs`) for the JSON mapping.
 #[derive(Clone, Debug, PartialEq)]
 pub struct NodeRecord {
     /// Activation function.
@@ -3131,9 +3130,13 @@ impl Brain {
             self.add_neuron(rng, split_disabled);
             return;
         }
-        // Decompiled quirk (`NEATBrain.cs:835-843`, spec ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â§8.6 / Q9): the removal
-        // chance is subtracted before the test; the final `else` is dead code.
-        u -= s.neuron_remove_chance();
+        // Vanilla 0.6.3.1 (`NEATBrain.cs:664`) mistakenly subtracted
+        // `neuronRemoveChance` here instead of `neuronAddChance`, cutting the
+        // effective removal rate to `max(0, min(p_r, 2*p_r - p_a))` (0% when
+        // `p_r <= p_a / 2`). Fixed per D31; keep the final `if` guard so
+        // unnormalized settings (sum < 1.0 or `neuron_remove_chance == 0.0`)
+        // do not fall through into removal.
+        u -= s.neuron_add_chance();
         if u < s.neuron_remove_chance() {
             self.remove_neuron(rng);
         }
@@ -3418,7 +3421,7 @@ impl Brain {
     }
 
     /// Genetic distance between two brains, as used for speciation
-    /// (`docs/spec/01-brain-genetics.md` ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â§9.1).
+    /// (`NEATBrain.cs`).
     ///
     /// `self` plays the role of the species template and `other` the individual,
     /// so the metric is asymmetric when weights differ (the weight-distance

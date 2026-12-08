@@ -1,5 +1,4 @@
-//! Plant/meat pellets, matter, decay and materials (spec
-//! `docs/spec/03-world-ecology.md` §2).
+//! Plant/meat pellets, matter, decay and materials (`Here/MatterPellet.cs`).
 //!
 //! This module is the authoritative model of the game's "matter" concept:
 //!

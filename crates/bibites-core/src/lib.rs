@@ -36,7 +36,7 @@
 //! ## Fidelity policy
 //!
 //! Equations, constants, defaults and update order follow the decompiled
-//! original (`Z:\RUSTibites\Here`) as documented in `docs/spec/`. Physics is
+//! 0.6.3.1 C# reference (`Here/`). Physics is
 //! the one intentional divergence: a purpose-built solver replaces Unity's
 //! Box2D for speed, aiming for behaviourally equivalent results rather than
 //! contact-identical trajectories.
@@ -57,7 +57,7 @@ pub mod rng;
 
 // ---------------------------------------------------------------------------
 // Domain modules. The table in the crate docs lists the owner of each file.
-// Implemented modules; the subsystem specs under `docs/spec/` define behaviour.
+// Implemented modules; behaviour follows `Here/` and `docs/specs/`.
 // ---------------------------------------------------------------------------
 
 /// NEAT neural network: topology, activations, execution. Owner: brain-dev.

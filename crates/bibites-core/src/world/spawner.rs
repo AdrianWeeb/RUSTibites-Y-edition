@@ -759,7 +759,7 @@ impl World {
         report
     }
 
-    /// **Canonical tick** (`docs/spec/03-world-ecology.md` §9.2).
+    /// **Canonical tick** (`docs/INTERFACES.md` §6, `Here/`).
     ///
     /// Order: clock → tools positioning/phero towers → zones → world sensing
     /// (FOV on the look-up/sense throttles, pheromone sensing every tick) →

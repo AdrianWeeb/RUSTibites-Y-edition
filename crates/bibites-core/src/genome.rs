@@ -2,7 +2,7 @@
 //!
 //! This is a faithful port of `Here/SimulationScripts.BibiteScripts/BibiteGenes.cs`
 //! and `Here/SettingScripts/BibiteEditorSettings.cs`; every constant carries a
-//! source reference (see `docs/spec/01-brain-genetics.md` §7/§8).
+//! source reference in `Here/`.
 //!
 //! * [`crate::genome::Gene`] enumerates the 35 genes in the game's exact array order.
 //! * [`crate::genome::Genome`] is a plain `[f32; 35]` plus the derived formulas body/world need.
@@ -188,7 +188,7 @@ pub const ALL_GENES: [Gene; N_GENES] = {
 /// Static definition of one gene: editor range, default, display metadata.
 ///
 /// Values are ported from `Here/SettingScripts/BibiteEditorSettings.cs`
-/// (the `geneSettings` list) and `docs/spec/01-brain-genetics.md` §7.1.
+/// (the `geneSettings` list).
 #[derive(Clone, Copy, Debug)]
 pub struct GeneDef {
     /// JSON / enum name (`"LayTime"`, …).
@@ -218,8 +218,7 @@ impl GeneDef {
 
 /// The 35 gene definitions, indexed by [`crate::genome::Gene`] discriminant.
 ///
-/// Source: `Here/SettingScripts/BibiteEditorSettings.cs:11-572`; see
-/// `docs/spec/01-brain-genetics.md` §7.1 for the rendered table.
+/// Source: `Here/SettingScripts/BibiteEditorSettings.cs:11-572`.
 pub const GENE_DEFS: [GeneDef; N_GENES] = [
     GeneDef {
         name: "LayTime",
