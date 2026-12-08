@@ -1,8 +1,8 @@
 //! Scenario world tools: radiation towers, pheromone towers, colour killers and
 //! the Red Death bloom.
 //!
-//! Spec: `docs/spec/03-world-ecology.md` §6 (tools), §7 (shade/Red Death),
-//! Appendix B; interface contract: `docs/INTERFACES.md` §6/§7.
+//! Reference: `Here/` (world tools, shade/Red Death, ColorKiller, RadTower);
+//! interface contract: `docs/INTERFACES.md` §6/§7.
 //!
 //! # Layering
 //!

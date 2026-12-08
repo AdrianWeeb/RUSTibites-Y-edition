@@ -4,9 +4,8 @@
 //! This module deliberately has **no dependency on the genome, brain, stores or
 //! the settings façade**. Callers pass primitive parameter structs
 //! ([`crate::body::BodySettings`], [`crate::body::BodyParams`], [`crate::body::GrowthGenes`]). B2 wires these to
-//! `genome.rs`/`settings.rs`; the formulas here are exactly the ones in
-//! `docs/spec/02-body-organs-physics.md` and are unit-tested against its
-//! worked starter-bibite numbers.
+//! `genome.rs`/`settings.rs`; the formulas here follow `Here/` (`BibiteBody.cs`
+//! and organ scripts) and are unit-tested against starter-bibite numbers.
 //!
 //! Unity reference anchors (from `Here/`):
 //! * `BibiteBody.cs` — the hub this mirrors.

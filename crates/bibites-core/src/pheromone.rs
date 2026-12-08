@@ -1,5 +1,4 @@
-//! Pheromone spots, emission and dissipation (spec
-//! `docs/spec/03-world-ecology.md` §4–§5).
+//! Pheromone spots, emission and dissipation (`Here/Pheromone*.cs`).
 //!
 //! The world contains three independent pheromone channels (red, green, blue)
 //! as `PheromoneSpot` objects. A spot stores a heading and one strength per

@@ -1,8 +1,8 @@
 //! Zones: geometry, plant biomass production, pellet spawning, zone movement,
 //! initial seeding and scenario zone-group expansion.
 //!
-//! Spec: `docs/spec/03-world-ecology.md` §1 (zone model), §1.4 (production loop),
-//! §1.5 (spawn distributions), §1.6 (the 10 s `pelletBiomass` recount lag),
+//! Reference: `Here/Zone.cs` (zone model, production loop, spawn distributions,
+//! and the 10 s `pelletBiomass` recount lag),
 //! §1.7 (movement/bounds), §1.8 (zone lists/groups), §8.2 (initial seeding) and
 //! Appendix A (Default.zip worked example).
 //!

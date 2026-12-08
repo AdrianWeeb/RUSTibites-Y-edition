@@ -3,7 +3,7 @@
 //!
 //! Like [`crate::body`] this module has **no store/genome/brain/settings
 //! dependency**; callers pass primitive parameter structs. All formulas follow
-//! `docs/spec/02-body-organs-physics.md` and cite the decompiled source in the
+//! the decompiled 0.6.3.1 C# reference (`Here/`) cited in the
 //! doc comments. `f32` only, allocation-free, deterministic (no randomness).
 //!
 //! B2 will hold one of each state struct per bibite and call the `update`

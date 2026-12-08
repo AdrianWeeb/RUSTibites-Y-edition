@@ -3940,7 +3940,7 @@ mod tests {
         );
     }
 
-    /// Starter bibite parameters from `docs/spec/02` §3.6.
+    /// Starter bibite parameters matching the default game values (`Here/`).
     fn starter_params() -> (BodyParams, BodySettings) {
         let settings = BodySettings::default();
         let params = BodyParams::from_genes(1.0, 180.0, 75.0, 0.066_844_9 / 13.101_6, &settings);

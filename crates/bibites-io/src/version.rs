@@ -8,8 +8,7 @@
 //! smaller one.
 //!
 //! The version written to newly exported files is [`PRESENT`] (`"0.6.3.1"`, the
-//! installed game, confirmed by the parity bridge). See
-//! `docs/spec/04-formats-settings.md` section 8.1.
+//! installed game, confirmed by the parity bridge).
 
 use core::cmp::Ordering;
 use core::fmt;

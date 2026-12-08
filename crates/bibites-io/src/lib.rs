@@ -7,7 +7,7 @@
 //! `.bb8`/`.bb8template` genomes and templates (with the game's version
 //! migrations), `.bb8settings` (scenario/independent/material scopes), save
 //! `.zip` bundles, scenario `.zip` bundles and the `WorldContents` bridge that
-//! hands plain records to `bibites-core`. See `docs/spec/04-formats-settings.md`
+//! hands plain records to `bibites-core`. See `docs/INTERFACES.md`
 //! and `docs/API.md`.
 //!
 //! ## Round-trip guarantees

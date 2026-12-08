@@ -151,7 +151,7 @@ def settings_hash(settings: dict) -> str:
 
     For each scope in ("scenario", "independent"), keys sorted:  key "=" tag payload ";" then "}"
     tags: b + 1 byte (bool), i + i32 LE (int), f + f32 LE (float).
-    Rust must use its setting types from docs/spec/04-formats-settings.md to pick the tag; when
+    Rust must use its setting types from `bibites-core::settings` (`Here/SettingScripts/`) to pick the tag; when
     in doubt compare byte values with compare.py --strict-settings instead of the hash.
     """
     h = hashlib.sha256()

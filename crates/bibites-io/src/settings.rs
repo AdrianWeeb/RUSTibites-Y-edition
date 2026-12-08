@@ -2,7 +2,7 @@
 //! settings animators, challenge trees, effective-settings precedence and the
 //! parity bridge `/settings` JSON.
 //!
-//! Spec: `docs/spec/04-formats-settings.md` sections 2, 3, 6, 7 and 9.2.
+//! Reference: `Here/SettingScripts/` and `docs/INTERFACES.md`.
 //!
 //! ## Two file shapes
 //!
