@@ -1243,10 +1243,9 @@ impl MenuState {
             HeldSlider::ColorHue(y0, y1) => {
                 let h = f32::from(y1) - f32::from(y0);
                 h > 0.0
-                    && self
-                        .color_picker
-                        .as_mut()
-                        .is_some_and(|picker| picker.set_hue_fraction((point.y - f32::from(y0)) / h))
+                    && self.color_picker.as_mut().is_some_and(|picker| {
+                        picker.set_hue_fraction((point.y - f32::from(y0)) / h)
+                    })
             }
             HeldSlider::ColorAlpha(x0, x1) => {
                 let w = f32::from(x1) - f32::from(x0);

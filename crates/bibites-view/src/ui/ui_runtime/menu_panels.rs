@@ -956,7 +956,11 @@ fn emit_color_picker_modal(
         Vec2::new(panel_w + 6.0 * s, panel_h + 6.0 * s),
         [34, 34, 42, 255],
     );
-    frame.rect(Vec2::new(px, py), Vec2::new(panel_w, panel_h), [224, 224, 228, 255]);
+    frame.rect(
+        Vec2::new(px, py),
+        Vec2::new(panel_w, panel_h),
+        [224, 224, 228, 255],
+    );
 
     let title = crate::user_settings::DEFS
         .get(picker.setting_index)
@@ -1144,11 +1148,7 @@ fn emit_color_picker_modal(
         Vec2::new(swatch_w, swatch_h),
         [200, 200, 204, 255],
     );
-    frame.rect(
-        Vec2::new(sv_x, row_y),
-        Vec2::new(swatch_w, swatch_h),
-        rgba,
-    );
+    frame.rect(Vec2::new(sv_x, row_y), Vec2::new(swatch_w, swatch_h), rgba);
 
     let hex_x = sv_x + swatch_w + 14.0 * s;
     let hex_w = bar_w - swatch_w - 14.0 * s;
