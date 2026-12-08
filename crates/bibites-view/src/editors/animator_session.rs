@@ -485,8 +485,8 @@ impl Session {
             rect[3] - cursor[1] / env.scale,
         ];
         if !drag.dragging {
-            let moved = (raw_local[0] - drag.press_local[0])
-                .hypot(raw_local[1] - drag.press_local[1]);
+            let moved =
+                (raw_local[0] - drag.press_local[0]).hypot(raw_local[1] - drag.press_local[1]);
             if moved <= POINT_DRAG_THRESHOLD_REF_PX {
                 return;
             }
