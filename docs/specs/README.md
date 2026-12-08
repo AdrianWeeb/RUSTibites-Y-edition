@@ -3,7 +3,7 @@
 Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`template/SPEC-000-Template.md`](template/SPEC-000-Template.md).
 `docs/spec/` (singular) contiene las specs históricas por módulo y no se mezcla con este índice.
 
-**Foco actual:** `SPEC-001`–`SPEC-022`, `SPEC-024`–`SPEC-028`, `SPEC-030` y `SPEC-031` cerradas. Sin specs activas (`SPEC-029` queda en `borrador` para la futura fase de optimización). Una etapa o spec por chat.
+**Foco actual:** `SPEC-001`–`SPEC-022` y `SPEC-024`–`SPEC-031` cerradas. Sin specs activas (`SPEC-032` en `borrador`). Una etapa o spec por chat.
 
 | Spec | Título | Estado | Ítem de `PARITY_REMAINING.md` |
 |---|---|---|---|
@@ -34,7 +34,7 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-026](SPEC-026-DenseBroadphaseAndGrabCollision.md) | DenseBroadphaseAndGrabCollision | cerrada | — (reporte del usuario, colisiones densas y agarres) |
 | [SPEC-027](SPEC-027-VanillaBugfixesSafe.md) | VanillaBugfixesSafe | cerrada | — (cacería de bugs vanilla sin impacto en ecología) |
 | [SPEC-028](SPEC-028-VanillaSimBugfixes.md) | VanillaSimBugfixes | cerrada | — (cacería de bugs vanilla: `Phero3Heading` y color más cercano) |
-| [SPEC-029](SPEC-029-PherosenseCadencePerf.md) | PherosenseCadencePerf | borrador | — (optimización diferida, fuera de la jornada actual) |
+| [SPEC-029](SPEC-029-PherosenseCadencePerf.md) | PherosenseCadencePerf | cerrada | — (cerrada sin cambios: sin beneficio medido, D1) |
 | [SPEC-030](SPEC-030-CwdAssetsAndSaveNBibites.md) | CwdAssetsAndSaveNBibites | cerrada | — (reporte del usuario: CWD del `.exe` y `nBibites` en saves) |
 | [SPEC-031](SPEC-031-ScenarioSaverFormPolish.md) | ScenarioSaverFormPolish | cerrada | — (reporte del usuario: Save Scenario wrap, `ResetToPreview` y preview) |
 | [SPEC-032](SPEC-032-FertilityBackgroundGridParity.md) | FertilityBackgroundGridParity | borrador | — (UI Preferences / Background: color picker, fertilidad, fondo y grilla) |

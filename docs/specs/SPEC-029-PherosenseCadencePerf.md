@@ -1,6 +1,6 @@
 # SPEC-029 — PherosenseCadencePerf
 
-- **Estado:** borrador
+- **Estado:** cerrada (sin cambios de código)
 - **Rama:** `perf/spec-029-pherosense-cadence` (desde `develop`)
 - **Ítem:** — (optimización diferida, fuera de la jornada actual de cacería de bugs)
 
@@ -35,7 +35,8 @@ Referencia en Rust: `crates/bibites-core/src/senses.rs` (`PheroSenses`, `pending
 - [ ] `scripts\check.ps1` exit 0
 - [ ] Invariantes de `AGENTS.md` auditadas
 - [ ] `docs/DEVIATIONS.md` y `docs/CHANGELOG.md` actualizados
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
 Borrador creado al separar la cadencia de `Pherosense` de `SPEC-028` para la futura fase de optimización.
+Cerrada sin cambios de código por decisión del usuario (D1): probado que reducir la cadencia de `Pherosense` no aporta beneficio medible que justifique introducir deriva respecto a 0.6.3.1.
