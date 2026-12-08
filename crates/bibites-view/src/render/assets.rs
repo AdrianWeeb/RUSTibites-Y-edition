@@ -536,6 +536,30 @@ impl GameAssets {
     }
 
     /// Loads a manifest and all assets it references from `root`.
+    /// Minimal synthetic asset pack for unit tests that do not need extracted game PNGs.
+    #[cfg(test)]
+    #[must_use]
+    pub fn empty_for_tests() -> Self {
+        Self {
+            root: PathBuf::new(),
+            part_sizes: Vec::new(),
+            egg_sizes: Vec::new(),
+            pellet_sizes: Vec::new(),
+            atlases: Vec::new(),
+            sheets: HashMap::new(),
+            egg_sprites: Vec::new(),
+            plant_sprites: Vec::new(),
+            meat_sprites: Vec::new(),
+            tool_sprites: ToolSprites::default(),
+            bibite_layout: BibiteLayout::default(),
+            camera: CameraDefaults::default(),
+            parameters: Parameters::default(),
+            tint_mode: TintMode::Multiply,
+            background: BackgroundStyle::default(),
+            fallback_cache: std::sync::RwLock::new(HashMap::new()),
+        }
+    }
+
     pub fn load(root: &Path) -> Result<Self, String> {
         let manifest_path = root.join("manifest.json");
         let manifest_text = std::fs::read_to_string(&manifest_path)

@@ -1295,4 +1295,57 @@ mod tests {
         assert_eq!(again.number("Fine Grid Line Width"), 10.0);
         let _ = std::fs::remove_dir_all(path.parent().expect("dir"));
     }
+
+    #[test]
+    fn color_display_formats_hex_by_allow_alpha_and_picks_hsv_v_contrast() {
+        let (mut settings, path) = fresh("color-hex-contrast");
+        let fertility = index_of("Fertility Color").expect("Fertility Color");
+        let bg = index_of("Background Color").expect("Background Color");
+        assert_eq!(UserSettings::color_allows_alpha(fertility), Some(true));
+        assert_eq!(UserSettings::color_allows_alpha(bg), Some(false));
+
+        // Even at alpha == 255, `allow_alpha: true` formats `#RRGGBBAA` (SettingsColorPicker.cs:89-95).
+        settings.set(fertility, Value::Color([11, 128, 0, 255]));
+        assert_eq!(settings.display(fertility), "#0B8000FF");
+        settings.set(fertility, Value::Color([11, 128, 0, 128]));
+        assert_eq!(settings.display(fertility), "#0B800080");
+
+        // `allow_alpha: false` always formats `#RRGGBB`.
+        settings.set(bg, Value::Color([0, 0, 48, 255]));
+        assert_eq!(settings.display(bg), "#000030");
+
+        // `HSV.V > 0.5` -> black text, `HSV.V <= 0.5` -> white text.
+        assert_eq!(
+            color_text_contrast([127, 127, 127, 255]),
+            [255, 255, 255, 255]
+        );
+        assert_eq!(color_text_contrast([128, 0, 0, 255]), [0, 0, 0, 255]);
+        assert_eq!(color_text_contrast([0, 0, 48, 255]), [255, 255, 255, 255]);
+        assert_eq!(color_text_contrast([231, 155, 0, 255]), [0, 0, 0, 255]);
+        let _ = std::fs::remove_dir_all(path.parent().expect("dir"));
+    }
+
+    #[test]
+    fn grid_step_sliders_use_log10_scale_and_update_background_style() {
+        let (mut settings, path) = fresh("grid-log10");
+        let step1 = index_of("Fine Grid Step").expect("Fine Grid Step");
+        let step2 = index_of("Coarse Grid Step Factor").expect("Coarse Grid Step Factor");
+
+        // Fraction 0.5 on 10..1000 log10 -> 100; on 10..100 log10 -> ~32.
+        settings.set(step1, Value::Number(10.0));
+        assert!(settings.set_fraction(step1, 0.5));
+        assert_eq!(settings.number("Fine Grid Step"), 100.0);
+        assert!((settings.fraction(step1) - 0.5).abs() < 1e-4);
+
+        assert!(settings.set_fraction(step2, 0.5));
+        assert_eq!(settings.number("Coarse Grid Step Factor"), 32.0);
+
+        let mut style = crate::assets::BackgroundStyle::default();
+        settings.apply_grid(&mut style);
+        assert_eq!(style.fine_step, 100.0);
+        assert_eq!(style.coarse_step, 3200.0);
+        assert_eq!(style.fine_color, [255, 255, 255, 64]);
+        assert_eq!(style.coarse_color, [255, 255, 255, 102]);
+        let _ = std::fs::remove_dir_all(path.parent().expect("dir"));
+    }
 }

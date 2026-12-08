@@ -5675,3 +5675,78 @@ fn saver_form_aligns_preview_pixels_inside_frame_at_ui_scales() {
     }
     crate::ui::set_ui_scale_settings(true, 1.0, 1.0);
 }
+
+#[test]
+fn color_picker_swatch_tints_fill_node_without_orange_residual() {
+    let Some((runtime, _app, _atlas)) = default_fixture() else {
+        return;
+    };
+    let Some(mut ui) = crate::ui::UiAssets::discover().ok().flatten() else {
+        return;
+    };
+    let _ = crate::load_native_sprite_manifest(&mut ui);
+    let mut menu = crate::menu::MenuState::new(None, std::path::Path::new("."));
+    menu.open_view_for_capture(crate::menu::MenuView::Settings);
+    let fertility_idx = crate::user_settings::index_of("Fertility Color").expect("Fertility Color");
+    let bg_idx = crate::user_settings::index_of("Background Color").expect("Background Color");
+    // Reset to exact vanilla defaults (#0B8000FF and #000030FF) so host PlayerPrefs cannot interfere.
+    menu.menu_command(crate::ui::MenuCommand::SettingReset(fertility_idx as u16));
+    menu.menu_command(crate::ui::MenuCommand::SettingReset(bg_idx as u16));
+
+    let frame = runtime
+        .build_menu_view_frame(&menu, &ui, 1920.0, 1080.0, None)
+        .expect("settings graphics frame");
+
+    // Swatch fill (`colorImage`) carries the live colours; the captured orange `#E79B00` must not leak through.
+    let has_fertility = frame.draws.iter().any(|draw| {
+        matches!(
+            draw,
+            UiDraw::NineSlice {
+                tint: [11, 128, 0, 255],
+                ..
+            }
+        )
+    });
+    let has_bg = frame.draws.iter().any(|draw| {
+        matches!(
+            draw,
+            UiDraw::NineSlice {
+                tint: [0, 0, 48, 255],
+                ..
+            }
+        )
+    });
+    let has_orange_residual = frame.draws.iter().any(|draw| {
+        matches!(
+            draw,
+            UiDraw::NineSlice { tint: [r, g, b, _], .. }
+                if *r >= 220 && (145..=165).contains(g) && *b <= 10
+        )
+    });
+    assert!(has_fertility, "Fertility Color swatch fill missing");
+    assert!(has_bg, "Background Color swatch fill missing");
+    assert!(
+        !has_orange_residual,
+        "captured orange tint leaked onto colorImage"
+    );
+
+    // Clicking `ColorDisplay` must emit `SettingColorOpen`, never `Unavailable(4)`.
+    let has_open_hit = frame.hits.iter().any(|(_, pos, size)| {
+        matches!(
+            frame.action_at(*pos + *size * 0.5),
+            Some(UiAction::Menu(crate::ui::MenuCommand::SettingColorOpen(i)))
+                if usize::from(i) == fertility_idx
+        )
+    });
+    let has_unavailable = frame.hits.iter().any(|(_, pos, size)| {
+        matches!(
+            frame.action_at(*pos + *size * 0.5),
+            Some(UiAction::Menu(crate::ui::MenuCommand::Unavailable(4)))
+        )
+    });
+    assert!(has_open_hit, "ColorDisplay should emit SettingColorOpen");
+    assert!(
+        !has_unavailable,
+        "Unavailable(4) should be gone for ColorDisplay"
+    );
+}
