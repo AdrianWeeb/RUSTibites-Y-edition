@@ -2281,17 +2281,19 @@ impl RuntimeUi {
             set_active(node, false);
         }
         let refresh_rect = [preview_x + 2.0, content_top + 38.1, 26.0, 26.0];
-        if form.refresh.is_some()
-            && let Some(node) = find_mut(&mut root, &|n: &Node| n.name == "ResetToPreview")
-        {
-            set_rect(
-                node,
-                refresh_rect[0],
-                refresh_rect[1],
-                refresh_rect[2],
-                refresh_rect[3],
-            );
-            set_active(node, true);
+        if let Some(node) = find_mut(&mut root, &|n: &Node| n.name == "ResetToPreview") {
+            if form.refresh.is_some() {
+                set_rect(
+                    node,
+                    refresh_rect[0],
+                    refresh_rect[1],
+                    refresh_rect[0] + refresh_rect[2],
+                    refresh_rect[1] + refresh_rect[3],
+                );
+                set_active(node, true);
+            } else {
+                set_active(node, false);
+            }
         }
         // With a picture the "no preview" line goes.
         if form.picture.is_some()
@@ -2328,16 +2330,44 @@ impl RuntimeUi {
         ) else {
             return;
         };
-        frame.draws.extend(layer.draws);
         // The picture of the world inside the preview frame (the `Image` is inset by 10).
+        // Derive the box from the actual preview frame emitted by `replay_replacement` so
+        // it stays centred inside the border at any aspect ratio or UI scale.
+        let preview_frame = layer.draws.iter().rev().find_map(|draw| match draw {
+            UiDraw::NineSlice { pos, size, .. }
+                if (size.x - size.y).abs() <= 2.0 * scale && size.x >= 200.0 * scale =>
+            {
+                Some((*pos, *size))
+            }
+            _ => None,
+        });
+        frame.draws.extend(layer.draws);
         if let Some(texture) = form.picture.as_ref() {
+            let inset = 10.0 * scale;
+            let (pos, size) = preview_frame.map_or_else(
+                || {
+                    (
+                        Vec2::new(
+                            (preview_x + 10.0 + dx) * scale,
+                            (content_top + 38.1 + dy) * scale,
+                        ),
+                        Vec2::new(380.0 * scale, 380.0 * scale),
+                    )
+                },
+                |(frame_pos, frame_size)| {
+                    (
+                        Vec2::new(frame_pos.x + inset, frame_pos.y + inset),
+                        Vec2::new(
+                            (frame_size.x - 2.0 * inset).max(1.0),
+                            (frame_size.y - 2.0 * inset).max(1.0),
+                        ),
+                    )
+                },
+            );
             frame.draws.push(UiDraw::Pixels {
                 texture: std::sync::Arc::clone(texture),
-                pos: Vec2::new(
-                    (preview_x + 10.0 + dx) * scale,
-                    (content_top + 38.1 + dy) * scale,
-                ),
-                size: Vec2::new(380.0 * scale, 380.0 * scale),
+                pos,
+                size,
             });
         }
         let hit = |frame: &mut UiFrame, id: UiId, rect: [f32; 4], action: UiAction| {

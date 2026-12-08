@@ -5473,3 +5473,205 @@ fn every_tooltip_route_is_a_captured_node_and_only_the_workshop_has_no_screen() 
         .collect();
     assert_eq!(no_screen.len(), 28, "{no_screen:?}");
 }
+
+#[test]
+fn saver_form_wraps_long_description_within_box() {
+    let native = workspace_path("assets/game/ui_runtime_native.json.gz");
+    let Ok(runtime) = RuntimeUi::load_native(&native) else {
+        eprintln!("skipping: the native runtime dump is absent");
+        return;
+    };
+    let Ok(Some(mut ui)) = UiAssets::discover() else {
+        eprintln!("skipping: UI assets are absent");
+        return;
+    };
+    let _ = crate::load_native_sprite_manifest(&mut ui);
+    let long_desc = "3 islands, with different conditions, and a vast void separating them will allow rare migration events that get rarer as you increase the simulation size. The southern island will have large pellets and the eastern island normal pellets.";
+    let form = SaverForm {
+        name: "3 micro-lands",
+        description: long_desc,
+        focus: 0,
+        problem: None,
+        exists: true,
+        picture: None,
+        actions: [
+            UiAction::Consume,
+            UiAction::Consume,
+            UiAction::Consume,
+            UiAction::Consume,
+        ],
+        first_hit: 43_300,
+        refresh: None,
+    };
+    crate::ui::set_ui_scale_settings(true, 1.0, 1.0);
+    let mut frame = UiFrame::new(1.0);
+    runtime.emit_saver_form(&mut frame, &form, &ui, 1920.0, 1080.0, None);
+    let desc_lines: Vec<&str> = frame
+        .draws
+        .iter()
+        .filter_map(|draw| match draw {
+            UiDraw::Text { text, .. }
+                if text.contains("islands")
+                    || text.contains("migration")
+                    || text.contains("southern")
+                    || text.contains("pellets") =>
+            {
+                Some(text.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(
+        desc_lines.len() >= 3,
+        "long description must wrap into multiple lines, got: {desc_lines:?}"
+    );
+    for line in &desc_lines {
+        assert!(
+            line.len() < long_desc.len() / 2,
+            "wrapped line is still too long ({} chars): {line:?}",
+            line.len()
+        );
+    }
+}
+
+#[test]
+fn saver_form_hides_reset_to_preview_when_refresh_is_none() {
+    let native = workspace_path("assets/game/ui_runtime_native.json.gz");
+    let Ok(runtime) = RuntimeUi::load_native(&native) else {
+        eprintln!("skipping: the native runtime dump is absent");
+        return;
+    };
+    let Ok(Some(mut ui)) = UiAssets::discover() else {
+        eprintln!("skipping: UI assets are absent");
+        return;
+    };
+    let _ = crate::load_native_sprite_manifest(&mut ui);
+    crate::ui::set_ui_scale_settings(true, 1.0, 1.0);
+    let make = |refresh| {
+        let form = SaverForm {
+            name: "test",
+            description: "short",
+            focus: 0,
+            problem: None,
+            exists: false,
+            picture: None,
+            actions: [
+                UiAction::Consume,
+                UiAction::Consume,
+                UiAction::Consume,
+                UiAction::Consume,
+            ],
+            first_hit: 43_300,
+            refresh,
+        };
+        let mut frame = UiFrame::new(1.0);
+        runtime.emit_saver_form(&mut frame, &form, &ui, 1920.0, 1080.0, None);
+        frame
+    };
+    let without = make(None);
+    let with = make(Some(UiAction::Consume));
+    assert!(
+        with.draws.len() > without.draws.len(),
+        "refresh=Some must emit ResetToPreview draws beyond refresh=None ({} vs {})",
+        with.draws.len(),
+        without.draws.len()
+    );
+    let small_button_in_without = without.draws.iter().any(|draw| match draw {
+        UiDraw::NineSlice { size, .. } | UiDraw::Image { size, .. } => {
+            (size.x - 26.0).abs() < 2.0 && (size.y - 26.0).abs() < 2.0
+        }
+        _ => false,
+    });
+    assert!(
+        !small_button_in_without,
+        "ResetToPreview must not be drawn when refresh is None"
+    );
+}
+
+#[test]
+fn saver_form_aligns_preview_pixels_inside_frame_at_ui_scales() {
+    let native = workspace_path("assets/game/ui_runtime_native.json.gz");
+    let Ok(runtime) = RuntimeUi::load_native(&native) else {
+        eprintln!("skipping: the native runtime dump is absent");
+        return;
+    };
+    let Ok(Some(mut ui)) = UiAssets::discover() else {
+        eprintln!("skipping: UI assets are absent");
+        return;
+    };
+    let _ = crate::load_native_sprite_manifest(&mut ui);
+    let picture = std::sync::Arc::new(crate::ui::UiTexture {
+        width: 4,
+        height: 4,
+        rgba: vec![255; 4 * 4 * 4],
+    });
+    for (ui_scale, w, h) in [
+        (1.0_f32, 1920.0_f32, 1080.0_f32),
+        (0.75, 1920.0, 1080.0),
+        (0.75, 1920.0, 1055.0),
+    ] {
+        crate::ui::set_ui_scale_settings(true, 1.0, ui_scale);
+        let scale = UiFrame::scaler(w, h);
+        let form = SaverForm {
+            name: "test",
+            description: "short",
+            focus: 0,
+            problem: None,
+            exists: false,
+            picture: Some(std::sync::Arc::clone(&picture)),
+            actions: [
+                UiAction::Consume,
+                UiAction::Consume,
+                UiAction::Consume,
+                UiAction::Consume,
+            ],
+            first_hit: 43_300,
+            refresh: None,
+        };
+        let mut frame = UiFrame::new(scale);
+        runtime.emit_saver_form(&mut frame, &form, &ui, w, h, None);
+        let preview_box = frame
+            .draws
+            .iter()
+            .rev()
+            .find_map(|draw| match draw {
+                UiDraw::NineSlice { pos, size, .. }
+                    if (size.x - size.y).abs() <= 2.0 * scale && size.x >= 200.0 * scale =>
+                {
+                    Some((*pos, *size))
+                }
+                _ => None,
+            })
+            .expect("preview frame NineSlice");
+        let pixels_box = frame
+            .draws
+            .iter()
+            .rev()
+            .find_map(|draw| match draw {
+                UiDraw::Pixels { pos, size, .. } => Some((*pos, *size)),
+                _ => None,
+            })
+            .expect("preview UiDraw::Pixels");
+        let inset = 10.0 * scale;
+        assert!(
+            (pixels_box.0.x - (preview_box.0.x + inset)).abs() <= 1.5,
+            "scale {ui_scale} ({w}x{h}): pixels x={} vs frame x+inset={}",
+            pixels_box.0.x,
+            preview_box.0.x + inset
+        );
+        assert!(
+            (pixels_box.0.y - (preview_box.0.y + inset)).abs() <= 1.5,
+            "scale {ui_scale} ({w}x{h}): pixels y={} vs frame y+inset={}",
+            pixels_box.0.y,
+            preview_box.0.y + inset
+        );
+        assert!(
+            (pixels_box.1.x - (preview_box.1.x - 2.0 * inset)).abs() <= 1.5
+                && (pixels_box.1.y - (preview_box.1.y - 2.0 * inset)).abs() <= 1.5,
+            "scale {ui_scale} ({w}x{h}): pixels size={:?} vs frame inner={:?}",
+            pixels_box.1,
+            preview_box.1 - Vec2::splat(2.0 * inset)
+        );
+    }
+    crate::ui::set_ui_scale_settings(true, 1.0, 1.0);
+}
