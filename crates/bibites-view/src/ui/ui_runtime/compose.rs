@@ -2294,7 +2294,7 @@ pub(super) fn emit_hit(context: &mut FrameContext<'_>, node: &Node, composed: Co
                 }
                 "ResetButton" => crate::ui::MenuCommand::SettingReset(index as u16),
                 "Slider" => crate::ui::MenuCommand::SettingSlide(index as u16, x0, x1),
-                "ColorDisplay" => crate::ui::MenuCommand::Unavailable(4),
+                "ColorDisplay" => crate::ui::MenuCommand::SettingColorOpen(index as u16),
                 _ => return None,
             };
             Some(UiAction::Menu(command))

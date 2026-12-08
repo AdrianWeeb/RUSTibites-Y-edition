@@ -128,6 +128,37 @@ impl MenuState {
                         self.slider_drag = Some(HeldSlider::Tps(index, x0, x1, grab));
                     }
                 }
+                if let crate::ui::MenuCommand::ColorPickerSv(x0, y0, x1, y1) = command {
+                    let w = f32::from(x1) - f32::from(x0);
+                    let h = f32::from(y1) - f32::from(y0);
+                    if w > 0.0
+                        && h > 0.0
+                        && let Some(picker) = self.color_picker.as_mut()
+                    {
+                        let s = (point.x - f32::from(x0)) / w;
+                        let v = 1.0 - (point.y - f32::from(y0)) / h;
+                        picker.set_sv(s, v);
+                        self.slider_drag = Some(HeldSlider::ColorSv(x0, y0, x1, y1));
+                    }
+                }
+                if let crate::ui::MenuCommand::ColorPickerHue(y0, y1) = command {
+                    let h = f32::from(y1) - f32::from(y0);
+                    if h > 0.0
+                        && let Some(picker) = self.color_picker.as_mut()
+                    {
+                        picker.set_hue_fraction((point.y - f32::from(y0)) / h);
+                        self.slider_drag = Some(HeldSlider::ColorHue(y0, y1));
+                    }
+                }
+                if let crate::ui::MenuCommand::ColorPickerAlpha(x0, x1) = command {
+                    let w = f32::from(x1) - f32::from(x0);
+                    if w > 0.0
+                        && let Some(picker) = self.color_picker.as_mut()
+                    {
+                        picker.set_alpha_fraction((point.x - f32::from(x0)) / w);
+                        self.slider_drag = Some(HeldSlider::ColorAlpha(x0, x1));
+                    }
+                }
                 let outcome = self.menu_command(command);
                 if outcome != MenuAction::None {
                     result = outcome;
@@ -188,6 +219,10 @@ impl MenuState {
     /// Enter in a native panel: start / load / select, or go back for static panels.
     pub fn native_enter(&mut self) -> MenuAction {
         use crate::ui::MenuCommand;
+        if self.color_picker.is_some() {
+            self.color_picker_submit();
+            return MenuAction::None;
+        }
         match self.view {
             MenuView::NewGame => self.menu_command(MenuCommand::StartSimulation),
             MenuView::LoadGame => self.menu_command(MenuCommand::LoadSelected),
@@ -1154,7 +1189,11 @@ impl MenuState {
         matches!(
             frame.action_at(point),
             Some(crate::ui::UiAction::Menu(
-                crate::ui::MenuCommand::SettingSlide(..) | crate::ui::MenuCommand::TpsSlide(..)
+                crate::ui::MenuCommand::SettingSlide(..)
+                    | crate::ui::MenuCommand::TpsSlide(..)
+                    | crate::ui::MenuCommand::ColorPickerSv(..)
+                    | crate::ui::MenuCommand::ColorPickerHue(..)
+                    | crate::ui::MenuCommand::ColorPickerAlpha(..)
             ))
         )
     }
@@ -1189,7 +1228,82 @@ impl MenuState {
                 self.tps_set_fraction(index, (point.x - grab - f32::from(x0)) / span);
                 self.tps_values[index] != before
             }
+            HeldSlider::ColorSv(x0, y0, x1, y1) => {
+                let w = f32::from(x1) - f32::from(x0);
+                let h = f32::from(y1) - f32::from(y0);
+                w > 0.0
+                    && h > 0.0
+                    && self.color_picker.as_mut().is_some_and(|picker| {
+                        picker.set_sv(
+                            (point.x - f32::from(x0)) / w,
+                            1.0 - (point.y - f32::from(y0)) / h,
+                        )
+                    })
+            }
+            HeldSlider::ColorHue(y0, y1) => {
+                let h = f32::from(y1) - f32::from(y0);
+                h > 0.0
+                    && self
+                        .color_picker
+                        .as_mut()
+                        .is_some_and(|picker| picker.set_hue_fraction((point.y - f32::from(y0)) / h))
+            }
+            HeldSlider::ColorAlpha(x0, x1) => {
+                let w = f32::from(x1) - f32::from(x0);
+                w > 0.0
+                    && self.color_picker.as_mut().is_some_and(|picker| {
+                        picker.set_alpha_fraction((point.x - f32::from(x0)) / w)
+                    })
+            }
         }
+    }
+
+    /// The open colour picker modal, if any.
+    #[must_use]
+    pub fn color_picker(&self) -> Option<&ColorPickerState> {
+        self.color_picker.as_ref()
+    }
+
+    /// Whether the colour picker modal is currently open.
+    #[must_use]
+    pub fn color_picker_open(&self) -> bool {
+        self.color_picker.is_some()
+    }
+
+    /// Types a character into the colour picker's hex input box when focused.
+    pub fn color_picker_type(&mut self, ch: char) -> bool {
+        self.color_picker
+            .as_mut()
+            .is_some_and(|picker| picker.push_hex_char(ch))
+    }
+
+    /// Removes the last character from the colour picker's hex input box when focused.
+    pub fn color_picker_backspace(&mut self) -> bool {
+        self.color_picker
+            .as_mut()
+            .is_some_and(ColorPickerState::pop_hex_char)
+    }
+
+    /// Applies the colour picker's value to `UserSettings` and closes the modal (`SettingsColorPicker.Submit`).
+    pub fn color_picker_submit(&mut self) -> bool {
+        let Some(picker) = self.color_picker.take() else {
+            return false;
+        };
+        self.slider_drag = None;
+        self.user_settings.set(
+            picker.setting_index,
+            crate::user_settings::Value::Color(picker.current_rgba()),
+        );
+        true
+    }
+
+    /// Discards the colour picker edits, restoring the previous value and closing the modal (`SettingsColorPicker.Cancel`).
+    pub fn color_picker_cancel(&mut self) -> bool {
+        if self.color_picker.take().is_none() {
+            return false;
+        }
+        self.slider_drag = None;
+        true
     }
 
     /// The button was let go: no slider is held any more.
@@ -1850,6 +1964,36 @@ impl MenuState {
             MenuCommand::SettingSlide(index, x0, x1) => {
                 // The pointer position is applied by `click_native` (it knows the click).
                 let _ = (index, x0, x1);
+                MenuAction::None
+            }
+            MenuCommand::SettingColorOpen(index) => {
+                let idx = usize::from(index);
+                if let (Some(allow_alpha), crate::user_settings::Value::Color(color)) = (
+                    crate::user_settings::UserSettings::color_allows_alpha(idx),
+                    self.user_settings.get(idx),
+                ) {
+                    self.dropdown = None;
+                    self.slider_drag = None;
+                    self.color_picker = Some(ColorPickerState::open(idx, color, allow_alpha));
+                }
+                MenuAction::None
+            }
+            MenuCommand::ColorPickerSv(..)
+            | MenuCommand::ColorPickerHue(..)
+            | MenuCommand::ColorPickerAlpha(..)
+            | MenuCommand::ColorPickerBlocker => MenuAction::None,
+            MenuCommand::ColorPickerHexFocus => {
+                if let Some(picker) = self.color_picker.as_mut() {
+                    picker.hex_focused = true;
+                }
+                MenuAction::None
+            }
+            MenuCommand::ColorPickerSubmit => {
+                self.color_picker_submit();
+                MenuAction::None
+            }
+            MenuCommand::ColorPickerCancel => {
+                self.color_picker_cancel();
                 MenuAction::None
             }
             MenuCommand::SettingsTab(tab) => {

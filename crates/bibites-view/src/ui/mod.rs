@@ -542,6 +542,22 @@ pub enum MenuCommand {
     SettingSubReset(u16),
     /// Click on the slider of setting `n` whose track spans x `.1..=.2` (menu pixels).
     SettingSlide(u16, u16, u16),
+    /// Click on `ColorDisplay` of colour setting `n`: opens the interactive `SettingsColorPicker` modal.
+    SettingColorOpen(u16),
+    /// Click/drag on the SV square of the open colour picker (`x0, y0, x1, y1` in menu pixels).
+    ColorPickerSv(u16, u16, u16, u16),
+    /// Click/drag on the Hue bar of the open colour picker (`y0, y1` in menu pixels).
+    ColorPickerHue(u16, u16),
+    /// Click/drag on the Alpha bar of the open colour picker (`x0, x1` in menu pixels).
+    ColorPickerAlpha(u16, u16),
+    /// Click on the hex input box of the open colour picker to focus text entry.
+    ColorPickerHexFocus,
+    /// Submit the open colour picker (persists to `UserSettings` and closes).
+    ColorPickerSubmit,
+    /// Cancel the open colour picker (restores previous value and closes).
+    ColorPickerCancel,
+    /// Modal backdrop behind the open colour picker (swallows clicks).
+    ColorPickerBlocker,
     /// Click on TPS-panel slider `n` whose track spans x `.1..=.2` (menu pixels).
     TpsSlide(u8, u16, u16),
     /// Reset TPS-panel slider `n` to its default.
