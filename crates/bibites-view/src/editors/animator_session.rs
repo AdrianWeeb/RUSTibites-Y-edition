@@ -8,6 +8,27 @@ use crate::animators::{self, Animatable};
 use crate::dropdown::Choice;
 use crate::zone_editor::{self as ze, ZoneRef};
 
+/// Distance in reference px the pointer must move from the press before a held graph point starts dragging (mirrors Unity's drag threshold
+/// so clicking a node only selects it without moving it).
+pub const POINT_DRAG_THRESHOLD_REF_PX: f32 = 5.0;
+
+/// State of a pressed or dragged point on an animator's graph.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PointDrag {
+    /// Animator index.
+    pub animator: usize,
+    /// Point index in `changer.points`.
+    pub point: usize,
+    /// Plot rectangle in reference px (`[x0, y0, x1, y1]`).
+    pub rect: [f32; 4],
+    /// Cursor position at press time in reference px (relative to the plot's lower-left corner).
+    pub press_local: [f32; 2],
+    /// Grab offset from the point's centre to the press position in reference px (`press_local - point_local`).
+    pub grab_offset: [f32; 2],
+    /// Whether the pointer has crossed [`POINT_DRAG_THRESHOLD_REF_PX`] and dragging is active.
+    pub dragging: bool,
+}
+
 /// What the animator editor knows besides the animators: the creator, the picked point, the dragged point, the graphs' frames.
 #[derive(Clone, Debug, Default)]
 pub struct Session {
@@ -15,8 +36,8 @@ pub struct Session {
     pub creator: animators::Creator,
     /// The picked point of a curve: `(animator, point)`.
     pub point: Option<(usize, usize)>,
-    /// The point being dragged: `(animator, point, plot rectangle in reference px)`.
-    pub drag: Option<(usize, usize, [f32; 4])>,
+    /// The point being held or dragged.
+    pub drag: Option<PointDrag>,
     /// The frame each animator's graph shows (`None`: framed on the curve).
     pub views: Vec<Option<animators::GraphView>>,
 }
@@ -406,12 +427,16 @@ impl Session {
             rect[3] - cursor[1] / env.scale,
         ];
         let value = view.from_rect(local, size);
-        let hit = changers[index].points.iter().position(|point| {
-            let at = view.to_rect([point.x, point.y], size);
-            (at[0] - local[0]).hypot(at[1] - local[1]) <= 10.0
-        });
+        let hit = changers[index]
+            .points
+            .iter()
+            .enumerate()
+            .find_map(|(slot, point)| {
+                let at = view.to_rect([point.x, point.y], size);
+                ((at[0] - local[0]).hypot(at[1] - local[1]) <= 10.0).then_some((slot, at))
+            });
         match (hit, ctrl) {
-            (Some(point), true) => self.remove_point(changers, index, point),
+            (Some((point, _)), true) => self.remove_point(changers, index, point),
             (None, true) => {
                 let mut added = None;
                 edit(changers, index, |changer| {
@@ -422,9 +447,16 @@ impl Session {
                     self.check_view(changers, index);
                 }
             }
-            (Some(point), false) => {
+            (Some((point, at)), false) => {
                 self.point = Some((index, point));
-                self.drag = Some((index, point, rect));
+                self.drag = Some(PointDrag {
+                    animator: index,
+                    point,
+                    rect,
+                    press_local: local,
+                    grab_offset: [local[0] - at[0], local[1] - at[1]],
+                    dragging: false,
+                });
                 return true;
             }
             (None, false) => self.point = None,
@@ -432,30 +464,45 @@ impl Session {
         false
     }
 
-    /// The dragged point follows the cursor (`OnDragHandleMoved`).
+    /// The dragged point follows the cursor (`OnDragHandleMoved`) once the pointer crosses [`POINT_DRAG_THRESHOLD_REF_PX`].
     pub fn graph_drag(
         &mut self,
         changers: &mut [SettingsChanger],
         env: &Env<'_>,
         cursor: [f32; 2],
     ) {
-        let Some((index, point, rect)) = self.drag else {
+        let Some(mut drag) = self.drag else {
             return;
         };
+        let index = drag.animator;
+        let rect = drag.rect;
         let Some(view) = self.graph_view(changers, index) else {
             return;
         };
         let size = [rect[2] - rect[0], rect[3] - rect[1]];
+        let raw_local = [
+            cursor[0] / env.scale - rect[0],
+            rect[3] - cursor[1] / env.scale,
+        ];
+        if !drag.dragging {
+            let moved = (raw_local[0] - drag.press_local[0])
+                .hypot(raw_local[1] - drag.press_local[1]);
+            if moved <= POINT_DRAG_THRESHOLD_REF_PX {
+                return;
+            }
+            drag.dragging = true;
+        }
         let local = [
-            (cursor[0] / env.scale - rect[0]).clamp(0.0, size[0]),
-            (rect[3] - cursor[1] / env.scale).clamp(0.0, size[1]),
+            (raw_local[0] - drag.grab_offset[0]).clamp(0.0, size[0]),
+            (raw_local[1] - drag.grab_offset[1]).clamp(0.0, size[1]),
         ];
         let value = view.from_rect(local, size);
-        let mut now = point;
+        let mut now = drag.point;
         edit(changers, index, |changer| {
-            now = animators::move_point(&mut changer.points, point, value)
+            now = animators::move_point(&mut changer.points, drag.point, value)
         });
-        self.drag = Some((index, now, rect));
+        drag.point = now;
+        self.drag = Some(drag);
         self.point = Some((index, now));
         self.check_view(changers, index);
     }
@@ -501,5 +548,79 @@ impl Session {
         });
         self.point = Some((index, now));
         self.check_view(changers, index);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_changer() -> SettingsChanger {
+        let mut creator = animators::Creator::default();
+        creator.open(None);
+        creator.preset = animators::Preset::Cosine;
+        creator.build(None)
+    }
+
+    #[test]
+    fn clicking_a_node_selects_without_moving_even_off_center_and_under_jitter() {
+        let settings = SimSettings::game_defaults();
+        let env = Env {
+            settings: &settings,
+            zones: &[],
+            scale: 1.0,
+        };
+        let mut changers = vec![test_changer()];
+        let mut session = Session::default();
+        let rect = [1011.0, 400.0, 1854.0, 720.14];
+        let size = [rect[2] - rect[0], rect[3] - rect[1]];
+        let view = session.graph_view(&changers, 0).expect("view");
+        let original = changers[0].points[1];
+        let at = view.to_rect([original.x, original.y], size);
+        // Click 6 ref px off-centre (still within the 10 ref px hit radius).
+        let press = [rect[0] + at[0] + 6.0, rect[3] - (at[1] - 4.0)];
+        assert!(session.graph_press(&mut changers, &env, 0, rect, press, false));
+        assert_eq!(session.point, Some((0, 1)));
+        // Same-frame drag call (primary_down is true on the press frame) must NOT move the point.
+        session.graph_drag(&mut changers, &env, press);
+        assert_eq!(changers[0].points[1].x.to_bits(), original.x.to_bits());
+        assert_eq!(changers[0].points[1].y.to_bits(), original.y.to_bits());
+        // Small jitter within POINT_DRAG_THRESHOLD_REF_PX must still NOT move the point.
+        session.graph_drag(&mut changers, &env, [press[0] + 3.0, press[1] - 3.0]);
+        assert_eq!(changers[0].points[1].x.to_bits(), original.x.to_bits());
+        assert_eq!(changers[0].points[1].y.to_bits(), original.y.to_bits());
+        session.drag = None;
+        assert_eq!(session.point, Some((0, 1)));
+    }
+
+    #[test]
+    fn dragging_a_node_past_threshold_moves_smoothly_without_initial_jump() {
+        let settings = SimSettings::game_defaults();
+        let env = Env {
+            settings: &settings,
+            zones: &[],
+            scale: 1.0,
+        };
+        let mut changers = vec![test_changer()];
+        let mut session = Session::default();
+        let rect = [1011.0, 400.0, 1854.0, 720.14];
+        let size = [rect[2] - rect[0], rect[3] - rect[1]];
+        let view = session.graph_view(&changers, 0).expect("view");
+        let original = changers[0].points[1];
+        let at = view.to_rect([original.x, original.y], size);
+        // Grab the node 6 ref px to the right of its centre.
+        let grab = [6.0, -3.0];
+        let press = [rect[0] + at[0] + grab[0], rect[3] - (at[1] + grab[1])];
+        assert!(session.graph_press(&mut changers, &env, 0, rect, press, false));
+        // Drag 20 ref px right and 15 ref px up from the press position.
+        let delta = [20.0, 15.0];
+        let dragged = [press[0] + delta[0], press[1] - delta[1]];
+        session.graph_drag(&mut changers, &env, dragged);
+        let expected = view.from_rect([at[0] + delta[0], at[1] + delta[1]], size);
+        let moved = changers[0].points[1];
+        assert!(
+            (moved.x - expected[0]).abs() < 1e-2 && (moved.y - expected[1]).abs() < 1e-4,
+            "moved={moved:?} expected={expected:?}"
+        );
     }
 }
