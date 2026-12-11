@@ -47,7 +47,7 @@ Hacer configurable qué pasa por debajo de 1x, con dos modos: el del juego y uno
 | Etapa | Descripción | Commit |
 |---|---|---|
 | 1 | Núcleo: `SlowMotionMode`, ruta `Constant`, checkpoint (D1–D3, D5, D7) y tests | `e4bf22d` |
-| 2 | Visor: selección del modo (D6), conexión en las tres vías y `tps` por pasos (D4) | — |
+| 2 | Visor: selección del modo (D6), conexión en las tres vías y `tps` por pasos (D4) | `ea31b66` |
 | 3 | Documentación: `DEVIATIONS.md` (D25 y nueva fila para `Constant`), `USER_GUIDE.md`, `AUDIT_VS_UPSTREAM.md` y `CHANGELOG.md`, que hoy describe SPEC-001 como si el visor la usara | — |
 
 ## 5. Criterio de cierre
@@ -63,3 +63,12 @@ Hacer configurable qué pasa por debajo de 1x, con dos modos: el del juego y uno
 - Los tests de SPEC-001 activan `Vanilla` con el ayudante `vanilla()`; sus aserciones no cambian.
 - `scripts\check.ps1` exit 0. Invariantes: sin archivos nuevos en `src/`; `step.rs` 2.701 líneas, `spawner.rs` 1.746, `mod.rs` 1.106.
 - El visor no cambia en esta etapa: ya hacía un paso por tick porque no llamaba a `set_speed`.
+
+**Etapa 2 (cerrada, `ea31b66`).**
+- **Selección (D6):** nueva página **Simulation** en `panels/settings_pages.rs` (`SIMULATION`, pestaña 4, botón dos pasos bajo «Controls»), con la fila «Vanilla Slow Motion», que es un `Def` del visor (`VanillaSlowMotion`, apagado por defecto) con su ayuda (`settings_pages::help_of`, enlazada en `tooltip::of_user_setting`). `--slow-motion constant|vanilla` (`host/cli.rs`) pasa por `apply_cli_time` y queda en `App::slow_motion_cli`, que manda sobre la casilla en `apply_user_settings` durante todo el arranque.
+- **Conexión (D4):** `App::sync_slow_motion` pone el modo y la velocidad del motor (acotada a 0,1–100) en el mundo antes de los ticks de cada cuadro; el tick solapado usa ese mismo mundo. En `--sim-thread`, el modo se fija al enviar el mundo y la velocidad se actualiza en cada vuelta del hilo.
+- **`tps` por pasos (D4):** `TimeKeeper::fixed_tick` se llama una vez por paso, con la duración del paso (`App::step_dt`). Los pasos salen de `World::steps_last_tick` en el cuadro, de `Finished::steps` en el tick solapado y de `SimThread::steps` en `--sim-thread`.
+- **D5 en el visor:** no aplica. El visor no captura ni restaura checkpoints (búsqueda en `crates/bibites-view`), y el modo se vuelve a fijar en cada cuadro.
+- **Tests:** un paso por tick y `tps` a la mitad en `Constant` a 0,5x; en `Vanilla` a 0,5x, 2 pasos por tick, `tps` igual al de 1x y `sim/real` 0,5; tick solapado igual al del bucle en `Vanilla` a 0,3x; `--sim-thread` en `Vanilla`; CLI y casilla; página y botón (sintéticos).
+- **No verificado:** los tests de la página contra la captura real del juego (`native_fixture`) se saltan sin `testdata/`; la página no se ha visto en la ventana.
+- `scripts\check.ps1` exit 0. Archivos de más de 3000 líneas tocados: `sim_editors.rs` 3.351, `compose.rs` 3.275 y `window.rs` 3.193, todos bajo 3.500.
