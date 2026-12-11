@@ -48,7 +48,7 @@ Medir bien antes de optimizar: que el bench dé el reparto por fases, la variaci
 | Etapa | Descripción | Commit |
 |---|---|---|
 | 1 | Bench: tiempos por tick, fases en JSON, memoria, `--preset rich` (D2-D4). Corrige la orden de `AGENTS.md` y las rutas de `PROFILING.md` | `8936951` |
-| 2 | Base: matriz de 500, 2000 y 8000 bibites × 1 hilo y automático × preset por defecto y `rich`, en `release`, 3 repeticiones. Registro con las cifras, el ruido y la lista priorizada de candidatos | — |
+| 2 | Base: matriz de 500, 2000 y 8000 bibites × 1 hilo y automático × preset por defecto y `rich`, en `release`, 3 repeticiones. Registro con las cifras, el ruido y la lista priorizada de candidatos | `3f16ada` |
 | 3 | Scratch reutilizado en `islands.rs` y en las asignaciones por tick de `world/step.rs`, solo si la etapa 2 lo justifica (D5) | — |
 
 Si la etapa 2 encuentra que el mayor margen está en el reparto del pool, en PGO o en el asignador, cada uno se abre como spec propia enlazada desde aquí.
@@ -67,7 +67,7 @@ Si la etapa 2 encuentra que el mayor margen está en el reparto del pool, en PGO
 - Nota de entorno: el worktree necesita una copia de los assets ignorados de `assets/game/`; sin ellos fallan 3 tests de `bibites-view` que no tienen que ver con esta etapa.
 - Invariantes: ningún cambio en `bibites-core` ni en `bibites-view`; `engine.rs` 1.335 líneas.
 
-**Etapa 2 (base medida).** Binario `release` de `d87420f`, i7-13620H (6 núcleos P + 4 E, 16 hilos), Windows 11, 3 repeticiones por caso (semilla fija por repetición). Ticks por caso: 3000 (500 bibites), 1500 (2000), 300 (8000). «auto» = `--threads 0` (16 hilos con el afinador del pool). Carga de CPU antes de cada caso: 0–34 % (D6 no se cumplió del todo: había otra sesión activa; los casos con carga > 15 % se marcan con *).
+**Etapa 2 (cerrada, `3f16ada`).** Binario `release` de `d87420f`, i7-13620H (6 núcleos P + 4 E, 16 hilos), Windows 11, 3 repeticiones por caso (semilla fija por repetición). Ticks por caso: 3000 (500 bibites), 1500 (2000), 300 (8000). «auto» = `--threads 0` (16 hilos con el afinador del pool). Carga de CPU antes de cada caso: 0–34 % (D6 no se cumplió del todo: había otra sesión activa; los casos con carga > 15 % se marcan con *).
 
 | Caso | tps (media) | var. entre reps | p50 ms | p99 ms | máx ms | física ms | cuerpo ms | pellets fin | pico MB |
 |---|---|---|---|---|---|---|---|---|---|
