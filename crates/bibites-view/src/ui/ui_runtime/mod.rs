@@ -1398,6 +1398,7 @@ impl RuntimeUi {
                     .zone_name_edit
                     .as_ref()
                     .map(|(index, text)| (*index as u16, text.as_str())),
+                tag_edit: app.spawn_tag_edit,
             }),
         };
         // The list header and heading prefabs come from the scenario editor's capture (the
@@ -2054,6 +2055,7 @@ impl RuntimeUi {
             name: &editor.save_name,
             description: &editor.save_description,
             focus,
+            caret: editor.save_carets[usize::from(focus.min(1))],
             problem: menu.editor_name_problem(),
             exists: !official && menu.editor_name_exists(),
             picture: editor.save_preview.clone(),
@@ -2097,6 +2099,7 @@ impl RuntimeUi {
             name: &saver.name,
             description: &saver.description,
             focus: u8::from(saver.focus == Field::Description),
+            caret: saver.caret,
             problem: saver.name_problem(),
             exists: saver.name_problem() != Some("official") && app.scenario_saver_name_exists(),
             picture: saver.picture.clone(),
@@ -2251,12 +2254,12 @@ impl RuntimeUi {
         );
         // The typed texts (the focused field shows a caret) and the placeholders.
         let name_text = if focus == 0 {
-            format!("{}|", form.name)
+            crate::text_field::with_caret_at(form.name, form.caret.pos)
         } else {
             form.name.to_owned()
         };
         let desc_text = if focus == 1 {
-            format!("{}|", form.description)
+            crate::text_field::with_caret_at(form.description, form.caret.pos)
         } else {
             form.description.to_owned()
         };
@@ -2969,6 +2972,8 @@ struct SaverForm<'a> {
     description: &'a str,
     /// The field with the focus (0 the name, 1 the description).
     focus: u8,
+    /// The caret of the field with the focus.
+    caret: crate::text_field::Caret,
     /// Why the name cannot be used: `"invalid"` or `"official"`.
     problem: Option<&'static str>,
     /// A user scenario of this name exists.

@@ -151,6 +151,8 @@ pub struct EditorState {
     pub save_name: String,
     /// Description typed into the save form.
     pub save_description: String,
+    /// The caret and the selection of the name (0) and of the description (1) in the save form.
+    pub save_carets: [crate::text_field::Caret; 2],
     /// Captured zone-preview PNG bytes for the saved bundle (`img.png`).
     pub save_preview_png: Option<Vec<u8>>,
     /// Captured zone-preview texture displayed in the save form.
@@ -159,7 +161,9 @@ pub struct EditorState {
     pub animator: crate::animator_session::Session,
     /// The card whose name is being typed (`ze::zone_ref` reference) and the text so far.
     pub name_edit: Option<(u16, String)>,
-    /// The caret and the selection of the name being typed.
+    /// The default-bibite row whose custom tag field has the focus (each keystroke writes the tag).
+    pub tag_edit: Option<u16>,
+    /// The caret and the selection of the name or the tag being typed.
     pub name_caret: crate::text_field::Caret,
     /// The slider row whose value is being typed.
     pub value_edit: Option<crate::value_edit::ValueEdit>,
@@ -201,10 +205,12 @@ impl EditorState {
             open_items: Vec::new(),
             save_name: String::new(),
             save_description: String::new(),
+            save_carets: [crate::text_field::Caret::default(); 2],
             save_preview_png: None,
             save_preview: None,
             animator: crate::animator_session::Session::default(),
             name_edit: None,
+            tag_edit: None,
             name_caret: crate::text_field::Caret::default(),
             value_edit: None,
             pointer: Pointer::default(),
@@ -1465,14 +1471,16 @@ pub fn build(captured: &Node, input: &EditorInput<'_>) -> Option<EditorBuild> {
     } else {
         Vec::new()
     };
-    crate::text_field::set_display_caret(if state.name_edit.is_some() {
-        state.name_caret
-    } else {
-        crate::text_field::Caret {
-            pos: usize::MAX,
-            anchor: None,
-        }
-    });
+    crate::text_field::set_display_caret(
+        if state.name_edit.is_some() || state.tag_edit.is_some() {
+            state.name_caret
+        } else {
+            crate::text_field::Caret {
+                pos: usize::MAX,
+                anchor: None,
+            }
+        },
+    );
     if !groups.is_empty() {
         let dyn_input = DynInput {
             reflow: dyn_panel::ListReflow {
@@ -1504,6 +1512,7 @@ pub fn build(captured: &Node, input: &EditorInput<'_>) -> Option<EditorBuild> {
                     .name_edit
                     .as_ref()
                     .map(|(reference, text)| (*reference, text.as_str())),
+                tag_edit: state.tag_edit,
             }),
         };
         let (scroll_geometry, wide_geometry) = (
@@ -1683,5 +1692,73 @@ mod slider_tests {
         check_slider(&mut ed, setting, fraction, |ed, x| {
             ed.drag_to(x, tps);
         });
+    }
+}
+
+#[cfg(test)]
+mod tag_tests {
+    use super::*;
+    use bibites_core::settings::{BibiteSpawn, Tagging};
+
+    /// SPEC-038 D2: the custom tag field of a default bibite in the menu's Scenario Editor.
+    #[test]
+    fn spawner_custom_tag_is_editable_in_the_menu_editor() {
+        use crate::value_edit::CaretKey;
+        let tps = [0; 5];
+        let mut scenario = ScenarioData::default();
+        scenario.bibite_spawns.push(BibiteSpawn {
+            tagging: Tagging::CustomTagging,
+            tag: "ab".to_owned(),
+            ..BibiteSpawn::game_defaults()
+        });
+        scenario.bibite_spawns.push(BibiteSpawn {
+            tagging: Tagging::NoTagging,
+            ..BibiteSpawn::game_defaults()
+        });
+        let mut ed = EditorState::new(
+            PathBuf::new(),
+            SimSettings::default(),
+            scenario,
+            None,
+            String::new(),
+            String::new(),
+        );
+        let tag = |ed: &EditorState, row: usize| ed.scenario.bibite_spawns[row].tag.clone();
+        // A row without custom tagging has no tag field.
+        assert!(!ed.apply(UiAction::BibiteTagEdit(1), tps));
+        assert!(!ed.field_open());
+        // A click focuses the field with the caret at the end; each key writes the tag at once.
+        assert!(ed.apply(UiAction::BibiteTagEdit(0), tps));
+        assert!(ed.field_open());
+        ed.type_into_field('c');
+        assert_eq!(tag(&ed, 0), "abc");
+        ed.key_in_field(Some(CaretKey::Left), false, false);
+        ed.backspace_in_field();
+        assert_eq!(tag(&ed, 0), "ac");
+        ed.key_in_field(Some(CaretKey::Home), false, false);
+        ed.key_in_field(None, true, false);
+        assert_eq!(tag(&ed, 0), "c");
+        ed.paste_into_field("pack-");
+        assert_eq!(tag(&ed, 0), "pack-c");
+        // Enter only takes the focus off: the tag stays.
+        ed.submit_edit();
+        assert!(!ed.field_open());
+        assert_eq!(tag(&ed, 0), "pack-c");
+        // Escape and a press elsewhere do the same.
+        assert!(ed.apply(UiAction::BibiteTagEdit(0), tps));
+        ed.key_in_field(Some(CaretKey::SelectAll), false, false);
+        ed.type_into_field('z');
+        assert!(ed.cancel_edit());
+        assert_eq!(tag(&ed, 0), "z");
+        assert!(ed.apply(UiAction::BibiteTagEdit(0), tps));
+        ed.apply(UiAction::Consume, tps);
+        assert!(!ed.field_open());
+        // At most `TAG_MAX_CHARS` characters.
+        assert!(ed.apply(UiAction::BibiteTagEdit(0), tps));
+        ed.paste_into_field(&"x".repeat(150));
+        assert_eq!(
+            tag(&ed, 0).chars().count(),
+            crate::text_field::TAG_MAX_CHARS
+        );
     }
 }

@@ -786,6 +786,8 @@ pub(super) fn run_window(
             miniquad::window::set_fullscreen(true);
         }
         loop {
+            // The text keys' presses of this frame, with the system's auto-repeat.
+            key_repeat::begin_frame();
             // The ticks of the last frame ran beside its drawing (`tick_overlap`): the world is home before anything reads it.
             app.join_overlapped_ticks();
             log_pool_switches(&mut app.world, &mut pool_switches_logged);
@@ -1017,7 +1019,8 @@ pub(super) fn run_window(
                             menu_dirty = true;
                         }
                     }
-                    if is_key_pressed(KeyCode::Backspace) && state.color_picker_backspace() {
+                    if key_repeat::key_pressed(KeyCode::Backspace) && state.color_picker_backspace()
+                    {
                         menu_dirty = true;
                     }
                 }
@@ -1222,7 +1225,7 @@ pub(super) fn run_window(
                             state.editor_type(character);
                             menu_dirty = true;
                         }
-                        if is_key_pressed(KeyCode::Backspace) {
+                        if key_repeat::key_pressed(KeyCode::Backspace) {
                             state.editor_backspace();
                             menu_dirty = true;
                         }
@@ -1250,12 +1253,12 @@ pub(super) fn run_window(
                                 (KeyCode::End, CaretKey::End),
                             ]
                             .into_iter()
-                            .find(|(code, _)| is_key_pressed(*code))
+                            .find(|(code, _)| key_repeat::key_pressed(*code))
                             .map(|(_, key)| key)
                             .or_else(|| {
                                 (ctrl && is_key_pressed(KeyCode::A)).then_some(CaretKey::SelectAll)
                             });
-                            let delete = is_key_pressed(KeyCode::Delete);
+                            let delete = key_repeat::key_pressed(KeyCode::Delete);
                             if key.is_some() || delete {
                                 state.editor_caret_key(key, delete, shift);
                                 menu_dirty = true;
@@ -1467,7 +1470,8 @@ pub(super) fn run_window(
                             overlay_dirty = true;
                         }
                     }
-                    if is_key_pressed(KeyCode::Backspace) && state.color_picker_backspace() {
+                    if key_repeat::key_pressed(KeyCode::Backspace) && state.color_picker_backspace()
+                    {
                         overlay_dirty = true;
                     }
                     if is_key_pressed(KeyCode::Escape) {
@@ -2811,12 +2815,12 @@ fn read_input() -> FrameInput {
         // `GUIManager.Update`: Ctrl + C copies the target's species tag, Ctrl + V tags with it.
         copy_tag: is_key_down(KeyCode::LeftControl) && is_key_pressed(KeyCode::C),
         paste_tag: is_key_down(KeyCode::LeftControl) && is_key_pressed(KeyCode::V),
-        backspace: is_key_pressed(KeyCode::Backspace),
-        key_left: is_key_pressed(KeyCode::Left),
-        key_right: is_key_pressed(KeyCode::Right),
-        key_home: is_key_pressed(KeyCode::Home),
-        key_end: is_key_pressed(KeyCode::End),
-        key_delete: is_key_pressed(KeyCode::Delete),
+        backspace: key_repeat::key_pressed(KeyCode::Backspace),
+        key_left: key_repeat::key_pressed(KeyCode::Left),
+        key_right: key_repeat::key_pressed(KeyCode::Right),
+        key_home: key_repeat::key_pressed(KeyCode::Home),
+        key_end: key_repeat::key_pressed(KeyCode::End),
+        key_delete: key_repeat::key_pressed(KeyCode::Delete),
         select_all_key: is_key_down(KeyCode::LeftControl) && is_key_pressed(KeyCode::A),
         enter: is_key_pressed(KeyCode::Enter) || is_key_pressed(KeyCode::KpEnter),
         middle_down: is_mouse_button_down(MouseButton::Middle),

@@ -2092,6 +2092,71 @@ fn the_worlds_animation_tab_offers_the_creator_the_cards_and_the_graph() {
     ));
 }
 
+/// SPEC-038 D (SPEC-034 regression): on canvases that are not 16:9 the settings panel is moved by `dyn_panel_offset` and the `PointEditor` of the animator's
+/// initial node (`x = 0`, the left edge of the plot) must still fall inside the panel as it is drawn: its time and value fields are on screen and between the
+/// panel's edges, not behind the frame.
+#[test]
+fn point_editor_stays_inside_shifted_panel_on_wide_and_tall_canvases() {
+    use crate::zone_editor as ze;
+    let native = workspace_path("assets/game/ui_runtime_native.json.gz");
+    let Some(atlas) = UiAssets::discover()
+        .ok()
+        .flatten()
+        .filter(|_| native.is_file())
+    else {
+        eprintln!("skipping: the native runtime dump or the UI atlas is absent");
+        return;
+    };
+    let Ok(runtime) = RuntimeUi::load_native(&native) else {
+        eprintln!("skipping: the native runtime dump could not be loaded");
+        return;
+    };
+    let loaded = crate::app::LoadedWorld::load(None, 12_345, 4, 1).expect("synthetic world");
+    let mut app = App::new(loaded, Vec2::new(1280.0, 800.0), None);
+    app.refresh_overlay(0.0);
+    app.panels.open(PanelKind::WorldDynamics);
+    app.dyn_panel.tab = 4;
+    app.apply_ui_actions(&[UiAction::Invoke(ControlCommand::OpenAnimatorCreator)]);
+    app.apply_ui_actions(&[UiAction::Invoke(ControlCommand::SubmitAnimatorCreator)]);
+    assert_eq!(app.world.settings_changers.len(), 1, "the animator exists");
+    // The initial node (slot 0) is the one at `x = 0`, on the plot's left edge.
+    app.animator.point = Some((0, 0));
+    let reference = ze::animator_ref(0);
+    for (width, height) in [(2560.0_f32, 1080.0_f32), (1920.0, 1200.0), (1440.0, 810.0)] {
+        let frame = runtime.build_frame(&app, &atlas, width, height);
+        let scale = UiFrame::scaler(width, height);
+        let dx = dyn_panel_offset(Vec2::new(width / scale, height / scale));
+        let [px0, py0, px1, _] = crate::dyn_panel::PANEL;
+        for field in [ze::ANIM_POINT_TIME, ze::ANIM_POINT_VALUE] {
+            let wanted = UiAction::DynEditValue(crate::dyn_panel::FieldRef::Zone(reference, field));
+            let id = frame
+                .actions
+                .iter()
+                .find(|(_, action)| *action == wanted)
+                .map(|(id, _)| *id)
+                .unwrap_or_else(|| panic!("{width}x{height}: no field {field} in the PointEditor"));
+            let (_, pos, size) = *frame
+                .hits
+                .iter()
+                .find(|(hit, _, _)| *hit == id)
+                .expect("the field's click area");
+            let (left, right) = (pos.x / scale, (pos.x + size.x) / scale);
+            assert!(
+                left >= px0 + dx - 0.5 && right <= px1 + dx + 0.5,
+                "{width}x{height}: the field {field} spans {left}..{right} outside the panel {}..{}",
+                px0 + dx,
+                px1 + dx
+            );
+            assert!(
+                pos.y / scale >= py0 && (pos.y + size.y) <= height + 0.5,
+                "{width}x{height}: the field {field} is at y {}..{} on a canvas {height} px high",
+                pos.y,
+                pos.y + size.y
+            );
+        }
+    }
+}
+
 /// The report "I can't create a settings animator", frame by frame the way the window runs it: a click is a press on one frame and the release on a LATER
 /// one, built after the app moved on (`UiFrame::interact` fires only when the same widget is under the pointer at both). The Information panel was open:
 /// it stayed over the settings panel and over the creator's OK button, and a click on OK fell on the panel. `DynamicSettingsPanel.onOpen` deactivates
@@ -5491,6 +5556,7 @@ fn saver_form_wraps_long_description_within_box() {
         name: "3 micro-lands",
         description: long_desc,
         focus: 0,
+        caret: crate::text_field::Caret::at_end("3 micro-lands"),
         problem: None,
         exists: true,
         picture: None,
@@ -5552,6 +5618,7 @@ fn saver_form_hides_reset_to_preview_when_refresh_is_none() {
             name: "test",
             description: "short",
             focus: 0,
+            caret: crate::text_field::Caret::at_end("test"),
             problem: None,
             exists: false,
             picture: None,
@@ -5616,6 +5683,7 @@ fn saver_form_aligns_preview_pixels_inside_frame_at_ui_scales() {
             name: "test",
             description: "short",
             focus: 0,
+            caret: crate::text_field::Caret::at_end("test"),
             problem: None,
             exists: false,
             picture: Some(std::sync::Arc::clone(&picture)),

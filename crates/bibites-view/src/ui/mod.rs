@@ -746,6 +746,9 @@ pub enum UiAction {
     /// The name line of zone `.0` in the world's Zones list (`TextLineHandle.OpenEditSection`):
     /// type a new name.
     ZoneNameEdit(u16),
+    /// The custom tag field of default-bibite row `.0` (`BibiteSettingsHandle.customTagField`, a
+    /// `StringFieldHandle`): typing writes the row's tag.
+    BibiteTagEdit(u16),
     /// Scenario editor material block: pressed on the slider of field `.1` of material `.0`
     /// (track x range, reference px).
     MaterialSlide(u8, u8, u16, u16),

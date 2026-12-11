@@ -3,6 +3,7 @@
 mod button_guard;
 mod cli;
 mod headless;
+mod key_repeat;
 #[cfg(test)]
 mod tests;
 mod window;

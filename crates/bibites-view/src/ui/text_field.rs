@@ -3,6 +3,9 @@
 //! it a selection collapses to its near end), Backspace / Delete remove the selection or the character beside the caret, typing replaces the selection,
 //! Ctrl + A selects everything, a click puts the caret under the pointer and a drag selects.
 
+/// The longest species or custom tag (`systemCopyBuffer.Substring(0, 100)`).
+pub const TAG_MAX_CHARS: usize = 100;
+
 /// The caret of a field.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Caret {
@@ -214,6 +217,12 @@ thread_local! {
 /// The caret of the text field being typed into, for the places that draw its text (the app sets it every frame).
 pub fn set_display_caret(caret: Caret) {
     DISPLAY_CARET.with(|cell| cell.set(caret));
+}
+
+/// The caret set by [`set_display_caret`].
+#[must_use]
+pub fn display_caret() -> Caret {
+    DISPLAY_CARET.with(std::cell::Cell::get)
 }
 
 /// `text` with the caret bar after `pos` characters.
