@@ -422,7 +422,35 @@ pub fn hovered_organ(app: &App, reference: Vec2) -> Option<crate::biology_popups
     }
     let panel = app.selection.as_ref()?;
     panel.stomach_info.as_ref()?;
-    crate::biology_popups::organ_of_id(organ_at(panel, reference)?)
+    legend_organ(panel.dead, reference)
+        .or_else(|| crate::biology_popups::organ_of_id(organ_at(panel, reference)?))
+}
+
+/// The icons right of the picture (`Section/More holder`: 30 x 30 cells 40 apart, 344 from the picture's left), top to bottom.
+const LEGEND: [crate::biology_popups::Organ; 5] = [
+    crate::biology_popups::Organ::Stomach,
+    crate::biology_popups::Organ::Womb,
+    crate::biology_popups::Organ::Mouth,
+    crate::biology_popups::Organ::Fat,
+    crate::biology_popups::Organ::Body,
+];
+const LEGEND_X: f32 = 344.0;
+const LEGEND_CELL: f32 = 30.0;
+const LEGEND_PITCH: f32 = 40.0;
+
+/// The organ whose icon is under `reference` (SPEC-038 D1: the game's icons open nothing; here they open their organ's pop-up). The gaps between icons
+/// open nothing.
+pub fn legend_organ(dead: bool, reference: Vec2) -> Option<crate::biology_popups::Organ> {
+    let picture = picture(dead);
+    let x = reference.x - picture[0] - LEGEND_X;
+    let y = reference.y - picture[1];
+    if !(0.0..LEGEND_CELL).contains(&x) || y < 0.0 {
+        return None;
+    }
+    let row = (y / LEGEND_PITCH) as usize;
+    (y - row as f32 * LEGEND_PITCH < LEGEND_CELL)
+        .then(|| LEGEND.get(row).copied())
+        .flatten()
 }
 
 /// Whether the stomach's pop-up shows.
@@ -947,4 +975,43 @@ pub fn bar_edit(path: &str, panel: &crate::app::SelectionPanel, seed: u64) -> Op
         ));
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::biology_popups::Organ;
+
+    #[test]
+    fn organ_legend_cells_open_the_organ_popups() {
+        for dead in [false, true] {
+            let picture = picture(dead);
+            let at = |dx: f32, dy: f32| Vec2::new(picture[0] + dx, picture[1] + dy);
+            let order = [
+                Organ::Stomach,
+                Organ::Womb,
+                Organ::Mouth,
+                Organ::Fat,
+                Organ::Body,
+            ];
+            for (row, organ) in order.into_iter().enumerate() {
+                let top = row as f32 * 40.0;
+                for (dx, dy) in [(344.0, top), (359.0, top + 15.0), (373.9, top + 29.9)] {
+                    assert_eq!(legend_organ(dead, at(dx, dy)), Some(organ), "row {row}");
+                }
+                // The 10 px gap under every icon opens nothing.
+                assert_eq!(legend_organ(dead, at(359.0, top + 35.0)), None, "gap {row}");
+            }
+            // Left of the column (the picture and the spacer), right of it, above and below it.
+            for (dx, dy) in [
+                (150.0, 50.0),
+                (343.9, 15.0),
+                (374.0, 15.0),
+                (359.0, -0.1),
+                (359.0, 195.0),
+            ] {
+                assert_eq!(legend_organ(dead, at(dx, dy)), None, "({dx}, {dy})");
+            }
+        }
+    }
 }
