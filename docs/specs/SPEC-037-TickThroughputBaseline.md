@@ -41,7 +41,7 @@ Medir bien antes de optimizar: que el bench dé el reparto por fases, la variaci
 
 ## 3. Pruebas
 - Etapa 1 (`bibites-cli`): `report::tests::tick_times_use_nearest_rank` (percentiles con tiempos conocidos; un tick lento mueve el máximo, no la mediana); `report::tests::json_keeps_the_old_fields_and_adds_the_detail` (D2-D3); `report::tests::spread_of_repetitions`; `memory::tests::*` (pico de memoria en Windows y Linux); `engine::tests::rich_preset_keeps_pellets` (D4, 500 bibites, 300 ticks); `engine::tests::timed_ticks_match_world_run` (D2: mismo `state_fingerprint` que `World::run`); `args` rechaza `--seed` en `bench`, que se quita de `AGENTS.md`.
-- Etapa 3: el `state_fingerprint` serie contra multihilo sigue igual (los tests de `world/tests.rs` que ya usan `set_threads(1)`), más un test del solver de islas que corre dos veces con el scratch reutilizado y compara el resultado con uno nuevo.
+- Etapa 3: el `state_fingerprint` de la matriz de la etapa 2 (12 casos) sigue igual; `physics::tests::kept_step_buffers_leave_no_trace_in_the_next_scene` (un scratch que ya movió una escena grande y llena da, bit a bit, lo mismo que uno nuevo en la escena siguiente; en un hilo y en el pool, con 1 y con 10 pasos finos).
 - Criterio numérico: `PhaseTimings` de `physics` (subetapas de islas) y de `events-stats` antes y después, sobre la matriz de la etapa 2.
 
 ## 4. Etapas
@@ -49,7 +49,7 @@ Medir bien antes de optimizar: que el bench dé el reparto por fases, la variaci
 |---|---|---|
 | 1 | Bench: tiempos por tick, fases en JSON, memoria, `--preset rich` (D2-D4). Corrige la orden de `AGENTS.md` y las rutas de `PROFILING.md` | `8936951` |
 | 2 | Base: matriz de 500, 2000 y 8000 bibites × 1 hilo y automático × preset por defecto y `rich`, en `release`, 3 repeticiones. Registro con las cifras, el ruido y la lista priorizada de candidatos | `3f16ada` |
-| 3 | Scratch reutilizado en `islands.rs` y en las asignaciones por tick de `world/step.rs`, solo si la etapa 2 lo justifica (D5) | — |
+| 3 | Buffers por tick reutilizados en el solver blando (`physics/solver.rs`) y en la unión de trozos del narrowphase (`physics/mod.rs`, `narrowphase.rs`); el cambio de alcance respecto a `islands.rs` y `world/step.rs` se explica en el registro (D5) | — |
 
 Si la etapa 2 encuentra que el mayor margen está en el reparto del pool, en PGO o en el asignador, cada uno se abre como spec propia enlazada desde aquí.
 
@@ -98,3 +98,29 @@ Si la etapa 2 encuentra que el mayor margen está en el reparto del pool, en PGO
 5. **Asignaciones por tick (etapa 3).** No aparecen como subetapa propia; su peso solo se sabrá midiendo el cambio. En los mundos medidos no hay huevos (`eggs_end` = 0).
 
 **Propuesta:** la etapa 3 sigue como está (cambio pequeño, se mide con este bench y se descarta si no supera el umbral). Los hallazgos 1, 2 y 3 se abren como specs propias, por este orden de prioridad: 2 (afecta a la consistencia, que es el objetivo), 3 (margen claro y medible, sin tocar el estado si se optimiza la consulta y no la regla de reposo) y 1 (el de más margen y más trabajo).
+
+### Etapa 3 — buffers por tick reutilizados (medido en `release`, máquina en reposo)
+**Qué se midió y por qué cambió el alcance.** Se cambió el asignador global por uno contador, solo en local y sin commitear. Con 8000 bibites `rich` y pool automático, cada tick pide 3436 bloques y 26,2 MB, pero lo que pesa no es el número de llamadas, sino el tamaño: los bloques de 256 KB o más son pocos por tick y casi todos de la misma zona de código. Un caché temporal de bloques grandes ya daba +8-9 % a 8000 `rich` (28,9 → 31,4 tps, 11 010 reutilizaciones en 300 ticks) y 0-1 % a 2000. Una traza de los sitios que piden esos bloques mostró que el bench no pasa por `islands.rs`: sin soldaduras ni agarres usa `solve_soft_step`, y el narrowphase en el pool junta los trozos en un `NarrowOutput` nuevo cada tick. Por eso la etapa se hizo ahí. `islands.rs` solo se usa con `fine_steps > 1`, soldaduras o agarres; se probó una versión con sus buffers persistentes, no movió la medición del bench y se retiró para no dejar código sin ganancia medible. `world/step.rs` (`reconcile_species_counts`, `step_rad_zones`) pide bloques pequeños: queda fuera por D5.
+
+**Qué cambia.**
+- `solve_soft_step` guarda sus 14 arrays en `PhysicsScratch::soft_step` (`SoftStepBuffers`) y reutiliza `island_place`, que se deja otra vez todo en `u32::MAX`.
+- El narrowphase en el pool escribe cada trozo en `PhysicsScratch::narrow_chunks` (se limpian al empezar, `narrow_phase_into`) y los junta en orden de pares, con `event += base`, directamente en `contacts`, `constraints` y `triggers`. Con un solo trozo, la salida son esas mismas listas. `narrow_phase` (que ya solo servía para esto) se quita.
+- Un clon del scratch deja los buffers vacíos: clonar un mundo no los copia.
+
+**Medidas (mismo binario y sesión, 3 repeticiones, dos rondas).**
+| Caso (auto) | Antes tps (variación) | Después tps (variación) | Ganancia | Supera el ruido |
+|---|---|---|---|---|
+| 8000 `rich` | 28,86 / 28,86 (6,3 / 6,8 %) | 35,10 / 34,98 (6,8 / 6,1 %) | +21 % | sí |
+| 2000 `rich` | 143,6 / 145,1 (2,5 / 1,8 %) | 163,7 / 163,6 (0,9 / 3,3 %) | +13 % | sí |
+| 2000 `rich`, p99 (ms) | 10,5-11,4 | 9,0-10,5 | −8 % | — |
+| 2000 por defecto, 1 hilo | 283,8 (etapa 2) | 321,8 (2,0 %) | +13 % | sí |
+| 2000 por defecto | 271,8 (etapa 2) | 311,1 (1,2 %) | +14 % | sí |
+| 2000 `rich`, 1 hilo | 119,9 (etapa 2) | 136,9 (0,4 %) | +14 % | sí |
+| 500 por defecto | 2136,6 (etapa 2, 22,9 %, bimodal) | 1671,3 (1,3 %) | — | no comparable |
+| 500 `rich`, 1 hilo | 837,2 (etapa 2) | 873,2 (6,6 %) | +4 % | no |
+
+Las dos primeras filas llevan el binario anterior y el nuevo medidos en la misma tanda; las demás, contra la tabla de la etapa 2. La traza de asignaciones dio 26,0 → 21,0 MB por tick tras el solver blando y a 9,7 MB tras el narrowphase (8000 `rich`), y 2,9 → 0,55 MB a 2000. Una tanda con otra sesión usando unos 3,4 núcleos dio variaciones del 20-75 % y se descartó (D6). 
+
+**Determinismo.** Los 12 casos de la matriz de la etapa 2 (500, 2000 y 8000 bibites × 1 hilo y automático × preset por defecto y `rich`) dan el mismo `state_fingerprint` que en la etapa 2, en cada una de las 3 repeticiones. `cargo test -p bibites-core`: 768 en verde.
+
+**Pendiente de esta etapa.** El caso de 500 bibites por defecto con hilos automáticos era bimodal en la etapa 2 (22,9 %) y ahora no lo es, pero la cifra anterior no se puede comparar: queda dentro del hallazgo 2, que sigue abierto como spec propia.

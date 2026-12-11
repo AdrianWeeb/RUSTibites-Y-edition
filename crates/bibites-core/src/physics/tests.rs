@@ -1062,6 +1062,67 @@ mod tests {
         }
     }
 
+    /// SPEC-037, stage 3: the arrays the steps keep between ticks hold nothing a step reads. A scratch that has stepped a big, crowded scene (so its
+    /// arrays are large and full) and then steps a small one gives, bit for bit, what a scratch that never stepped anything gives; on one thread and on the
+    /// pool, with one solver step per tick and with ten.
+    #[test]
+    fn kept_step_buffers_leave_no_trace_in_the_next_scene() {
+        fn scene(side: usize, first_tag: u64) -> Vec<PhysicsBody> {
+            let mut bodies = Vec::new();
+            for row in 0..side {
+                for column in 0..side {
+                    let at = Vec2::new(column as f32 * 1.7, row as f32 * 1.7);
+                    let tag = first_tag + (row * side + column) as u64;
+                    let mut body = circle_body(tag, at, 1.0, 1.0, LAYER_BIBITE);
+                    body.vel =
+                        Vec2::new(((tag * 7) % 5) as f32 - 2.0, ((tag * 3) % 5) as f32 - 2.0);
+                    bodies.push(body);
+                }
+            }
+            bodies
+        }
+        for (threads, fine_steps) in [(1, 1), (4, 1), (1, 10), (4, 10)] {
+            let config = PhysicsConfig {
+                fine_steps,
+                ..PhysicsConfig::default()
+            };
+            let set_up = |scratch: &mut PhysicsScratch| {
+                scratch.threads = threads;
+                scratch.min_bodies = 1;
+                scratch.min_broadphase = 1;
+                scratch.min_narrow_pairs = 1;
+                scratch.min_sort = 1;
+                scratch.min_island_bodies = 1;
+                scratch.min_island_constraints = 1;
+            };
+            let mut used = PhysicsScratch::new();
+            set_up(&mut used);
+            let mut crowd = scene(24, 1_000);
+            for _ in 0..6 {
+                step(&mut crowd, &config, 1.0 / 30.0, &mut used);
+            }
+            let mut fresh = PhysicsScratch::new();
+            set_up(&mut fresh);
+            let (mut after_crowd, mut untouched) = (scene(5, 1), scene(5, 1));
+            for tick in 0..20 {
+                step(&mut after_crowd, &config, 1.0 / 30.0, &mut used);
+                step(&mut untouched, &config, 1.0 / 30.0, &mut fresh);
+                for (a, b) in after_crowd.iter().zip(untouched.iter()) {
+                    assert_eq!(
+                        (a.pos, a.vel, a.rot, a.ang_vel),
+                        (b.pos, b.vel, b.rot, b.ang_vel),
+                        "threads {threads}, fine steps {fine_steps}, tick {tick}: body {} differs",
+                        a.tag
+                    );
+                }
+            }
+            assert!(
+                used.island_place.iter().all(|&place| place == u32::MAX),
+                "the map from bodies to places must be left empty"
+            );
+        }
+    }
+
     #[test]
     fn broadphase_contacts_match_brute_force() {
         let config = PhysicsConfig::default();

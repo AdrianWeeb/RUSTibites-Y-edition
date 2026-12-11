@@ -1559,6 +1559,10 @@ pub struct PhysicsScratch {
     solver: Vec<SolverBody>,
     /// Reusable global->local body index map for `fine_steps` (`u32::MAX` for bodies not held by any contact/weld/grab).
     island_place: Vec<u32>,
+    /// The arrays of the soft step, kept between ticks (see [`solver::SoftStepBuffers`]).
+    soft_step: solver::SoftStepBuffers,
+    /// The narrowphase chunks' outputs, kept between ticks.
+    narrow_chunks: Vec<NarrowOutput>,
     constraints: Vec<ContactConstraint>,
     /// The impulses of the last step's contacts, by contact (warm starting), and the buffer the next list is built in.
     carried: Vec<CarriedImpulse>,
@@ -1636,6 +1640,8 @@ impl PhysicsScratch {
             skip_write_back: 0,
             solver: Vec::with_capacity(bodies),
             island_place: Vec::new(),
+            soft_step: solver::SoftStepBuffers::default(),
+            narrow_chunks: Vec::new(),
             constraints: Vec::with_capacity(pairs),
             carried: Vec::new(),
             carried_next: Vec::new(),
@@ -2071,7 +2077,7 @@ pub fn step(
     // 4. Narrowphase: contacts and trigger overlaps. Dense contact piles run
     // independent pair chunks in parallel; chunks are merged back in pair order
     // so contacts/constraints/triggers are bit-identical to the serial loop.
-    let narrow = {
+    {
         let pairs = &scratch.pairs;
         let solver = &scratch.solver;
         let collider_aabbs = &scratch.collider_aabbs;
@@ -2084,11 +2090,18 @@ pub fn step(
         if chunk_count > 1 {
             let bodies_shared: &[PhysicsBody] = bodies;
             let chunk_size = pairs.len().div_ceil(chunk_count);
-            // An indexed parallel iterator collects in pair order, whichever worker finished first.
-            let chunks: Vec<NarrowOutput> = pairs
+            let runs = pairs.len().div_ceil(chunk_size);
+            // Each chunk's output is kept between ticks (SPEC-037, stage 3; `narrow_phase_into` clears it first), and the chunks are merged in pair
+            // order straight into the step's lists, whichever worker finished first.
+            let outputs = &mut scratch.narrow_chunks;
+            if outputs.len() < runs {
+                outputs.resize_with(runs, NarrowOutput::default);
+            }
+            pairs
                 .par_chunks(chunk_size)
-                .map(|chunk| {
-                    narrow_phase(
+                .zip(outputs[..runs].par_iter_mut())
+                .for_each(|(chunk, output)| {
+                    narrow_phase_into(
                         chunk,
                         bodies_shared,
                         solver,
@@ -2096,30 +2109,35 @@ pub fn step(
                         collider_poses,
                         config,
                         dt,
+                        false,
+                        output,
                     )
-                })
-                .collect();
-            let mut merged = NarrowOutput {
-                contacts: Vec::with_capacity(chunks.iter().map(|c| c.contacts.len()).sum()),
-                constraints: Vec::with_capacity(chunks.iter().map(|c| c.constraints.len()).sum()),
-                triggers: Vec::with_capacity(chunks.iter().map(|c| c.triggers.len()).sum()),
-            };
-            for chunk in chunks {
-                let base = merged.contacts.len() as u32;
-                merged.contacts.extend(chunk.contacts);
-                merged
+                });
+            scratch.contacts.clear();
+            scratch.constraints.clear();
+            scratch.triggers.clear();
+            for chunk in &scratch.narrow_chunks[..runs] {
+                let base = scratch.contacts.len() as u32;
+                scratch.contacts.extend_from_slice(&chunk.contacts);
+                scratch
                     .constraints
-                    .extend(chunk.constraints.into_iter().map(|mut c| {
-                        if c.event != u32::MAX {
-                            c.event += base;
+                    .extend(chunk.constraints.iter().map(|&constraint| {
+                        let mut constraint = constraint;
+                        if constraint.event != u32::MAX {
+                            constraint.event += base;
                         }
-                        c
+                        constraint
                     }));
-                merged.triggers.extend(chunk.triggers);
+                scratch.triggers.extend_from_slice(&chunk.triggers);
             }
-            merged
         } else {
-            narrow_phase(
+            // One chunk: the step's own lists are its output (`narrow_phase_into` clears them first).
+            let mut output = NarrowOutput {
+                contacts: std::mem::take(&mut scratch.contacts),
+                constraints: std::mem::take(&mut scratch.constraints),
+                triggers: std::mem::take(&mut scratch.triggers),
+            };
+            narrow_phase_into(
                 pairs,
                 bodies,
                 solver,
@@ -2127,15 +2145,14 @@ pub fn step(
                 collider_poses,
                 config,
                 dt,
-            )
+                false,
+                &mut output,
+            );
+            scratch.contacts = output.contacts;
+            scratch.constraints = output.constraints;
+            scratch.triggers = output.triggers;
         }
-    };
-    scratch.contacts.clear();
-    scratch.contacts.extend(narrow.contacts);
-    scratch.constraints.clear();
-    scratch.constraints.extend(narrow.constraints);
-    scratch.triggers.clear();
-    scratch.triggers.extend(narrow.triggers);
+    }
     if scratch.dense_cap_hit {
         append_sensor_triggers(bodies, scratch, config);
     }
