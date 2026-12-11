@@ -13,8 +13,8 @@ use bibites_core::math::Vec2;
 use bibites_core::settings::SimSettings;
 use bibites_core::world::{ScenarioData, TemplateSource, World};
 
-use crate::args::{BenchArgs, CalibrateArgs, RunArgs, StatsFormat};
-use crate::report::RunReport;
+use crate::args::{BenchArgs, BenchPreset, CalibrateArgs, RunArgs, StatsFormat};
+use crate::report::{BenchDetail, RepeatSpread, RunReport, TickTimes};
 
 /// Runs a world/scenario/genome and prints statistics.
 pub fn run(args: &RunArgs) -> Result<(), String> {
@@ -109,8 +109,9 @@ pub fn run(args: &RunArgs) -> Result<(), String> {
         wall_secs,
         sim_secs: args.ticks as f64 * f64::from(prepared.world.settings.fixed_dt()),
         threads: prepared.world.threads(),
-        peak_bytes: None,
+        peak_bytes: crate::memory::peak_bytes(),
         state_fingerprint: Some(state_fingerprint),
+        detail: None,
     };
 
     match args.stats {
@@ -168,12 +169,12 @@ pub fn run(args: &RunArgs) -> Result<(), String> {
 
 /// Runs the benchmark harness.
 pub fn bench(args: &BenchArgs) -> Result<(), String> {
-    let mut best: Option<RunReport> = None;
+    let mut reports: Vec<RunReport> = Vec::new();
     for repetition in 0..args.repeat {
         let seed = 0x5255_5354_0000_0000 ^ u64::from(repetition);
         let prepared = match &args.scenario {
             Some(path) => prepare_zip(path, seed, None, None)?,
-            None => prepare_synthetic(args.bibites, seed)?,
+            None => prepare_synthetic(args.bibites, seed, args.preset)?,
         };
         let mut world = prepared.world;
         // Propagates the thread count to the sensing pool and brain-tick path.
@@ -194,8 +195,15 @@ pub fn bench(args: &BenchArgs) -> Result<(), String> {
             }
         }
         world.reset_phase_timings();
+        // The bench times every tick from outside the world (SPEC-037 D2): `World::run` is this same loop.
+        let mut tick_nanos =
+            Vec::with_capacity(usize::try_from(args.ticks).unwrap_or(0).min(1 << 20));
         let start = Instant::now();
-        world.run(args.ticks);
+        for _ in 0..args.ticks {
+            let started = Instant::now();
+            world.tick();
+            tick_nanos.push(u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX));
+        }
         let wall_secs = start.elapsed().as_secs_f64();
         let state_fingerprint = bibites_core::sim::state_fingerprint(&world);
         let stats = world.sample_stats();
@@ -207,28 +215,63 @@ pub fn bench(args: &BenchArgs) -> Result<(), String> {
             wall_secs,
             sim_secs: args.ticks as f64 * f64::from(world.settings.fixed_dt()),
             threads: world.threads(),
-            peak_bytes: None,
+            peak_bytes: crate::memory::peak_bytes(),
             state_fingerprint: Some(state_fingerprint),
+            detail: Some(bench_detail(&world, &tick_nanos)),
         };
         if args.json {
             println!("{}", report.to_json());
         } else {
             println!("{}", report.summary());
+            if let Some(times) = report.detail.as_ref().and_then(|detail| detail.tick_times) {
+                println!("{}", times.summary());
+            }
+            if let Some(peak) = report.peak_bytes {
+                println!("peak memory of the process: {:.1} MB", peak as f64 / 1e6);
+            }
             print_phase_table(&world);
         }
-        if best
-            .as_ref()
-            .is_none_or(|current| report.wall_secs < current.wall_secs)
-        {
-            best = Some(report);
+        reports.push(report);
+    }
+    if let Some(spread) = RepeatSpread::of(&reports) {
+        if args.json {
+            println!("{}", spread.to_json());
+        } else {
+            println!("{}", spread.summary());
         }
     }
-    if !args.json {
-        if let Some(best) = best {
-            println!("best: {}", best.summary());
-        }
+    if !args.json
+        && let Some(best) = reports
+            .iter()
+            .min_by(|a, b| a.wall_secs.total_cmp(&b.wall_secs))
+    {
+        println!("best: {}", best.summary());
     }
     Ok(())
+}
+
+/// What a repetition of the bench adds to its report: the end counts, the spread of `tick_nanos` and the mean of every phase and stage.
+fn bench_detail(world: &World, tick_nanos: &[u64]) -> BenchDetail {
+    use bibites_core::sim::{Phase, Stage};
+    let timings = world.phase_timings();
+    BenchDetail {
+        pellets_end: world.pellets.len(),
+        eggs_end: world.eggs.len(),
+        tick_times: TickTimes::from_nanos(tick_nanos),
+        phase_ms: Phase::ALL
+            .into_iter()
+            .map(|phase| (phase.name(), timings.mean_nanos(phase) / 1e6))
+            .collect(),
+        stage_ms: Stage::ALL
+            .into_iter()
+            .map(|stage| {
+                (
+                    format!("{}/{}", stage.phase().name(), stage.name()),
+                    timings.mean_stage_nanos(stage) / 1e6,
+                )
+            })
+            .collect(),
+    }
 }
 
 /// Calibrates the machine (see `bibites_core::calibration`): how many workers a tick should use, from what size of world the pool of workers pays, and at which
@@ -564,21 +607,49 @@ fn load_template_dir(
 /// The world area scales with `sqrt(N)` so every population is benchmarked at
 /// the same density as the 2,000-bibite reference world (4,000 × 4,000 units);
 /// zone count scales with area, keeping pellet/zone density constant.
-fn prepare_synthetic(count: usize, seed: u64) -> Result<PreparedWorld, String> {
+fn prepare_synthetic(
+    count: usize,
+    seed: u64,
+    preset: BenchPreset,
+) -> Result<PreparedWorld, String> {
     let mut settings = SimSettings::game_defaults();
     let scale = (count as f32 / 2_000.0).sqrt();
     settings.independents.simulation_size = (2_000.0 * scale).min(20_000.0);
-    let scenario = ScenarioData::with_default_zone_group();
+    let mut scenario = ScenarioData::with_default_zone_group();
+    if preset == BenchPreset::Rich {
+        scenario.zone_groups = vec![rich_zone_group()];
+    }
     let mut world = World::new(settings, scenario, seed)
         .map_err(|error| format!("could not build world: {error}"))?;
     let _ = world.seed_scenario_world();
     let spawned = spawn_synthetic_bibites(&mut world, count)?;
+    let label = match preset {
+        BenchPreset::Default => format!("synthetic {count} bibites"),
+        BenchPreset::Rich => format!("synthetic rich {count} bibites"),
+    };
     Ok(PreparedWorld {
         world,
         spawned,
-        label: format!("synthetic {count} bibites"),
+        label,
     })
 }
+
+/// The zones of `--preset rich` (SPEC-037 D4): the default group's plant zones, scaled with the world and with more
+/// fertility and biomass, so the pellets are not eaten out in the ticks a bench measures.
+fn rich_zone_group() -> bibites_core::settings::ZoneGroupSettings {
+    let mut group = bibites_core::settings::ZoneGroupSettings::game_defaults();
+    group.scale_with_sim = true;
+    group.template.fertility *= RICH_ZONE_FACTOR;
+    group.template.biomass_density *= RICH_ZONE_FACTOR;
+    group.template.radius_relative *= RICH_ZONE_RADIUS_FACTOR;
+    group
+}
+
+/// How much more fertile and dense the zones of `--preset rich` are than the default group's. With the radius below, 2,000
+/// bibites end 3,000 ticks with more pellets than bibites (×4 left 98; measured in SPEC-037, stage 1).
+const RICH_ZONE_FACTOR: f32 = 10.0;
+/// How much wider the zones of `--preset rich` are than the default group's.
+const RICH_ZONE_RADIUS_FACTOR: f32 = 2.0;
 
 /// Builds a world containing a single bibite from a genome file.
 fn prepare_genome(path: &std::path::Path, seed: u64) -> Result<PreparedWorld, String> {
@@ -1180,6 +1251,74 @@ mod tests {
         assert!(
             world.zones.zones.iter().any(|zone| zone.contains(pos)),
             "zone-aware spawn at {pos:?} is outside every zone"
+        );
+    }
+
+    /// SPEC-037 D4: the rich preset keeps pellets where the default one is eaten out, and the default preset is the world it was.
+    #[test]
+    fn rich_preset_keeps_pellets() {
+        let run = |preset| {
+            let mut prepared =
+                prepare_synthetic(500, 0x5255_5354_0000_0000, preset).expect("world");
+            prepared.world.set_threads(1);
+            prepared.world.run(300);
+            (
+                prepared.world.pellets.len(),
+                prepared.world.bibites.len(),
+                prepared.label,
+            )
+        };
+        let (plain, plain_bibites, plain_label) = run(BenchPreset::Default);
+        let (rich, rich_bibites, rich_label) = run(BenchPreset::Rich);
+        assert_eq!(plain_label, "synthetic 500 bibites");
+        assert_eq!(rich_label, "synthetic rich 500 bibites");
+        assert_eq!((plain_bibites, rich_bibites), (500, 500));
+        // Measured: 26 and 252 pellets.
+        assert!(
+            rich >= 5 * plain.max(1),
+            "rich {rich} pellets, default {plain}"
+        );
+        assert!(
+            rich >= rich_bibites / 4,
+            "rich {rich} pellets for {rich_bibites} bibites"
+        );
+    }
+
+    /// SPEC-037 D2: timing every tick from the bench leaves the world as `World::run` leaves it.
+    #[test]
+    fn timed_ticks_match_world_run() {
+        let make = || {
+            prepare_synthetic(64, 9, BenchPreset::Rich)
+                .expect("world")
+                .world
+        };
+        let mut plain = make();
+        plain.set_threads(1);
+        plain.run(40);
+        let mut timed = make();
+        timed.set_threads(1);
+        let mut nanos = Vec::new();
+        for _ in 0..40 {
+            let started = Instant::now();
+            timed.tick();
+            nanos.push(started.elapsed().as_nanos() as u64);
+        }
+        assert_eq!(
+            bibites_core::sim::state_fingerprint(&plain),
+            bibites_core::sim::state_fingerprint(&timed)
+        );
+        let detail = bench_detail(&timed, &nanos);
+        assert!(
+            detail
+                .tick_times
+                .is_some_and(|times| times.max_ms >= times.p50_ms)
+        );
+        assert_eq!(detail.phase_ms.len(), bibites_core::sim::Phase::ALL.len());
+        assert!(
+            detail
+                .stage_ms
+                .iter()
+                .any(|(name, _)| name == "physics/solve")
         );
     }
 
