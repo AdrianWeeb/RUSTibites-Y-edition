@@ -66,3 +66,35 @@ Si la etapa 2 encuentra que el mayor margen está en el reparto del pool, en PGO
 - Tests nuevos en `bibites-cli`: los de la sección 3. `scripts\check.ps1` exit 0.
 - Nota de entorno: el worktree necesita una copia de los assets ignorados de `assets/game/`; sin ellos fallan 3 tests de `bibites-view` que no tienen que ver con esta etapa.
 - Invariantes: ningún cambio en `bibites-core` ni en `bibites-view`; `engine.rs` 1.335 líneas.
+
+**Etapa 2 (base medida).** Binario `release` de `d87420f`, i7-13620H (6 núcleos P + 4 E, 16 hilos), Windows 11, 3 repeticiones por caso (semilla fija por repetición). Ticks por caso: 3000 (500 bibites), 1500 (2000), 300 (8000). «auto» = `--threads 0` (16 hilos con el afinador del pool). Carga de CPU antes de cada caso: 0–34 % (D6 no se cumplió del todo: había otra sesión activa; los casos con carga > 15 % se marcan con *).
+
+| Caso | tps (media) | var. entre reps | p50 ms | p99 ms | máx ms | física ms | cuerpo ms | pellets fin | pico MB |
+|---|---|---|---|---|---|---|---|---|---|
+| 500 · 1 hilo · defecto * | 1665 | 3,1 % | 0,56 | 1,08 | 1,85 | 0,33 | 0,20 | 7 | 16 |
+| 500 · 1 hilo · rich | 837 | 6,4 % | 1,16 | 2,24 | 2,68 | 0,79 | 0,24 | 122 | 14 |
+| 500 · auto · defecto | 2137 | 22,9 % | 0,31 | 1,12 | 2,66 | 0,22 | 0,14 | 8 | 20 |
+| 500 · auto · rich * | 1018 | 46,6 % | 0,61 | 1,36 | 2,27 | 0,44 | 0,14 | 155 | 27 |
+| 2000 · 1 hilo · defecto * | 284 | 0,6 % | 3,60 | 5,86 | 6,75 | 2,10 | 1,14 | 23 | 18 |
+| 2000 · 1 hilo · rich * | 120 | 2,3 % | 8,05 | 19,75 | 21,74 | 6,09 | 1,23 | 3468 | 24 |
+| 2000 · auto · defecto | 272 | 1,2 % | 3,74 | 5,74 | 7,17 | 2,12 | 1,28 | 23 | 38 |
+| 2000 · auto · rich | 143 | 1,5 % | 6,81 | 10,66 | 17,54 | 5,07 | 1,45 | 3468 | 56 |
+| 8000 · 1 hilo · defecto | 95 | 1,2 % | 10,09 | 17,29 | 19,72 | 5,00 | 4,17 | 338 | 40 |
+| 8000 · 1 hilo · rich | 15 | 6,4 % | 60,26 | 131,00 | 137,35 | 53,57 | 5,11 | 56542 | 106 |
+| 8000 · auto · defecto * | 174 | 0,9 % | 5,75 | 9,29 | 15,47 | 3,20 | 2,02 | 328 | 68 |
+| 8000 · auto · rich * | 29 | 6,6 % | 32,33 | 50,15 | 53,00 | 29,06 | 2,89 | 56542 | 140 |
+
+(p50, p99, máximo y fases: la repetición más rápida de cada caso. Datos crudos fuera del repositorio, en el scratchpad de la sesión.)
+
+- **Determinismo:** en los 6 pares (tamaño × preset), las 3 repeticiones dan el mismo `state_fingerprint` con 1 hilo y con auto (18 de 18). `RUSTIBITES_GATES=exact` y `nosleep` dan la misma huella a 8000 · rich (`5517186621968943654`); la de `scaled` es otra, como corresponde al modo relajado de la capa de reposo (rotación de pellets en reposo, desviación documentada en `pellet_sleep.rs`).
+- **Ruido (D5):** 0,6–2,3 % a 2000 bibites y 0,9–6,6 % a 8000. Umbral para aceptar una optimización: ganancia mayor que la variación del caso con el que se mida, y nunca menos del 3 %. Los casos de 500 bibites con auto no sirven como referencia (ver hallazgo 2).
+- **Memoria:** pico de 140 MB a 8000 · rich; ninguna señal de crecimiento anómalo.
+
+**Hallazgos, por margen:**
+1. **El pool escala poco.** Auto contra 1 hilo: 2000 · defecto −4 % (el pool es más lento), 2000 · rich +19 %, 8000 · defecto +83 %, 8000 · rich +92 %, con 16 hilos. A 8000 · rich, `physics/solve` pasa de 16,3 a 8,7 ms (×1,9).
+2. **TPS bimodal en mundos pequeños con auto.** La misma configuración da ≈1400–1600 o ≈2300–2500 tps según la repetición (500 · rich: 737, 1565 y 753; p50 0,31 frente a 0,63 ms). Una segunda tanda de 500 · defecto · auto dio 1465, 1370 y 1411, por debajo de 1 hilo (≈1650). El afinador del pool toma decisiones distintas en ejecuciones iguales: es inconsistencia de TPS, no de estado (las huellas coinciden).
+3. **La promoción de la capa de reposo cuesta mucho con muchos pellets.** La subetapa `physics/build-eggs+held` (que incluye la promoción de pellets dormidos, no solo huevos y agarres) cuesta 7,0–10,3 ms a 8000 · rich: 21 % del tick con auto. Con `nosleep` baja a 0 y el tps sube de 27,5 a 30,0 (+9 %), aunque el p99 empeora (53 → 63–65 ms). La capa exacta (`exact`) es la más lenta: 25,4 tps.
+4. **Cola de ticks lentos con un hilo.** 2000 · 1 hilo · rich: p99 2,45 × p50; con auto 1,57 ×.
+5. **Asignaciones por tick (etapa 3).** No aparecen como subetapa propia; su peso solo se sabrá midiendo el cambio. En los mundos medidos no hay huevos (`eggs_end` = 0).
+
+**Propuesta:** la etapa 3 sigue como está (cambio pequeño, se mide con este bench y se descarta si no supera el umbral). Los hallazgos 1, 2 y 3 se abren como specs propias, por este orden de prioridad: 2 (afecta a la consistencia, que es el objetivo), 3 (margen claro y medible, sin tocar el estado si se optimiza la consulta y no la regla de reposo) y 1 (el de más margen y más trabajo).
