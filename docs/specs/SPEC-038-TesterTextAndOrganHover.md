@@ -1,6 +1,6 @@
 # SPEC-038 — TesterTextAndOrganHover
 
-- **Estado:** en curso (aprobada por el usuario el 2026-12-11)
+- **Estado:** cerrada (aprobada por el usuario el 2026-12-11)
 - **Rama:** `fix/spec-038-tester-text-and-organ-hover` (desde `develop`)
 - **Ítem:** — (reportes de tester del 2026-12-10: pestañas de órganos, etiqueta de spawners, edición de texto, animador)
 
@@ -44,17 +44,19 @@ Tests sintéticos (sin `testdata/`):
 | 1 | A: hover de la columna de iconos + test 1 | `7d6d95e` |
 | 2 | B: etiqueta propia editable en el spawner + test 2 | `113cc5d` |
 | 3 | C: `KeyRepeat` y formulario del menú con `Caret` + tests 3-5 | `60e9015` |
-| 4 | D: test 6 (y corrección si falla) | — |
+| 4 | D: test 6 (y corrección si falla) | `916b821` |
 
 ## 5. Criterio de cierre
-- [ ] Tests sintéticos de la sección 3 en verde
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/CHANGELOG.md` actualizado (`PARITY_REMAINING.md`: B es paridad; A es mejora)
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests sintéticos de la sección 3 en verde
+- [x] `scripts\check.ps1` exit 0
+- [x] Invariantes de `AGENTS.md` auditadas
+- [x] `docs/CHANGELOG.md` actualizado (`PARITY_REMAINING.md`: B es paridad; A es mejora)
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
 - Auditoría inicial (solo lectura) del 2026-12-11: causas A, B, C1 y C2 confirmadas en el código; C «descripción» sin reproducir; D cubierta por SPEC-034 y pendiente de publicar.
 - Etapa 1 (`7d6d95e`): `legend_organ` en `crates/bibites-view/src/panels/biology_view.rs`, consultada por `hovered_organ` antes que el mapa del dibujo; geometría y orden leídos de `ui_runtime_native.json.gz` (`Section/More holder`). Sin ajuste (D1). Test `organ_legend_cells_open_the_organ_popups`. Gate `scripts\check.ps1` exit 0.
 - Etapa 2 (`113cc5d`): `UiAction::BibiteTagEdit(row)` en las dos vistas del spawner (`layout_bibite_cards_in_sim` del mundo y la lista apilada del Scenario Editor del menú, `emit_info` devuelve ahora su caja para el clic). Mundo: `App::spawn_tag_edit` + `edit_spawn_tag` (dueño de cursor 3) escriben `world.bibite_spawns[i].tag` en cada tecla; Enter, Escape y un clic fuera quitan el foco; la barra espaciadora no pausa mientras tiene el foco. Menú: `EditorState::tag_edit` comparte `name_caret` y entra en `type/backspace/key/paste_into_field`. `TAG_MAX_CHARS` pasa a `text_field`. Corregido de paso: `edit_species_tag` ponía a 0 el dueño del cursor de **cualquier** campo en cada cuadro sin etiqueta de especie abierta, y el cursor de otro campo (nombre de zona, etiqueta del spawner) volvía al final; ahora solo suelta el suyo. *Observado, sin tocar (para la etapa 3):* la barra espaciadora tampoco mira `tag_edit` ni `zone_name_edit` en `App::handle_input`. Tests `spawner_custom_tag_is_editable` (mundo) y `spawner_custom_tag_is_editable_in_the_menu_editor`. Gate `scripts\check.ps1` exit 0.
 - Etapa 3 (`60e9015`): `host/key_repeat.rs` (`KeyRepeat`, suscrito con `register_input_subscriber`; `begin_frame` al inicio de cada cuadro del bucle de `window.rs`) da Backspace, Supr, ←, →, Inicio y Fin con las repeticiones del SO; lo usan `FrameInput` (`backspace`, `key_*`) y el formulario de guardado del menú. `camera_home` (Inicio) y `kill_target` (Supr) siguen con `is_key_pressed`: una orden no debe repetirse. Formulario del menú: `EditorState::save_carets` (un `Caret` por campo), `editor_type/backspace/caret_key/paste/next_field/enter` y `EditorFocus` pasan por `text_field::edit`; se borraron los `push`/`pop`. Ahora también pega con Ctrl+V (antes no) y dibuja el cursor donde está (`SaverForm.caret`, el del mundo también). Tests `os_key_repeat_counts_as_a_press`, `menu_scenario_save_form_moves_caret_and_selects` y `menu_scenario_description_takes_focus_and_typing`. **Test 5: pasó sin tocar el enfoque por clic** (`EditorFocus(1)` + escribir cambia la descripción): el reporte «no puedo editar la descripción» no se reproduce en la lógica; la causa probable era el formulario sin cursor ni teclas (C2) o la versión del tester. Corregido de paso lo observado en la etapa 2: la barra espaciadora ya no pausa mientras se escribe la etiqueta de especie ni el nombre de una zona (`tag_edit`, `zone_name_edit` en `App::handle_input`; comprobación añadida al test de la etiqueta). Gate `scripts\check.ps1` exit 0.
+- Etapa 4 (`916b821`): test `point_editor_stays_inside_shifted_panel_on_wide_and_tall_canvases` en `ui/ui_runtime/tests.rs`: con un animador y su nodo inicial elegido, los campos de tiempo y valor del `PointEditor` caen entre los bordes del panel desplazado (`PANEL` + `dyn_panel_offset`) y dentro del lienzo a 2560×1080, 1920×1200 y 1440×810. **Pasó sin cambios de código**: la corrección de SPEC-034 ya cubría los tres lienzos; queda como test de regresión. Usa el volcado `assets/game/ui_runtime_native.json.gz` y el atlas (se salta si faltan, como el resto de los tests de `ui_runtime`) y un mundo sintético, sin `testdata/`.
+- Cierre: tests 1-6 en verde; `scripts\check.ps1` exit 0; invariantes auditadas (sin archivos planos nuevos en `src/`, `host/window.rs` 3199 y `ui/ui_runtime/mod.rs` 3366 líneas, bajo el tope; `bibites-core` y `bibites-io` sin cambios respecto a `develop`, D5). `PARITY_REMAINING.md` no cambia: no tenía entradas de estos puntos. Pendiente fuera de la spec: publicar `develop` en `main`, porque D (animador) ya está corregido por SPEC-034 pero el snapshot público no lo tiene.
