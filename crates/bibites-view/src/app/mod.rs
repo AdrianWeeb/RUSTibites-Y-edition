@@ -1554,7 +1554,7 @@ impl UndoStack {
 }
 
 /// The species tag is cut to this many characters when pasted (`systemCopyBuffer.Substring(0, 100)`).
-const TAG_MAX_CHARS: usize = 100;
+const TAG_MAX_CHARS: usize = crate::text_field::TAG_MAX_CHARS;
 
 /// The rows of the fallback Load browser whose zip metadata (version, population, time) is read; the others only have their file's facts.
 const SAVE_BROWSER_ROWS: usize = 12;
@@ -1787,6 +1787,9 @@ pub struct App {
     pub open_zone_editor_on_select: bool,
     /// The zone whose name line is being typed into and the text so far (`TextLineHandle`).
     pub zone_name_edit: Option<(usize, String)>,
+    /// The default-bibite row whose custom tag field has the focus (`StringFieldHandle`: each
+    /// keystroke writes the row's tag).
+    pub spawn_tag_edit: Option<u16>,
     /// The settings animator editor's state: the creator panel (`SettingsChangerCreator`), the picked and dragged points, the graphs' frames.
     pub animator: crate::animator_session::Session,
     /// The edit field a slider row opened (`SettingSlider.OpenEditPanel`); the keyboard hotkeys are

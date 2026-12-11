@@ -555,6 +555,43 @@ impl App {
         }
     }
 
+    /// Typing into a default bibite's custom tag field (`StringFieldHandle`: `onValueChanged`
+    /// writes the setting at each keystroke); Enter only takes the focus off it.
+    pub(super) fn edit_spawn_tag(&mut self, input: &FrameInput) {
+        let Some(index) = self.spawn_tag_edit else {
+            return;
+        };
+        let Some(row) = self.world.bibite_spawns.get(usize::from(index)) else {
+            self.spawn_tag_edit = None;
+            return;
+        };
+        if row.tagging != bibites_core::settings::Tagging::CustomTagging {
+            self.spawn_tag_edit = None;
+            return;
+        }
+        let mut typed = std::mem::take(&mut self.typed);
+        if input.paste_tag {
+            typed.push_str(&self.clipboard_in.take().unwrap_or_default());
+        }
+        let keys = self.edit_keys(input);
+        if self.edit_caret_owner != 3 {
+            self.edit_caret_owner = 3;
+            self.edit_caret = crate::text_field::Caret::at_end(&row.tag);
+        }
+        if let Some(row) = self.world.bibite_spawns.get_mut(usize::from(index)) {
+            crate::text_field::edit(
+                &mut row.tag,
+                &mut self.edit_caret,
+                &typed,
+                TAG_MAX_CHARS,
+                keys,
+            );
+        }
+        if input.enter {
+            self.spawn_tag_edit = None;
+        }
+    }
+
     /// Typing into a zone's name field: characters and Backspace edit it, Ctrl + V pastes, Enter
     /// submits (`TextLineHandle.FieldSubmit`: the zone is renamed at once).
     pub(super) fn edit_zone_name(&mut self, input: &FrameInput) {
@@ -1010,7 +1047,10 @@ impl App {
     pub(super) fn edit_species_tag(&mut self, input: &FrameInput) {
         let mut typed = std::mem::take(&mut self.typed);
         if self.tag_edit.is_none() {
-            self.edit_caret_owner = 0;
+            // Only its own caret: the other fields typed this frame keep theirs.
+            if self.edit_caret_owner == 2 {
+                self.edit_caret_owner = 0;
+            }
             return;
         }
         if input.paste_tag {
@@ -1353,6 +1393,10 @@ impl App {
         // The Brain tab's own entries (the help, a field, the selection, a new connection, the add-node panel) are newer than the
         // editor's: the newest is undone first.
         if self.editor_brain_escape() {
+            return;
+        }
+        // Escape takes the focus off a default bibite's tag field (what was typed stays).
+        if self.spawn_tag_edit.take().is_some() {
             return;
         }
         // Escape closes a zone's name field without renaming it (`TextLineHandle.editField`).

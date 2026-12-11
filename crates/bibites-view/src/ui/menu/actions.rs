@@ -59,6 +59,7 @@ impl MenuState {
                 matches!(
                     action,
                     crate::ui::UiAction::ZoneNameEdit(_)
+                        | crate::ui::UiAction::BibiteTagEdit(_)
                         | crate::ui::UiAction::DynEditValue(_)
                         | crate::ui::UiAction::ValueEditInside
                 )

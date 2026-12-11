@@ -1398,6 +1398,7 @@ impl RuntimeUi {
                     .zone_name_edit
                     .as_ref()
                     .map(|(index, text)| (*index as u16, text.as_str())),
+                tag_edit: app.spawn_tag_edit,
             }),
         };
         // The list header and heading prefabs come from the scenario editor's capture (the

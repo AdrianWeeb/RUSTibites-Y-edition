@@ -745,13 +745,19 @@ pub(super) fn layout_bibite_items(
                         row_y,
                         true,
                     ),
-                    // Shown, not typed (the species / custom tag has no text field here yet).
-                    crate::bibite_editor::Kind::Text => emit_info(
-                        ctx,
-                        label,
-                        &crate::bibite_editor::text_of(row, field),
-                        row_y,
-                    ),
+                    crate::bibite_editor::Kind::Text => {
+                        let text = tag_field_text(lists, index, row, field);
+                        let field_rect = emit_info(ctx, label, &text, row_y);
+                        // The custom tag is typed into (`StringFieldHandle`); the spawned count is only shown.
+                        if field == crate::bibite_editor::CUSTOM_TAG
+                            && let Some([x0, y0, x1, y1]) = field_rect
+                        {
+                            ctx.hits.push(DynHit {
+                                rect: [x0, y0, x1 - x0, y1 - y0],
+                                action: UiAction::BibiteTagEdit(index as u16),
+                            });
+                        }
+                    }
                 }
                 row_y += ROW_H + GAP;
             }
@@ -1279,9 +1285,13 @@ pub(super) fn layout_bibite_cards_in_sim(
                                         rect,
                                         [1.0; 4],
                                     ));
+                                    ctx.hits.push(DynHit {
+                                        rect: [rect[0], rect[1], rect[2] - rect[0], 30.0],
+                                        action: UiAction::BibiteTagEdit(index as u16),
+                                    });
                                     let mut tag = text_node(
                                         &format!("{base}/renameField/Text Area/Text"),
-                                        &crate::bibite_editor::text_of(row, field),
+                                        &tag_field_text(lists, index, row, field),
                                         20.0,
                                         [rect[0] + 10.0, row_y + 7.0, rect[2] - 10.0, row_y + 24.0],
                                     );
@@ -1312,10 +1322,32 @@ pub(super) fn layout_bibite_cards_in_sim(
     (cursor - CARD_GAP - y).max(min_height)
 }
 
-/// A row that only shows a value (the label and the text, no control).
-pub(super) fn emit_info(ctx: &mut Ctx<'_>, name_text: &str, value: &str, y: f32) {
+/// The text a default-bibite text field shows: the custom tag with the caret while its field has
+/// the focus, otherwise the field's value.
+fn tag_field_text(
+    lists: &ListsInput<'_>,
+    index: usize,
+    row: &bibites_core::settings::BibiteSpawn,
+    field: u8,
+) -> String {
+    let text = crate::bibite_editor::text_of(row, field);
+    if field == crate::bibite_editor::CUSTOM_TAG && lists.tag_edit == Some(index as u16) {
+        crate::text_field::with_caret(&text)
+    } else {
+        text
+    }
+}
+
+/// A row that only shows a value (the label and the text, no control). Returns the value box
+/// (`x0, y0, x1, y1`, reference px) when the row is drawn.
+pub(super) fn emit_info(
+    ctx: &mut Ctx<'_>,
+    name_text: &str,
+    value: &str,
+    y: f32,
+) -> Option<[f32; 4]> {
     if !ctx.visible(y, ROW_H) {
-        return;
+        return None;
     }
     let mut node = ctx.templates.toggle.clone();
     let dy = y - top_of(&node);
@@ -1342,6 +1374,7 @@ pub(super) fn emit_info(ctx: &mut Ctx<'_>, name_text: &str, value: &str, y: f32)
     }
     recolor_texts(&mut node, 0.1647);
     ctx.add(node);
+    (x1 > x0).then_some(box_rect)
 }
 
 /// A captured panel with click regions on its buttons.

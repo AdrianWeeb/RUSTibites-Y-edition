@@ -111,12 +111,36 @@ impl EditorState {
         // A press on anything but the open field's own controls closes the open fields without applying them.
         if !matches!(
             action,
-            UiAction::ZoneNameEdit(_) | UiAction::DynEditValue(_) | UiAction::ValueEditInside
+            UiAction::ZoneNameEdit(_)
+                | UiAction::BibiteTagEdit(_)
+                | UiAction::DynEditValue(_)
+                | UiAction::ValueEditInside
         ) {
             self.name_edit = None;
+            self.tag_edit = None;
             self.value_edit = None;
         }
         match action {
+            // `StringFieldHandle`: the custom tag field of a default bibite takes the focus; a press
+            // in the focused one moves its caret.
+            UiAction::BibiteTagEdit(index) => {
+                self.name_edit = None;
+                self.value_edit = None;
+                let tag = self
+                    .scenario
+                    .bibite_spawns
+                    .get(usize::from(index))
+                    .filter(|row| row.tagging == bibites_core::settings::Tagging::CustomTagging)?
+                    .tag
+                    .clone();
+                if self.tag_edit == Some(index) {
+                    self.press_in_field(pointer);
+                } else {
+                    self.name_caret = crate::text_field::Caret::at_end(&tag);
+                    self.tag_edit = Some(index);
+                }
+                Some(true)
+            }
             // A press inside the open value field puts the caret under the pointer (its text starts 12 in).
             UiAction::ValueEditInside => {
                 self.press_in_field(pointer);
@@ -124,6 +148,7 @@ impl EditorState {
             }
             UiAction::ZoneNameEdit(reference) => {
                 self.value_edit = None;
+                self.tag_edit = None;
                 let name = self.name_of(reference)?;
                 if self
                     .name_edit
@@ -155,6 +180,7 @@ impl EditorState {
                 }
                 let (rules, current) = self.typed_rules(field)?;
                 self.name_edit = None;
+                self.tag_edit = None;
                 let content = if rules.integer {
                     Content::Integer
                 } else {
@@ -423,6 +449,10 @@ impl EditorState {
 
     /// Enter in the open edit field: a name renames its card, a value goes into its setting (a text that does not parse changes nothing).
     pub fn submit_edit(&mut self) {
+        // The tag was written at each keystroke: Enter only takes the focus off its field.
+        if self.tag_edit.take().is_some() {
+            return;
+        }
         if self.name_edit.is_some() {
             self.submit_name();
             return;
@@ -442,6 +472,10 @@ impl EditorState {
     fn field_look(&self) -> Option<(f32, f32, String)> {
         if let Some((_, text)) = &self.name_edit {
             return Some((26.0, 0.0, text.clone()));
+        }
+        // The tag field's text: 22 pt, 10 in from the field's left edge.
+        if let Some(tag) = self.focused_tag() {
+            return Some((22.0, 10.0, tag.clone()));
         }
         let edit = self.value_edit.as_ref()?;
         // The point panel's value line is the text itself (18 pt); a slider row's input field insets its text by 12 (16 pt).
@@ -488,7 +522,7 @@ impl EditorState {
         if let Some(edit) = self.value_edit.as_mut() {
             edit.caret.press(place, pointer.shift);
             edit.idle = 0.0;
-        } else if self.name_edit.is_some() {
+        } else if self.name_edit.is_some() || self.tag_edit.is_some() {
             self.name_caret.press(place, pointer.shift);
         } else {
             return;
@@ -504,7 +538,7 @@ impl EditorState {
         let place = self.place_of(start, x);
         if let Some(edit) = self.value_edit.as_mut() {
             edit.caret.drag(place);
-        } else if self.name_edit.is_some() {
+        } else if self.name_edit.is_some() || self.tag_edit.is_some() {
             self.name_caret.drag(place);
         }
         true
@@ -513,19 +547,52 @@ impl EditorState {
     /// Whether a name or a value is being typed.
     #[must_use]
     pub fn field_open(&self) -> bool {
-        self.name_edit.is_some() || self.value_edit.is_some()
+        self.name_edit.is_some() || self.tag_edit.is_some() || self.value_edit.is_some()
+    }
+
+    /// The custom tag of the default-bibite row whose tag field has the focus.
+    fn focused_tag(&self) -> Option<&String> {
+        let index = usize::from(self.tag_edit?);
+        self.scenario.bibite_spawns.get(index).map(|row| &row.tag)
+    }
+
+    /// Edits the focused tag field (`StringFieldHandle`: each change is written at once); `false`
+    /// when no tag field has the focus.
+    fn edit_focused_tag(&mut self, typed: &str, keys: crate::text_field::EditKeys) -> bool {
+        let Some(index) = self.tag_edit else {
+            return false;
+        };
+        let Some(row) = self.scenario.bibite_spawns.get_mut(usize::from(index)) else {
+            self.tag_edit = None;
+            return false;
+        };
+        crate::text_field::edit(
+            &mut row.tag,
+            &mut self.name_caret,
+            typed,
+            crate::text_field::TAG_MAX_CHARS,
+            keys,
+        );
+        true
     }
 
     /// Escape: the open field closes without applying; `true` when there was one.
     pub fn cancel_edit(&mut self) -> bool {
         let open = self.field_open();
         self.name_edit = None;
+        self.tag_edit = None;
         self.value_edit = None;
         open
     }
 
     /// A typed character goes into the open field (a name at the caret, replacing the selection).
     pub fn type_into_field(&mut self, character: char) {
+        if self.edit_focused_tag(
+            &character.to_string(),
+            crate::text_field::EditKeys::default(),
+        ) {
+            return;
+        }
         if let Some((_, text)) = self.name_edit.as_mut() {
             let keys = crate::text_field::EditKeys {
                 shift: false,
@@ -545,6 +612,13 @@ impl EditorState {
 
     /// Backspace in the open field.
     pub fn backspace_in_field(&mut self) {
+        let backspace = crate::text_field::EditKeys {
+            backspace: true,
+            ..Default::default()
+        };
+        if self.edit_focused_tag("", backspace) {
+            return;
+        }
         if let Some((_, text)) = self.name_edit.as_mut() {
             let keys = crate::text_field::EditKeys {
                 backspace: true,
@@ -564,17 +638,20 @@ impl EditorState {
         shift: bool,
     ) {
         use crate::value_edit::CaretKey;
+        let keys = crate::text_field::EditKeys {
+            delete,
+            left: key == Some(CaretKey::Left),
+            right: key == Some(CaretKey::Right),
+            home: key == Some(CaretKey::Home),
+            end: key == Some(CaretKey::End),
+            select_all: key == Some(CaretKey::SelectAll),
+            shift,
+            ..Default::default()
+        };
+        if self.edit_focused_tag("", keys) {
+            return;
+        }
         if let Some((_, text)) = self.name_edit.as_mut() {
-            let keys = crate::text_field::EditKeys {
-                delete,
-                left: key == Some(CaretKey::Left),
-                right: key == Some(CaretKey::Right),
-                home: key == Some(CaretKey::Home),
-                end: key == Some(CaretKey::End),
-                select_all: key == Some(CaretKey::SelectAll),
-                shift,
-                ..Default::default()
-            };
             crate::text_field::edit(text, &mut self.name_caret, "", NAME_MAX_CHARS, keys);
         } else if let Some(edit) = self.value_edit.as_mut() {
             if delete {
@@ -588,6 +665,9 @@ impl EditorState {
 
     /// Pastes text into the open field (Ctrl + V).
     pub fn paste_into_field(&mut self, text: &str) {
+        if self.edit_focused_tag(text, crate::text_field::EditKeys::default()) {
+            return;
+        }
         if let Some((_, field)) = self.name_edit.as_mut() {
             crate::text_field::edit(
                 field,

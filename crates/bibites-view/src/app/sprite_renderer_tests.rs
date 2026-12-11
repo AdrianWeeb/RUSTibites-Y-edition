@@ -3809,6 +3809,78 @@ fn the_worlds_default_bibites_can_be_added_edited_and_deleted() {
     assert!(app.world.bibite_spawns.is_empty());
 }
 
+/// SPEC-038 D2: the custom tag field of a default bibite in the world's Bibite tab
+/// (`StringFieldHandle`: each keystroke writes the row's tag).
+#[test]
+fn spawner_custom_tag_is_editable() {
+    use bibites_core::settings::{BibiteSpawn, Tagging};
+    let mut app = App::new(synthetic(95, 2), Vec2::new(1280.0, 800.0), None);
+    let rows = vec![
+        BibiteSpawn {
+            tagging: Tagging::CustomTagging,
+            tag: "ab".to_owned(),
+            ..BibiteSpawn::game_defaults()
+        },
+        BibiteSpawn::game_defaults(),
+    ];
+    app.world.set_bibite_spawns(rows).expect("valid rows");
+    let frame = |app: &mut App, input: FrameInput| {
+        app.handle_input(&FrameInput { dt: 0.016, ..input });
+    };
+    let tag = |app: &App| app.world.bibite_spawns[0].tag.clone();
+    // A row without custom tagging has no tag field.
+    app.apply_ui_actions(&[UiAction::BibiteTagEdit(1)]);
+    assert_eq!(app.spawn_tag_edit, None);
+    // A click focuses the field; typing, Left and Backspace write the tag at once.
+    app.apply_ui_actions(&[UiAction::BibiteTagEdit(0)]);
+    assert_eq!(app.spawn_tag_edit, Some(0));
+    app.typed = "c".to_owned();
+    frame(&mut app, FrameInput::default());
+    assert_eq!(tag(&app), "abc");
+    frame(
+        &mut app,
+        FrameInput {
+            key_left: true,
+            ..FrameInput::default()
+        },
+    );
+    frame(
+        &mut app,
+        FrameInput {
+            backspace: true,
+            ..FrameInput::default()
+        },
+    );
+    assert_eq!(tag(&app), "ac");
+    // Typing in the field is not a hotkey: Space does not pause.
+    let paused = app.paused;
+    app.typed = " ".to_owned();
+    frame(
+        &mut app,
+        FrameInput {
+            toggle_pause: true,
+            ..FrameInput::default()
+        },
+    );
+    assert_eq!(app.paused, paused);
+    assert_eq!(tag(&app), "a c");
+    // Enter only takes the focus off: the tag stays.
+    frame(
+        &mut app,
+        FrameInput {
+            enter: true,
+            ..FrameInput::default()
+        },
+    );
+    assert_eq!(app.spawn_tag_edit, None);
+    assert_eq!(tag(&app), "a c");
+    // A press elsewhere takes the focus off too.
+    app.apply_ui_actions(&[UiAction::BibiteTagEdit(0)]);
+    app.apply_ui_actions(&[UiAction::Consume]);
+    assert_eq!(app.spawn_tag_edit, None);
+    assert_eq!(tag(&app), "a c");
+}
+
 #[test]
 fn tool_settings_drive_pellet_pile_and_killer_tower() {
     let mut app = App::new(synthetic(42, 6), Vec2::new(1280.0, 800.0), None);

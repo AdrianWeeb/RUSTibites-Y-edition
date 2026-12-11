@@ -843,6 +843,8 @@ pub struct ListsInput<'a> {
     pub sim_size: f32,
     /// The zone whose name is being typed and the text so far (the world's Zones list).
     pub name_edit: Option<(u16, &'a str)>,
+    /// The default-bibite row whose custom tag field has the focus.
+    pub tag_edit: Option<u16>,
 }
 
 /// Everything the builder needs to read from the app.
@@ -909,6 +911,11 @@ pub fn state_key(input: &DynInput<'_>) -> u64 {
         lists.order.hash(&mut hasher);
         lists.in_sim.hash(&mut hasher);
         lists.name_edit.hash(&mut hasher);
+        // The focused tag field: its row and where its caret is (the text is in `bibites`).
+        lists
+            .tag_edit
+            .map(|row| (row, crate::text_field::display_caret()))
+            .hash(&mut hasher);
         // The Animation tab: the animators, the creator, the picked point, and the progress marker (ten times a second).
         if input.state.tab == 4 {
             format!("{:?}", lists.changers).hash(&mut hasher);

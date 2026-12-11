@@ -115,6 +115,7 @@ impl App {
             selected_zone: None,
             open_zone_editor_on_select: true,
             zone_name_edit: None,
+            spawn_tag_edit: None,
             animator: crate::animator_session::Session::default(),
             value_edit: None,
             edit_caret: crate::text_field::Caret::default(),
@@ -383,6 +384,7 @@ impl App {
             && self.hotkey_listening.is_none()
             && self.confirm_dialog.is_none()
             && self.value_edit.is_none()
+            && self.spawn_tag_edit.is_none()
             && self.bibite_editor.is_none()
             && self.expanded_brain.is_none()
             && self.scenario_saver.is_none()
@@ -405,6 +407,7 @@ impl App {
             && self.scenario_saver.is_none()
             && self.tag_edit.is_none()
             && self.zone_name_edit.is_none()
+            && self.spawn_tag_edit.is_none()
             && self.value_edit.is_none()
             && !self.species_ui.typing()
             && self.bibite_editor.is_none()
@@ -458,11 +461,13 @@ impl App {
         // The Expanded Brain View's force simulation runs with the real frame time.
         self.expanded_brain_frame(raw_input.dt);
         self.edit_zone_name(&raw_input);
+        self.edit_spawn_tag(&raw_input);
         self.edit_value(&raw_input);
         self.species_edit_typing(&raw_input);
         self.edit_species_tag(&raw_input);
         if self.tag_edit.is_none()
             && self.zone_name_edit.is_none()
+            && self.spawn_tag_edit.is_none()
             && !self.species_ui.typing()
             && self.bibite_editor.as_ref().is_none_or(|session| {
                 session.view.focus.is_none()
@@ -1321,6 +1326,11 @@ impl App {
             {
                 self.value_edit = None;
             }
+            // The tag field keeps what was typed (it was written at each keystroke); a press
+            // elsewhere only takes the focus off it.
+            if !matches!(action, UiAction::BibiteTagEdit(_)) {
+                self.spawn_tag_edit = None;
+            }
             match *action {
                 UiAction::TogglePause => {
                     self.paused = !self.paused;
@@ -1477,6 +1487,19 @@ impl App {
                 UiAction::BibiteReset(index, field) => {
                     if let Some(row) = self.world.bibite_spawns.get_mut(usize::from(index)) {
                         crate::bibite_editor::reset_value(row, field);
+                    }
+                }
+                UiAction::BibiteTagEdit(index) => {
+                    if self.spawn_tag_edit != Some(index)
+                        && self
+                            .world
+                            .bibite_spawns
+                            .get(usize::from(index))
+                            .is_some_and(|row| row.tagging == Tagging::CustomTagging)
+                    {
+                        self.spawn_tag_edit = Some(index);
+                        // A new field: its caret starts at the end of its text.
+                        self.edit_caret_owner = 0;
                     }
                 }
                 // `DefaultBibitesPanel.ItemClicked`: one item is open at a time; a click selects its item, and the open one is never closed by a click
