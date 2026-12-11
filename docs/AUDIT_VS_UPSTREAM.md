@@ -55,7 +55,7 @@ Every closed spec was cross-checked against *The Bibites* `0.6.3.1` decompiled C
 
 | Spec | Board Item | Merge / Commit | Summary of Changes vs. Upstream |
 |---|---|---|---|
-| **SPEC-001** | CORE-P0-3 | `c528820` | Slow-motion (`speed < 1x`) matches Unity (`fixedDeltaTime = base * speed`), step accumulator (`3, 3, 4` at 0.3x, D25), per-step `dt` in bodies/physics, and checkpoint version `0x010E`. |
+| **SPEC-001** | CORE-P0-3 | `c528820` | Slow-motion (`speed < 1x`) matches Unity (`fixedDeltaTime = base * speed`), step accumulator (`3, 3, 4` at 0.3x, D25), per-step `dt` in bodies/physics, and checkpoint version `0x010E`. Since SPEC-035 this is the opt-in `Vanilla` mode; the default `Constant` runs one full step per tick at any speed (D32). |
 | **SPEC-002** | CORE-P0-5 | `80bfdd4` | Preserves `challenge` parameters when saving worlds/scenarios; always exports all 4 `data.bin` blocks from live state; lowers save load floor to `0.4.0.0` with `< 0.5a4` and `< 0.5.0.6` migrations. |
 | **SPEC-003** | CORE-P0-1 | `0ffd2d0` | Added `f64` Box2D 2.4 circle contact oracle (`physics/contact_oracle.rs`); implemented restitution as a pre-iteration `velocityBias` (D26), closing the 29–89% early-contact impulse gap. |
 | **SPEC-004** | CORE-P0-2 | `55b5f37` | Audited bibite-to-bibite grab joints (`FixedJoint2D` / `breakForce` / `OnLinkBroke`); confirmed already ported and added synthetic drag, breakage, and 1/3/8-thread determinism tests. |

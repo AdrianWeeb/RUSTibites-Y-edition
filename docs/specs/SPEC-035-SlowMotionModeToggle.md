@@ -1,6 +1,6 @@
 # SPEC-035 — SlowMotionModeToggle
 
-- **Estado:** en curso
+- **Estado:** cerrada
 - **Rama:** `feat/spec-035-slow-motion-mode-toggle` (desde `develop`)
 - **Ítem:** — (reporte de usuario: por debajo de 1x no se quieren pasos extra)
 
@@ -48,14 +48,14 @@ Hacer configurable qué pasa por debajo de 1x, con dos modos: el del juego y uno
 |---|---|---|
 | 1 | Núcleo: `SlowMotionMode`, ruta `Constant`, checkpoint (D1–D3, D5, D7) y tests | `e4bf22d` |
 | 2 | Visor: selección del modo (D6), conexión en las tres vías y `tps` por pasos (D4) | `ea31b66` |
-| 3 | Documentación: `DEVIATIONS.md` (D25 y nueva fila para `Constant`), `USER_GUIDE.md`, `AUDIT_VS_UPSTREAM.md` y `CHANGELOG.md`, que hoy describe SPEC-001 como si el visor la usara | — |
+| 3 | Documentación: `DEVIATIONS.md` (D25 y nueva fila para `Constant`), `USER_GUIDE.md`, `AUDIT_VS_UPSTREAM.md` y `CHANGELOG.md`, que hoy describe SPEC-001 como si el visor la usara | STAGE3 |
 
 ## 5. Criterio de cierre
-- [ ] Tests sintéticos de la sección 3 en verde
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/PARITY_REMAINING.md` y `docs/CHANGELOG.md` actualizados
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests sintéticos de la sección 3 en verde
+- [x] `scripts\check.ps1` exit 0
+- [x] Invariantes de `AGENTS.md` auditadas
+- [x] `docs/PARITY_REMAINING.md` y `docs/CHANGELOG.md` actualizados
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
 **Etapa 1 (cerrada, `e4bf22d`).** `SlowMotionMode { Constant, Vanilla }` en `world/mod.rs` (por defecto `Constant`); `World::slow_motion` y `World::set_slow_motion`, que reinicia el ciclo al cambiar de modo. `tick_stages` hace un solo paso de `base` en `Constant` a cualquier velocidad. La sección `0x010E` no cambia de formato: solo se escribe en `Vanilla` y restaurarla pone `Vanilla`.
@@ -72,3 +72,9 @@ Hacer configurable qué pasa por debajo de 1x, con dos modos: el del juego y uno
 - **Tests:** un paso por tick y `tps` a la mitad en `Constant` a 0,5x; en `Vanilla` a 0,5x, 2 pasos por tick, `tps` igual al de 1x y `sim/real` 0,5; tick solapado igual al del bucle en `Vanilla` a 0,3x; `--sim-thread` en `Vanilla`; CLI y casilla; página y botón (sintéticos).
 - **No verificado:** los tests de la página contra la captura real del juego (`native_fixture`) se saltan sin `testdata/`; la página no se ha visto en la ventana.
 - `scripts\check.ps1` exit 0. Archivos de más de 3000 líneas tocados: `sim_editors.rs` 3.351, `compose.rs` 3.275 y `window.rs` 3.193, todos bajo 3.500.
+
+**Etapa 3 (cerrada, `STAGE3`).** Documentación:
+- `DEVIATIONS.md`: D25 limitada al modo `Vanilla`; D32 nueva para `Constant` (por defecto) y cómo volver al juego.
+- `VIEWER.md` (tabla de opciones) y `USER_GUIDE.md` (9b): `--slow-motion constant|vanilla` y la casilla de **Settings > Simulation**.
+- `AUDIT_VS_UPSTREAM.md` y `CHANGELOG.md`: SPEC-001 queda descrita como el modo opcional `Vanilla`; entrada de SPEC-035.
+- `PARITY_REMAINING.md`: no aplica; es una desviación deliberada (D32), no paridad pendiente.
