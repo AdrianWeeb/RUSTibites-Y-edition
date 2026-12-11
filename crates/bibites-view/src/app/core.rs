@@ -384,6 +384,8 @@ impl App {
             && self.hotkey_listening.is_none()
             && self.confirm_dialog.is_none()
             && self.value_edit.is_none()
+            && self.tag_edit.is_none()
+            && self.zone_name_edit.is_none()
             && self.spawn_tag_edit.is_none()
             && self.bibite_editor.is_none()
             && self.expanded_brain.is_none()

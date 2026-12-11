@@ -151,6 +151,8 @@ pub struct EditorState {
     pub save_name: String,
     /// Description typed into the save form.
     pub save_description: String,
+    /// The caret and the selection of the name (0) and of the description (1) in the save form.
+    pub save_carets: [crate::text_field::Caret; 2],
     /// Captured zone-preview PNG bytes for the saved bundle (`img.png`).
     pub save_preview_png: Option<Vec<u8>>,
     /// Captured zone-preview texture displayed in the save form.
@@ -203,6 +205,7 @@ impl EditorState {
             open_items: Vec::new(),
             save_name: String::new(),
             save_description: String::new(),
+            save_carets: [crate::text_field::Caret::default(); 2],
             save_preview_png: None,
             save_preview: None,
             animator: crate::animator_session::Session::default(),

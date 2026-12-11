@@ -3252,6 +3252,14 @@ fn the_tag_field_takes_typing_confirms_with_enter_and_blocks_hotkeys() {
     });
     assert_eq!(app.selected, Some(id));
     assert_eq!(app.tag_edit.as_deref(), Some("wolf"));
+    // Space typed into the field is text, not a pause.
+    let paused = app.paused;
+    app.handle_input(&FrameInput {
+        toggle_pause: true,
+        dt: 0.016,
+        ..FrameInput::default()
+    });
+    assert_eq!(app.paused, paused);
     app.handle_input(&FrameInput {
         backspace: true,
         dt: 0.016,

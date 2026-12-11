@@ -8,10 +8,36 @@ use bibites_core::math::Vec2;
 
 use super::{MenuAction, MenuState, MenuView};
 use crate::scenario_editor::{EditorPopup, EditorState};
+use crate::text_field::{self, EditKeys};
 use crate::ui::{MenuCommand, UiAction};
 
 /// `Path.GetInvalidFileNameChars()` on Windows (control characters are rejected separately).
 const INVALID_FILE_CHARS: [char; 9] = ['"', '<', '>', '|', ':', '*', '?', '\\', '/'];
+
+/// The text and the caret of the save form's field `focus` (0 the name, 1 the description).
+fn save_field(editor: &mut EditorState, focus: u8) -> (&mut String, &mut text_field::Caret) {
+    if focus == 0 {
+        (&mut editor.save_name, &mut editor.save_carets[0])
+    } else {
+        (&mut editor.save_description, &mut editor.save_carets[1])
+    }
+}
+
+impl EditorState {
+    /// The save form's focus moves to `field` (0 the name, 1 the description), with the caret at the end of its text (`ScenarioSaver.focus_field`).
+    fn focus_save_field(&mut self, field: u8) {
+        let field = field.min(1);
+        if let Some(EditorPopup::Save { focus }) = self.popup.as_mut() {
+            *focus = field;
+            let text = if field == 0 {
+                &self.save_name
+            } else {
+                &self.save_description
+            };
+            self.save_carets[usize::from(field)] = text_field::Caret::at_end(text);
+        }
+    }
+}
 
 impl MenuState {
     /// The scenario draft being edited.
@@ -149,6 +175,10 @@ impl MenuState {
                 let bg = self.user_settings.color("Background Color");
                 editor.save_name = editor.title.clone();
                 editor.save_description = editor.description.clone();
+                editor.save_carets = [
+                    crate::text_field::Caret::at_end(&editor.save_name),
+                    crate::text_field::Caret::at_end(&editor.save_description),
+                ];
                 let image = crate::scenario_editor::render_zone_preview_image(
                     &editor.settings,
                     &editor.scenario,
@@ -195,9 +225,7 @@ impl MenuState {
                     on.then(bibites_core::settings::ChallengeParameters::game_defaults);
             }
             MenuCommand::EditorFocus(field) => {
-                if let Some(EditorPopup::Save { focus }) = editor.popup.as_mut() {
-                    *focus = field.min(1);
-                }
+                editor.focus_save_field(field);
             }
             MenuCommand::EditorAnswer(yes) => {
                 let popup = editor.popup.take();
@@ -283,12 +311,19 @@ impl MenuState {
         if character.is_control() && !(focus == 1 && character == '\n') {
             return;
         }
-        let field = if focus == 0 {
-            &mut editor.save_name
+        let (text, caret) = save_field(editor, focus);
+        if character == '\n' && focus == 1 {
+            caret.clamp(text);
+            caret.insert_newline(text);
         } else {
-            &mut editor.save_description
-        };
-        field.push(character);
+            text_field::edit(
+                text,
+                caret,
+                &character.to_string(),
+                usize::MAX,
+                EditKeys::default(),
+            );
+        }
     }
 
     /// Backspace in the save form.
@@ -300,20 +335,20 @@ impl MenuState {
             editor.backspace_in_field();
             return;
         };
-        let field = if focus == 0 {
-            &mut editor.save_name
-        } else {
-            &mut editor.save_description
+        let (text, caret) = save_field(editor, focus);
+        let keys = EditKeys {
+            backspace: true,
+            ..EditKeys::default()
         };
-        field.pop();
+        text_field::edit(text, caret, "", usize::MAX, keys);
     }
 
     /// Tab in the save form moves between the fields; Enter in the name field moves on too.
     pub fn editor_next_field(&mut self) {
         if let Some(editor) = self.editor.as_deref_mut()
-            && let Some(EditorPopup::Save { focus }) = editor.popup.as_mut()
+            && let Some(EditorPopup::Save { focus }) = editor.popup
         {
-            *focus = 1 - *focus;
+            editor.focus_save_field(1 - focus);
         }
     }
 
@@ -323,10 +358,12 @@ impl MenuState {
             return;
         };
         match editor.popup {
-            Some(EditorPopup::Save { focus: 0 }) => {
-                editor.popup = Some(EditorPopup::Save { focus: 1 })
+            Some(EditorPopup::Save { focus: 0 }) => editor.focus_save_field(1),
+            Some(EditorPopup::Save { .. }) => {
+                let (text, caret) = save_field(editor, 1);
+                caret.clamp(text);
+                caret.insert_newline(text);
             }
-            Some(EditorPopup::Save { .. }) => editor.save_description.push('\n'),
             None => editor.submit_edit(),
             _ => {}
         }
@@ -343,7 +380,13 @@ impl MenuState {
 
     /// Ctrl + V in an open text field.
     pub fn editor_paste(&mut self, text: &str) {
-        if let Some(editor) = self.editor.as_deref_mut() {
+        let Some(editor) = self.editor.as_deref_mut() else {
+            return;
+        };
+        if let Some(EditorPopup::Save { focus }) = editor.popup {
+            let (field, caret) = save_field(editor, focus);
+            text_field::edit(field, caret, text, usize::MAX, EditKeys::default());
+        } else {
             editor.paste_into_field(text);
         }
     }
@@ -362,7 +405,24 @@ impl MenuState {
         delete: bool,
         shift: bool,
     ) {
-        if let Some(editor) = self.editor.as_deref_mut() {
+        let Some(editor) = self.editor.as_deref_mut() else {
+            return;
+        };
+        if let Some(EditorPopup::Save { focus }) = editor.popup {
+            use crate::value_edit::CaretKey;
+            let keys = EditKeys {
+                delete,
+                left: key == Some(CaretKey::Left),
+                right: key == Some(CaretKey::Right),
+                home: key == Some(CaretKey::Home),
+                end: key == Some(CaretKey::End),
+                select_all: key == Some(CaretKey::SelectAll),
+                shift,
+                ..EditKeys::default()
+            };
+            let (text, caret) = save_field(editor, focus);
+            text_field::edit(text, caret, "", usize::MAX, keys);
+        } else {
             editor.key_in_field(key, delete, shift);
         }
     }
@@ -1075,5 +1135,117 @@ mod tests {
         assert_ne!(png_after, base_img, "must replace base img.png");
         assert_ne!(png_after, png_before, "moving a zone must change img.png");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A menu with a blank scenario draft open on its save form (no `testdata/`).
+    fn save_form_menu(name: &str, description: &str) -> MenuState {
+        let dir = std::env::temp_dir().join(format!("rustibites-saveform-{}", std::process::id()));
+        let mut menu = MenuState::new(None, &dir);
+        menu.editor = Some(Box::new(EditorState::new(
+            PathBuf::new(),
+            bibites_core::settings::SimSettings::default(),
+            bibites_core::world::ScenarioData::default(),
+            None,
+            name.to_owned(),
+            description.to_owned(),
+        )));
+        menu.view = MenuView::ScenarioEditor;
+        menu.menu_command(MenuCommand::EditorSave);
+        assert!(matches!(
+            menu.editor().unwrap().popup,
+            Some(EditorPopup::Save { focus: 0 })
+        ));
+        menu
+    }
+
+    fn save_texts(menu: &MenuState) -> (String, String) {
+        let editor = menu.editor().unwrap();
+        (editor.save_name.clone(), editor.save_description.clone())
+    }
+
+    fn type_text(menu: &mut MenuState, text: &str) {
+        for character in text.chars() {
+            menu.editor_type(character);
+        }
+    }
+
+    /// SPEC-038 D4: the save form of the menu's Scenario Editor has a caret, arrows, selection and Delete, like `ScenarioSaver`.
+    #[test]
+    fn menu_scenario_save_form_moves_caret_and_selects() {
+        use crate::value_edit::CaretKey::{End, Home, Left, Right, SelectAll};
+        let mut menu = save_form_menu("abcd", "wxyz");
+        // Name: the caret starts at the end; Left twice, a letter goes between "ab" and "cd".
+        menu.editor_caret_key(Some(Left), false, false);
+        menu.editor_caret_key(Some(Left), false, false);
+        type_text(&mut menu, "X");
+        assert_eq!(save_texts(&menu).0, "abXcd");
+        // Right then Delete removes the "d"; Backspace removes the "c".
+        menu.editor_caret_key(Some(Right), false, false);
+        menu.editor_caret_key(None, true, false);
+        assert_eq!(save_texts(&menu).0, "abXc");
+        menu.editor_backspace();
+        assert_eq!(save_texts(&menu).0, "abX");
+        // Shift + Left selects "X"; typing over the selection replaces it.
+        menu.editor_caret_key(Some(Left), false, true);
+        assert_eq!(
+            menu.editor().unwrap().save_carets[0].selection(),
+            Some((2, 3))
+        );
+        type_text(&mut menu, "Q");
+        assert_eq!(save_texts(&menu).0, "abQ");
+        // Home, then Ctrl + A and a letter replace everything.
+        menu.editor_caret_key(Some(Home), false, false);
+        type_text(&mut menu, "_");
+        assert_eq!(save_texts(&menu).0, "_abQ");
+        menu.editor_caret_key(Some(SelectAll), false, false);
+        type_text(&mut menu, "n");
+        assert_eq!(save_texts(&menu).0, "n");
+        // Tab moves to the description with the caret at its end; the same keys work there, and Enter adds a line at the caret.
+        menu.editor_next_field();
+        assert!(matches!(
+            menu.editor().unwrap().popup,
+            Some(EditorPopup::Save { focus: 1 })
+        ));
+        menu.editor_caret_key(Some(Home), false, false);
+        menu.editor_caret_key(Some(Right), false, false);
+        menu.editor_enter();
+        assert_eq!(save_texts(&menu).1, "w\nxyz");
+        menu.editor_caret_key(Some(End), false, true);
+        menu.editor_caret_key(Some(Left), false, true);
+        type_text(&mut menu, "!");
+        assert_eq!(save_texts(&menu).1, "w\n!z");
+        menu.editor_caret_key(Some(SelectAll), false, false);
+        menu.editor_caret_key(None, true, false);
+        assert_eq!(save_texts(&menu).1, "");
+        // Pasting goes in at the caret of the focused field.
+        menu.editor_paste("pasted");
+        assert_eq!(save_texts(&menu).1, "pasted");
+        assert_eq!(save_texts(&menu).0, "n");
+    }
+
+    /// SPEC-038 C: a click on the description focuses it and typing changes it (the tester's report); the name keeps its text.
+    #[test]
+    fn menu_scenario_description_takes_focus_and_typing() {
+        let mut menu = save_form_menu("Mine", "old");
+        menu.menu_command(MenuCommand::EditorFocus(1));
+        assert!(matches!(
+            menu.editor().unwrap().popup,
+            Some(EditorPopup::Save { focus: 1 })
+        ));
+        assert!(menu.editor_typing());
+        type_text(&mut menu, "er text");
+        assert_eq!(
+            save_texts(&menu),
+            ("Mine".to_owned(), "older text".to_owned())
+        );
+        menu.editor_backspace();
+        assert_eq!(save_texts(&menu).1, "older tex");
+        // A click back on the name moves the caret to the end of the name.
+        menu.menu_command(MenuCommand::EditorFocus(0));
+        type_text(&mut menu, "!");
+        assert_eq!(
+            save_texts(&menu),
+            ("Mine!".to_owned(), "older tex".to_owned())
+        );
     }
 }
