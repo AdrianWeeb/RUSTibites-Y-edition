@@ -26,7 +26,7 @@ use bibites_core::genome::{Gene, Genome, GenomeMeta, N_GENES};
 use bibites_core::ids::{BibiteId, SpeciesId};
 use bibites_core::math::Vec2;
 use bibites_core::settings::{GrowthAtSpawn, SimSettings, Tagging};
-use bibites_core::world::{ScenarioData, TemplateSource, World};
+use bibites_core::world::{ScenarioData, SlowMotionMode, TemplateSource, World};
 use bibites_io::storage::StoragePaths;
 
 mod animator_actions;
@@ -1623,6 +1623,11 @@ pub struct App {
     /// Which fraction of [`App::speed`] the simulation runs at (`engineTimeScale / targetTimeScale`, 1 unless the minimum-FPS
     /// governor slowed it down; see [`crate::time_keeper::min_fps_scale`]).
     pub engine_fraction: f32,
+    /// What a tick does below 1x (SPEC-035): the Simulation page's "Vanilla Slow Motion" check box, or `--slow-motion`. Handed to the
+    /// world with the engine speed before every frame's ticks.
+    pub slow_motion: SlowMotionMode,
+    /// `--slow-motion`: the mode the command line named, which the check box does not change for the rest of the launch.
+    pub slow_motion_cli: Option<SlowMotionMode>,
     /// Seconds the ticks of the last [`App::advance`] took (the frame pacing's measure of what the rest of a frame costs).
     last_tick_secs: f64,
     /// What a tick costs, averaged over the recent ones (the pacing's expectation of the next).
@@ -1669,6 +1674,8 @@ pub struct App {
     snapshot: Option<std::sync::Arc<crate::sim_thread::Snapshot>>,
     /// Ticks of the simulation thread that have been counted.
     sim_ticks_seen: u64,
+    /// Steps (`FixedUpdate`s) of the simulation thread that the time panel has counted (more than the ticks in the game's slow motion).
+    sim_steps_seen: u64,
     /// Ticks the world ran on the simulation thread that the auto-panner has not made its steps for yet.
     autopan_owed: u64,
     /// The next frame needs the world (an autosave is due).

@@ -2146,9 +2146,7 @@ pub(super) fn log_pool_switches(world: &mut bibites_core::world::World, logged: 
 pub(super) fn start_sim_thread_if_asked(app: &mut App, args: &Args, themed: Option<&ThemedUi>) {
     // The window's frames run their ticks beside the drawing (see `tick_overlap`).
     app.overlap_ticks = args.overlap_ticks;
-    if let Some(speed) = args.speed {
-        app.set_target_speed(speed);
-    }
+    apply_cli_time(app, args);
     if !args.sim_thread {
         return;
     }

@@ -853,3 +853,95 @@ fn screenshot_path() -> PathBuf {
         .join("target")
         .join("viewer-screenshot.png")
 }
+
+/// SPEC-035: below 1x the window runs one tick of `1 / sim_tps` per tick unless the game's slow motion is chosen.
+#[test]
+fn slow_motion_below_one_x_is_constant_by_default_and_the_world_runs_at_the_engine_speed() {
+    let mut app = App::new(synthetic(9_020, 24), Vec2::new(1280.0, 800.0), None);
+    app.prefs.min_fps = 0;
+    let sim_tps = app.world.settings.sim_tps as f32;
+    app.set_target_speed(0.5);
+    for _ in 0..180 {
+        app.advance(1.0 / 60.0);
+        assert!(app.world.steps_last_tick() <= 1);
+    }
+    assert_eq!(app.world.slow_motion(), SlowMotionMode::Constant);
+    assert_eq!(app.world.speed(), 0.5, "the world runs at the engine speed");
+    let keeper = &app.time_keeper;
+    assert!(
+        (keeper.tps() - 0.5 * sim_tps).abs() < 2.0,
+        "tps {} of {}",
+        keeper.tps(),
+        0.5 * sim_tps
+    );
+    assert!(
+        (keeper.sim_seconds_per_second() - 0.5).abs() < 0.05,
+        "sim/real {}",
+        keeper.sim_seconds_per_second()
+    );
+}
+
+/// SPEC-035 D4: in the game's slow motion a tick of the window is the game's steps, and the time panel counts steps as `TimeKeeper.FixedUpdate`
+/// counts `FixedUpdate`s: at 0.5x the game shows the ticks per second of 1x and half a simulated second per real second.
+#[test]
+fn vanilla_slow_motion_runs_the_games_steps_and_the_time_panel_counts_them() {
+    let mut app = App::new(synthetic(9_021, 24), Vec2::new(1280.0, 800.0), None);
+    app.prefs.min_fps = 0;
+    app.slow_motion = SlowMotionMode::Vanilla;
+    let sim_tps = app.world.settings.sim_tps as f32;
+    app.set_target_speed(0.5);
+    for _ in 0..180 {
+        app.advance(1.0 / 60.0);
+    }
+    assert_eq!(app.world.slow_motion(), SlowMotionMode::Vanilla);
+    assert_eq!(app.world.steps_last_tick(), 2);
+    let keeper = &app.time_keeper;
+    assert!(
+        (keeper.tps() - sim_tps).abs() < 2.5,
+        "tps {} of {sim_tps}",
+        keeper.tps()
+    );
+    assert!(
+        (keeper.sim_seconds_per_second() - 0.5).abs() < 0.05,
+        "sim/real {}",
+        keeper.sim_seconds_per_second()
+    );
+    // At 1x a tick is one step again.
+    app.set_target_speed(1.0);
+    for _ in 0..30 {
+        app.advance(1.0 / 60.0);
+    }
+    assert_eq!(app.world.steps_last_tick(), 1);
+}
+
+#[test]
+fn vanilla_slow_motion_ticks_beside_the_drawing_are_the_loops_ticks() {
+    let mut plain = overlap_app(9_022, 40, false, 0.002, 0);
+    let mut beside = overlap_app(9_022, 40, true, 0.002, 0);
+    for app in [&mut plain, &mut beside] {
+        app.slow_motion = SlowMotionMode::Vanilla;
+        app.set_target_speed(0.3);
+    }
+    for frame in 0..90 {
+        plain.advance(0.05);
+        beside.advance(0.05);
+        beside.begin_frame();
+        beside.dispatch_overlapped_ticks();
+        beside.join_overlapped_ticks();
+        assert_eq!(beside.sim_ticks, plain.sim_ticks, "frame {frame}");
+    }
+    assert!(beside.sim_ticks > 20, "{} ticks", beside.sim_ticks);
+    assert_eq!(beside.world.slow_motion(), SlowMotionMode::Vanilla);
+    assert_eq!(
+        state_fingerprint(&beside.world),
+        state_fingerprint(&plain.world)
+    );
+    assert!((beside.time_keeper.tps() - plain.time_keeper.tps()).abs() < 1e-3);
+    // At 0.3x the steps run at the rate of 1x: the panel counts them, not the ticks.
+    let sim_tps = beside.world.settings.sim_tps as f32;
+    assert!(
+        (beside.time_keeper.tps() - sim_tps).abs() < 3.0,
+        "tps {} of {sim_tps}",
+        beside.time_keeper.tps()
+    );
+}

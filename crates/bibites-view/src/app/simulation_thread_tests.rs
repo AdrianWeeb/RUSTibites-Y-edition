@@ -736,3 +736,25 @@ fn the_refresh_recaptures_the_picture_of_the_world() {
     )]);
     assert!(app.scenario_saver.as_ref().expect("form").picture.is_some());
 }
+
+/// SPEC-035 D4: the simulation thread runs the window's slow-motion mode at the window's engine speed, and the time panel counts its steps.
+#[test]
+fn the_simulation_thread_runs_the_windows_slow_motion() {
+    let mut app = threaded_app(9_230);
+    app.slow_motion = SlowMotionMode::Vanilla;
+    app.set_target_speed(0.5);
+    watch_until_away(&mut app);
+    let start = worker_ticks(&app);
+    wait_until("ticks on the thread", || worker_ticks(&app) >= start + 3);
+    app.ensure_world_home();
+    assert!(!app.world_away());
+    assert_eq!(app.world.slow_motion(), SlowMotionMode::Vanilla);
+    assert_eq!(app.world.speed(), 0.5);
+    assert_eq!(app.world.steps_last_tick(), 2);
+    assert!(
+        app.sim_steps_seen >= 2 * app.sim_ticks_seen,
+        "steps {} for {} ticks",
+        app.sim_steps_seen,
+        app.sim_ticks_seen
+    );
+}

@@ -107,6 +107,8 @@ struct Shared {
     engine: AtomicU32,
     /// Ticks the worker has run since it started.
     ticks: AtomicU64,
+    /// The steps (`FixedUpdate`s) of those ticks: more than the ticks in the game's slow motion (SPEC-035).
+    steps: AtomicU64,
     /// What to draw.
     request: Mutex<Option<SceneRequest>>,
     /// The newest snapshot.
@@ -168,6 +170,7 @@ impl SimThread {
             stop: AtomicBool::new(false),
             engine: AtomicU32::new(1.0_f32.to_bits()),
             ticks: AtomicU64::new(0),
+            steps: AtomicU64::new(0),
             request: Mutex::new(None),
             latest: Mutex::new(None),
         });
@@ -292,6 +295,12 @@ impl SimThread {
     pub fn ticks(&self) -> u64 {
         self.shared.ticks.load(Ordering::Relaxed)
     }
+
+    /// The steps of those ticks (SPEC-035: the time panel counts steps).
+    #[must_use]
+    pub fn steps(&self) -> u64 {
+        self.shared.steps.load(Ordering::Relaxed)
+    }
 }
 
 impl Drop for SimThread {
@@ -351,8 +360,17 @@ fn run(world: &mut World, shared: &Shared, assets: Option<&GameAssets>) {
         let now = Instant::now();
         let dt = now.duration_since(last).as_secs_f64().min(0.25);
         last = now;
-        let engine = f64::from(f32::from_bits(shared.engine.load(Ordering::Relaxed)));
+        let engine_f32 = f32::from_bits(shared.engine.load(Ordering::Relaxed));
+        let engine = f64::from(engine_f32);
         accumulator += dt * engine;
+        // `Time.timeScale` follows the engine speed: in the game's slow motion it sets the steps' length (SPEC-035 D4). The mode came
+        // with the world.
+        if engine_f32 > 0.0 {
+            let _ = world.set_speed(engine_f32.clamp(
+                bibites_core::world::MIN_SPEED,
+                bibites_core::world::MAX_SPEED,
+            ));
+        }
         // The ticks that are owed, one after the other. The window asking for the world ends the burst after the tick in
         // progress; a burst that runs out of time while it is still behind drops the rest: a world whose ticks take longer
         // than the time they are owed runs as fast as it can, and does not owe what it cannot run.
@@ -360,6 +378,9 @@ fn run(world: &mut World, shared: &Shared, assets: Option<&GameAssets>) {
         while accumulator >= fixed {
             world.tick();
             accumulator -= fixed;
+            shared
+                .steps
+                .fetch_add(u64::from(world.steps_last_tick()), Ordering::Relaxed);
             shared.ticks.fetch_add(1, Ordering::Relaxed);
             ticked = true;
             if shared.stop.load(Ordering::Acquire) {

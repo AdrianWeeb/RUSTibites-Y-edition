@@ -1048,8 +1048,9 @@ impl MenuState {
                 match self.settings_tab {
                     0 => 1035.0 + self.sub_open_height(),
                     1 => 1415.0,
-                    // The Calibration page fits its view.
-                    3 => 920.0,
+                    // The Calibration and Simulation pages fit their view.
+                    crate::settings_pages::CALIBRATION_TAB
+                    | crate::settings_pages::SIMULATION_TAB => 920.0,
                     _ => 1384.8,
                 },
                 920.0,
@@ -1996,7 +1997,7 @@ impl MenuState {
                 MenuAction::None
             }
             MenuCommand::SettingsTab(tab) => {
-                self.settings_tab = tab.min(3);
+                self.settings_tab = tab.min(crate::settings_pages::SIMULATION_TAB);
                 self.scrolls[scroll_index(MenuView::Settings)] = 0.0;
                 MenuAction::None
             }

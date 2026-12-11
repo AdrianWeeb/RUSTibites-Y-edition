@@ -41,6 +41,8 @@ pub struct Finished {
     pub world: Box<World>,
     /// The ticks that ran.
     pub ticks: u32,
+    /// The steps (`FixedUpdate`s) those ticks made: as many as the ticks, more in the game's slow motion (SPEC-035).
+    pub steps: u32,
     /// Seconds they took.
     pub spent: f64,
     /// The average cost of a tick after these ticks.
@@ -60,6 +62,7 @@ pub fn run_batch(batch: Batch) -> Finished {
     } = batch;
     let mut spent = 0.0_f64;
     let mut ticks = 0_u32;
+    let mut steps = 0_u32;
     while ticks < owed {
         if ticks >= 1 && room.is_some_and(|room| spent + tick_cost > room) {
             break;
@@ -68,6 +71,7 @@ pub fn run_batch(batch: Batch) -> Finished {
         world.tick();
         let took = model_tick_secs.unwrap_or_else(|| started.elapsed().as_secs_f64());
         ticks += 1;
+        steps += world.steps_last_tick();
         spent += took;
         tick_cost = if tick_cost == 0.0 {
             took
@@ -78,6 +82,7 @@ pub fn run_batch(batch: Batch) -> Finished {
     Finished {
         world,
         ticks,
+        steps,
         spent,
         tick_cost,
     }

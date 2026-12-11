@@ -38,6 +38,8 @@ impl App {
             paused: false,
             speed: 1.0,
             engine_fraction: 1.0,
+            slow_motion: SlowMotionMode::Constant,
+            slow_motion_cli: None,
             last_tick_secs: 0.0,
             tick_cost: 0.0,
             #[cfg(test)]
@@ -61,6 +63,7 @@ impl App {
             light_streak: 0,
             snapshot: None,
             sim_ticks_seen: 0,
+            sim_steps_seen: 0,
             autopan_owed: 0,
             world_wanted: false,
             sim_ticks: 0,

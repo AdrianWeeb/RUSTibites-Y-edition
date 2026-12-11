@@ -305,6 +305,18 @@ pub(super) fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Args,
             "--sim-thread" => parsed.sim_thread = true,
             "--overlap" => parsed.overlap_ticks = true,
             "--no-overlap" => parsed.overlap_ticks = false,
+            "--slow-motion" => {
+                let value = next_value(&mut args, "--slow-motion")?;
+                parsed.slow_motion = Some(match value.trim().to_ascii_lowercase().as_str() {
+                    "constant" => SlowMotionMode::Constant,
+                    "vanilla" => SlowMotionMode::Vanilla,
+                    _ => {
+                        return Err(format!(
+                            "invalid --slow-motion: {value} (expected constant or vanilla)"
+                        ));
+                    }
+                });
+            }
             "--speed" => {
                 parsed.speed = Some(
                     next_value(&mut args, "--speed")?
@@ -455,6 +467,8 @@ pub(super) fn print_usage() {
          \x20   --sim-thread        tick the world on a thread of its own while only the camera is used (window; also RUSTIBITES_SIM_THREAD=1)\n\
          \x20   --no-overlap        run a frame's ticks before it is drawn, not beside the drawing (window; also RUSTIBITES_OVERLAP=0)\n\
          \x20   --speed X           the time speed the window starts at (the slider's target; default 1)\n\
+         \x20   --slow-motion MODE  below X 1: `constant` (one full step per tick) or `vanilla` (the game's shorter steps);\n\
+         \x20                       wins over the Settings' Simulation page for this launch (default: that page, off = constant)\n\
          \x20   --width N           window/screenshot width (default {DEFAULT_WIDTH})\n\
          \x20   --height N          window/screenshot height (default {DEFAULT_HEIGHT})\n\
          \x20   --fit MODE          initial camera: `bibites` (default) or `world`\n\

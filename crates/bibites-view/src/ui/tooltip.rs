@@ -122,15 +122,17 @@ pub fn of_user_setting(label: &str) -> Option<Tip> {
             ui: true,
             instant: false,
         })
-        // The Calibration page's check box.
+        // The Calibration and Simulation pages' check boxes.
         .or_else(|| {
-            crate::machine_calibration::help_of(label).map(|(title, content)| Tip {
-                path: "",
-                title,
-                content,
-                ui: true,
-                instant: false,
-            })
+            crate::machine_calibration::help_of(label)
+                .or_else(|| crate::settings_pages::help_of(label))
+                .map(|(title, content)| Tip {
+                    path: "",
+                    title,
+                    content,
+                    ui: true,
+                    instant: false,
+                })
         })
 }
 

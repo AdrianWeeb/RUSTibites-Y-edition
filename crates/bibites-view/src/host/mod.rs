@@ -21,6 +21,7 @@ use std::sync::Arc;
 
 use bibites_core::brain::Output as BrainOutput;
 use bibites_core::math::Vec2;
+use bibites_core::world::SlowMotionMode;
 use macroquad::miniquad;
 use macroquad::prelude::*;
 
@@ -318,6 +319,8 @@ struct Args {
     pub(super) overlap_ticks: bool,
     /// The time speed the window starts at (`--speed X`, the slider's target).
     pub(super) speed: Option<f32>,
+    /// `--slow-motion constant|vanilla` (SPEC-035): what a tick does below 1x for the whole launch, whatever the Simulation page says.
+    pub(super) slow_motion: Option<SlowMotionMode>,
     /// Force the game-style title menu (also the default for an argument-less
     /// interactive window).
     pub(super) menu: bool,
@@ -421,6 +424,7 @@ impl Default for Args {
             sim_thread: std::env::var("RUSTIBITES_SIM_THREAD").is_ok_and(|value| value != "0"),
             overlap_ticks: std::env::var("RUSTIBITES_OVERLAP").map_or(true, |value| value != "0"),
             speed: None,
+            slow_motion: None,
             menu: false,
             no_menu: false,
             saves_dir: None,
@@ -637,8 +641,28 @@ fn apply_stored_toggles(app: &mut App) {
         .map_or(500_000, |period| period.clamp(1, 100_000_000));
 }
 
+/// The command line's time options: `--speed X` (the slider's target) and `--slow-motion` (SPEC-035 D6: it wins over the Simulation page's check box
+/// for the whole launch).
+fn apply_cli_time(app: &mut App, args: &Args) {
+    if let Some(speed) = args.speed {
+        app.set_target_speed(speed);
+    }
+    if let Some(mode) = args.slow_motion {
+        app.slow_motion_cli = Some(mode);
+        app.slow_motion = mode;
+    }
+}
+
 fn apply_user_settings(app: &mut App, settings: &user_settings::UserSettings) {
     app.tps_defaults = settings.tps_defaults();
+    // SPEC-035 D6: the Simulation page's check box, unless `--slow-motion` named the mode for this launch.
+    app.slow_motion = app.slow_motion_cli.unwrap_or(
+        if settings.flag(settings_pages::LABEL_VANILLA_SLOW_MOTION) {
+            SlowMotionMode::Vanilla
+        } else {
+            SlowMotionMode::Constant
+        },
+    );
     machine_calibration::calibrator().set_use(settings.flag(machine_calibration::LABEL_USE));
     ui::set_ui_scale_settings(
         settings.flag("Automatically Detect Screen Resolution"),

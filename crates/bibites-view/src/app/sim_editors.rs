@@ -108,8 +108,12 @@ impl App {
     /// Hands the world to the simulation thread; `world` becomes a husk with its settings.
     pub(super) fn send_world_away(&mut self) {
         let husk = crate::sim_thread::husk_like(&self.world);
-        let world = std::mem::replace(&mut self.world, husk);
+        let mut world = std::mem::replace(&mut self.world, husk);
         self.accumulator = 0.0;
+        // The thread follows the engine speed as it changes; the mode is set here (the Settings screens that change it take the world
+        // home first).
+        world.set_slow_motion(self.slow_motion);
+        let _ = world.set_speed(self.engine_speed().clamp(MIN_SPEED, MAX_SPEED));
         // Until the thread publishes its first snapshot the window shows what it drew last, with the numbers of the world as
         // it leaves (the husk would read as an empty world with the clock at zero).
         let seed = std::sync::Arc::new(crate::sim_thread::Snapshot {
@@ -139,6 +143,7 @@ impl App {
         sim.set_request(request);
         sim.clear_snapshot();
         self.sim_ticks_seen = sim.ticks();
+        self.sim_steps_seen = sim.steps();
         sim.run(Box::new(world));
         self.world_away = true;
         self.snapshot = Some(seed);
@@ -185,13 +190,17 @@ impl App {
             return 0;
         };
         let total = sim.ticks();
+        let steps_total = sim.steps();
         let delta = total.saturating_sub(self.sim_ticks_seen);
         self.sim_ticks_seen = total;
+        let steps = steps_total.saturating_sub(self.sim_steps_seen);
+        self.sim_steps_seen = steps_total;
         self.sim_ticks += delta;
         self.autopan_owed += delta;
-        let fixed = self.world.settings.fixed_dt();
-        for _ in 0..delta.min(10_000) {
-            self.time_keeper.fixed_tick(self.wall_time, fixed);
+        // `TimeKeeper.FixedUpdate` counts steps: the ticks' own in the game's slow motion (SPEC-035 D4).
+        let step = self.step_dt(self.engine_speed().clamp(MIN_SPEED, MAX_SPEED));
+        for _ in 0..steps.min(10_000) {
+            self.time_keeper.fixed_tick(self.wall_time, step);
         }
         delta
     }
@@ -266,6 +275,24 @@ impl App {
     #[must_use]
     pub fn engine_speed(&self) -> f32 {
         self.speed * self.engine_fraction
+    }
+
+    /// Hands the slow-motion mode and the engine speed to the world before its ticks (SPEC-035 D4): `Time.timeScale` is the engine scale,
+    /// and in the game's slow motion it sets the steps' length.
+    pub(super) fn sync_slow_motion(&mut self, engine: f32) {
+        self.world.set_slow_motion(self.slow_motion);
+        let _ = self.world.set_speed(engine.clamp(MIN_SPEED, MAX_SPEED));
+    }
+
+    /// The length of the steps the time panel counts (`Time.fixedDeltaTime`): `1 / sim_tps`, or `speed / sim_tps` in the game's slow motion
+    /// below 1x (the world's step, bit for bit: `base * speed`).
+    pub(super) fn step_dt(&self, speed: f32) -> f32 {
+        let fixed = self.world.settings.fixed_dt();
+        if self.slow_motion == SlowMotionMode::Vanilla && speed < 1.0 {
+            fixed * speed
+        } else {
+            fixed
+        }
     }
 
     /// Sets the time slider's target (`TimeController.SetTarget`): the engine scale follows at once when it is lowered or
@@ -2796,6 +2823,7 @@ impl App {
         }
         let fixed = f64::from(self.world.settings.fixed_dt());
         let engine = self.engine_speed();
+        self.sync_slow_motion(engine);
         self.accumulator += f64::from(dt) * f64::from(engine);
         if self.overlap_worth_it(fixed) {
             // The owed ticks run on the helper thread while the window draws and presents this frame
@@ -2825,9 +2853,12 @@ impl App {
                 self.step_autopan(self.world.settings.fixed_dt());
                 self.accumulator -= fixed;
                 self.sim_ticks += 1;
-                // `TimeKeeper.FixedUpdate`: every tick that really ran counts towards the ticks per second.
-                self.time_keeper
-                    .fixed_tick(self.wall_time, self.world.settings.fixed_dt());
+                // `TimeKeeper.FixedUpdate`: every step that really ran counts towards the ticks per second (a tick is several in the
+                // game's slow motion, SPEC-035 D4).
+                let step = self.step_dt(self.world.speed());
+                for _ in 0..self.world.steps_last_tick() {
+                    self.time_keeper.fixed_tick(self.wall_time, step);
+                }
                 steps += 1;
                 let took = self.tick_seconds(started.elapsed());
                 spent += took;
@@ -2979,8 +3010,11 @@ impl App {
         for _ in 0..finished.ticks {
             self.step_autopan(fixed);
             self.sim_ticks += 1;
-            // `TimeKeeper.FixedUpdate`: every tick that really ran counts towards the ticks per second.
-            self.time_keeper.fixed_tick(self.wall_time, fixed);
+        }
+        // `TimeKeeper.FixedUpdate`: every step that really ran counts towards the ticks per second (SPEC-035 D4).
+        let step = self.step_dt(self.world.speed());
+        for _ in 0..finished.steps {
+            self.time_keeper.fixed_tick(self.wall_time, step);
         }
         self.accumulator -= f64::from(finished.ticks) * f64::from(fixed);
         if self.accumulator >= f64::from(fixed) {
