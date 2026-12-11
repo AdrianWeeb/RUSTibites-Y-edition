@@ -2,7 +2,7 @@
 
 Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`template/SPEC-000-Template.md`](template/SPEC-000-Template.md).
 
-**Foco actual:** `SPEC-039` en curso (etapa 1 hecha; sigue la 2). `SPEC-001`–`SPEC-022`, `SPEC-024`–`SPEC-034` y `SPEC-038` cerradas. Una etapa o spec por chat.
+**Foco actual:** `SPEC-039` en curso (etapas 1 y 2 hechas; sigue la 3). `SPEC-001`–`SPEC-022`, `SPEC-024`–`SPEC-034` y `SPEC-038` cerradas. Una etapa o spec por chat.
 
 | Spec | Título | Estado | Ítem de `PARITY_REMAINING.md` |
 |---|---|---|---|

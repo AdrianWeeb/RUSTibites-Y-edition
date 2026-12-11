@@ -26,11 +26,13 @@ use bibites_core::format::FloatValueFormat;
 use crate::app::App;
 use crate::bibite_editor::{GROWTH, MUTATIONS, TAGGING, choice_label, name_of};
 use crate::dyn_panel::{SliderMode, fraction_range, log};
+use crate::ui::canvas_anchor::CanvasAnchor;
+use crate::ui::ui_layout::CAPTURE_CANVAS;
 use crate::ui::{ControlCommand, Rgba, UiAction, UiAssets, UiDraw, UiFrame};
 
 /// The panel's left edge and its bottom's distance from the screen bottom (canvas units).
 const LEFT: f32 = 10.0;
-const BOTTOM_GAP: f32 = 10.0;
+pub(crate) const BOTTOM_GAP: f32 = 10.0;
 const WIDTH: f32 = 404.79;
 const PAD: f32 = 15.0;
 const DARK: Rgba = [28, 28, 28, 255];
@@ -138,12 +140,14 @@ pub fn draw_options(
     width: f32,
     height: f32,
 ) {
-    let s = UiFrame::scaler(width, height);
-    let at = |x: f32, y: f32| Vec2::new(x * s, y * s);
-    let dim = |w: f32, h: f32| Vec2::new(w * s, h * s);
+    // `PlacerPanels`: anchored to the bottom left corner (pivot 0, 0; offset 10, 10), so it hangs from the canvas's bottom edge.
+    let place = CanvasAnchor::new(width, height, 0.0, 1.0);
+    let s = place.s;
+    let at = |x: f32, y: f32| place.at(x, y);
+    let dim = |w: f32, h: f32| place.size(w, h);
     let panel_h = panel_height(options);
     // The panel is anchored to the bottom-left corner and grows upwards.
-    let top = 1080.0 - BOTTOM_GAP - panel_h;
+    let top = CAPTURE_CANVAS[1] - BOTTOM_GAP - panel_h;
     let left = LEFT + PAD;
     let right = LEFT + WIDTH - PAD;
 
@@ -302,10 +306,12 @@ pub fn draw_pellets(
     width: f32,
     height: f32,
 ) {
-    let s = UiFrame::scaler(width, height);
-    let at = |x: f32, y: f32| Vec2::new(x * s, y * s);
-    let dim = |w: f32, h: f32| Vec2::new(w * s, h * s);
-    let top = 1080.0 - BOTTOM_GAP - PELLET_HEIGHT;
+    // `PlacerPanels`: anchored to the bottom left corner (pivot 0, 0; offset 10, 10), so it hangs from the canvas's bottom edge.
+    let place = CanvasAnchor::new(width, height, 0.0, 1.0);
+    let s = place.s;
+    let at = |x: f32, y: f32| place.at(x, y);
+    let dim = |w: f32, h: f32| place.size(w, h);
+    let top = CAPTURE_CANVAS[1] - BOTTOM_GAP - PELLET_HEIGHT;
     let left = LEFT + PAD;
     let right = LEFT + PELLET_WIDTH - PAD;
 

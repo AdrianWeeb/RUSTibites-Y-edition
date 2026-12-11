@@ -363,6 +363,7 @@ impl App {
                 input.cursor,
                 self.graphs_legend_open,
                 self.camera.screen.x,
+                self.camera.screen.y,
             );
         self.sync_escape_stack();
         self.sync_save_panel();

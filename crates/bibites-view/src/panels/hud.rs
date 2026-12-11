@@ -13,6 +13,7 @@
 use bibites_core::math::Vec2;
 
 use crate::app::App;
+use crate::ui::canvas_anchor::CanvasAnchor;
 use crate::ui::{
     DropdownTarget, InspectorTab, OverlayKind, Rgba, UiAction, UiAssets, UiDraw, UiFrame,
 };
@@ -1786,9 +1787,12 @@ pub(crate) fn draw_graphs(
     const ROBOTO: &str = "Roboto-Bold SDF NoOutline";
     const LIBERATION: &str = "LiberationSans SDF";
     const TITLE: &str = "LiberationSans SDF - Fallback +bold";
-    let s = width / 1920.0;
-    let at = |x: f32, y: f32| Vec2::new(x * s, y * s);
-    let sz = |w: f32, h: f32| Vec2::new(w * s, h * s);
+    // `StatsPanel/GenesPage`: 1920 x 1020 anchored to the top left, drawn at the scale the window holds it at, hung from the middle of the canvas's top so a
+    // wider or taller canvas leaves the same margin on both sides (the dark background fills the rest).
+    let place = CanvasAnchor::fitted(width, height, 0.5, 0.0);
+    let s = place.s;
+    let at = |x: f32, y: f32| place.at(x, y);
+    let sz = |w: f32, h: f32| place.size(w, h);
     let white: Rgba = [255, 255, 255, 255];
     let black: Rgba = [0, 0, 0, 255];
     let label_ink: Rgba = [38, 38, 38, 255];
@@ -1799,7 +1803,17 @@ pub(crate) fn draw_graphs(
                  color: Rgba,
                  rect: [f32; 4],
                  centred: bool| {
-        tmp_label(frame, metrics, s, font, text, px, color, rect, centred);
+        tmp_label(
+            frame,
+            metrics,
+            s,
+            font,
+            text,
+            px,
+            color,
+            place.moved(rect),
+            centred,
+        );
     };
     // A sliced `Image` (`border` px of the sprite, drawn `scale` times as big), a flat light rectangle when the sprite is missing.
     let sliced =
@@ -1837,7 +1851,12 @@ pub(crate) fn draw_graphs(
         UiAction::Consume,
     );
     frame.rect(Vec2::ZERO, Vec2::new(width, height), [44, 44, 44, 255]);
-    frame.rect(at(0.0, 60.0), sz(1920.0, 1020.0), [47, 47, 47, 255]);
+    let body_top = at(0.0, 60.0).y;
+    frame.rect(
+        Vec2::new(0.0, body_top),
+        Vec2::new(width, height - body_top),
+        [47, 47, 47, 255],
+    );
     // The title (a zero high box centred on the bar's middle, 30 down).
     label(
         frame,
@@ -1889,7 +1908,7 @@ pub(crate) fn draw_graphs(
         UiAction::ClosePanel,
     );
     if app.graphs_genes {
-        crate::gene_analysis::draw(frame, ui, metrics, app, s);
+        crate::gene_analysis::draw(frame, ui, metrics, app, &place);
         return;
     }
 
@@ -2151,7 +2170,7 @@ pub(crate) fn draw_graphs(
     // The legend of the curves that show hangs under the "?" button while the pointer rests on
     // the button or the legend (`OnHoverShow`, `OnHoverKeep`).
     if app.graphs_legend_open {
-        let (pos, size) = graphs_legend_rect(app, s);
+        let (pos, size) = graphs_legend_rect(app, &place);
         frame.rect(pos, size, [255, 255, 255, 242]);
         let rows = graphs_legend_rows(app);
         let row_h = LEGEND_ROW * s;
@@ -2284,18 +2303,15 @@ const LEGEND_PAD_TOP: f32 = 8.0;
 
 /// The "?" button that shows the legend (position and size in px at width-scale `s`).
 #[must_use]
-fn graphs_legend_button(s: f32) -> (Vec2, Vec2) {
-    (
-        Vec2::new(1830.0 * s, 140.0 * s),
-        Vec2::new(40.0 * s, 40.0 * s),
-    )
+fn graphs_legend_button(place: &CanvasAnchor) -> (Vec2, Vec2) {
+    (place.at(1830.0, 140.0), place.size(40.0, 40.0))
 }
 
 /// The legend (`Legend`: anchored to the plot's top-right corner, fitted to its rows): wide enough
 /// for the widest label next to its 40-wide swatch (5 + 40 + 10 + text + 5), `n` rows high. The label
 /// width is an estimate of Roboto-Bold at 20 (the prefab's "Max Nodes" is 100.8 wide).
 #[must_use]
-fn graphs_legend_rect(app: &App, s: f32) -> (Vec2, Vec2) {
+fn graphs_legend_rect(app: &App, place: &CanvasAnchor) -> (Vec2, Vec2) {
     let rows = graphs_legend_rows(app);
     let text = rows
         .iter()
@@ -2305,23 +2321,26 @@ fn graphs_legend_rect(app: &App, s: f32) -> (Vec2, Vec2) {
     let n = rows.len() as f32;
     let height = 2.0 * LEGEND_PAD_TOP + n * LEGEND_ROW + (n - 1.0).max(0.0) * LEGEND_SPACING;
     // The right edge is the plot's (1870), the top its top (175).
-    (
-        Vec2::new((1870.0 - width) * s, 175.0 * s),
-        Vec2::new(width * s, height * s),
-    )
+    (place.at(1870.0 - width, 175.0), place.size(width, height))
 }
 
 /// Whether the pointer rests on the "?" button or, once the legend shows, on the legend.
 #[must_use]
-pub fn graphs_legend_hovered(app: &App, cursor: Vec2, shown: bool, width: f32) -> bool {
-    let s = width / 1920.0;
+pub fn graphs_legend_hovered(
+    app: &App,
+    cursor: Vec2,
+    shown: bool,
+    width: f32,
+    height: f32,
+) -> bool {
+    let place = CanvasAnchor::fitted(width, height, 0.5, 0.0);
     let inside = |(pos, size): (Vec2, Vec2)| {
         cursor.x >= pos.x
             && cursor.x < pos.x + size.x
             && cursor.y >= pos.y
             && cursor.y < pos.y + size.y
     };
-    inside(graphs_legend_button(s)) || (shown && inside(graphs_legend_rect(app, s)))
+    inside(graphs_legend_button(&place)) || (shown && inside(graphs_legend_rect(app, &place)))
 }
 
 /// `BibiteStatsPanel.UpdateBibiteStats` (cs:304-316) rows, formatted with the

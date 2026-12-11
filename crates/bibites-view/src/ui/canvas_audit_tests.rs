@@ -128,6 +128,13 @@ fn panels_in(width: f32, height: f32) -> Vec<(&'static str, UiFrame)> {
     crate::save_dialog::draw_dialog(&mut frame, &dialog, false, &ui, width, height);
     panels.push(("save dialog", frame));
 
+    let mut app = app_in("legend", width, height);
+    app.panels.open(crate::ui::PanelKind::Graphs);
+    app.graphs_legend_open = true;
+    let mut frame = new_frame();
+    crate::hud::draw_graphs(&mut frame, &ui, None, &app, width, height);
+    panels.push(("graphs legend", frame));
+
     let mut app = app_in("editor", width, height);
     app.select_first();
     app.open_template_editor_for_selection();
@@ -164,4 +171,190 @@ fn every_hand_drawn_panel_fits_every_canvas() {
         failures.len(),
         failures.join("\n")
     );
+}
+
+/// FNV-1a over the debug text of everything a frame holds (draws, hit zones, actions): the geometry, to the last bit.
+fn fingerprint(frame: &UiFrame) -> u64 {
+    let text = format!("{:?}|{:?}|{:?}", frame.draws, frame.hits, frame.actions);
+    text.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+/// D3: what each panel draws at the capture's canvas (1920 x 1080, UI scale 1), taken before SPEC-039 touched them.
+const CAPTURE_GOLDEN: [(&str, u64); 7] = [
+    ("hud graphs", 12_452_133_319_220_947_761),
+    ("gene analysis", 2_012_462_236_483_508_799),
+    ("bibite placer", 6_274_807_198_626_412_958),
+    ("pellet placer", 15_367_274_448_982_260_236),
+    ("save dialog", 16_510_441_016_003_127_664),
+    ("graphs legend", 4_382_509_112_096_737_886),
+    ("template editor", 357_829_948_726_465_734),
+];
+
+#[test]
+fn hand_drawn_panels_are_unchanged_at_the_capture_canvas() {
+    set_ui_scale_settings(true, 1.0, 1.0);
+    let found: Vec<(&str, u64)> = panels_in(1920.0, 1080.0)
+        .iter()
+        .map(|(panel, frame)| (*panel, fingerprint(frame)))
+        .collect();
+    assert_eq!(found.as_slice(), CAPTURE_GOLDEN.as_slice());
+}
+
+/// `[x0, y0, x1, y1]` around every drawn rectangle of `frame` that is not the window-wide veil.
+fn bounds_without_veil(frame: &UiFrame, width: f32, height: f32) -> [f32; 4] {
+    let mut bounds = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
+    for r in frame.draws.iter().filter_map(covered) {
+        if r[2] - r[0] >= width - 1.0 && r[3] - r[1] >= height - 1.0 {
+            continue;
+        }
+        bounds = [
+            bounds[0].min(r[0]),
+            bounds[1].min(r[1]),
+            bounds[2].max(r[2]),
+            bounds[3].max(r[3]),
+        ];
+    }
+    bounds
+}
+
+fn panel_in(name: &str, width: f32, height: f32, scale: f32) -> UiFrame {
+    set_ui_scale_settings(true, 1.0, scale);
+    let frame = panels_in(width, height)
+        .into_iter()
+        .find(|(panel, _)| *panel == name)
+        .expect("a panel of the inventory")
+        .1;
+    set_ui_scale_settings(true, 1.0, 1.0);
+    frame
+}
+
+#[test]
+fn the_placers_hang_from_the_bottom_edge_of_every_canvas() {
+    // `PlacerPanels` is anchored bottom left with a 10 offset: its lowest edge is 10 canvas units above the window's bottom.
+    for name in ["bibite placer", "pellet placer"] {
+        for (width, height, scale) in [
+            (1920.0, 1080.0, 1.0),
+            (1920.0, 1200.0, 1.0),
+            (1024.0, 768.0, 1.0),
+            (1920.0, 1080.0, 1.33),
+        ] {
+            let frame = panel_in(name, width, height, scale);
+            set_ui_scale_settings(true, 1.0, scale);
+            let s = UiFrame::scaler(width, height);
+            set_ui_scale_settings(true, 1.0, 1.0);
+            let bounds = bounds_without_veil(&frame, width, height);
+            let gap = crate::placer_panel::BOTTOM_GAP * s;
+            assert!(
+                (bounds[3] - (height - gap)).abs() < 0.01,
+                "{name} @ {width}x{height} x{scale}: bottom {} vs {}",
+                bounds[3],
+                height - gap
+            );
+            assert!(
+                (bounds[0] - 10.0 * s).abs() < 0.01,
+                "{name}: the left margin stays"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_save_dialog_stays_in_the_middle_of_every_canvas() {
+    let (cx, cy) = {
+        let b = bounds_without_veil(
+            &panel_in("save dialog", 1920.0, 1080.0, 1.0),
+            1920.0,
+            1080.0,
+        );
+        ((b[0] + b[2]) * 0.5, (b[1] + b[3]) * 0.5)
+    };
+    assert!(
+        (cx - 960.0).abs() < 0.01,
+        "centred across at the capture's canvas"
+    );
+    for (width, height) in [
+        (2560.0, 1080.0),
+        (1920.0, 1200.0),
+        (1024.0, 768.0),
+        (1000.0, 1000.0),
+    ] {
+        let frame = panel_in("save dialog", width, height, 1.0);
+        let s = UiFrame::scaler(width, height);
+        let b = bounds_without_veil(&frame, width, height);
+        assert!(
+            ((b[0] + b[2]) * 0.5 - width * 0.5).abs() < 0.01,
+            "{width}x{height}: across"
+        );
+        // Down it keeps its own offset from the middle (the dialog's rows are not symmetric).
+        assert!(
+            ((b[1] + b[3]) * 0.5 - (height * 0.5 + (cy - 540.0) * s)).abs() < 0.01,
+            "{width}x{height}: down"
+        );
+    }
+}
+
+#[test]
+fn the_graphs_page_hangs_from_the_top_middle_and_its_background_fills_the_window() {
+    for (width, height) in [(2560.0, 1080.0), (1920.0, 1200.0), (1024.0, 768.0)] {
+        let frame = panel_in("hud graphs", width, height, 1.0);
+        let s = UiFrame::scaler(width, height);
+        // The exit button (the top right of the page's 1920) keeps its 5 under the top and sits (width - 1920 s) / 2 further right.
+        let exit = frame
+            .hits
+            .iter()
+            .find(|(id, ..)| *id == 8103)
+            .expect("exit button");
+        assert!(
+            (exit.1.y - 5.0 * s).abs() < 0.01,
+            "{width}x{height}: the top bar stays on top"
+        );
+        assert!(
+            (exit.1.x - (1865.0 * s + (width - 1920.0 * s) * 0.5)).abs() < 0.01,
+            "{width}x{height}: centred"
+        );
+        // The dark body reaches both side edges and the bottom.
+        let body = frame
+            .draws
+            .iter()
+            .filter_map(|draw| match draw {
+                UiDraw::Rect { pos, size, color } if *color == [47, 47, 47, 255] => {
+                    Some([pos.x, pos.y, pos.x + size.x, pos.y + size.y])
+                }
+                _ => None,
+            })
+            .next()
+            .expect("the body");
+        assert_eq!(
+            [body[0], body[2], body[3]],
+            [0.0, width, height],
+            "{width}x{height}"
+        );
+    }
+}
+
+#[test]
+fn the_legend_button_and_the_gene_slider_follow_the_page_to_where_it_is() {
+    set_ui_scale_settings(true, 1.0, 1.0);
+    let (width, height) = (2560.0, 1080.0);
+    let mut app = app_in("hover", width, height);
+    app.panels.open(crate::ui::PanelKind::Graphs);
+    // The "?" button is at (1830, 140) 40 square of the page, 320 further right in a 2560 wide window.
+    let on_button = Vec2::new(1830.0 + 320.0 + 20.0, 160.0);
+    assert!(crate::hud::graphs_legend_hovered(
+        &app, on_button, false, width, height
+    ));
+    assert!(!crate::hud::graphs_legend_hovered(
+        &app,
+        Vec2::new(1830.0 + 20.0, 160.0),
+        false,
+        width,
+        height
+    ));
+    // The slider turns a window x into the page's own unit.
+    app.camera.set_screen(Vec2::new(width, height));
+    assert!((app.graphs_gene_canvas_x(320.0 + 500.0) - 500.0).abs() < 1e-3);
+    app.camera.set_screen(Vec2::new(1920.0, 1080.0));
+    assert_eq!(app.graphs_gene_canvas_x(500.0), 500.0);
 }

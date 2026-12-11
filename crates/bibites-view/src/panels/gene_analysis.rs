@@ -20,6 +20,7 @@ use crate::app::App;
 use crate::gene_info_data::{GENES, GeneInfo};
 use crate::species_panel::position::{Drag, clamp_value, handle_x, value_at};
 use crate::time_format::{TimeFormat, Timescale};
+use crate::ui::canvas_anchor::CanvasAnchor;
 use crate::ui::{DropdownTarget, Rgba, UiAction, UiAssets, UiDraw, UiFrame, UiId};
 
 /// `genesDropdown.value = 16` when the panel starts: the 17th gene of the enum, Diet.
@@ -213,10 +214,10 @@ impl App {
     /// cursor, `OnPointerDown`).
     pub fn graphs_gene_press(&mut self, on_handle: bool, track: (f32, f32), cursor_x: f32) {
         let (min, max) = self.graphs_gene_range();
-        let scale = UiFrame::scaler(self.camera.screen.x, self.camera.screen.y);
+        let canvas_x = self.graphs_gene_canvas_x(cursor_x);
         let grab = if on_handle {
             let slider = [track.0, 0.0, track.1 - track.0, 0.0];
-            cursor_x / scale - handle_x(slider, min, max, self.graphs_gene_time_value())
+            canvas_x - handle_x(slider, min, max, self.graphs_gene_time_value())
         } else {
             0.0
         };
@@ -228,14 +229,26 @@ impl App {
         self.graphs_gene_slide(cursor_x);
     }
 
+    /// A window x as the page's own canvas unit (the page is laid out at its fitted scale and moved by its anchor).
+    pub(crate) fn graphs_gene_canvas_x(&self, cursor_x: f32) -> f32 {
+        let place = CanvasAnchor::fitted(self.camera.screen.x, self.camera.screen.y, 0.5, 0.0);
+        cursor_x / place.s - place.shift.x
+    }
+
     /// The held slider follows the cursor (`Slider.UpdateDrag`).
     pub fn graphs_gene_slide(&mut self, cursor_x: f32) {
         let Some(drag) = self.graphs_gene_drag else {
             return;
         };
         let (min, max) = self.graphs_gene_range();
-        let scale = UiFrame::scaler(self.camera.screen.x, self.camera.screen.y);
-        let value = value_at(drag.x0, drag.x1, min, max, cursor_x / scale, drag.grab);
+        let value = value_at(
+            drag.x0,
+            drag.x1,
+            min,
+            max,
+            self.graphs_gene_canvas_x(cursor_x),
+            drag.grab,
+        );
         self.graphs_gene_set_time(value);
     }
 }
@@ -249,7 +262,22 @@ pub fn draw(
     ui: &UiAssets,
     metrics: Option<&crate::text_sdf::SdfFonts>,
     app: &App,
+    place: &CanvasAnchor,
+) {
+    let (draws, hits) = (frame.draws.len(), frame.hits.len());
+    let by = Vec2::new(place.shift.x * place.s, place.shift.y * place.s);
+    draw_at_capture(frame, ui, metrics, app, place.s, by);
+    frame.translate_from(draws, hits, by.x, by.y);
+}
+
+/// [`draw`] with the page at the capture's place; `by` is how far the anchor will then move it (the pointer is compared with the bars where they end up).
+fn draw_at_capture(
+    frame: &mut UiFrame,
+    ui: &UiAssets,
+    metrics: Option<&crate::text_sdf::SdfFonts>,
+    app: &App,
     s: f32,
+    by: Vec2,
 ) {
     use crate::hud::{icon_image, sliced_image, tmp_label_aligned};
     const ROBOTO: &str = "Roboto-Bold SDF NoOutline";
@@ -354,14 +382,15 @@ pub fn draw(
             Vec2::new((slot_size.x - 2.0 * s).max(1.0), slot_size.y),
             white,
         );
-        let inside = app.cursor.x >= slot.x
-            && app.cursor.x < slot.x + slot_size.x
-            && app.cursor.y >= slot.y
-            && app.cursor.y < slot.y + slot_size.y;
+        let cursor = app.cursor - by;
+        let inside = cursor.x >= slot.x
+            && cursor.x < slot.x + slot_size.x
+            && cursor.y >= slot.y
+            && cursor.y < slot.y + slot_size.y;
         if inside && app.dropdown_open.is_none() {
             let (title, content) = bar_tip(bar, histogram.total, &format);
             frame.tips.push(crate::tooltip::TipRect {
-                pos: slot,
+                pos: slot + by,
                 size: slot_size,
                 tip: crate::tooltip::Tip {
                     path: "",

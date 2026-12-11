@@ -1,6 +1,6 @@
 # SPEC-039 — CanvasAnchoredPanels
 
-- **Estado:** en curso (aprobada por el usuario el 2026-12-11; etapa 1 hecha)
+- **Estado:** en curso (aprobada por el usuario el 2026-12-11; etapas 1 y 2 hechas)
 - **Rama:** `fix/spec-039-canvas-anchored-panels` (desde `develop`)
 - **Ítem:** — (reporte del usuario: la GUI falla con otras resoluciones y aspect ratios)
 
@@ -50,7 +50,7 @@ Tests sintéticos (sin `testdata/`, solo `assets/game/`):
 | Etapa | Descripción | Commit |
 |---|---|---|
 | 1 | Auditoría completa: inventario de todos los paneles, ancla de cada uno según el prefab y test 1 en rojo como línea base | `33dd305` |
-| 2 | `CanvasAnchor` + HUD de gráficas, placer y diálogo de guardado + tests 2-3 | — |
+| 2 | `CanvasAnchor` + HUD de gráficas, placer y diálogo de guardado + tests 2-3 | etapa 2 (hash al commitear) |
 | 3 | Editor de plantillas, análisis de genes, zona de rueda del inspector y resto del inventario | — |
 | 4 | Pop-ups, tooltips y avisos (`error_popup`, `warning_popup`, `tooltip`) + aviso del gate (test 4) | — |
 
@@ -86,3 +86,10 @@ Tests sintéticos (sin `testdata/`, solo `assets/game/`):
     - placer de bibites y de pellets @ 1920×1080 UI Scale 1,33: arriba del lienzo (`top = 1080 − …`) → rectángulos hasta y = 1423 en una ventana de 1080
     - editor de plantillas @ 1920×1080 UI Scale 1,33: 56 elementos fuera por la derecha (gráfica en `x = 1470`)
   - Límite conocido del test 1: solo mide contención (D4, primera mitad). Que un panel esté bien anclado (borde inferior en 1920×1200, centro en 2560×1080) y que la zona de clic coincida con lo dibujado lo comprueban los tests por panel de las etapas 2-4. El nodo inicial del `PointEditor` (SPEC-038 etapa 4) no se toca.
+- **Etapa 2 (2026-12-11):** `ui/canvas_anchor.rs` (`CanvasAnchor`): `new` (escala del UI) y `fitted` (escala que no deja el 1920×1080 de la captura más ancho que la ventana). `shift = (canvas − captura) × ancla`; en el lienzo de la captura es exactamente 0 (D3, comprobado bit a bit).
+  - **Placer** (bibites y pellets): ancla (0, 1) del prefab `PlacerPanels`; el borde inferior queda a `BOTTOM_GAP` de la ventana en 1920×1200, 1024×768 y UI Scale 1,33.
+  - **Diálogo de guardado:** ancla (.5, .5) del prefab `SaveBibitePopUp`.
+  - **Gráficas y análisis de genes** (D2, decisión mía): el prefab `GenesPage` es de 1920×1020 fijo anclado arriba‑izquierda, pero así dejaría la página pegada a la izquierda en 21:9. Se cuelga del **centro del borde superior** (.5, 0), con el fondo oscuro llenando la ventana y `fitted` para que con UI Scale > 1 (donde el juego se desborda) la página se encoja en vez de salirse (D4). El análisis de genes se dibuja en coordenadas de captura y se traslada con `UiFrame::translate_from` (ya existente); sus *tips* se desplazan a mano porque `translate_from` no mueve `frame.tips`.
+  - **Entrada que seguía a 1920:** `graphs_legend_hovered` (ahora recibe el alto) y el deslizador de genes (`graphs_gene_canvas_x`) convertían el cursor con `width / 1920` o `scaler`; ahora usan la misma ancla. Encontrado de paso: el tooltip de barra comparaba `app.cursor.y` sin el desplazamiento (corregido).
+  - **Tests:** `hand_drawn_panels_are_unchanged_at_the_capture_canvas` (test 2: huella FNV de draws + zonas + acciones de 7 paneles, tomada antes de tocar el código); test 3: `the_placers_hang_from_the_bottom_edge_of_every_canvas`, `the_save_dialog_stays_in_the_middle_of_every_canvas`, `the_graphs_page_hangs_from_the_top_middle_and_its_background_fills_the_window`, `the_legend_button_and_the_gene_slider_follow_the_page_to_where_it_is`, más 3 tests de `CanvasAnchor`.
+  - **Línea base (`-- --ignored`):** de 5 fallos quedó 1: el editor de plantillas @ 1920×1080 UI Scale 1,33 (etapa 3). Pendiente de la etapa 3 del inventario: constante `540` del menú de pausa en `hud.rs` (`draw_extra_panels`).

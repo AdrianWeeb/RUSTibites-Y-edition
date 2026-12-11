@@ -19,6 +19,8 @@ use bibites_core::ids::{BibiteId, EggId, SpeciesId};
 use bibites_core::math::Vec2;
 
 use crate::app::App;
+use crate::ui::canvas_anchor::CanvasAnchor;
+use crate::ui::ui_layout::CAPTURE_CANVAS;
 use crate::ui::{ControlCommand, Rgba, UiAction, UiAssets, UiDraw, UiFrame};
 
 /// The default name the game's dialog shows when it has none (`OpenDialog(defaultText)`).
@@ -281,13 +283,15 @@ pub fn draw_dialog(
     width: f32,
     height: f32,
 ) {
-    let s = UiFrame::scaler(width, height);
-    let at = |x: f32, y: f32| Vec2::new(x * s, y * s);
-    let dim = |w: f32, h: f32| Vec2::new(w * s, h * s);
+    // `SaveBibitePopUp`: anchored to the middle of the canvas.
+    let place = CanvasAnchor::new(width, height, 0.5, 0.5);
+    let s = place.s;
+    let at = |x: f32, y: f32| place.at(x, y);
+    let dim = |w: f32, h: f32| place.size(w, h);
     let invalid = dialog.name_is_invalid();
     let rows = layout(overwrites, invalid);
-    let left = (1920.0 - WIDTH) * 0.5;
-    let top = (1080.0 - rows.height) * 0.5 + rows.top;
+    let left = (CAPTURE_CANVAS[0] - WIDTH) * 0.5;
+    let top = (CAPTURE_CANVAS[1] - rows.height) * 0.5 + rows.top;
     let inner = left + PAD;
     let inner_w = WIDTH - 2.0 * PAD;
 
