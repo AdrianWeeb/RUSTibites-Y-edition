@@ -1,6 +1,6 @@
 # SPEC-037 — TickThroughputBaseline
 
-- **Estado:** en curso
+- **Estado:** cerrada
 - **Rama:** `perf/spec-037-tick-throughput-baseline` (desde `develop`)
 - **Ítem:** — (petición del usuario: máximo tps estable sin perder el determinismo)
 
@@ -49,16 +49,16 @@ Medir bien antes de optimizar: que el bench dé el reparto por fases, la variaci
 |---|---|---|
 | 1 | Bench: tiempos por tick, fases en JSON, memoria, `--preset rich` (D2-D4). Corrige la orden de `AGENTS.md` y las rutas de `PROFILING.md` | `8936951` |
 | 2 | Base: matriz de 500, 2000 y 8000 bibites × 1 hilo y automático × preset por defecto y `rich`, en `release`, 3 repeticiones. Registro con las cifras, el ruido y la lista priorizada de candidatos | `3f16ada` |
-| 3 | Buffers por tick reutilizados en el solver blando (`physics/solver.rs`) y en la unión de trozos del narrowphase (`physics/mod.rs`, `narrowphase.rs`); el cambio de alcance respecto a `islands.rs` y `world/step.rs` se explica en el registro (D5) | — |
+| 3 | Buffers por tick reutilizados en el solver blando (`physics/solver.rs`) y en la unión de trozos del narrowphase (`physics/mod.rs`, `narrowphase.rs`); el cambio de alcance respecto a `islands.rs` y `world/step.rs` se explica en el registro (D5) | `deef85f` |
 
 Si la etapa 2 encuentra que el mayor margen está en el reparto del pool, en PGO o en el asignador, cada uno se abre como spec propia enlazada desde aquí.
 
 ## 5. Criterio de cierre
-- [ ] Tests sintéticos de la sección 3 en verde
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/PARITY_REMAINING.md` (no aplica salvo hallazgo) y `docs/CHANGELOG.md` actualizados
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests sintéticos de la sección 3 en verde
+- [x] `scripts\check.ps1` exit 0
+- [x] Invariantes de `AGENTS.md` auditadas (sin archivos nuevos en la raíz de `src/`; `solver.rs` y `mod.rs` de `physics/` siguen por debajo de ~3500 líneas de producción)
+- [x] `docs/PARITY_REMAINING.md` (no aplica: sin hallazgo de paridad) y `docs/CHANGELOG.md` actualizados
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
 **Etapa 1 (cerrada, `8936951`).** `bench` cronometra cada tick alrededor de `world.tick()` (`engine.rs`, `fn bench`) y añade `BenchDetail` y `TickTimes` (`report.rs`); `RepeatSpread` da la dispersión del tps con `--repeat` > 1; `memory.rs` lee el pico del proceso (`K32GetProcessMemoryInfo` en Windows, `VmHWM` en Linux). `--preset rich` (`rich_zone_group`): fertilidad y biomasa ×10, radio ×2.
