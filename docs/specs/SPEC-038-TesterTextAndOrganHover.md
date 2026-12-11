@@ -41,7 +41,7 @@ Tests sintéticos (sin `testdata/`):
 ## 4. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | A: hover de la columna de iconos + test 1 | — |
+| 1 | A: hover de la columna de iconos + test 1 | `7d6d95e` |
 | 2 | B: etiqueta propia editable en el spawner + test 2 | — |
 | 3 | C: `KeyRepeat` y formulario del menú con `Caret` + tests 3-5 | — |
 | 4 | D: test 6 (y corrección si falla) | — |
@@ -55,3 +55,4 @@ Tests sintéticos (sin `testdata/`):
 
 ## 6. Registro
 - Auditoría inicial (solo lectura) del 2026-12-11: causas A, B, C1 y C2 confirmadas en el código; C «descripción» sin reproducir; D cubierta por SPEC-034 y pendiente de publicar.
+- Etapa 1 (`7d6d95e`): `legend_organ` en `crates/bibites-view/src/panels/biology_view.rs`, consultada por `hovered_organ` antes que el mapa del dibujo; geometría y orden leídos de `ui_runtime_native.json.gz` (`Section/More holder`). Sin ajuste (D1). Test `organ_legend_cells_open_the_organ_popups`. Gate `scripts\check.ps1` exit 0.
