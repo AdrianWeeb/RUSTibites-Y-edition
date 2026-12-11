@@ -50,7 +50,7 @@ Tests sintéticos (sin `testdata/`, solo `assets/game/`):
 | Etapa | Descripción | Commit |
 |---|---|---|
 | 1 | Auditoría completa: inventario de todos los paneles, ancla de cada uno según el prefab y test 1 en rojo como línea base | `33dd305` |
-| 2 | `CanvasAnchor` + HUD de gráficas, placer y diálogo de guardado + tests 2-3 | etapa 2 (hash al commitear) |
+| 2 | `CanvasAnchor` + HUD de gráficas, placer y diálogo de guardado + tests 2-3 | `1e5f92d` |
 | 3 | Editor de plantillas, análisis de genes, zona de rueda del inspector y resto del inventario | — |
 | 4 | Pop-ups, tooltips y avisos (`error_popup`, `warning_popup`, `tooltip`) + aviso del gate (test 4) | — |
 
