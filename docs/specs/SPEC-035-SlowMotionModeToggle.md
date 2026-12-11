@@ -44,7 +44,7 @@ Hacer configurable qué pasa por debajo de 1x, con dos modos: el del juego y uno
 ## 4. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Núcleo: `SlowMotionMode`, ruta `Constant`, checkpoint (D1–D3, D5, D7) y tests | — |
+| 1 | Núcleo: `SlowMotionMode`, ruta `Constant`, checkpoint (D1–D3, D5, D7) y tests | `e4bf22d` |
 | 2 | Visor: selección del modo (D6), conexión en las tres vías y `tps` por pasos (D4) | — |
 | 3 | Documentación: `DEVIATIONS.md` (D25 y nueva fila para `Constant`), `USER_GUIDE.md`, `AUDIT_VS_UPSTREAM.md` y `CHANGELOG.md`, que hoy describe SPEC-001 como si el visor la usara | — |
 
@@ -56,4 +56,8 @@ Hacer configurable qué pasa por debajo de 1x, con dos modos: el del juego y uno
 - [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
-Hashes de etapa y notas de auditoría.
+**Etapa 1 (cerrada, `e4bf22d`).** `SlowMotionMode { Constant, Vanilla }` en `world/mod.rs` (por defecto `Constant`); `World::slow_motion` y `World::set_slow_motion`, que reinicia el ciclo al cambiar de modo. `tick_stages` hace un solo paso de `base` en `Constant` a cualquier velocidad. La sección `0x010E` no cambia de formato: solo se escribe en `Vanilla` y restaurarla pone `Vanilla`.
+- Tests nuevos en `synthetic_determinism.rs`: un paso por tick en `Constant` a 0,75x–0,1x con el mismo `simulated_time` que a 1x; fingerprint dorado en `Constant` a 0,3x con 1 y 4 hilos; cambio de modo que reinicia el ciclo y es repetible; checkpoint en `Constant` con los mismos bytes y en `Vanilla` restaurando el modo.
+- Los tests de SPEC-001 activan `Vanilla` con el ayudante `vanilla()`; sus aserciones no cambian.
+- `scripts\check.ps1` exit 0. Invariantes: sin archivos nuevos en `src/`; `step.rs` 2.701 líneas, `spawner.rs` 1.746, `mod.rs` 1.106.
+- El visor no cambia en esta etapa: ya hacía un paso por tick porque no llamaba a `set_speed`.
