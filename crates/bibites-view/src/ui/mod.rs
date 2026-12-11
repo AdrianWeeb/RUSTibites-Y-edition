@@ -16,6 +16,8 @@
 //! The game art is user-supplied and not part of the MIT repo; when
 //! `tools/ui/ui_atlas.json` is absent the caller keeps the old built-in HUD.
 
+#[cfg(test)]
+mod canvas_audit_tests;
 pub mod dropdown;
 pub mod error_popup;
 pub mod kerning;

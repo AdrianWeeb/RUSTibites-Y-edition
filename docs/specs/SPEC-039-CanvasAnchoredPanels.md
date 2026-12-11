@@ -1,6 +1,6 @@
 # SPEC-039 — CanvasAnchoredPanels
 
-- **Estado:** aprobada (por el usuario el 2026-12-11)
+- **Estado:** en curso (aprobada por el usuario el 2026-12-11; etapa 1 hecha)
 - **Rama:** `fix/spec-039-canvas-anchored-panels` (desde `develop`)
 - **Ítem:** — (reporte del usuario: la GUI falla con otras resoluciones y aspect ratios)
 
@@ -49,7 +49,7 @@ Tests sintéticos (sin `testdata/`, solo `assets/game/`):
 ## 4. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Auditoría completa: inventario de todos los paneles, ancla de cada uno según el prefab y test 1 en rojo como línea base | — |
+| 1 | Auditoría completa: inventario de todos los paneles, ancla de cada uno según el prefab y test 1 en rojo como línea base | etapa 1 (hash al commitear) |
 | 2 | `CanvasAnchor` + HUD de gráficas, placer y diálogo de guardado + tests 2-3 | — |
 | 3 | Editor de plantillas, análisis de genes, zona de rueda del inspector y resto del inventario | — |
 | 4 | Pop-ups, tooltips y avisos (`error_popup`, `warning_popup`, `tooltip`) + aviso del gate (test 4) | — |
@@ -63,3 +63,26 @@ Tests sintéticos (sin `testdata/`, solo `assets/game/`):
 
 ## 6. Registro
 - Auditoría inicial (solo lectura) del 2026-12-11: modelo del lienzo e inventario de la sección 1. Verificación en la app real (sin capturas del juego): opcional, en local.
+- **Etapa 1 (2026-12-11), verificación en `Here/` y `ui_layout.json`:**
+  - `Utility/UIScaler.cs`: `CanvasScaler.scaleFactor = totalScale = ScreenResolutionFactor × UIScale`, con `ScreenResolutionFactor = min(alto/1080, ancho/1920)` en automático. Es un lienzo de tamaño `ventana / totalScale` (no de referencia fija): confirma el modelo de la sección 1.
+  - Anclas del prefab (D2), de `assets/game/ui_layout.json` (anchor min/max, pivote, posición):
+
+    | Panel | Ancla del prefab | Decisión |
+    |---|---|---|
+    | `PlacerPanels` | (0,0)-(0,0), pivote (0,0), pos (10,10) | abajo‑izquierda: el borde inferior pegado al lienzo (`BOTTOM_GAP` ya es ese margen) |
+    | `StatsPanel/GenesPage` (gráficas y genes) | (0,1)-(0,1), pivote (.5,.5), 1920×1020 fijo | arriba‑izquierda; el fondo oscuro cubre el lienzo entero (los 1920×1020 no estiran) |
+    | `Save Game Panel` / `SavesList` | estirado / (0,1) | fuera de las zonas dibujadas a mano (captura) |
+    | `SaveBibitePopUp` (diálogo de guardado) | (.5,.5)-(.5,.5), 320×453,26 | centro del lienzo |
+    | `ChallengeEndPopup` | (.5,.5), 640,4×389,4 | centro del lienzo |
+    | `TooltipCanvas/AchievementPopup` | (1,0), pivote (1,0), pos (−13,13) | abajo‑derecha (ya lo hace `achievements.rs`) |
+    | `ScenarioSaver`, `ExpandedBrainPanel` | estirados (0,0)-(1,1) | cubren el lienzo |
+    | Editor de plantillas (`BibiteEditor`) | no es un prefab propio de la captura: título al centro, gráfica a la derecha | título: centro; gráfica: borde derecho (D2, a anotar en la etapa 3) |
+    | `app/core.rs` zona de rueda | no es un panel: usa `screen.y / 1080` | pasa a `scaler` (etapa 3) |
+  - Constantes de referencia (`1920`, `1080`, `960`, `540`) fuera de tests, además del inventario inicial: `dyn_panel/mod.rs` (`REFERENCE_HEIGHT`, `PANEL`, ya cubierto por `relayout`/SPEC-006), `host/headless.rs` (controles a 1920×1080, solo CLI), `ui/menu_video.rs` l. 62 (σ del desenfoque, no es un panel), `species_panel/mod.rs` l. 183 (`bar_button_in(index, 1920.0)`, por revisar en la etapa 3), `editors/brain_editor.rs` l. 23 (`SCREEN`, por revisar en la etapa 3), `ui/ui_layout.rs` (`CAPTURE_CANVAS`, el único lugar legítimo).
+  - Sospechosos de la sección 1 que ya consultan `canvas_size()` o el `scaler` (sin constante propia): `challenge_end`, `tower_panel`, `error_popup`, `warning_popup`, `tooltip`, `selection_ui`, `species_panel/position`. La etapa 4 los comprueba con su propio test; la etapa 1 no encontró en ellos constantes de referencia.
+  - **Línea base del test 1** (`ui/canvas_audit_tests.rs`, marcado `#[ignore]` hasta que las etapas 2-4 lo pongan en verde; correr con `cargo test -p bibites-view every_hand_drawn -- --ignored`). Falla en 5 de los 45 casos (5 paneles × 9 lienzos; el diálogo de guardado ya cabe en todos, aunque descentrado):
+    - gráficas @ 2560×1080: fondo `[0,80,2560,1440]` (crece ×1,33 y se sale por abajo, 5352 elementos fuera)
+    - análisis de genes @ 2560×1080: 35 elementos fuera por la misma `width / 1920`
+    - placer de bibites y de pellets @ 1920×1080 UI Scale 1,33: arriba del lienzo (`top = 1080 − …`) → rectángulos hasta y = 1423 en una ventana de 1080
+    - editor de plantillas @ 1920×1080 UI Scale 1,33: 56 elementos fuera por la derecha (gráfica en `x = 1470`)
+  - Límite conocido del test 1: solo mide contención (D4, primera mitad). Que un panel esté bien anclado (borde inferior en 1920×1200, centro en 2560×1080) y que la zona de clic coincida con lo dibujado lo comprueban los tests por panel de las etapas 2-4. El nodo inicial del `PointEditor` (SPEC-038 etapa 4) no se toca.

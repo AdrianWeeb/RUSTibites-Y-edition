@@ -1770,7 +1770,7 @@ pub(crate) fn icon_image(frame: &mut UiFrame, ui: &UiAssets, s: f32, sprite: &st
 /// capture of the game at 1920 x 1080 (`/d/ui`): the dark full-screen panel and its 60 high top bar (the page button, the title, the exit button), the
 /// data / curve dropdowns, the six time-range tabs and the grey plot with its 26 x 11 grid, whose lines are 2 across. The y axis is rounded up to one
 /// significant digit (`graph_axis_max`), the newest point is on the right and missing history is padded with zero.
-fn draw_graphs(
+pub(crate) fn draw_graphs(
     frame: &mut UiFrame,
     ui: &UiAssets,
     metrics: Option<&crate::text_sdf::SdfFonts>,
