@@ -47,7 +47,7 @@ Medir bien antes de optimizar: que el bench dé el reparto por fases, la variaci
 ## 4. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Bench: tiempos por tick, fases en JSON, memoria, `--preset rich` (D2-D4). Corrige la orden de `AGENTS.md` y las rutas de `PROFILING.md` | — |
+| 1 | Bench: tiempos por tick, fases en JSON, memoria, `--preset rich` (D2-D4). Corrige la orden de `AGENTS.md` y las rutas de `PROFILING.md` | `8936951` |
 | 2 | Base: matriz de 500, 2000 y 8000 bibites × 1 hilo y automático × preset por defecto y `rich`, en `release`, 3 repeticiones. Registro con las cifras, el ruido y la lista priorizada de candidatos | — |
 | 3 | Scratch reutilizado en `islands.rs` y en las asignaciones por tick de `world/step.rs`, solo si la etapa 2 lo justifica (D5) | — |
 
@@ -61,4 +61,8 @@ Si la etapa 2 encuentra que el mayor margen está en el reparto del pool, en PGO
 - [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
-Hashes de etapa y notas de auditoría.
+**Etapa 1 (cerrada, `8936951`).** `bench` cronometra cada tick alrededor de `world.tick()` (`engine.rs`, `fn bench`) y añade `BenchDetail` y `TickTimes` (`report.rs`); `RepeatSpread` da la dispersión del tps con `--repeat` > 1; `memory.rs` lee el pico del proceso (`K32GetProcessMemoryInfo` en Windows, `VmHWM` en Linux). `--preset rich` (`rich_zone_group`): fertilidad y biomasa ×10, radio ×2.
+- Medido (perfil `perf`, 16 hilos, 2000 bibites, 3000 ticks): por defecto 155 tps, 12 pellets al final, p50 6,6 ms, p99 9,0 ms; `rich` (×10, radio ×2) 78 tps, 2861 pellets para 1959 bibites, p99 29,8 ms. Con ×4 quedaban 98 pellets. `eggs_end` = 0 en ambos (ver D4).
+- Tests nuevos en `bibites-cli`: los de la sección 3. `scripts\check.ps1` exit 0.
+- Nota de entorno: el worktree necesita una copia de los assets ignorados de `assets/game/`; sin ellos fallan 3 tests de `bibites-view` que no tienen que ver con esta etapa.
+- Invariantes: ningún cambio en `bibites-core` ni en `bibites-view`; `engine.rs` 1.335 líneas.
