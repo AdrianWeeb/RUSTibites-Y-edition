@@ -2205,16 +2205,32 @@ impl World {
         self.speed
     }
 
-    /// `FixedUpdate`s the last [`World::tick`] ran (1 at `speed >= 1`; 0 before the first tick).
+    /// What a tick does below 1x (SPEC-035): [`SlowMotionMode::Constant`] unless [`World::set_slow_motion`] changed it.
+    #[inline]
+    #[must_use]
+    pub fn slow_motion(&self) -> SlowMotionMode {
+        self.slow_motion
+    }
+
+    /// Changes what a tick does below 1x (SPEC-035). A new mode starts the slow-motion cycle afresh, as a new speed does.
+    pub fn set_slow_motion(&mut self, mode: SlowMotionMode) {
+        if mode != self.slow_motion {
+            self.slow_motion = mode;
+            self.slow_step_acc = 0.0;
+        }
+    }
+
+    /// `FixedUpdate`s the last [`World::tick`] ran (1 at `speed >= 1` and in [`SlowMotionMode::Constant`]; 0 before the first tick).
     #[inline]
     #[must_use]
     pub fn steps_last_tick(&self) -> u32 {
         self.steps_last_tick
     }
 
-    /// Changes the simulation speed (`TimeController.UpdateTimeScale`). At `speed >= 1` a tick is one `FixedUpdate` of
-    /// `1 / sim_tps` seconds, as before; below 1 each step is `speed / sim_tps` seconds long and a tick runs as many as add up to
-    /// one tick of simulated time (`0.5` → 2, `0.1` → 10, `0.3` → `3, 3, 4`). A new speed starts its cycle afresh.
+    /// Changes the simulation speed (`TimeController.UpdateTimeScale`). At `speed >= 1`, and at any speed in [`SlowMotionMode::Constant`],
+    /// a tick is one `FixedUpdate` of `1 / sim_tps` seconds; below 1 in [`SlowMotionMode::Vanilla`] each step is `speed / sim_tps`
+    /// seconds long and a tick runs as many as add up to one tick of simulated time (`0.5` → 2, `0.1` → 10, `0.3` → `3, 3, 4`). A new
+    /// speed starts its cycle afresh.
     ///
     /// # Errors
     ///

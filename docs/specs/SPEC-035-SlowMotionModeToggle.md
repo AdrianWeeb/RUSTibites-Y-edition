@@ -1,0 +1,59 @@
+# SPEC-035 — SlowMotionModeToggle
+
+- **Estado:** en curso
+- **Rama:** `feat/spec-035-slow-motion-mode-toggle` (desde `develop`)
+- **Ítem:** — (reporte de usuario: por debajo de 1x no se quieren pasos extra)
+
+## 1. Objetivo y alcance
+Hacer configurable qué pasa por debajo de 1x, con dos modos: el del juego y uno constante.
+
+### Auditoría (verificado leyendo el código)
+**Juego, `Here/`:**
+- `TimeController.UpdateTimeScale` (`ManagementScripts/TimeController.cs` l. 80-93): `Time.timeScale = val`. Con `0 < val < 1`, `Time.fixedDeltaTime = base * val`; con `val >= 1`, `base`. Después, `Time.maximumDeltaTime = Time.fixedDeltaTime`.
+- `TimeKeeper.FixedUpdate` (`OneUseScripts/TimeKeeper.cs` l. 131-151) cuenta cada `FixedUpdate` como un tick: `tps = fixedFrames / tiempo real` y `stps = tps * Time.fixedDeltaTime`. `simulatedTime` suma `fixedDeltaTime` en cada uno.
+- Los sistemas suman `Time.fixedDeltaTime` por `FixedUpdate` (`BibiteBody`, `InternalClock`, `EggHatching`, `BibiteStomach`, etc.). El cerebro usa `brainPeriod = brainTPS / simTPS` (`NEATBrain.cs` l. 81, 88), que no depende de `timeScale`.
+- *Semántica de Unity (su documentación; no está en `Here/`):* Unity llama `FixedUpdate` cada `fixedDeltaTime` de tiempo escalado. A 0,5x hace el mismo número de `FixedUpdate` por segundo real que a 1x, y cada uno cubre la mitad de tiempo simulado. Por eso el panel del juego muestra los mismos tps a 0,5x y el doble de `FixedUpdate` por segundo simulado. Esto es lo que el reporte llama «añadir ticks».
+
+**RUSTibites:**
+- `bibites-core` implementa el comportamiento del juego (SPEC-001): `World::set_speed` y `tick_stages` (`world/spawner.rs` l. 846-875) hacen `n` pasos de `base * speed` por tick lógico.
+- **El visor nunca llama a `set_speed`** (búsqueda en todo `crates/`: solo lo llaman `tests/synthetic_determinism.rs` y la restauración de checkpoints, `spawner.rs` l. 1609). Su velocidad solo escala el acumulador (`app/sim_editors.rs` l. 2797-2799: `accumulator += dt * engine_speed()`), y cada tick es un `World::tick()` de `fixed_dt()`. Ocurre igual en el tick solapado (`dispatch_overlapped_ticks`) y en `--sim-thread` (`app/sim_thread.rs` l. 338-356).
+- Por tanto, **el visor ya funciona en modo constante**: a 0,5x hace la mitad de ticks por segundo real, cada uno con un paso de `base`. Su `tps` se lee a la mitad, igual que su `sim/real`. No es el comportamiento del juego, y el modo del juego no se puede elegir.
+- Riesgo: un checkpoint con la sección `0x010E` (`spawner.rs` l. 1597-1610) activa el modo del juego en el núcleo sin que el visor lo sepa. Hoy solo los tests escriben esa sección.
+- La opción `--slow-motion` **no existe**. Hoy solo hay `--speed X` (`host/cli.rs` l. 308).
+- No se puede comprobar en `Here/` (0.6.3.1) que la versión 0.6 de Patreon tenga este interruptor: NO_VERIFICADO.
+
+**Fuera de alcance:** el ritmo de ticks por cuadro (SPEC-036), las velocidades ≥ 1x y el solver.
+
+## 2. Contratos
+- **D1:** nuevo `SlowMotionMode { Constant, Vanilla }` en el núcleo, por defecto `Constant`. Es estado de ejecución, como `speed`, no del formato de guardado del juego.
+- **D2:** `Constant`: un paso de `base` por tick sea cual sea `speed`. Es lo que hace hoy el visor, convertido en contrato. El fingerprint dorado no cambia.
+- **D3:** `Vanilla`: SPEC-001 bit a bit (D2–D5 de SPEC-001, D25).
+- **D4:** el visor pasa al núcleo la velocidad del motor y el modo en las tres vías de ticks. En `Vanilla`, el `tps` del panel cuenta pasos, como `TimeKeeper.FixedUpdate`. Cada tick lógico (de tiempo simulado `base`) dura en tiempo real `base / speed`, así que los pasos por segundo real son los del juego.
+- **D5:** la sección `0x010E` del checkpoint solo se escribe en `Vanilla` fuera de 1x o con el ciclo a medias, así que su presencia ya marca el modo y su formato no cambia. Restaurarla pone `Vanilla`, la velocidad y el acumulador; sin la sección se restaura 1x con el acumulador a 0, y el modo queda como lo tenga el mundo que restaura (a 1x con el ciclo vacío los dos modos dan el mismo estado). El visor lo muestra (etapa 2). Los checkpoints en `Constant`, a cualquier velocidad, o a 1x conservan sus bytes.
+- **D6 (decidido por el usuario):** el modo se elige de dos formas. En las preferencias, con una casilla propia del visor (el juego 0.6.3.1 no la tiene), **desactivada por defecto** (= `Constant`), guardada en el JSON de preferencias del visor y aplicable en marcha (D7). En la línea de órdenes, con `--slow-motion constant|vanilla`, que manda sobre la preferencia en ese arranque, como `--speed` sobre el control de velocidad.
+- **D7:** cambiar de modo o de velocidad reinicia el ciclo del acumulador, como `set_speed`.
+
+## 3. Pruebas
+- `Constant` a 0,5x, 0,3x y 0,1x: 1 paso de `base` por tick, y el mismo `state_fingerprint` que a 1x tras N ticks.
+- `Vanilla`: los tests de SPEC-001 siguen en verde; el único cambio es que activan `Vanilla`, ya que el modo por defecto pasa a ser `Constant`.
+- Cambio de modo a mitad de partida: determinista y repetible.
+- Checkpoint: bytes en `Constant` y a 1x intactos; uno en `Vanilla` restaura modo, velocidad y acumulador.
+- Visor, sintético: el modo y la velocidad llegan al núcleo en las tres vías; en `Vanilla` el `tps` cuenta pasos.
+- 1 hilo frente a 4 hilos, bit a bit, en ambos modos.
+
+## 4. Etapas
+| Etapa | Descripción | Commit |
+|---|---|---|
+| 1 | Núcleo: `SlowMotionMode`, ruta `Constant`, checkpoint (D1–D3, D5, D7) y tests | — |
+| 2 | Visor: selección del modo (D6), conexión en las tres vías y `tps` por pasos (D4) | — |
+| 3 | Documentación: `DEVIATIONS.md` (D25 y nueva fila para `Constant`), `USER_GUIDE.md`, `AUDIT_VS_UPSTREAM.md` y `CHANGELOG.md`, que hoy describe SPEC-001 como si el visor la usara | — |
+
+## 5. Criterio de cierre
+- [ ] Tests sintéticos de la sección 3 en verde
+- [ ] `scripts\check.ps1` exit 0
+- [ ] Invariantes de `AGENTS.md` auditadas
+- [ ] `docs/PARITY_REMAINING.md` y `docs/CHANGELOG.md` actualizados
+- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+
+## 6. Registro
+Hashes de etapa y notas de auditoría.
