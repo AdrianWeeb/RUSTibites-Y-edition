@@ -179,9 +179,31 @@ pub(super) fn solve_soft_step(
     };
     let global = &mut scratch.solver;
     let constraints = &mut scratch.constraints;
-    // The bodies the contacts hold, once each, and their places.
-    let mut place = vec![u32::MAX; global.len()];
-    let mut held: Vec<u32> = Vec::with_capacity(constraints.len() * 2);
+    // The bodies the contacts hold, once each, and their places. The arrays of the step are kept between ticks (SPEC-037, stage 3): in a big world
+    // they are megabytes, and asked of the system every tick they cost a page fault per page. Each is cleared and refilled as a new one would be, so
+    // nothing of a past tick is read. `place` is the fine steps' map, all `u32::MAX` between steps (the held bodies' entries are put back at the end).
+    let mut place = std::mem::take(&mut scratch.island_place);
+    if place.len() < global.len() {
+        place.resize(global.len(), u32::MAX);
+    }
+    let mut buffers = std::mem::take(&mut scratch.soft_step);
+    let SoftStepBuffers {
+        held,
+        parent,
+        island_of_root,
+        island_of_place,
+        island_bodies,
+        body_start,
+        island_constraints,
+        constraint_start,
+        new_place,
+        local,
+        next_body,
+        sorted,
+        origin,
+        next_constraint,
+    } = &mut buffers;
+    held.clear();
     for constraint in constraints.iter() {
         if constraint.normal_mass == 0.0 {
             continue;
@@ -194,7 +216,8 @@ pub(super) fn solve_soft_step(
         }
     }
     // Islands: union-find over the held bodies.
-    let mut parent: Vec<u32> = (0..held.len() as u32).collect();
+    parent.clear();
+    parent.extend(0..held.len() as u32);
     fn find(parent: &mut [u32], mut node: u32) -> u32 {
         while parent[node as usize] != node {
             let up = parent[parent[node as usize] as usize];
@@ -207,18 +230,18 @@ pub(super) fn solve_soft_step(
         if constraint.normal_mass == 0.0 {
             continue;
         }
-        let a = find(&mut parent, place[constraint.body_a as usize]);
-        let b = find(&mut parent, place[constraint.body_b as usize]);
+        let a = find(parent, place[constraint.body_a as usize]);
+        let b = find(parent, place[constraint.body_b as usize]);
         if a != b {
             parent[a.max(b) as usize] = a.min(b);
         }
     }
     // Island numbers in order of first appearance among the held bodies; bodies and constraints sorted by island (the order inside an island is kept).
-    let mut island_of_root = vec![u32::MAX; held.len()];
-    let mut island_of_place = vec![0u32; held.len()];
-    let mut island_bodies: Vec<u32> = Vec::new();
+    reset(island_of_root, held.len(), u32::MAX);
+    reset(island_of_place, held.len(), 0);
+    island_bodies.clear();
     for (p, island_slot) in island_of_place.iter_mut().enumerate() {
-        let root = find(&mut parent, p as u32) as usize;
+        let root = find(parent, p as u32) as usize;
         if island_of_root[root] == u32::MAX {
             island_of_root[root] = island_bodies.len() as u32;
             island_bodies.push(0);
@@ -228,11 +251,11 @@ pub(super) fn solve_soft_step(
         island_bodies[island as usize] += 1;
     }
     let island_count = island_bodies.len();
-    let mut body_start = vec![0u32; island_count + 1];
+    reset(body_start, island_count + 1, 0);
     for i in 0..island_count {
         body_start[i + 1] = body_start[i] + island_bodies[i];
     }
-    let mut island_constraints = vec![0u32; island_count];
+    reset(island_constraints, island_count, 0);
     for constraint in constraints.iter() {
         if constraint.normal_mass == 0.0 {
             continue;
@@ -240,13 +263,14 @@ pub(super) fn solve_soft_step(
         island_constraints[island_of_place[place[constraint.body_a as usize] as usize] as usize] +=
             1;
     }
-    let mut constraint_start = vec![0u32; island_count + 1];
+    reset(constraint_start, island_count + 1, 0);
     for i in 0..island_count {
         constraint_start[i + 1] = constraint_start[i] + island_constraints[i];
     }
-    let mut new_place = vec![0u32; held.len()];
-    let mut local: Vec<SolverBody> = vec![SolverBody::default(); held.len()];
-    let mut next_body = body_start.clone();
+    reset(new_place, held.len(), 0);
+    reset(local, held.len(), SolverBody::default());
+    next_body.clear();
+    next_body.extend_from_slice(body_start);
     for p in 0..held.len() {
         let island = island_of_place[p] as usize;
         new_place[p] = next_body[island];
@@ -254,9 +278,10 @@ pub(super) fn solve_soft_step(
         next_body[island] += 1;
     }
     let constraint_total = constraint_start[island_count] as usize;
-    let mut sorted: Vec<ContactConstraint> = vec![ContactConstraint::default(); constraint_total];
-    let mut origin: Vec<u32> = vec![0; constraint_total];
-    let mut next_constraint = constraint_start.clone();
+    reset(sorted, constraint_total, ContactConstraint::default());
+    reset(origin, constraint_total, 0);
+    next_constraint.clear();
+    next_constraint.extend_from_slice(constraint_start);
     for (index, constraint) in constraints.iter().enumerate() {
         if constraint.normal_mass == 0.0 {
             continue;
@@ -310,6 +335,49 @@ pub(super) fn solve_soft_step(
         *target = *solved;
         target.body_a = body_a;
         target.body_b = body_b;
+    }
+    for &body in held.iter() {
+        place[body as usize] = u32::MAX;
+    }
+    scratch.island_place = place;
+    scratch.soft_step = buffers;
+}
+
+/// Empties `buffer` and fills it with `len` copies of `value`: what `vec![value; len]` gives, in the buffer's own memory.
+fn reset<T: Clone>(buffer: &mut Vec<T>, len: usize, value: T) {
+    buffer.clear();
+    buffer.resize(len, value);
+}
+
+/// The arrays [`solve_soft_step`] builds every step, kept between steps (SPEC-037, stage 3). What they hold between steps is never read: each is
+/// cleared and refilled before use. A clone is empty, so cloning a world does not copy them.
+#[derive(Default)]
+pub(super) struct SoftStepBuffers {
+    held: Vec<u32>,
+    parent: Vec<u32>,
+    island_of_root: Vec<u32>,
+    island_of_place: Vec<u32>,
+    island_bodies: Vec<u32>,
+    body_start: Vec<u32>,
+    island_constraints: Vec<u32>,
+    constraint_start: Vec<u32>,
+    new_place: Vec<u32>,
+    local: Vec<SolverBody>,
+    next_body: Vec<u32>,
+    sorted: Vec<ContactConstraint>,
+    origin: Vec<u32>,
+    next_constraint: Vec<u32>,
+}
+
+impl Clone for SoftStepBuffers {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl std::fmt::Debug for SoftStepBuffers {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("SoftStepBuffers")
     }
 }
 

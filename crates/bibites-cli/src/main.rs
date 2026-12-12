@@ -3,6 +3,7 @@
 mod args;
 mod braincheck;
 mod engine;
+mod memory;
 // Parity capture emitter is wired to `run --capture` by the Lead; keep it
 // compiled and tested until then.
 #[allow(dead_code)]

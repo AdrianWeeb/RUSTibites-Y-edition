@@ -525,39 +525,11 @@ pub(super) fn grow_shape(shape: &Shape, skin: f32) -> Shape {
 
 /// Result of one narrowphase chunk. `constraint.event` indexes the chunk's
 /// own contacts; the caller rebases it when merging chunks in order.
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct NarrowOutput {
     pub(super) contacts: Vec<ContactEvent>,
     pub(super) constraints: Vec<ContactConstraint>,
     pub(super) triggers: Vec<TriggerEvent>,
-}
-
-pub(super) fn narrow_phase(
-    pairs: &[BodyPair],
-    bodies: &[PhysicsBody],
-    solver: &[SolverBody],
-    collider_aabbs: &[Aabb],
-    collider_poses: &[Pose],
-    config: &PhysicsConfig,
-    dt: f32,
-) -> NarrowOutput {
-    let mut output = NarrowOutput {
-        contacts: Vec::with_capacity(pairs.len()),
-        constraints: Vec::with_capacity(pairs.len()),
-        triggers: Vec::with_capacity(pairs.len() / 2),
-    };
-    narrow_phase_into(
-        pairs,
-        bodies,
-        solver,
-        collider_aabbs,
-        collider_poses,
-        config,
-        dt,
-        false,
-        &mut output,
-    );
-    output
 }
 
 /// The contacts, constraints and trigger overlaps of `pairs`, into buffers the caller keeps (they are cleared first).

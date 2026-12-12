@@ -26,15 +26,20 @@ physics/body.
 ## Tier 1: phase timings (always on, no setup)
 
 `World` times every top-level tick section into `PhaseTimings` on every tick
-(sub-µs overhead). Definition: `crates/bibites-core/src/sim.rs:324` (`enum
-Phase`), `:362` (`PHASE_COUNT = 17`), `:366` (`Phase::ALL` order), `:388`
-(`Phase::name`), `:417` (`PhaseTimings`). The `step` marks each phase right after
-the work: `crates/bibites-core/src/world.rs:2640`–`:2691` (e.g.
-`mark_phase(Phase::Sensing, start)` at `:2654`, `Phase::Body` `:2657`,
-`Phase::Physics` `:2684`, `Phase::HashSync` `:2691`).
+(sub-µs overhead). Definition: `crates/bibites-core/src/sim.rs` (`enum Phase`,
+`PHASE_COUNT`, `Phase::ALL` order, `Phase::name`, `enum Stage`, `PhaseTimings`).
+The tick marks each phase right after the work with `mark_phase(Phase::…, start)`
+in `crates/bibites-core/src/world/spawner.rs`.
 
-Human `bench` output prints the mean per phase after every repetition
-(`crates/bibites-cli/src/engine.rs:766`); JSON output only carries totals:
+`bench` (`crates/bibites-cli/src/engine.rs`, `fn bench`) also times every tick from
+outside the world (SPEC-037). The human output prints, per repetition, the tick
+spread (mean, p50, p95, p99, max), the peak memory of the process and the phase
+table; with `--repeat` above 1 it ends with the spread of the ticks per second
+between repetitions (what a change has to beat to count). The JSON output has one
+line per repetition with the same numbers (`tick_ms`, `phase_ms`, `stage_ms` keyed
+`phase/stage`, `pellets_end`, `eggs_end`, `peak_bytes`) and a last line with
+`"kind":"spread"`. `--preset rich` benchmarks a synthetic world whose zones keep
+pellets (the default one is eaten out within a few thousand ticks):
 
 ```powershell
 # One process, full phase table per repetition.
@@ -88,11 +93,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\profiling\profile.ps1 
 
 | Test | Source | Prints |
 |---|---|---|
-| `world::tests::perf_phase_audit` | `crates/bibites-core/src/world.rs:5843` | Phase table for N=500, N=2000, N=2000@8 threads; 5000-bibite sensing/events/hash-sync micro-measurements |
-| `world::tests::perf_scale_sizes` | `world.rs:5813` | `size_of` for `BibiteRecord`, `Brain`, `SenseOutputs`, `SteeringInputs`, hash `Entry`, `QueryHit`, records, starter brain node/synapse counts |
-| `world::tests::perf_sensing_tick_profile` | `world.rs:5502` | due-tick cadence, per-due-bibite FOV µs, hash take/restore, prefilter, serial vs 8-thread sensing |
-| `world::tests::perf_sensing_breakdown` | `world.rs:5666` | forced-due sensing, herding-off/no-phero variants, query-only pass, sort-128-hit buffers, executor pool activations |
-| `body::perf_probe_clustered_and_spread` | `crates/bibites-core/src/body.rs:5133` | `step_physics` on spread 2000/5000 and clustered 2000/4000: elapsed, candidate pairs, contacts, triggers |
+| `world::tests::perf_phase_audit` | `crates/bibites-core/src/world/tests.rs` | Phase table for N=500, N=2000, N=2000@8 threads; 5000-bibite sensing/events/hash-sync micro-measurements |
+| `world::tests::perf_scale_sizes` | `world/tests.rs` | `size_of` for `BibiteRecord`, `Brain`, `SenseOutputs`, `SteeringInputs`, hash `Entry`, `QueryHit`, records, starter brain node/synapse counts |
+| `world::tests::perf_sensing_tick_profile` | `world/tests.rs` | due-tick cadence, per-due-bibite FOV µs, hash take/restore, prefilter, serial vs 8-thread sensing |
+| `world::tests::perf_sensing_breakdown` | `world/tests.rs` | forced-due sensing, herding-off/no-phero variants, query-only pass, sort-128-hit buffers, executor pool activations |
+| `body::perf_probe_clustered_and_spread` | `crates/bibites-core/src/body/tests.rs` | `step_physics` on spread 2000/5000 and clustered 2000/4000: elapsed, candidate pairs, contacts, triggers |
 | `body::perf_probe_world_phase_table` | `body.rs:5207` | body-only world phase table |
 | `sim::tests::perf_parallel_executor_overhead` | `crates/bibites-core/src/sim.rs:1073` | thread-pool activation cost vs serial for tiny chunk jobs |
 
@@ -229,10 +234,10 @@ and report the symbol build's SHA-256 with the capture.
 `tools/profiling` cannot add timers by itself: `crates/` is owned by the
 subsystem owners and root `Cargo.toml` is Lead-owned. The exact hooks:
 
-- **New top-level phase**: add a variant to `Phase` (`sim.rs:324`), bump
-  `PHASE_COUNT` and the `ALL` array order (`sim.rs:362`/`:366`), add the
-  `name()` arm (`sim.rs:388`), then wrap the section in `World::step` with
-  `self.mark_phase(Phase::X, start)` like `world.rs:2654`–`:2691`. The CLI phase
+- **New top-level phase**: add a variant to `Phase` (`sim.rs`), bump
+  `PHASE_COUNT` and the `ALL` array order, add the `name()` arm, then wrap the
+  section in the tick with `self.mark_phase(Phase::X, start)` like the others in
+  `world/spawner.rs`. The CLI phase
   table and `tools/bench/run_phases.ps1` pick it up automatically; for the CSV
   column order also extend `$script:BenchPhaseNames` in
   `tools/bench/bench_common.ps1` (unknown phases are still in the raw table).

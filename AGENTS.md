@@ -33,7 +33,7 @@ Idioma: respuestas, specs y changelog en español; código, identificadores, tes
 ## Comandos (Windows, toolchain `stable-x86_64-pc-windows-gnu`, `C:\msys64\ucrt64\bin` en `PATH`)
 - Rápido: `cargo test --locked -p <crate> <filtro>`
 - Gate: `powershell -ExecutionPolicy Bypass -File scripts\check.ps1` (fmt, clippy `-D warnings`, tests); con capturas: `-WithParity`
-- Bench: `cargo run --profile perf -p bibites-cli -- bench --bibites 2000 --ticks 300 --seed 12345 --json`
+- Bench: `cargo run --profile perf -p bibites-cli -- bench --bibites 2000 --ticks 300 --repeat 3 --json` (`--preset rich`: mundo con pellets; salida en `docs/PROFILING.md`)
 
 ## Docs (un dato, un sitio)
 `docs/specs/README.md` índice y foco · `docs/ARCHITECTURE.md` contratos entre crates · `docs/PARITY_REMAINING.md` tablero de paridad · `docs/CHANGELOG.md` hitos y hashes.

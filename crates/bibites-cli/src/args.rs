@@ -42,7 +42,8 @@ BENCH OPTIONS:
     --ticks <N>         Ticks per repetition (default: 600)
     --threads <N>       Worker threads; 0 = automatic (default: 0)
     --repeat <N>        Repetitions (default: 3)
-    --json              Emit a machine-readable report
+    --preset <NAME>     Synthetic world: default | rich (richer zones that keep pellets) (default: default)
+    --json              Emit a machine-readable report (one line per repetition, then the spread)
 
 CALIBRATE OPTIONS:
     --quick             A shorter, rougher test (about a fifth of the time)
@@ -169,6 +170,30 @@ pub struct BenchArgs {
     pub json: bool,
     /// Opt-in fast `f32` math for brain activations and vision.
     pub fast_math: bool,
+    /// Synthetic world to benchmark when no scenario is given.
+    pub preset: BenchPreset,
+}
+
+/// The synthetic world `bench` builds when no scenario is given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BenchPreset {
+    /// The default zone group (the reference the older numbers were taken with).
+    #[default]
+    Default,
+    /// Richer zones that keep pellets (and with them eggs) in the world while it is measured (SPEC-037 D4).
+    Rich,
+}
+
+impl BenchPreset {
+    fn parse(value: &str) -> Result<Self, ParseError> {
+        match value {
+            "default" => Ok(Self::Default),
+            "rich" => Ok(Self::Rich),
+            other => Err(ParseError(format!(
+                "invalid --preset value '{other}' (expected default|rich)"
+            ))),
+        }
+    }
 }
 
 /// A command-line parse failure.
@@ -349,10 +374,12 @@ where
         repeat: 3,
         json: false,
         fast_math: false,
+        preset: BenchPreset::Default,
     };
     while let Some(raw) = it.next() {
         let (flag, inline) = split_flag(&raw);
         match flag {
+            "--preset" => args.preset = BenchPreset::parse(&take_value(it, flag, inline)?)?,
             "--scenario" => {
                 args.scenario = Some(PathBuf::from(take_value(it, flag, inline)?));
             }
@@ -524,6 +551,15 @@ mod tests {
         assert_eq!(args.threads, 12);
         assert_eq!(args.repeat, 5);
         assert!(args.json);
+        assert_eq!(args.preset, BenchPreset::Default);
+
+        let Command::Bench(args) = parse_str(&["bench", "--preset", "rich"]).unwrap() else {
+            panic!("expected bench");
+        };
+        assert_eq!(args.preset, BenchPreset::Rich);
+        assert!(parse_str(&["bench", "--preset=lush"]).is_err());
+        // `bench` takes no seed: each repetition has its own fixed one.
+        assert!(parse_str(&["bench", "--seed", "1"]).is_err());
     }
 
     #[test]
