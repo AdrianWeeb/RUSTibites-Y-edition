@@ -1,6 +1,6 @@
 # SPEC-036 — TickCatchupBursts
 
-- **Estado:** borrador
+- **Estado:** cerrada
 - **Rama:** `fix/spec-036-tick-catchup-bursts` (desde `develop`)
 - **Ítem:** — (reporte de usuario: picos de tps sin bajada de fps, en momentos al azar y al cambiar de aplicación)
 
@@ -45,15 +45,24 @@ El determinismo no está en juego: `World::tick()` no recibe tiempo real, así q
 ## 4. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Instrumentar y reproducir (D2). Registro con los resultados | — |
-| 2 | Corrección según la causa medida (D3), con sus tests | — |
+| 1 | Instrumentar y reproducir (D2). Registro con los resultados | `fd9ab5a` (instrumentación), `05edd4f` (registro) |
+| 2 | Corrección según la causa medida (D3), con sus tests | no se hace: sin causa reproducida (D2) |
 
 ## 5. Criterio de cierre
-- [ ] Tests sintéticos de la sección 3 en verde
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/PARITY_REMAINING.md` y `docs/CHANGELOG.md` actualizados
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests sintéticos de la sección 3 en verde (los de la etapa 2 no aplican: no hay corrección)
+- [x] `scripts\check.ps1` exit 0
+- [x] Invariantes de `AGENTS.md` auditadas (sin archivos nuevos; `bibites-core` intacto)
+- [x] `docs/PARITY_REMAINING.md` (no aplica) y `docs/CHANGELOG.md` actualizados
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
 Hashes de etapa y notas de auditoría.
+
+### Etapa 1 (medición, D2)
+- **Instrumentación:** `RUSTIBITES_LOG_FRAMES=1` añade a su línea de cada segundo: `route` (`loop`, `overlap` o `sim-thread`), el cuadro más largo (ms y ticks contados en él), el cuadro con más ticks (ticks y ms) y, si hubo autoguardado, `to_contents` y `save_picture` en ms (hilo de la ventana). El ritmo de ticks no cambia.
+- **Modelo (sin ventana, `bibites-core` intacto):** un cuadro de 0,2 s deja `0,2 * engine / fixed_dt` ticks (11-12 a x2) que se pagan en un solo cuadro. Según dónde caiga el cierre de la ventana de 0,5 s del panel, esa ventana lee hasta +20 tps sobre el objetivo (80 en vez de 60), en el bucle y en el tick solapado. Un ritmo estable no pasa de +1. El mecanismo candidato **se reproduce en el modelo**; falta confirmar en la máquina real que existen cuadros así.
+- **Medidas del usuario:** los tps se ven estables en su máquina; no se observaron los picos del reporte. Sin una causa reproducida en la máquina real, D2 impide cambiar el ritmo de ticks.
+
+### Cierre
+Cerrada sin corrección (D3 no se aplica). Queda la instrumentación de `RUSTIBITES_LOG_FRAMES` (ritmo de cuadros, ticks por cuadro y coste del autoguardado) y el test del modelo, que documenta que un cuadro trabado de 0,2 s deja una ráfaga que una ventana del panel puede leer hasta +20 tps por encima del objetivo. Si el reporte reaparece, se reabre con esas líneas de log como punto de partida.
+- **Hash:** `fd9ab5a`.
