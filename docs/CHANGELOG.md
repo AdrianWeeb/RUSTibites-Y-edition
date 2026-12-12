@@ -16,6 +16,8 @@ Una sección por hito, con sus specs y hashes. Método: `AGENTS.md`.
 
 - **SPEC-023, etapa 4 (sin cambio de código):** en Blood Ocean lo que queda en serie en `pass-b` y no comparte estado son ≈0,2 ms (≈2 % del tick); no llega al 10 % que exige la spec. Medidas en la spec. Commit `5b4f60d`.
 
+- **SPEC-023, etapa 5 (sin cambio de código):** el registro de bibite (1.856 B) ya separa líneas calientes y frías con espejo de pose; lo que queda disperso en `sensing` (≈0,2 ms, ≈3 % del tick) no llega al 10 % que exige la spec y el `sweep` de `body` es cálculo, no acceso a memoria. Medidas en la spec. Commit `6357039`.
+
 ## Paridad
 
 - **SPEC-039 CanvasAnchoredPanels (reporte del usuario, cerrada):** los paneles dibujados a mano ya se ven y responden bien en cualquier ventana y UI Scale, no solo a 1920×1080. `ui/canvas_anchor.rs` (`CanvasAnchor`: `new` con la escala del UI, `fitted` sin pasar de la ventana) convierte un rectángulo de la captura más su ancla al lienzo real, con desplazamiento exactamente 0 en el lienzo de la captura. Anclados: gráficas y análisis de genes (centro del borde superior), placers de bibites y pellets (abajo‑izquierda), diálogo de guardado y menú de pausa (centro), editor de plantillas (centro del borde superior, con el puntero de la pestaña Brain y los deslizadores en la misma ancla) y la zona de rueda del inspector (`UiFrame::scaler`). Pop-ups y tooltips ya cabían (solo tests). Tests: contención de 18 paneles en 9 lienzos (D5), sin cambios a 1920×1080 (huellas FNV) y uno por ancla; `scripts/reference_constants.ps1` avisa en el gate de literales nuevos de 1920/1080/960/540 fuera de `ui/`. Sin cambios en `bibites-core`. Commits: `33dd305`, `1e5f92d`, `68bfdf1` y `181fab0`.
