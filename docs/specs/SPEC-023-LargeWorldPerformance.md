@@ -45,7 +45,7 @@ Sin referencia nueva en `Here/`: no cambia ningún comportamiento de simulación
 | 3 | Escalado de `sensing`: causa raíz con los contadores de la etapa 1 y parche | medida, sin código (D2) |
 | 4 | Turnos de pass-b en orden denso (boca y agarre, ≈21 % en Blood Ocean): al pool los que no comparten estado | medida, sin código (D2) (`5b4f60d`) |
 | 5 | Registro de bibite (≈2 KB): separar datos calientes y fríos para `body`, `sensing` y el puente de física | medida, sin código (D2) (`6357039`) |
-| 6 | Solver: según el histograma de islas, reducir el coste de armarlas y resolver juntas las pequeñas; si domina una isla gigante, se documenta y se cierra sin código | — |
+| 6 | Solver: según el histograma de islas, reducir el coste de armarlas y resolver juntas las pequeñas; si domina una isla gigante, se documenta y se cierra sin código | medida, sin código (D2) |
 | 7 | Medición del visor (pedida por el usuario, se hace tras la 3): `RUSTIBITES_LOG_FRAMES` con Blood Ocean y el mundo `Test` a x2, x5, x10 y x100, con la vista inicial y con el mundo entero. Solo mide; un cambio de dibujo requiere ampliar el alcance antes | medida, sin código (`605a179`) |
 | 8 | Pérdida de tps con `--sim-thread` en Blood Ocean (71–114 contra 101–125): medir la causa y, si hay un parche que cumpla D2 en tps de la ventana sin bajar los fps, aplicarlo; sin cambiar lo que se dibuja | medida, sin código; modo lento intermitente sin causa |
 
@@ -140,3 +140,21 @@ Lo que decide las etapas siguientes (una ejecución por caso):
 - **`sweep` de `body`** (0,79–0,84 ms con 6 y 16 hilos): no es acceso disperso, es el turno completo de cada bibite (`pass-a`, cerebro, cabeza de `pass-b` y cierre de los ociosos) con el registro ya en L1; el coste es cálculo, no líneas de caché.
 - **`pass-b` en serie** y **`build-bibites`** (0,35–0,41 ms): leen las líneas calientes 0-3 y el espejo; sin campo frío mal colocado que mover.
 - **Conclusión (D2):** ningún candidato llega al 10 % de la fase que tocaría, y mover `senses`/`steering`/`fov_seen` exigiría la prueba de `state_fingerprint` y de ida y vuelta de guardado de la sección 3 sin ganancia que la justifique. Esa prueba solo se añade si algún día se hace el cambio.
+
+**Etapa 6 (medida; descartada sin código).** `bench` sintético (2k + 10k pellets y 10k + 20k pellets), perfil `perf`, una ejecución por caso con 1 y 16 hilos. Contadores temporales de tiempo en `solve_soft_step` (armar / resolver / cierre), no commiteados.
+
+- **Camino medido:** los mundos sintéticos no tienen agarres ni soldaduras y `fine_steps` vale 1, así que usan `solve_soft_step` (`solver.rs`), no `fine_steps` (`islands.rs`, que solo corre con varios pasos finos, agarres o soldaduras). `solve_soft_step` ya reutiliza sus 14 buffers entre ticks (SPEC-037, etapa 3) y ya reparte las islas en tramos de 8 (`ISLANDS_PER_CHUNK`) detrás de la puerta `island_constraints`: «resolver juntas las pequeñas» ya está hecho.
+- **Islas** (2k denso): 387 por pasada con 836 cuerpos; la mayor, 4,7 cuerpos de media y 7 como máximo. Sin isla gigante.
+- **Tiempo por llamada** (µs):
+
+| Mundo | Hilos | Armar | Resolver | Cierre |
+|---|---|---|---|---|
+| 2k + 10k pellets | 1 | 62 | 385 | 16 |
+| 2k + 10k pellets | 16 | 75 | 299 | 21 |
+| 10k + 20k pellets | 1 | 169 | 882 | 55 |
+| 10k + 20k pellets | 16 | 176 | 441 | 56 |
+
+- **Armar** es el 13-15 % de la función y ≈1,5 % (2k) a ≈2,5 % (10k) del tick. Quitarlo entero no llega al 10 % de la fase `solve`, y reducirlo a la mitad da ≈5-7 %. **Resolver** es el 80-85 % y es cálculo dentro de la isla: D5 impide partirlo. El pool ya lo baja un 22 % (2k) y un 50 % (10k).
+- **`solve` con 16 hilos contra 1:** tres ejecuciones dieron 0,77 / 0,54, 0,52 / 0,42 y 0,66 / 0,73 ms. Es ruido (deriva térmica de la etapa 2), no una regresión del reparto: sin candidato para las puertas.
+- **No medido:** Blood Ocean (sin el `.zip` en esta máquina). Un mundo con agarres usa `fine_steps`, que arma con ≈30 asignaciones nuevas por tick y no reutiliza buffers como `solve_soft_step`. Si su coste es relevante en un mundo real con agarres, es un candidato de otra etapa; los sintéticos no lo ejercitan.
+- **Conclusión (D2):** ningún candidato llega al 10 % de la fase `solve` en los mundos medidos; sin cambio de código, `state_fingerprint` intacto.
