@@ -1,6 +1,6 @@
 # SPEC-039 — CanvasAnchoredPanels
 
-- **Estado:** en curso (aprobada por el usuario el 2026-12-11; etapas 1, 2 y 3 hechas)
+- **Estado:** cerrada (aprobada por el usuario el 2026-12-11; etapas 1-4 hechas el 2026-12-12)
 - **Rama:** `fix/spec-039-canvas-anchored-panels` (desde `develop`)
 - **Ítem:** — (reporte del usuario: la GUI falla con otras resoluciones y aspect ratios)
 
@@ -52,14 +52,14 @@ Tests sintéticos (sin `testdata/`, solo `assets/game/`):
 | 1 | Auditoría completa: inventario de todos los paneles, ancla de cada uno según el prefab y test 1 en rojo como línea base | `33dd305` |
 | 2 | `CanvasAnchor` + HUD de gráficas, placer y diálogo de guardado + tests 2-3 | `1e5f92d` |
 | 3 | Editor de plantillas, análisis de genes, zona de rueda del inspector y resto del inventario | `68bfdf1` |
-| 4 | Pop-ups, tooltips y avisos (`error_popup`, `warning_popup`, `tooltip`) + aviso del gate (test 4) | — |
+| 4 | Pop-ups, tooltips y avisos (`error_popup`, `warning_popup`, `tooltip`) + aviso del gate (test 4) | `181fab0` |
 
 ## 5. Criterio de cierre
-- [ ] Tests sintéticos de la sección 3 en verde
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/CHANGELOG.md` actualizado (`PARITY_REMAINING.md` si algún ancla es de paridad)
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests sintéticos de la sección 3 en verde
+- [x] `scripts\check.ps1` exit 0
+- [x] Invariantes de `AGENTS.md` auditadas
+- [x] `docs/CHANGELOG.md` actualizado (`PARITY_REMAINING.md` si algún ancla es de paridad: ninguna lo es)
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
 - Auditoría inicial (solo lectura) del 2026-12-11: modelo del lienzo e inventario de la sección 1. Verificación en la app real (sin capturas del juego): opcional, en local.
@@ -101,3 +101,9 @@ Tests sintéticos (sin `testdata/`, solo `assets/game/`):
   - **Análisis de genes:** ya anclado en la etapa 2 junto a las gráficas (no requirió más cambios).
   - **Revisado y sin cambios** (el inventario de la etapa 1 los marcaba "por revisar"): `species_panel/mod.rs` `bar_button` (código muerto, `allow(dead_code)`; el panel usa `bar_button_in` con el ancho del lienzo), `editors/brain_editor.rs` `SCREEN` (tamaño de pantalla con que `FillEditor` coloca los nodos iniciales, dato de paridad que no es un panel) y `inspector_brain`/`species_panel/brain` `1080 − 350 × escala` (el comentario cita `(1080 − 350 totalScale) / UIScale` del C#: peculiaridad del juego, paridad). `host/window.rs` (vídeo del menú) queda para la etapa 4 por ser aviso/decoración, no panel.
   - **Tests:** test 1 sin `ignore` y ampliado con la pestaña Brain del editor y el menú de pausa (`later_panels_in`; 9 paneles × 9 lienzos, verde); test 3: `the_template_editor_hangs_from_the_top_middle_of_every_canvas`, `the_editor_pointer_follows_the_editor_to_where_it_is`, `the_pause_menu_stays_in_the_middle_of_every_canvas`, `the_inspectors_wheel_zone_follows_the_ui_scaler`. El test 2 (D3) sigue en verde sin cambiar sus hashes.
+- **Etapa 4 (2026-12-12):**
+  - **Pop-ups y tooltips: sin cambios de código.** `error_popup::emit` y `warning_popup::emit` ya se centran en la ventana en píxeles (`width / 2`, `height / 2`) y el prefab los ancla al centro (D2); `tooltip::place` abre el cuadro hacia el lado con sitio según el cursor y la mitad de la ventana. El test 1 los cubre ahora en los 9 lienzos (error y aviso con la escala 1,35 del `Popuholder`, el tooltip con el cursor en las cuatro esquinas y el centro): todo cabe, así que la etapa se queda en tests. `challenge_end`, `tower_panel`, `selection_ui` y `species_panel/position` consultan `canvas_size()`/`scaler` y no tienen constantes de referencia (etapa 1); no se tocaron.
+  - **Test 1** (`every_hand_drawn_panel_fits_every_canvas`): 18 paneles × 9 lienzos en verde. Test 3: `the_popups_stay_in_the_middle_of_every_canvas_and_a_tooltip_keeps_to_its_side_of_the_pointer`.
+  - **Test 4 (aviso del gate):** `scripts/reference_constants.ps1`, llamado desde `scripts/check.ps1` entre clippy y los tests. Cuenta los literales `1920`/`1080`/`960`/`540` por archivo de `bibites-view/src` fuera de `ui/` y de los tests (hasta el primer `#[cfg(test)]`, sin comentarios) y avisa (`Write-Warning`, **no falla**: decisión de la etapa 1, «aviso o error, a decidir») si un archivo pasa de su línea base en `scripts/reference_constants.baseline` (se reescribe con `-Update` tras revisar). Comprobado con un archivo de prueba con un literal: avisa. La línea base son los usos que quedan, todos legítimos: `host/headless.rs` (controles del CLI a 1920×1080), `panels/dyn_panel/mod.rs` (`relayout`, SPEC-006), `species_panel/*` (`Drawer.canvas` por defecto y sondas), `editors/template_editor_ui.rs` y `panels/hud.rs` (coordenadas de captura *dentro* del panel ya anclado: el `960` del título y el `540` de la sección del menú de pausa se desplazan con el ancla; D1 se cumple en el sentido de que ningún panel decide su sitio en la ventana con ellas) y `host/window.rs`.
+  - **Vídeo del menú** (`host/window.rs` l. 1315): sin cambios. Se estira a la ventana con el margen (2, 1) de la captura, como una `RawImage` con anclas estiradas; `VideoTexture` no está en `ui_layout.json`, así que **no pude verificar las anclas del prefab**. No es un panel dibujado a mano; queda como observación.
+  - **Invariantes de `AGENTS.md`:** `bibites-core` sin cambios (D6); ningún archivo plano nuevo en la raíz de `bibites-view/src` (`canvas_anchor.rs` está en `ui/`, `canvas_audit_tests.rs` en `ui/`); ningún archivo supera ~3500 LOC de producción por mis cambios (lo comprobado: `canvas_anchor.rs` ~120, el resto crecieron en decenas de líneas); Faithful no se toca (solo interfaz); sin `Here/`, `testdata/` ni PNG en los commits; sin `git push`.
