@@ -1,6 +1,6 @@
 # SPEC-036 — TickCatchupBursts
 
-- **Estado:** borrador
+- **Estado:** en curso
 - **Rama:** `fix/spec-036-tick-catchup-bursts` (desde `develop`)
 - **Ítem:** — (reporte de usuario: picos de tps sin bajada de fps, en momentos al azar y al cambiar de aplicación)
 
@@ -45,7 +45,7 @@ El determinismo no está en juego: `World::tick()` no recibe tiempo real, así q
 ## 4. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Instrumentar y reproducir (D2). Registro con los resultados | — |
+| 1 | Instrumentar y reproducir (D2). Registro con los resultados | `fd9ab5a` (instrumentación; medidas pendientes) |
 | 2 | Corrección según la causa medida (D3), con sus tests | — |
 
 ## 5. Criterio de cierre
@@ -57,3 +57,9 @@ El determinismo no está en juego: `World::tick()` no recibe tiempo real, así q
 
 ## 6. Registro
 Hashes de etapa y notas de auditoría.
+
+### Etapa 1 (medición, D2)
+- **Instrumentación:** `RUSTIBITES_LOG_FRAMES=1` añade a su línea de cada segundo: `route` (`loop`, `overlap` o `sim-thread`), el cuadro más largo (ms y ticks contados en él), el cuadro con más ticks (ticks y ms) y, si hubo autoguardado, `to_contents` y `save_picture` en ms (hilo de la ventana). El ritmo de ticks no cambia.
+- **Modelo (sin ventana, `bibites-core` intacto):** un cuadro de 0,2 s deja `0,2 * engine / fixed_dt` ticks (11-12 a x2) que se pagan en un solo cuadro. Según dónde caiga el cierre de la ventana de 0,5 s del panel, esa ventana lee hasta +20 tps sobre el objetivo (80 en vez de 60), en el bucle y en el tick solapado. Un ritmo estable no pasa de +1. El mecanismo candidato **se reproduce en el modelo**; falta confirmar en la máquina real que existen cuadros así.
+- **Medidas del usuario:** pendientes (ritmo estable, cambio de aplicación, mover la ventana, autoguardado).
+- **Hash:** `fd9ab5a` (a la espera de las medidas del usuario).

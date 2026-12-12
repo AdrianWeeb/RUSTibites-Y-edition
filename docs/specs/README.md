@@ -2,7 +2,7 @@
 
 Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`template/SPEC-000-Template.md`](template/SPEC-000-Template.md).
 
-**Foco actual:** sin spec activa. `SPEC-036` en borrador, pendiente de aprobación (siguiente). `SPEC-023` en curso (su rama está fusionada; quedan sus etapas). `SPEC-001`–`SPEC-022`, `SPEC-024`–`SPEC-035` y `SPEC-037`–`SPEC-039` cerradas. Una etapa o spec por chat.
+**Foco actual:** sin spec activa. `SPEC-036` en curso (etapa 1, medición). `SPEC-023` en curso (su rama está fusionada; quedan sus etapas). `SPEC-001`–`SPEC-022`, `SPEC-024`–`SPEC-035` y `SPEC-037`–`SPEC-039` cerradas. Una etapa o spec por chat.
 
 | Spec | Título | Estado | Ítem de `PARITY_REMAINING.md` |
 |---|---|---|---|
@@ -41,7 +41,7 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-033](SPEC-033-DocsSimplificationAndSpecRemoval.md) | DocsSimplificationAndSpecRemoval | cerrada | — (simplificación de documentación y descarte de `docs/spec/`) |
 | [SPEC-034](SPEC-034-AnimatorNodeSelectionAndPopover.md) | AnimatorNodeSelectionAndPopover | cerrada | — (reporte de usuario: clic vs arrastre de nodos y recorte de `PointEditor`) |
 | [SPEC-035](SPEC-035-SlowMotionModeToggle.md) | SlowMotionModeToggle | cerrada | — (reporte de usuario: sin pasos extra por debajo de 1x, modo vanilla opcional) |
-| [SPEC-036](SPEC-036-TickCatchupBursts.md) | TickCatchupBursts | borrador | — (reporte de usuario: picos de tps sin bajada de fps) |
+| [SPEC-036](SPEC-036-TickCatchupBursts.md) | TickCatchupBursts | en curso | — (reporte de usuario: picos de tps sin bajada de fps) |
 | [SPEC-037](SPEC-037-TickThroughputBaseline.md) | TickThroughputBaseline | cerrada | — (petición del usuario: máximo tps estable y determinista) |
 | [SPEC-038](SPEC-038-TesterTextAndOrganHover.md) | TesterTextAndOrganHover | cerrada | `916b821` (reportes de tester: iconos de órganos, etiqueta de spawner, edición de texto, animador) |
 | [SPEC-039](SPEC-039-CanvasAnchoredPanels.md) | CanvasAnchoredPanels | cerrada | — (reporte del usuario: la GUI falla con otras resoluciones y aspect ratios) |
