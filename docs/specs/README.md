@@ -2,7 +2,7 @@
 
 Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`template/SPEC-000-Template.md`](template/SPEC-000-Template.md).
 
-**Foco actual:** sin spec activa. `SPEC-023` en curso (su rama está fusionada; quedan sus etapas). `SPEC-001`–`SPEC-022`, `SPEC-024`–`SPEC-039` cerradas. Siguiente: etapas 5 y 6 de `SPEC-023`. Una etapa o spec por chat.
+**Foco actual:** sin spec activa. `SPEC-023` en curso (su rama está fusionada; quedan sus etapas). `SPEC-001`–`SPEC-022`, `SPEC-024`–`SPEC-039` cerradas. Siguiente: etapa 6 de `SPEC-023`. Una etapa o spec por chat.
 
 | Spec | Título | Estado | Ítem de `PARITY_REMAINING.md` |
 |---|---|---|---|

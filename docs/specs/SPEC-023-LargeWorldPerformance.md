@@ -44,7 +44,7 @@ Sin referencia nueva en `Here/`: no cambia ningún comportamiento de simulación
 | 2 | Escalado de `physics`: elegir serie o pool por etapa (`x-order`, `build-eggs+held`, copias) y revisar el número de hilos en CPU híbrida | medida, sin código (D2); `x-order` descartada |
 | 3 | Escalado de `sensing`: causa raíz con los contadores de la etapa 1 y parche | medida, sin código (D2) |
 | 4 | Turnos de pass-b en orden denso (boca y agarre, ≈21 % en Blood Ocean): al pool los que no comparten estado | medida, sin código (D2) (`5b4f60d`) |
-| 5 | Registro de bibite (≈2 KB): separar datos calientes y fríos para `body`, `sensing` y el puente de física | — |
+| 5 | Registro de bibite (≈2 KB): separar datos calientes y fríos para `body`, `sensing` y el puente de física | medida, sin código (D2) |
 | 6 | Solver: según el histograma de islas, reducir el coste de armarlas y resolver juntas las pequeñas; si domina una isla gigante, se documenta y se cierra sin código | — |
 | 7 | Medición del visor (pedida por el usuario, se hace tras la 3): `RUSTIBITES_LOG_FRAMES` con Blood Ocean y el mundo `Test` a x2, x5, x10 y x100, con la vista inicial y con el mundo entero. Solo mide; un cambio de dibujo requiere ampliar el alcance antes | medida, sin código (`605a179`) |
 | 8 | Pérdida de tps con `--sim-thread` en Blood Ocean (71–114 contra 101–125): medir la causa y, si hay un parche que cumpla D2 en tps de la ventana sin bajar los fps, aplicarlo; sin cambiar lo que se dibuja | medida, sin código; modo lento intermitente sin causa |
@@ -132,3 +132,11 @@ Lo que decide las etapas siguientes (una ejecución por caso):
 - **Techo:** ≈12 % de `body` (1,7 ms) sin contar ningún sobrecoste, ≈2 % del tick. Repartirlo exige otra pasada para las instantáneas, otra sobre los registros y mezclar las colas de mordiscos en orden denso, así que no llega al 10 % de D2. Es una estimación: no se hizo prototipo.
 - **Ruido:** la misma ejecución dio entre 77 y 122 tps (navegador y un proceso `python` activos); las proporciones se mantuvieron.
 - **Hueco de pruebas:** el atajo `mouth_is_idle` del barrido está apagado con `cfg(test)`, así que los tests unitarios serie contra pool no lo ejercitan.
+
+**Etapa 5 (medida; descartada sin código ni prototipo).** `bench` sintético de 5k + 10k pellets, perfil `perf`, medianas de una ejecución por caso (1, 6 y 16 hilos), más lectura del código. Sin Blood Ocean en esta máquina.
+
+- **El registro ya está separado:** `BibiteRecord` mide 1.856 B (29 líneas), `repr(C, align(64))`, con las líneas 0-1 para lo que el puente de física lee y escribe por bibite y tick, el marcador de hueco (`SlotMarker`) en una línea caliente, el espejo `BibitePose` de 64 B por bibite y los datos fríos al final (`print_the_layout_of_a_bibite_record` imprime el mapa). La etapa pedía hacer algo que ya está hecho.
+- **`sensing`** (0,44–0,54 ms de 5,8 ms con 6 y 16 hilos; 1,69 ms con 1): `query+apply` es el 70–78 %; la lista de pendientes y el hash suman ≈0,12 ms. La escritura toca `senses` (líneas 17-18), `steering` (15-16), `fov_seen` (27, con su vector en el montón) y el `id` (1), y ya va por tramos de ranuras en orden. Techo de mover esos tres campos a otro vector: ≈0,2 ms (unos 3 % del tick), que se cobraría a los lectores (`brains`, `tick.rs`, `fov.rs`, `checkpoint.rs`) y es menor que el ruido entre ejecuciones (hasta ±25 % en la etapa 4). Es una estimación: no se hizo prototipo.
+- **`sweep` de `body`** (0,79–0,84 ms con 6 y 16 hilos): no es acceso disperso, es el turno completo de cada bibite (`pass-a`, cerebro, cabeza de `pass-b` y cierre de los ociosos) con el registro ya en L1; el coste es cálculo, no líneas de caché.
+- **`pass-b` en serie** y **`build-bibites`** (0,35–0,41 ms): leen las líneas calientes 0-3 y el espejo; sin campo frío mal colocado que mover.
+- **Conclusión (D2):** ningún candidato llega al 10 % de la fase que tocaría, y mover `senses`/`steering`/`fov_seen` exigiría la prueba de `state_fingerprint` y de ida y vuelta de guardado de la sección 3 sin ganancia que la justifique. Esa prueba solo se añade si algún día se hace el cambio.
