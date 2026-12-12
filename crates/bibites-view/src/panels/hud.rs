@@ -1512,7 +1512,7 @@ pub fn draw_extra_panels(
 /// capture of the game at 1920 x 1080: a dark blue veil over the screen, and in its middle the 386.7 wide section (a `base_icon` frame with its
 /// multiplier 0.54) with the version in bold at the top left, the close X at the top right and seven 50 high buttons 15 apart (`base_icon`, multiplier
 /// 0.8): the label in Boston Black capitals and the button's icon 50 square at its right end.
-fn draw_escape_menu(
+pub(crate) fn draw_escape_menu(
     frame: &mut UiFrame,
     ui: &UiAssets,
     metrics: Option<&crate::text_sdf::SdfFonts>,
@@ -1526,12 +1526,14 @@ fn draw_escape_menu(
     if app.panels.top() != Some(crate::ui::PanelKind::Escape) {
         return;
     }
-    let s = UiFrame::scaler(width, height);
+    // `EscapeMenu` is centred on the canvas (the middle of the screen at any shape, SPEC-039).
+    let place = CanvasAnchor::new(width, height, 0.5, 0.5);
+    let s = place.s;
     // `ChallengeManager.objectsToHide`: Save Game and Load Game are not there in a challenge, and the section closes over them (65 per button: it is a
     // `ContentSizeFitter` around a vertical layout, centred on the screen).
     let hidden = if app.challenge_is_running() { 2 } else { 0 };
     let section_h = 528.0 - 65.0 * hidden as f32;
-    let section = [766.667, 540.0 - section_h / 2.0, 386.667, section_h];
+    let section = place.moved([766.667, 540.0 - section_h / 2.0, 386.667, section_h]);
     let at = |x: f32, y: f32| Vec2::new(x * s, y * s);
     let dim = |w: f32, h: f32| Vec2::new(w * s, h * s);
     // `Panel`: a `PlatformWhiteSprite` tinted (0, 0, 0.106, 0.6) over everything.

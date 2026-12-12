@@ -145,15 +145,43 @@ fn panels_in(width: f32, height: f32) -> Vec<(&'static str, UiFrame)> {
     panels
 }
 
-/// Baseline of SPEC-039 stage 1: red until the panels are anchored (stages 2-4), so the gate skips it; each stage lists what it turned green and the
-/// last one drops the `ignore`. Run it with `cargo test -p bibites-view every_hand_drawn -- --ignored`.
+/// The panels stage 3 adds to the audit (not in [`panels_in`]: the capture's golden list of test 2 is of those): the Brain tab of the editor and
+/// the pause menu.
+fn later_panels_in(width: f32, height: f32) -> Vec<(&'static str, UiFrame)> {
+    let ui = UiAssets::empty();
+    let new_frame = || UiFrame::new(UiFrame::scaler(width, height));
+    let mut panels = Vec::new();
+
+    let mut app = app_in("editor_brain", width, height);
+    app.select_first();
+    app.open_template_editor_for_selection();
+    if let Some(session) = app.bibite_editor.as_mut() {
+        session.view.tab = crate::template_editor_ui::Tab::Brain;
+    }
+    let mut frame = new_frame();
+    crate::template_editor_ui::draw(&mut frame, &app, &ui, None, width, height);
+    panels.push(("template editor brain", frame));
+
+    let mut app = app_in("pause", width, height);
+    app.panels.open(crate::ui::PanelKind::Escape);
+    let mut frame = new_frame();
+    crate::hud::draw_escape_menu(&mut frame, &ui, None, &app, width, height);
+    panels.push(("pause menu", frame));
+
+    panels
+}
+
+/// D4 (containment) over the whole D5 matrix: every drawn rectangle and hit zone of every hand-drawn panel of the inventory stays in the window.
+/// Stage 1 left it red as the baseline; stage 3 turned the last panel green (stage 4 adds the pop-ups, tooltips and notices).
 #[test]
-#[ignore = "SPEC-039 baseline: red until stages 2-4 anchor the panels"]
 fn every_hand_drawn_panel_fits_every_canvas() {
     let mut failures = Vec::new();
     for (width, height, scale) in MATRIX {
         set_ui_scale_settings(true, 1.0, scale);
-        for (panel, frame) in panels_in(width, height) {
+        for (panel, frame) in panels_in(width, height)
+            .into_iter()
+            .chain(later_panels_in(width, height))
+        {
             let found = outside(&frame, width, height);
             if !found.is_empty() {
                 failures.push(format!(
@@ -357,4 +385,94 @@ fn the_legend_button_and_the_gene_slider_follow_the_page_to_where_it_is() {
     assert!((app.graphs_gene_canvas_x(320.0 + 500.0) - 500.0).abs() < 1e-3);
     app.camera.set_screen(Vec2::new(1920.0, 1080.0));
     assert_eq!(app.graphs_gene_canvas_x(500.0), 500.0);
+}
+
+#[test]
+fn the_template_editor_hangs_from_the_top_middle_of_every_canvas() {
+    // The prefab's `BibiteEditor` is not in the capture (D2): the editor is laid out at 1920 x 1080 and moved by half of what the canvas has more.
+    for tab in ["template editor", "template editor brain"] {
+        set_ui_scale_settings(true, 1.0, 1.0);
+        let find = |width: f32, height: f32| {
+            let mut all = panels_in(width, height);
+            all.extend(later_panels_in(width, height));
+            let frame = all.into_iter().find(|(name, _)| *name == tab).unwrap().1;
+            bounds_without_veil(&frame, width, height)
+        };
+        let capture = find(1920.0, 1080.0);
+        // 2560 x 1080: 640 more across, so 320 to the right and the same height.
+        let wide = find(2560.0, 1080.0);
+        for (index, delta) in [(0, 320.0), (1, 0.0), (2, 320.0), (3, 0.0)] {
+            assert!(
+                (wide[index] - (capture[index] + delta)).abs() < 0.01,
+                "{tab} @ 2560x1080: bound {index} {} vs {}",
+                wide[index],
+                capture[index] + delta
+            );
+        }
+        // 1920 x 1200 only has more height: the editor keeps its top and its place across.
+        let tall = find(1920.0, 1200.0);
+        assert_eq!(tall, capture, "{tab} @ 1920x1200");
+    }
+}
+
+#[test]
+fn the_editor_pointer_follows_the_editor_to_where_it_is() {
+    set_ui_scale_settings(true, 1.0, 1.0);
+    let (width, height) = (2560.0, 1080.0);
+    let mut app = app_in("pointer", width, height);
+    app.select_first();
+    app.open_template_editor_for_selection();
+    app.camera.set_screen(Vec2::new(width, height));
+    // 320 further right than at the capture's canvas.
+    assert_eq!(
+        app.editor_point(Vec2::new(320.0 + 500.0, 100.0)),
+        [500.0, 100.0]
+    );
+    // A slider held on the track follows the same x (`grab` 0).
+    app.begin_slider_hold(None, 0.0);
+    assert_eq!(app.slider_x(820.0), Some(500.0));
+    // At 1920 x 1080 nothing moves.
+    app.camera.set_screen(Vec2::new(1920.0, 1080.0));
+    assert_eq!(app.editor_point(Vec2::new(500.0, 100.0)), [500.0, 100.0]);
+    // UI scale 1.33: the editor shrinks to the window (scale 1) and nothing moves either.
+    set_ui_scale_settings(true, 1.0, 1.33);
+    assert_eq!(app.editor_point(Vec2::new(500.0, 100.0)), [500.0, 100.0]);
+    set_ui_scale_settings(true, 1.0, 1.0);
+}
+
+#[test]
+fn the_pause_menu_stays_in_the_middle_of_every_canvas() {
+    for (width, height, scale) in MATRIX {
+        set_ui_scale_settings(true, 1.0, scale);
+        let mut all = later_panels_in(width, height);
+        let frame = all.pop().unwrap().1;
+        let bounds = bounds_without_veil(&frame, width, height);
+        set_ui_scale_settings(true, 1.0, 1.0);
+        assert!(
+            ((bounds[0] + bounds[2]) / 2.0 - width / 2.0).abs() < 0.01
+                && ((bounds[1] + bounds[3]) / 2.0 - height / 2.0).abs() < 0.01,
+            "{width}x{height} x{scale}: {bounds:?}"
+        );
+    }
+}
+
+#[test]
+fn the_inspectors_wheel_zone_follows_the_ui_scaler() {
+    set_ui_scale_settings(true, 1.0, 1.0);
+    // 1920 x 1080: 450 x 460 at the top right corner.
+    let zone = |w: f32, h: f32, x: f32, y: f32| {
+        crate::app::inspector_wheel_zone(Vec2::new(w, h), Vec2::new(x, y))
+    };
+    assert!(zone(1920.0, 1080.0, 1500.0, 100.0) && !zone(1920.0, 1080.0, 1400.0, 100.0));
+    assert!(zone(1920.0, 1080.0, 1500.0, 459.0) && !zone(1920.0, 1080.0, 1500.0, 461.0));
+    // 1024 x 768 is a 4:3 window: the width sets the scale (0.5333), not the height (`768 / 1080` = 0.711).
+    let s = 1024.0 / 1920.0;
+    assert!(zone(1024.0, 768.0, 1024.0 - 449.0 * s, 10.0));
+    assert!(!zone(1024.0, 768.0, 1024.0 - 451.0 * s, 10.0));
+    assert!(zone(1024.0, 768.0, 1000.0, 459.0 * s) && !zone(1024.0, 768.0, 1000.0, 461.0 * s));
+    // The UI scale of the settings counts too.
+    set_ui_scale_settings(true, 1.0, 1.33);
+    assert!(zone(1920.0, 1080.0, 1920.0 - 449.0 * 1.33, 10.0));
+    assert!(!zone(1920.0, 1080.0, 1920.0 - 451.0 * 1.33, 10.0));
+    set_ui_scale_settings(true, 1.0, 1.0);
 }

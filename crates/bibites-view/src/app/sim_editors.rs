@@ -558,17 +558,30 @@ impl App {
     /// Where the held slider's handle goes (reference px on the track's axis) for the pointer at screen `cursor_x`: the pointer less the offset
     /// the press took, `None` while a press on the handle has not moved. Every held slider of the game reads its value from this.
     pub(crate) fn slider_x(&mut self, cursor_x: f32) -> Option<f32> {
-        let scale = crate::ui::UiFrame::scaler(self.camera.screen.x, self.camera.screen.y);
+        let (scale, shift) = self.slider_canvas();
         self.slider_moved(cursor_x)
-            .then(|| cursor_x / scale - self.slider_grab)
+            .then(|| cursor_x / scale - shift - self.slider_grab)
+    }
+
+    /// The scale and the horizontal move (reference px) the sliders' tracks are at: the UI's own, or the Bibite Editor's anchor while it is open (it
+    /// covers the screen, so no other panel's slider is held then).
+    fn slider_canvas(&self) -> (f32, f32) {
+        let (width, height) = (self.camera.screen.x, self.camera.screen.y);
+        if self.bibite_editor.is_some() {
+            let place = crate::template_editor_ui::place(width, height);
+            (place.s, place.shift.x)
+        } else {
+            (crate::ui::UiFrame::scaler(width, height), 0.0)
+        }
     }
 
     /// A press at screen `cursor_x` takes a slider whose handle sits at `fraction` of `track` (reference px; `None`: no handle to take): the
     /// press holds it by the handle or, on the track, moves the handle under the pointer.
     pub fn press_slider(&mut self, fraction: Option<f32>, track: (f32, f32), cursor_x: f32) {
-        let scale = crate::ui::UiFrame::scaler(self.camera.screen.x, self.camera.screen.y);
-        let grab = fraction
-            .and_then(|fraction| crate::menu::slider_grab_at(fraction, track, cursor_x / scale));
+        let (scale, shift) = self.slider_canvas();
+        let grab = fraction.and_then(|fraction| {
+            crate::menu::slider_grab_at(fraction, track, cursor_x / scale - shift)
+        });
         self.begin_slider_hold(grab, cursor_x);
     }
 

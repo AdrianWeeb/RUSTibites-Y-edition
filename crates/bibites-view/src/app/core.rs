@@ -724,9 +724,7 @@ impl App {
                 self.inspector_tab,
                 InspectorTab::Genes | InspectorTab::Biology | InspectorTab::Brain
             )
-            && input.cursor.x
-                > self.camera.screen.x - 450.0 * (self.camera.screen.y / 1080.0).max(0.5)
-            && input.cursor.y < 460.0 * (self.camera.screen.y / 1080.0).max(0.5);
+            && inspector_wheel_zone(self.camera.screen, input.cursor);
         if input.wheel.abs() > 0.0 && over_inspector {
             let rows = match (self.inspector_tab, self.selection.as_ref()) {
                 (InspectorTab::Biology, Some(panel)) => panel.biology.len(),
@@ -2315,6 +2313,14 @@ pub(crate) fn open_folder_program(os: &str) -> &'static str {
 pub(crate) fn open_folder_in_os(path: &std::path::Path) {
     let program = open_folder_program(std::env::consts::OS);
     let _ = std::process::Command::new(program).arg(path).spawn();
+}
+
+/// Whether `cursor` (window px) is over the inspector's 450 x 460 panel, which hangs from the top right corner of the canvas at the UI's own scale
+/// (`UiFrame::scaler`: the height / width ratio and the UI scale of the settings; SPEC-039 had it at `screen.y / 1080` only).
+#[must_use]
+pub(crate) fn inspector_wheel_zone(screen: Vec2, cursor: Vec2) -> bool {
+    let scale = crate::ui::UiFrame::scaler(screen.x, screen.y);
+    cursor.x > screen.x - 450.0 * scale && cursor.y < 460.0 * scale
 }
 
 #[cfg(test)]

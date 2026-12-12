@@ -2220,9 +2220,15 @@ pub fn saved_notice(frame: &mut UiFrame, d: &Drawer<'_>, keeping: bool, preview:
 // ---------------------------------------------------------------------------------------- the interaction
 
 impl App {
-    /// The scale from the window's pixels to the reference's (the editor is drawn at the UI scaler's scale).
+    /// The scale from the window's pixels to the reference's (the editor is drawn at its own fitted scale: [`crate::template_editor_ui::place`]).
     fn editor_brain_scale(&self) -> f32 {
-        UiFrame::scaler(self.camera.screen.x, self.camera.screen.y)
+        crate::template_editor_ui::place(self.camera.screen.x, self.camera.screen.y).s
+    }
+
+    /// A window point (`cursor`, px) as the editor's reference point: the scale divided out and the anchor's move taken back.
+    pub(crate) fn editor_point(&self, cursor: Vec2) -> [f32; 2] {
+        let place = crate::template_editor_ui::place(self.camera.screen.x, self.camera.screen.y);
+        [cursor.x / place.s - place.shift.x, cursor.y / place.s]
     }
 
     /// The canvas of the open editor.
@@ -2338,8 +2344,7 @@ impl App {
     /// A press on the canvas (`cursor` in window px): the left button on a node starts a drag or a click, on a connection a click; the
     /// right button on anything but a node starts to pan.
     pub fn editor_brain_press(&mut self, cursor: Vec2, secondary: bool) {
-        let scale = self.editor_brain_scale();
-        let point = [cursor.x / scale, cursor.y / scale];
+        let point = self.editor_point(cursor);
         let Some(canvas) = self.editor_brain_canvas() else {
             return;
         };
@@ -2380,8 +2385,7 @@ impl App {
 
     /// A press on a slider or a scroll bar starts to be held (`action` is the control that was pressed, `cursor` in window px).
     pub fn editor_brain_hold(&mut self, action: BrainAction, cursor: Vec2) {
-        let scale = self.editor_brain_scale();
-        let point = [cursor.x / scale, cursor.y / scale];
+        let point = self.editor_point(cursor);
         let canvas = self.editor_brain_canvas();
         if let BrainAction::Slide(slider, x0, x1) = action {
             let track = (f32::from(x0), f32::from(x1));
@@ -2445,7 +2449,7 @@ impl App {
     /// The held press follows the cursor (window px).
     pub fn editor_brain_drag_to(&mut self, cursor: Vec2) {
         let scale = self.editor_brain_scale();
-        let point = [cursor.x / scale, cursor.y / scale];
+        let point = self.editor_point(cursor);
         let at = [cursor.x, cursor.y];
         let Some(canvas) = self.editor_brain_canvas() else {
             return;
@@ -2570,8 +2574,7 @@ impl App {
 
     /// The held press was let go (window px): a press on a node or a connection that did not move is a click.
     pub fn editor_brain_release(&mut self, cursor: Vec2) {
-        let scale = self.editor_brain_scale();
-        let point = [cursor.x / scale, cursor.y / scale];
+        let point = self.editor_point(cursor);
         let Some(canvas) = self.editor_brain_canvas() else {
             return;
         };
@@ -2677,8 +2680,7 @@ impl App {
     /// panel or the help is open; over the add-node list or the help it scrolls them by 25 px a notch. Returns whether the Brain
     /// tab took it.
     pub fn editor_brain_wheel(&mut self, cursor: Vec2, wheel: f32) -> bool {
-        let scale = self.editor_brain_scale();
-        let point = [cursor.x / scale, cursor.y / scale];
+        let point = self.editor_point(cursor);
         let Some(canvas) = self.editor_brain_canvas() else {
             return false;
         };
@@ -2729,8 +2731,7 @@ impl App {
     /// panel over the pointer, Delete removes what is selected, the add-node panel's Enter adds the one thing left on its list, and
     /// the help shows while the pointer is on its button or on it.
     pub fn editor_brain_frame(&mut self, input: &FrameInput) {
-        let scale = self.editor_brain_scale();
-        let cursor = [input.cursor.x / scale, input.cursor.y / scale];
+        let cursor = self.editor_point(input.cursor);
         let Some(canvas) = self.editor_brain_canvas() else {
             return;
         };
