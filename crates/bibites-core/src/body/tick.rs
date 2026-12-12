@@ -324,9 +324,14 @@ impl BibiteScratch {
     }
 
     /// Moves the stage times of the body tick and of the physics step into `timings`.
-    pub fn drain_clocks(&mut self, timings: &mut crate::sim::PhaseTimings) {
+    pub fn drain_clocks(
+        &mut self,
+        timings: &mut crate::sim::PhaseTimings,
+        load: &mut crate::sim::LoadStats,
+    ) {
         self.clock.drain_into(timings);
         self.physics.clock.drain_into(timings);
+        self.physics.load.drain_into(load);
     }
 
     /// Forgets which collider pairs were touching (call after restoring a

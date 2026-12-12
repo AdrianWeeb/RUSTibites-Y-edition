@@ -176,6 +176,7 @@ impl World {
     /// the buffers in dense slot order. The simulation state is identical by
     /// construction (same per-bibite function, same write order).
     pub fn step_sensing(&mut self) {
+        let mut lap = std::time::Instant::now();
         self.senses_scratch.clear();
         // Prefilter before moving any store out of the world: most ticks have no
         // bibite due (sense cadence is 1/10 ticks), and moving the spatial hash
@@ -205,6 +206,8 @@ impl World {
                 .collect::<Vec<_>>(),
             "the parallel prefilter for due senses differs from the plain one"
         );
+        self.load_stats.sense_due += ids.len() as u64;
+        self.lap_sensing(crate::sim::Stage::SenseDue, &mut lap);
         if ids.is_empty() {
             self.sensing_due_ids = ids;
             return;
@@ -212,6 +215,7 @@ impl World {
         // The vision lookups ask the spatial hash where the bibites are *now* (`Physics2D.Overlap*` reads the colliders' current places): a
         // bibite's entry moves with it. (Without this, an entry stayed where its bibite was spawned or loaded and the others stopped seeing it.)
         self.refresh_bibite_hash();
+        self.lap_sensing(crate::sim::Stage::SenseHash, &mut lap);
         // The prefilter above tells us how many bibites are due: from `ParallelGates::sensing` of them (in a world that is on the
         // pool at all) a worker for every quarter of that, at most the pool. Below it the serial path (bit-identical to --threads 1) runs.
         let sensing_workers = crate::sim::ParallelGates::workers_for(
@@ -310,6 +314,15 @@ impl World {
             results.clear();
             self.senses_scratch = results;
         }
+        self.lap_sensing(crate::sim::Stage::SenseQuery, &mut lap);
+    }
+
+    /// Adds the time since `since` to a stage of the sensing phase and restarts the lap.
+    fn lap_sensing(&mut self, stage: crate::sim::Stage, since: &mut std::time::Instant) {
+        let now = std::time::Instant::now();
+        let slot = &mut self.phase_timings.stage_nanos[stage as usize];
+        *slot = slot.saturating_add(now.duration_since(*since).as_nanos() as u64);
+        *since = now;
     }
 
     /// Phase 5b: the body tick (`base metabolism → brain → organs → propulsion →

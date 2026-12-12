@@ -696,6 +696,8 @@ pub struct World {
     pub(crate) feeding_interval: FeedingInterval,
     /// Per-tick phase wall-time breakdown (observational only).
     phase_timings: PhaseTimings,
+    /// Work counters of the ticks (observational, like the timings; never saved).
+    load_stats: crate::sim::LoadStats,
     /// Requested sensing worker count (1 = serial).
     threads: usize,
     /// Persistent sensing pool (`None` while serial, and during the ticks of a world too small for the pool: with no handle to it
@@ -816,6 +818,7 @@ impl World {
             feeding_prev: Vec::new(),
             feeding_interval: FeedingInterval::default(),
             phase_timings: PhaseTimings::new(),
+            load_stats: crate::sim::LoadStats::default(),
             threads: 1,
             sensing_pool: None,
             pool_wanted: true,

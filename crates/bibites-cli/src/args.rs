@@ -39,6 +39,7 @@ RUN OPTIONS:
 BENCH OPTIONS:
     --scenario <PATH>   Scenario to benchmark (default: built-in / testdata)
     --bibites <N>       Synthetic population size (default: 2000)
+    --pellets <N>       Plant pellets added to the synthetic world (default: 0)
     --ticks <N>         Ticks per repetition (default: 600)
     --threads <N>       Worker threads; 0 = automatic (default: 0)
     --repeat <N>        Repetitions (default: 3)
@@ -160,6 +161,8 @@ pub struct BenchArgs {
     pub scenario: Option<PathBuf>,
     /// Synthetic population size.
     pub bibites: usize,
+    /// Plant pellets added to the synthetic world (dense reference worlds).
+    pub pellets: usize,
     /// Ticks per repetition.
     pub ticks: u64,
     /// Worker threads; `0` means automatic.
@@ -369,6 +372,7 @@ where
     let mut args = BenchArgs {
         scenario: None,
         bibites: 2000,
+        pellets: 0,
         ticks: 600,
         threads: 0,
         repeat: 3,
@@ -384,6 +388,7 @@ where
                 args.scenario = Some(PathBuf::from(take_value(it, flag, inline)?));
             }
             "--bibites" => args.bibites = take_usize(it, flag, inline)?,
+            "--pellets" => args.pellets = take_usize(it, flag, inline)?,
             "--ticks" => args.ticks = take_u64(it, flag, inline)?,
             "--threads" => args.threads = take_usize(it, flag, inline)?,
             "--repeat" => {
@@ -552,6 +557,7 @@ mod tests {
         assert_eq!(args.repeat, 5);
         assert!(args.json);
         assert_eq!(args.preset, BenchPreset::Default);
+        assert_eq!(args.pellets, 0);
 
         let Command::Bench(args) = parse_str(&["bench", "--preset", "rich"]).unwrap() else {
             panic!("expected bench");
@@ -560,6 +566,11 @@ mod tests {
         assert!(parse_str(&["bench", "--preset=lush"]).is_err());
         // `bench` takes no seed: each repetition has its own fixed one.
         assert!(parse_str(&["bench", "--seed", "1"]).is_err());
+
+        let Command::Bench(args) = parse_str(&["bench", "--pellets", "6000"]).unwrap() else {
+            panic!("expected bench");
+        };
+        assert_eq!(args.pellets, 6000);
     }
 
     #[test]
