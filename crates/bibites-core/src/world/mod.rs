@@ -85,6 +85,18 @@ pub const DEFAULT_QUERY_CAP: usize = 128;
 pub const MIN_SPEED: f32 = 0.1;
 /// Fastest simulation speed the game offers (`TimeController` speed slider `maxValue = 100`).
 pub const MAX_SPEED: f32 = 100.0;
+/// What a tick does below 1x (SPEC-035).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum SlowMotionMode {
+    /// One `FixedUpdate` of `1 / sim_tps` per tick at any speed: the speed only spreads the ticks over more real time, so a run evolves
+    /// the same whatever speed it is watched at.
+    #[default]
+    Constant,
+    /// The game's slow motion (`TimeController.UpdateTimeScale`, SPEC-001): below 1x each `FixedUpdate` is `base * speed` long and a tick
+    /// runs as many as add up to one tick of simulated time.
+    Vanilla,
+}
+
 /// Slack of the slow-motion step accumulator, so a speed that is not an exact binary fraction (`0.1`, `0.3`) still closes its
 /// cycle (`0.3` makes `3, 3, 4` steps, not `3, 3, 3, 4, ...`).
 const SLOW_STEP_EPSILON: f64 = 1e-6;
@@ -745,9 +757,11 @@ pub struct World {
     animator_progress: f32,
     animator_started: Vec<bool>,
     animator_ended: Vec<bool>,
-    /// Simulation speed (`Time.timeScale`, [`MIN_SPEED`] to [`MAX_SPEED`]); below 1 a tick runs several `FixedUpdate`s of
-    /// `base * speed` seconds (SPEC-001 D2).
+    /// Simulation speed (`Time.timeScale`, [`MIN_SPEED`] to [`MAX_SPEED`]); below 1, in [`SlowMotionMode::Vanilla`], a tick runs several
+    /// `FixedUpdate`s of `base * speed` seconds (SPEC-001 D2).
     speed: f32,
+    /// What a tick does below 1x (SPEC-035; run-time state like `speed`, not part of the game's save).
+    slow_motion: SlowMotionMode,
     /// Slow-motion accumulator, in ticks: each tick adds 1 and each step takes `speed` (always 0 at `speed >= 1`).
     slow_step_acc: f64,
     /// `FixedUpdate`s the last tick ran (observational: not in checkpoints or the fingerprint).
@@ -839,6 +853,7 @@ impl World {
             animator_started: Vec::new(),
             animator_ended: Vec::new(),
             speed: 1.0,
+            slow_motion: SlowMotionMode::Constant,
             slow_step_acc: 0.0,
             steps_last_tick: 0,
         };

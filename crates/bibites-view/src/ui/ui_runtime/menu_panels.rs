@@ -382,6 +382,10 @@ pub(super) fn menu_hit_action(menu: &crate::menu::MenuState, node: &Node) -> Opt
                     "Calibration Button" => {
                         MenuCommand::SettingsTab(crate::settings_pages::CALIBRATION_TAB)
                     }
+                    // The Simulation page (SPEC-035).
+                    "Simulation Button" => {
+                        MenuCommand::SettingsTab(crate::settings_pages::SIMULATION_TAB)
+                    }
                     "CalibrationRun" => MenuCommand::CalibrationRun,
                     "Reset Warnings" => MenuCommand::ResetWarnings,
                     _ => return None,
@@ -751,6 +755,7 @@ impl RuntimeUi {
                 crate::settings_pages::CALIBRATION_TAB => {
                     crate::settings_pages::CALIBRATION_SESSION
                 }
+                crate::settings_pages::SIMULATION_TAB => crate::settings_pages::SIMULATION_SESSION,
                 _ => "main_menu_settings_graphics",
             },
             MenuView::Main | MenuView::Loading | MenuView::ScenarioEditor => return None,

@@ -8,7 +8,7 @@ use bibites_core::math::Vec2;
 use bibites_core::pellet::{MaterialKind, PelletSpawn};
 use bibites_core::settings::SimSettings;
 use bibites_core::sim::{SimSnapshot, state_fingerprint};
-use bibites_core::world::{ScenarioData, World};
+use bibites_core::world::{ScenarioData, SlowMotionMode, World};
 
 const GOLDEN_SEED: u64 = 0x51A7_C100_2026_u64;
 const GOLDEN_TICKS: u64 = 120;
@@ -136,6 +136,12 @@ fn empty_world() -> World {
     World::new(settings, ScenarioData::empty(), 7).expect("empty world")
 }
 
+/// `world` in the game's slow motion (SPEC-001; SPEC-035 made it opt-in).
+fn vanilla(mut world: World) -> World {
+    world.set_slow_motion(SlowMotionMode::Vanilla);
+    world
+}
+
 #[test]
 fn speed_defaults_to_one_and_rejects_values_outside_the_games_range() {
     let mut world = empty_world();
@@ -171,7 +177,7 @@ fn a_slow_tick_runs_the_steps_that_add_up_to_one_tick() {
         (0.25, &[4, 4, 4]),
         (0.1, &[10, 10, 10]),
     ] {
-        let mut world = empty_world();
+        let mut world = vanilla(empty_world());
         world.set_speed(speed).expect("valid speed");
         let steps: Vec<u32> = pattern
             .iter()
@@ -188,7 +194,7 @@ fn a_slow_tick_runs_the_steps_that_add_up_to_one_tick() {
 fn each_slow_step_is_speed_times_the_tick_and_the_clock_counts_logical_ticks() {
     let base = 1.0 / 30.0_f32;
     for speed in [0.5_f32, 0.25, 0.1, 0.3] {
-        let mut world = empty_world();
+        let mut world = vanilla(empty_world());
         world.set_speed(speed).expect("valid speed");
         let mut expected = 0.0_f64;
         for _ in 0..30 {
@@ -209,7 +215,7 @@ fn each_slow_step_is_speed_times_the_tick_and_the_clock_counts_logical_ticks() {
 
 #[test]
 fn a_new_speed_starts_its_cycle_afresh() {
-    let mut world = empty_world();
+    let mut world = vanilla(empty_world());
     world.set_speed(0.3).expect("valid speed");
     world.tick(); // 3 steps, a tenth of a step left over
     world.set_speed(0.3).expect("same speed");
@@ -231,7 +237,7 @@ fn a_new_speed_starts_its_cycle_afresh() {
 
 #[test]
 fn speed_one_keeps_the_golden_fingerprint_after_a_round_trip_through_slow_motion() {
-    let mut world = build_golden_world(1);
+    let mut world = vanilla(build_golden_world(1));
     world.set_speed(0.5).expect("valid speed");
     world.set_speed(1.0).expect("valid speed");
     for _ in 0..GOLDEN_TICKS {
@@ -243,7 +249,7 @@ fn speed_one_keeps_the_golden_fingerprint_after_a_round_trip_through_slow_motion
 #[test]
 fn slow_motion_is_bit_identical_serial_and_multithreaded() {
     let run = |threads: usize| {
-        let mut world = build_golden_world(threads);
+        let mut world = vanilla(build_golden_world(threads));
         world.set_speed(0.5).expect("valid speed");
         for _ in 0..40 {
             world.tick();
@@ -256,7 +262,7 @@ fn slow_motion_is_bit_identical_serial_and_multithreaded() {
 #[test]
 fn checkpoints_at_one_x_keep_their_bytes_and_slow_ones_carry_the_cycle() {
     let fresh = build_golden_world(1);
-    let mut toggled = build_golden_world(1);
+    let mut toggled = vanilla(build_golden_world(1));
     toggled.set_speed(0.25).expect("valid speed");
     toggled.set_speed(1.0).expect("valid speed");
     let bytes = |world: &World| {
@@ -271,7 +277,7 @@ fn checkpoints_at_one_x_keep_their_bytes_and_slow_ones_carry_the_cycle() {
         bytes(&toggled),
         "1x checkpoints are unchanged"
     );
-    let mut slow = build_golden_world(1);
+    let mut slow = vanilla(build_golden_world(1));
     slow.set_speed(0.25).expect("valid speed");
     assert_eq!(
         slow.capture_checkpoint_state()
@@ -290,9 +296,9 @@ fn checkpoints_at_one_x_keep_their_bytes_and_slow_ones_carry_the_cycle() {
 
 #[test]
 fn slow_motion_resumes_bit_exactly_from_a_checkpoint_in_the_middle_of_its_cycle() {
-    let mut reference = build_golden_world(1);
+    let mut reference = vanilla(build_golden_world(1));
     reference.set_speed(0.3).expect("valid speed");
-    let mut chunked = build_golden_world(1);
+    let mut chunked = vanilla(build_golden_world(1));
     chunked.set_speed(0.3).expect("valid speed");
     reference.tick();
     chunked.tick();
@@ -308,6 +314,11 @@ fn slow_motion_resumes_bit_exactly_from_a_checkpoint_in_the_middle_of_its_cycle(
         .restore_checkpoint_state(&SimSnapshot::decode(&bytes).expect("decode"))
         .expect("restore");
     assert_eq!(resumed.speed(), 0.3);
+    assert_eq!(
+        resumed.slow_motion(),
+        SlowMotionMode::Vanilla,
+        "the section brings the mode back"
+    );
     let mut steps = Vec::new();
     for _ in 0..2 {
         reference.tick();
@@ -324,7 +335,7 @@ fn slow_motion_resumes_bit_exactly_from_a_checkpoint_in_the_middle_of_its_cycle(
 
 #[test]
 fn a_speed_within_1e_3_of_an_inverse_runs_that_many_steps_every_tick() {
-    let mut world = empty_world();
+    let mut world = vanilla(empty_world());
     world.set_speed(0.3333).expect("valid speed");
     for tick in 0..12 {
         world.tick();
@@ -332,7 +343,7 @@ fn a_speed_within_1e_3_of_an_inverse_runs_that_many_steps_every_tick() {
     }
     assert_eq!(world.speed(), 0.3333, "speed() keeps the value as set");
     // 0.3 is 0.033 away from 1/3: it keeps the game's 3, 3, 4 pattern.
-    let mut world = empty_world();
+    let mut world = vanilla(empty_world());
     world.set_speed(0.3).expect("valid speed");
     let steps: Vec<u32> = (0..3)
         .map(|_| {
@@ -385,7 +396,7 @@ fn slow_motion_steps_charge_the_bodies_and_the_physics_the_step_length() {
     // terms (energy, health, bites) and the physics step must see the same `dt`, so the bibite ends up bit for bit the same.
     // (Before SPEC-001 stage 3 they used `1 / sim_tps` whatever the step, so the slow run spent and moved twice as much.)
     for ticks in [1_u32, 5, 20] {
-        let mut slow = lone_idle_bibite_world();
+        let mut slow = vanilla(lone_idle_bibite_world());
         slow.set_speed(0.5).expect("valid speed");
         for _ in 0..ticks {
             slow.tick();
@@ -407,6 +418,112 @@ fn slow_motion_steps_charge_the_bodies_and_the_physics_the_step_length() {
             "the scale is a per-tick loan"
         );
     }
+}
+
+#[test]
+fn slow_motion_defaults_to_constant_and_runs_one_full_step_at_any_speed() {
+    let mut reference = empty_world();
+    assert_eq!(reference.slow_motion(), SlowMotionMode::Constant);
+    for _ in 0..30 {
+        reference.tick();
+    }
+    for speed in [0.75_f32, 0.5, 0.3, 0.25, 0.1] {
+        let mut world = empty_world();
+        world.set_speed(speed).expect("valid speed");
+        for tick in 0..30 {
+            world.tick();
+            assert_eq!(world.steps_last_tick(), 1, "speed {speed}, tick {tick}");
+            assert_eq!(world.settings.step_scale, 1.0, "speed {speed}");
+        }
+        assert_eq!(world.clock.tick(), 30, "speed {speed}");
+        assert_eq!(
+            world.simulated_time().to_bits(),
+            reference.simulated_time().to_bits(),
+            "speed {speed}: every tick is one step of 1 / sim_tps"
+        );
+    }
+}
+
+#[test]
+fn constant_slow_motion_keeps_the_golden_fingerprint_serial_and_multithreaded() {
+    for threads in [1, 4] {
+        let mut world = build_golden_world(threads);
+        world.set_speed(0.3).expect("valid speed");
+        for _ in 0..GOLDEN_TICKS {
+            world.tick();
+        }
+        assert_eq!(
+            state_fingerprint(&world),
+            EXPECTED_GOLDEN_FP,
+            "{threads} threads: the speed does not change what a tick does"
+        );
+    }
+}
+
+#[test]
+fn a_new_mode_restarts_the_cycle_and_switching_is_repeatable() {
+    let mut world = vanilla(empty_world());
+    world.set_speed(0.3).expect("valid speed");
+    world.tick(); // 3 steps, a tenth of a step left over
+    world.set_slow_motion(SlowMotionMode::Vanilla);
+    world.tick();
+    assert_eq!(world.steps_last_tick(), 3, "the same mode keeps the cycle");
+    world.set_slow_motion(SlowMotionMode::Constant);
+    world.tick();
+    assert_eq!(world.steps_last_tick(), 1, "constant runs one step");
+    world.set_slow_motion(SlowMotionMode::Vanilla);
+    let steps: Vec<u32> = (0..3)
+        .map(|_| {
+            world.tick();
+            world.steps_last_tick()
+        })
+        .collect();
+    assert_eq!(steps, [3, 3, 4], "a changed mode restarts the cycle");
+    let run = || {
+        let mut world = build_golden_world(1);
+        world.set_speed(0.5).expect("valid speed");
+        for (ticks, mode) in [
+            (10, SlowMotionMode::Vanilla),
+            (10, SlowMotionMode::Constant),
+            (10, SlowMotionMode::Vanilla),
+        ] {
+            world.set_slow_motion(mode);
+            for _ in 0..ticks {
+                world.tick();
+            }
+        }
+        state_fingerprint(&world)
+    };
+    assert_eq!(run(), run());
+}
+
+#[test]
+fn constant_checkpoints_keep_their_bytes_and_vanilla_ones_bring_the_mode_back() {
+    let bytes = |world: &World| {
+        world
+            .capture_checkpoint_state()
+            .expect("capture")
+            .encode()
+            .expect("encode")
+    };
+    let fresh = build_golden_world(1);
+    let mut constant = build_golden_world(1);
+    constant.set_speed(0.25).expect("valid speed");
+    assert_eq!(
+        bytes(&fresh),
+        bytes(&constant),
+        "a constant world writes no slow-motion section, at any speed"
+    );
+    let mut slow = vanilla(build_golden_world(1));
+    slow.set_speed(0.25).expect("valid speed");
+    let mut resumed = build_golden_world(1);
+    resumed
+        .restore_checkpoint_state(&SimSnapshot::decode(&bytes(&slow)).expect("decode"))
+        .expect("restore");
+    assert_eq!(resumed.slow_motion(), SlowMotionMode::Vanilla);
+    assert_eq!(resumed.speed(), 0.25);
+    resumed.tick();
+    assert_eq!(resumed.steps_last_tick(), 4);
 }
 
 #[test]

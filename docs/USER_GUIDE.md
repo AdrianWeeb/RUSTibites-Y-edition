@@ -215,6 +215,13 @@ wired, while `--tab`/headless `--click` work). Common options:
   rasteriser (no GPU/display needed); `--select-first`, `--center-on-selected`,
   `--ortho-size`, `--fit`, `--no-assets`, `--simple-hud`, `--ui-only`,
   `--runtime-ui/--no-runtime-ui`, `--click X,Y` for HUD A/B.
+- `--slow-motion constant|vanilla` — how the world runs below 1x. `constant`
+  (default) keeps one full step per tick, so a slowed run computes the same
+  world as at 1x, only slower; `vanilla` runs the game's shorter steps
+  (`fixedDeltaTime = base * speed`, the tps panel then shows the 1x figure).
+  The same choice is the *Vanilla Slow Motion* box in **Settings > Simulation**
+  (off by default, changeable while running); the option wins over the box for
+  the whole launch (`DEVIATIONS.md` D32).
 - `--sim-thread` (or `RUSTIBITES_SIM_THREAD=1`) — **interactive window only**:
   while you only move the camera, the world is ticked on a thread of its own
   and the window draws what that thread publishes, so a big world no longer

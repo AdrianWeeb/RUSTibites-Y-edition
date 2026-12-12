@@ -42,6 +42,7 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-036](SPEC-036-TickCatchupBursts.md) | TickCatchupBursts | borrador | — (reporte de usuario: picos de tps sin bajada de fps) |
 | [SPEC-038](SPEC-038-TesterTextAndOrganHover.md) | TesterTextAndOrganHover | cerrada | `916b821` (reportes de tester: iconos de órganos, etiqueta de spawner, edición de texto, animador) |
 | [SPEC-039](SPEC-039-CanvasAnchoredPanels.md) | CanvasAnchoredPanels | cerrada | — (reporte del usuario: la GUI falla con otras resoluciones y aspect ratios) |
+| [SPEC-035](SPEC-035-SlowMotionModeToggle.md) | SlowMotionModeToggle | cerrada | — (reporte de usuario: sin pasos extra por debajo de 1x, modo vanilla opcional) |
 
 UI-P1-4 (informes de testers sin reproducir) sigue sin spec propia: SPEC-022 no encontró datos de reproducción; se abre cuando los haya.
 

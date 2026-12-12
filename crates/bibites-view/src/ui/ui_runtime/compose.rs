@@ -1560,8 +1560,10 @@ pub(super) fn image_multiplier(path: &str) -> Option<f32> {
         };
         (table("scene"), table("prefab"))
     });
-    // The Calibration button of the Settings screens' column is a copy of the Hotkeys button, with that button's multiplier.
-    if let Some(prefix) = path.strip_suffix(crate::settings_pages::CALIBRATION_BUTTON)
+    // The Calibration and Simulation buttons of the Settings screens' column are copies of the Hotkeys button, with that button's multiplier.
+    if let Some(prefix) = path
+        .strip_suffix(crate::settings_pages::CALIBRATION_BUTTON)
+        .or_else(|| path.strip_suffix(crate::settings_pages::SIMULATION_BUTTON))
         && prefix.ends_with("/SelectorPanel/List/")
     {
         return image_multiplier(&format!("{prefix}Controls Button"));

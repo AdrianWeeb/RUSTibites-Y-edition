@@ -17,6 +17,16 @@ const CALIBRATION_BUTTON_LABEL: &str = "Calibration";
 pub const CALIBRATION_TAB: u8 = 3;
 /// The distance from one button of the column to the next in the capture (an 80 high button and a gap of 20).
 const BUTTON_STEP: f32 = 100.0;
+/// The name of the session of the Simulation page (SPEC-035).
+pub const SIMULATION_SESSION: &str = "main_menu_settings_simulation";
+/// The name of the Simulation page's button of the column.
+pub const SIMULATION_BUTTON: &str = "Simulation Button";
+/// What the Simulation button says.
+const SIMULATION_BUTTON_LABEL: &str = "Simulation";
+/// The settings tab of the Simulation page.
+pub const SIMULATION_TAB: u8 = 4;
+/// The label of the Simulation page's check box: the game's slow motion below 1x (SPEC-035; not a setting of the game 0.6.3.1).
+pub const LABEL_VANILLA_SLOW_MOTION: &str = "Vanilla Slow Motion";
 /// How many rows the group of the capture that is copied has (the Save Settings group), and so how many places a page's rows have.
 pub const SLOTS: usize = 6;
 
@@ -84,8 +94,27 @@ pub const CALIBRATION: Page = Page {
     ],
 };
 
+/// The Simulation page (SPEC-035): the check box of the game's slow motion.
+pub const SIMULATION: Page = Page {
+    session: SIMULATION_SESSION,
+    title: "Simulation",
+    rows: &[Row::Toggle(LABEL_VANILLA_SLOW_MOTION)],
+};
+
 /// Every extra page.
-pub const PAGES: [&Page; 1] = [&CALIBRATION];
+pub const PAGES: [&Page; 2] = [&CALIBRATION, &SIMULATION];
+
+/// What the Simulation page's help text says for a row of it (title and text), by label.
+#[must_use]
+pub fn help_of(label: &str) -> Option<(&'static str, &'static str)> {
+    label
+        .trim()
+        .eq_ignore_ascii_case(LABEL_VANILLA_SLOW_MOTION)
+        .then_some((
+            LABEL_VANILLA_SLOW_MOTION,
+            "If enabled, speeds under X 1 work as in the game: every tick is split into shorter steps (two at X 0.5, ten at X 0.1), so the brains and the timers run more steps per simulated second and the ticks per second stay those of X 1. If not, a tick is always one full step and a slower speed only spreads the same ticks over more real time: the simulation is the same at any speed.",
+        ))
+}
 
 /// The page that is made as the session called `name`, if it is one of the extra pages.
 #[must_use]
@@ -97,7 +126,7 @@ pub fn page_named(name: &str) -> Option<&'static Page> {
 // The buttons in the column
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------
 
-/// Adds the Calibration button under the Hotkeys one in the column of `session` (a capture of a Settings page); a session without the column, or one that has the
+/// Adds the Calibration button under the Hotkeys one, and the Simulation button under it, in the column of `session` (a capture of a Settings page); a session without the column, or one that has the
 /// button, is left as it is.
 pub(crate) fn add_page_buttons(session: &mut RuntimeSession) {
     for canvas in &mut session.canvases {
@@ -115,6 +144,13 @@ fn add_buttons_to(node: &mut Node) -> bool {
             CALIBRATION_BUTTON,
             CALIBRATION_BUTTON_LABEL,
             1.0,
+        );
+        add_button_after(
+            node,
+            CALIBRATION_BUTTON,
+            SIMULATION_BUTTON,
+            SIMULATION_BUTTON_LABEL,
+            2.0,
         );
         return true;
     }
@@ -562,6 +598,7 @@ mod tests {
                 "Gameplay Button",
                 "Controls Button",
                 CALIBRATION_BUTTON,
+                SIMULATION_BUTTON,
                 "spacer",
                 "Reset Warnings"
             ]
@@ -571,7 +608,7 @@ mod tests {
                 .iter()
                 .map(|button| button.sibling_index)
                 .collect::<Vec<_>>(),
-            [0, 1, 2, 3, 4, 5],
+            [0, 1, 2, 3, 4, 5, 6],
             "the ones after it moved down"
         );
         let hotkeys = list.children[2].native_rect.unwrap();
@@ -588,6 +625,22 @@ mod tests {
                     .ends_with(&format!("/List/{}/Text (TMP)", button.name))
         );
         assert_eq!(button.children[0].texts[0].text, CALIBRATION_BUTTON_LABEL);
+        // The Simulation button (SPEC-035) is one more step lower, under the Calibration one.
+        let simulation = &list.children[4];
+        let rect = simulation.native_rect.unwrap();
+        assert!(
+            (hotkeys[1] - rect[1] - 2.0 * BUTTON_STEP).abs() < 1e-3
+                && (hotkeys[3] - rect[3] - 2.0 * BUTTON_STEP).abs() < 1e-3
+        );
+        assert!(
+            simulation
+                .path
+                .ends_with(&format!("/List/{SIMULATION_BUTTON}"))
+        );
+        assert_eq!(
+            simulation.children[0].texts[0].text,
+            SIMULATION_BUTTON_LABEL
+        );
         assert_eq!(
             list.children[2].children[0].texts[0].text, "Hotkeys",
             "the copy left the original alone"
@@ -711,5 +764,32 @@ mod tests {
         let mut no_game_page = session();
         no_game_page.canvases[0].children.pop();
         assert!(!make_page(&mut no_game_page, &CALIBRATION));
+    }
+
+    #[test]
+    fn the_simulation_page_is_one_group_with_the_slow_motion_check_box_bound_to_its_setting() {
+        let mut session = session();
+        assert!(make_page(&mut session, &SIMULATION));
+        let rows = rows(&session);
+        assert_eq!(
+            rows.iter().map(label_of).collect::<Vec<_>>(),
+            [LABEL_VANILLA_SLOW_MOTION]
+        );
+        assert!(
+            rows[0].children.iter().any(|part| part.name == "Toggle"),
+            "a check box row"
+        );
+        assert_eq!(
+            page_named(SIMULATION_SESSION).map(|page| page.title),
+            Some("Simulation")
+        );
+        // The row is a setting of the viewer's own, off by default, with a help text.
+        let index = crate::user_settings::index_of(LABEL_VANILLA_SLOW_MOTION).expect("the setting");
+        assert_eq!(
+            crate::user_settings::DEFS[index].default,
+            crate::user_settings::Value::Bool(false)
+        );
+        assert!(help_of(LABEL_VANILLA_SLOW_MOTION).is_some());
+        assert!(crate::tooltip::of_user_setting(LABEL_VANILLA_SLOW_MOTION).is_some());
     }
 }

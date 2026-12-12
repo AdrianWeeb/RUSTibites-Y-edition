@@ -394,6 +394,13 @@ pub const DEFS: &[Def] = &[
         kind: Kind::Bool,
         default: Value::Bool(true),
     },
+    // The Simulation page's check box (SPEC-035): the game's slow motion below 1x. Off: a tick is one full step at any speed.
+    Def {
+        label: "Vanilla Slow Motion",
+        key: "VanillaSlowMotion",
+        kind: Kind::Bool,
+        default: Value::Bool(false),
+    },
     // The Lineage panel's options (`LineagePanelSettingsManager`).
     Def {
         label: "Hide Extinct Lineages",
