@@ -450,6 +450,60 @@ fn overlap_app(seed: u64, bibites: usize, overlap: bool, tick_secs: f64, min_fps
     app
 }
 
+/// SPEC-036 (model clock, no window): frames of `1/60 s` at speed 2 with one frame of `stall` seconds in the middle. Returns the time panel's
+/// ticks-per-second reading after every frame, the ticks the stalled frame ran, and the steady ticks per second the speed asks for.
+fn tps_readings_around_a_stall(overlap: bool, stall: f32, at: usize) -> (Vec<f32>, u64, f32) {
+    let mut app = overlap_app(9_036, 8, overlap, 0.0005, 0);
+    app.set_target_speed(2.0);
+    let target = 2.0 / app.world.settings.fixed_dt();
+    let mut readings = Vec::new();
+    let mut stalled_ticks = 0;
+    for frame in 0..420 {
+        let dt = if frame == at { stall } else { 1.0 / 60.0 };
+        let before = app.sim_ticks;
+        app.advance(dt);
+        app.begin_frame();
+        app.dispatch_overlapped_ticks();
+        app.join_overlapped_ticks();
+        if frame == at || frame == at + 1 {
+            stalled_ticks = stalled_ticks.max(app.sim_ticks - before);
+        }
+        readings.push(app.time_keeper.tps());
+    }
+    (readings, stalled_ticks, target)
+}
+
+/// SPEC-036 stage 1: the candidate mechanism, reproduced on the model clock (the viewer's own `advance`, no window, no `bibites-core` change).
+/// A frame that stalls `0.2 s` leaves `0.2 * engine / fixed_dt` ticks that the next `advance` pays in ONE frame, and when the time panel's 0.5 s
+/// window closes in between, that window reads above the target (here up to 20 tps over 60). A steady run never does. Stage 2 (D3) turns the
+/// second half of this test around: the burst is bounded and no window reads more than a tick over.
+#[test]
+fn a_stalled_frame_leaves_a_burst_that_a_time_panel_window_reads_above_the_target() {
+    for overlap in [false, true] {
+        let (steady, _, target) = tps_readings_around_a_stall(overlap, 1.0 / 60.0, 240);
+        let steady_peak = steady[60..].iter().copied().fold(0.0_f32, f32::max);
+        assert!(
+            steady_peak <= target + 1.0,
+            "overlap {overlap}: a steady run read {steady_peak} of {target}"
+        );
+        let mut worst = 0.0_f32;
+        let mut burst = 0;
+        for at in 230..262 {
+            let (readings, ticks, target) = tps_readings_around_a_stall(overlap, 0.2, at);
+            worst = worst.max(readings[at..].iter().copied().fold(0.0_f32, f32::max) - target);
+            burst = burst.max(ticks);
+        }
+        assert!(
+            burst >= 10,
+            "overlap {overlap}: the stalled frame ran {burst} ticks"
+        );
+        assert!(
+            worst >= 10.0,
+            "overlap {overlap}: the worst window read only {worst} tps over the target"
+        );
+    }
+}
+
 #[test]
 fn ticks_run_beside_the_drawing_are_the_ticks_the_loop_would_have_run() {
     let mut plain = overlap_app(9_010, 40, false, 0.010, 0);

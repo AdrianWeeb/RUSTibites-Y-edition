@@ -41,6 +41,10 @@ const DEFAULT_SEED: u64 = 12_345;
 /// `RUSTIBITES_LOG_FRAMES=1`: once a second the window prints where its CPU time goes (the means over that second, in
 /// milliseconds per frame): the simulation steps (`advance`), the scene build, the scene's draw calls, the UI, and the wait in
 /// `next_frame` (presenting the frame and waiting for the display).
+///
+/// SPEC-036 adds what a tick-rate burst needs: the longest frame of the second (its length and the ticks it ran), the frame that ran the
+/// most ticks (and its length), the route the ticks take (`loop`, `overlap` or `sim-thread`), and, when an autosave started, the seconds
+/// `to_contents` and `save_picture` held the window thread. Nothing here changes the pace of the ticks.
 struct FrameLog {
     pub(super) enabled: bool,
     pub(super) since: std::time::Instant,
@@ -53,6 +57,16 @@ struct FrameLog {
     pub(super) present: std::time::Duration,
     /// Waiting for the ticks that ran beside the drawing (they took longer than the drawing and the wait for the display).
     pub(super) join: std::time::Duration,
+    /// The longest frame of the second (seconds) and the ticks counted in it.
+    pub(super) longest_frame: f64,
+    pub(super) longest_frame_ticks: u64,
+    /// The frame with the most ticks of the second, and its length (seconds).
+    pub(super) busiest_frame_ticks: u64,
+    pub(super) busiest_frame: f64,
+    /// Autosaves that started in the second: how many, and the longest `to_contents` and `save_picture` (seconds).
+    pub(super) autosaves: u32,
+    pub(super) to_contents_max: f64,
+    pub(super) save_picture_max: f64,
 }
 
 impl FrameLog {
@@ -68,7 +82,40 @@ impl FrameLog {
             ui: std::time::Duration::ZERO,
             present: std::time::Duration::ZERO,
             join: std::time::Duration::ZERO,
+            longest_frame: 0.0,
+            longest_frame_ticks: 0,
+            busiest_frame_ticks: 0,
+            busiest_frame: 0.0,
+            autosaves: 0,
+            to_contents_max: 0.0,
+            save_picture_max: 0.0,
         }
+    }
+
+    /// Notes one frame: its length (`get_frame_time`, the clock the viewer's time keeper runs on) and the ticks counted in it.
+    fn note_frame(&mut self, frame_dt: f32, ticks: u64) {
+        if !self.enabled {
+            return;
+        }
+        let frame = f64::from(frame_dt);
+        if frame > self.longest_frame {
+            self.longest_frame = frame;
+            self.longest_frame_ticks = ticks;
+        }
+        if ticks > self.busiest_frame_ticks {
+            self.busiest_frame_ticks = ticks;
+            self.busiest_frame = frame;
+        }
+    }
+
+    /// Notes the seconds an autosave that just started spent on the window thread.
+    fn note_autosave(&mut self, (to_contents, save_picture): (f64, f64)) {
+        if !self.enabled {
+            return;
+        }
+        self.autosaves += 1;
+        self.to_contents_max = self.to_contents_max.max(to_contents);
+        self.save_picture_max = self.save_picture_max.max(save_picture);
     }
 
     /// Prints and resets the means when a second has passed.
@@ -78,6 +125,7 @@ impl FrameLog {
         pellets: usize,
         bibites: usize,
         keeper: &time_keeper::TimeKeeper,
+        route: &str,
     ) {
         if !self.enabled {
             return;
@@ -100,10 +148,20 @@ impl FrameLog {
                 last_atlas = Some(sprite.atlas);
             }
         }
+        let autosave = if self.autosaves == 0 {
+            String::new()
+        } else {
+            format!(
+                " | autosave x{}: to_contents {:.1} ms, save_picture {:.1} ms (window thread)",
+                self.autosaves,
+                self.to_contents_max * 1000.0,
+                self.save_picture_max * 1000.0,
+            )
+        };
         let primitives = scene.primitives.len();
         let dots = scene.dots.len();
         eprintln!(
-            "frame log: {:.1} fps over {} frames | ms/frame: advance {:.2} ({:.1} ticks/frame), scene {:.2}, draw scene {:.2}, ui {:.2}, present {:.2}, join {:.2} | {primitives} primitives ({atlas_switches} atlas switches) + {dots} dots, {pellets} pellets, {bibites} bibites | time panel: {:.0} fps / {:.0} tps / sim-real x{:.2} (counted here: {:.1} ticks/s)",
+            "frame log: {:.1} fps over {} frames | ms/frame: advance {:.2} ({:.1} ticks/frame), scene {:.2}, draw scene {:.2}, ui {:.2}, present {:.2}, join {:.2} | {primitives} primitives ({atlas_switches} atlas switches) + {dots} dots, {pellets} pellets, {bibites} bibites | time panel: {:.0} fps / {:.0} tps / sim-real x{:.2} (counted here: {:.1} ticks/s) | route {route}: longest frame {:.1} ms ({} ticks), busiest frame {} ticks ({:.1} ms){autosave}",
             frames / elapsed.as_secs_f64(),
             self.frames,
             ms(self.advance),
@@ -117,6 +175,10 @@ impl FrameLog {
             keeper.tps(),
             keeper.sim_seconds_per_second(),
             self.ticks as f64 / elapsed.as_secs_f64(),
+            self.longest_frame * 1000.0,
+            self.longest_frame_ticks,
+            self.busiest_frame_ticks,
+            self.busiest_frame * 1000.0,
         );
         *self = Self {
             enabled: true,

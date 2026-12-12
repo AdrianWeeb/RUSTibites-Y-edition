@@ -1728,8 +1728,12 @@ pub(super) fn run_window(
             let stepped = (app.sim_ticks.saturating_sub(ticks_before)
                 + u64::from(app.take_joined_ticks())) as f32;
             frame_log.ticks += stepped as u64;
+            frame_log.note_frame(frame_dt, stepped as u64);
             app.update_challenge(stepped * app.world.settings.fixed_dt());
             app.update_autosave(frame_dt, stepped * app.world.settings.fixed_dt());
+            if let Some(timing) = app.take_autosave_timing() {
+                frame_log.note_autosave(timing);
+            }
 
             // F12: write the current frame as a timestamped PNG (software path,
             // so the file matches the deterministic headless screenshot mode).
@@ -1856,7 +1860,14 @@ pub(super) fn run_window(
             app.join_overlapped_ticks();
             frame_log.join += section.elapsed();
             let (pellets, bibites) = app.frame_counts();
-            frame_log.report(app.drawn_scene(), pellets, bibites, &app.time_keeper);
+            let route = if app.sim.is_some() {
+                "sim-thread"
+            } else if app.overlap_ticks {
+                "overlap"
+            } else {
+                "loop"
+            };
+            frame_log.report(app.drawn_scene(), pellets, bibites, &app.time_keeper, route);
         }
     });
 }

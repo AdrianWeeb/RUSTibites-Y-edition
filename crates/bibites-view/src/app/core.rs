@@ -241,6 +241,7 @@ impl App {
             camera_speed_scale: 1.0,
             scroll_drag_start_y: 0.0,
             autosave_progress: 0.0,
+            autosave_timing: None,
             autosave_result: None,
             panel_pause: None,
             include_autosaves: false,

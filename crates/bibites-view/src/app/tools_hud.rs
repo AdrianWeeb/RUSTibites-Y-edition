@@ -1607,13 +1607,18 @@ impl App {
         if self.storage.ensure_layout().is_err() {
             return;
         }
+        let started = std::time::Instant::now();
         let mut contents = self.world.to_contents();
+        let to_contents_secs = started.elapsed().as_secs_f64();
         contents.scene.version = GAME_VERSION.to_owned();
         if contents.scene.name.trim().is_empty() {
             contents.scene.name = "RUSTibites viewer".to_owned();
         }
         // An autosave carries the picture too (`SaveSystem` makes it for every save).
+        let started = std::time::Instant::now();
         contents.img_png = self.save_picture();
+        // Both run on the window thread: what a frame loses to them is what `RUSTIBITES_LOG_FRAMES` reports (SPEC-036).
+        self.autosave_timing = Some((to_contents_secs, started.elapsed().as_secs_f64()));
         let browser = bibites_io::storage::SaveBrowser::new(self.storage.clone());
         let stamp = autosave_timestamp();
         // Serialising and compressing a world with tens of thousands of pellets takes seconds: it happens on a thread of its
@@ -1633,6 +1638,11 @@ impl App {
             Ok(_) => self.autosave_result = Some(receiver),
             Err(error) => self.last_action = format!("autosave failed: {error}"),
         }
+    }
+
+    /// SPEC-036: the seconds the autosave that just started spent in `to_contents` and in `save_picture` on the window thread (taken once).
+    pub fn take_autosave_timing(&mut self) -> Option<(f64, f64)> {
+        self.autosave_timing.take()
     }
 
     /// Whether the write of an autosave is still running (the tests wait for it).

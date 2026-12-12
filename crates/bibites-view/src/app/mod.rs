@@ -2049,6 +2049,9 @@ pub struct App {
     panel_pause: Option<bool>,
     /// Seconds accumulated towards the next autosave.
     autosave_progress: f32,
+    /// SPEC-036 (`RUSTIBITES_LOG_FRAMES`): seconds the last autosave spent on the window thread in `to_contents` and in `save_picture`,
+    /// until the frame log takes them.
+    autosave_timing: Option<(f64, f64)>,
     /// The write of the autosave in progress (it runs on its own thread): sends the message to show when it is done.
     autosave_result: Option<std::sync::mpsc::Receiver<String>>,
     /// Previous cursor position while the right button pans the camera.
