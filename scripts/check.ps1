@@ -24,6 +24,9 @@ Write-Host "== cargo clippy (deny warnings) ==" -ForegroundColor Cyan
 cargo clippy --locked --workspace --all-targets -- -D warnings
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+Write-Host "== reference constants (SPEC-039 D1, warning only) ==" -ForegroundColor Cyan
+& (Join-Path $PSScriptRoot "reference_constants.ps1")
+
 Write-Host "== cargo test ==" -ForegroundColor Cyan
 cargo test --locked --workspace
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

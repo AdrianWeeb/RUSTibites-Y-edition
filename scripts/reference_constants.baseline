@@ -1,0 +1,8 @@
+﻿editors/template_editor_ui.rs=2
+host/headless.rs=8
+host/window.rs=2
+panels/dyn_panel/mod.rs=3
+panels/hud.rs=2
+panels/species_panel/brain.rs=1
+panels/species_panel/mod.rs=3
+panels/species_panel/scroll_probe.rs=4

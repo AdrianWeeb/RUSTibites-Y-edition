@@ -9,7 +9,7 @@ use bibites_core::settings::BibiteSpawn;
 use bibites_io::storage::StoragePaths;
 
 use crate::app::{App, LoadedWorld};
-use crate::ui::{UiAssets, UiDraw, UiFrame, set_ui_scale_settings};
+use crate::ui::{UiAction, UiAssets, UiDraw, UiFrame, set_ui_scale_settings};
 
 /// D5: `(window width, window height, UI scale)`.
 const MATRIX: [(f32, f32, f32); 9] = [
@@ -146,7 +146,7 @@ fn panels_in(width: f32, height: f32) -> Vec<(&'static str, UiFrame)> {
 }
 
 /// The panels stage 3 adds to the audit (not in [`panels_in`]: the capture's golden list of test 2 is of those): the Brain tab of the editor and
-/// the pause menu.
+/// the pause menu and the pop-ups and tooltips of stage 4.
 fn later_panels_in(width: f32, height: f32) -> Vec<(&'static str, UiFrame)> {
     let ui = UiAssets::empty();
     let new_frame = || UiFrame::new(UiFrame::scaler(width, height));
@@ -168,11 +168,69 @@ fn later_panels_in(width: f32, height: f32) -> Vec<(&'static str, UiFrame)> {
     crate::hud::draw_escape_menu(&mut frame, &ui, None, &app, width, height);
     panels.push(("pause menu", frame));
 
+    // Stage 4: the pop-ups (the world's `Popuholder` scales them by 1.35) and the tooltip at the four corners and the middle of the window.
+    let mut frame = new_frame();
+    crate::error_popup::emit(
+        &mut frame,
+        &ui,
+        None,
+        width,
+        height,
+        "Corrupted Save",
+        "The save could not be read.\nA second line of text that wraps because it is quite long, and a path C:/a/very/long/folder/name/that/does/not/break.bb8",
+        1.35,
+        UiAction::ClosePanel,
+        100,
+    );
+    panels.push(("error popup", frame));
+    let mut frame = new_frame();
+    let spec = crate::warning_popup::Spec {
+        title: "Delete everything?",
+        text: "This cannot be undone and the text is long enough to wrap onto a few lines of the popup.",
+        proceed: "Delete",
+        checked: false,
+        scale: 1.35,
+    };
+    let actions = crate::warning_popup::Actions {
+        cancel: UiAction::ClosePanel,
+        proceed: UiAction::ClosePanel,
+        toggle: UiAction::ClosePanel,
+    };
+    crate::warning_popup::emit(&mut frame, &ui, None, width, height, &spec, actions, 200);
+    panels.push(("warning popup", frame));
+    let body = crate::tooltip::Body {
+        header: "A header".to_owned(),
+        lines: vec![
+            "A line of the tooltip that is fairly long and wraps in its box.".to_owned(),
+            "Another.".to_owned(),
+        ],
+        wrapped: true,
+    };
+    for (name, at) in [
+        ("tooltip top left", (0.0, 0.0)),
+        ("tooltip top right", (1.0, 0.0)),
+        ("tooltip bottom left", (0.0, 1.0)),
+        ("tooltip bottom right", (1.0, 1.0)),
+        ("tooltip middle", (0.5, 0.5)),
+    ] {
+        let mut frame = new_frame();
+        crate::tooltip::draw(
+            &mut frame,
+            &ui,
+            &body,
+            1.0,
+            Vec2::new(width * at.0, height * at.1),
+            Vec2::new(width, height),
+            &crate::tooltip::measurer(None),
+        );
+        panels.push((name, frame));
+    }
+
     panels
 }
 
 /// D4 (containment) over the whole D5 matrix: every drawn rectangle and hit zone of every hand-drawn panel of the inventory stays in the window.
-/// Stage 1 left it red as the baseline; stage 3 turned the last panel green (stage 4 adds the pop-ups, tooltips and notices).
+/// Stage 1 left it red as the baseline; stage 3 turned the editor green and stage 4 adds the pop-ups and tooltips.
 #[test]
 fn every_hand_drawn_panel_fits_every_canvas() {
     let mut failures = Vec::new();
@@ -444,8 +502,11 @@ fn the_editor_pointer_follows_the_editor_to_where_it_is() {
 fn the_pause_menu_stays_in_the_middle_of_every_canvas() {
     for (width, height, scale) in MATRIX {
         set_ui_scale_settings(true, 1.0, scale);
-        let mut all = later_panels_in(width, height);
-        let frame = all.pop().unwrap().1;
+        let frame = later_panels_in(width, height)
+            .into_iter()
+            .find(|(name, _)| *name == "pause menu")
+            .unwrap()
+            .1;
         let bounds = bounds_without_veil(&frame, width, height);
         set_ui_scale_settings(true, 1.0, 1.0);
         assert!(
@@ -475,4 +536,44 @@ fn the_inspectors_wheel_zone_follows_the_ui_scaler() {
     assert!(zone(1920.0, 1080.0, 1920.0 - 449.0 * 1.33, 10.0));
     assert!(!zone(1920.0, 1080.0, 1920.0 - 451.0 * 1.33, 10.0));
     set_ui_scale_settings(true, 1.0, 1.0);
+}
+
+#[test]
+fn the_popups_stay_in_the_middle_of_every_canvas_and_a_tooltip_keeps_to_its_side_of_the_pointer() {
+    for (width, height, scale) in MATRIX {
+        set_ui_scale_settings(true, 1.0, scale);
+        let panels = later_panels_in(width, height);
+        set_ui_scale_settings(true, 1.0, 1.0);
+        for name in ["error popup", "warning popup"] {
+            let frame = &panels.iter().find(|(panel, _)| *panel == name).unwrap().1;
+            let bounds = bounds_without_veil(frame, width, height);
+            assert!(
+                ((bounds[0] + bounds[2]) / 2.0 - width / 2.0).abs() < 0.01
+                    && ((bounds[1] + bounds[3]) / 2.0 - height / 2.0).abs() < 0.01,
+                "{name} @ {width}x{height} x{scale}: {bounds:?}"
+            );
+        }
+        // The box opens to the side with room: left of a pointer on the right half, above one on the lower half.
+        for (name, right, low) in [
+            ("tooltip top left", false, false),
+            ("tooltip top right", true, false),
+            ("tooltip bottom left", false, true),
+            ("tooltip bottom right", true, true),
+        ] {
+            let frame = &panels.iter().find(|(panel, _)| *panel == name).unwrap().1;
+            let bounds = bounds_without_veil(frame, width, height);
+            let (x, y) = (
+                if right { width } else { 0.0 },
+                if low { height } else { 0.0 },
+            );
+            assert!(
+                (if right {
+                    bounds[2] <= x
+                } else {
+                    bounds[0] >= x
+                }) && (if low { bounds[3] <= y } else { bounds[1] >= y }),
+                "{name} @ {width}x{height} x{scale}: {bounds:?}"
+            );
+        }
+    }
 }
