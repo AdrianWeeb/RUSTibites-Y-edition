@@ -560,7 +560,7 @@ pub(super) fn narrow_phase(
     output
 }
 
-/// [`narrow_phase`] into buffers the caller keeps (they are cleared first).
+/// The contacts, constraints and trigger overlaps of `pairs`, into buffers the caller keeps (they are cleared first).
 #[allow(clippy::too_many_arguments)]
 pub(super) fn narrow_phase_into(
     pairs: &[BodyPair],

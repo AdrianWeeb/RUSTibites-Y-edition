@@ -15,6 +15,7 @@ use crate::gene_analysis::{gene_format, gene_info};
 use crate::species_panel::Drawer;
 use crate::template_editor::TemplateEditor;
 use crate::tooltip::{Tip, TipRect};
+use crate::ui::canvas_anchor::CanvasAnchor;
 use crate::ui::{Rgba, UiAction, UiAssets, UiDraw, UiFrame, UiId};
 
 /// The two tabs (`genesTab`, `brainTab`).
@@ -299,10 +300,14 @@ pub fn draw(
     let Some(session) = app.bibite_editor.as_ref() else {
         return;
     };
-    // The same scale the pointer paths convert with (`UiFrame::scaler`), so a slider drag lands where the slider is drawn.
-    let s = UiFrame::scaler(width, height);
-    let d = Drawer::new(s, ui, metrics, app.cursor);
-    // The panel blocks the world; its background is the prefab's dark blue.
+    // The editor hangs from the middle of the canvas's top (SPEC-039, D2: the prefab's `BibiteEditor` is not in the capture) at the scale that
+    // fits the 1920 x 1080 it is laid out in; the pointer paths convert with the same [`place`], so a slider drag lands where the slider is drawn.
+    let place = place(width, height);
+    let s = place.s;
+    // The drawer's pointer is in the editor's own (unmoved) space, for the hover tests.
+    let at_cursor = Vec2::new(app.cursor.x - place.shift.x * s, app.cursor.y);
+    let d = Drawer::new(s, ui, metrics, at_cursor);
+    // The panel blocks the world and fills the whole window; its background is the prefab's dark blue.
     frame.hit(
         HIT_BASE,
         Vec2::ZERO,
@@ -310,6 +315,7 @@ pub fn draw(
         UiAction::Consume,
     );
     frame.rect(Vec2::ZERO, Vec2::new(width, height), BACKGROUND);
+    let (draws, hits, tips) = (frame.draws.len(), frame.hits.len(), frame.tips.len());
     // "Bibite Editor": 70 pt, centred.
     let title_px = 70.0 * s;
     let title_width = d.measure("Bibite Editor", title_px, true);
@@ -325,6 +331,19 @@ pub fn draw(
         Tab::Brain => crate::brain_editor_ui::draw(frame, &d, app, session),
     }
     right_column(frame, &d, app, session);
+    // What was laid out at the capture's place goes where the anchor has it (nothing at the capture's canvas).
+    let by = place.shift.x * s;
+    frame.translate_from(draws, hits, by, 0.0);
+    for tip in frame.tips.iter_mut().skip(tips) {
+        tip.pos.x += by;
+    }
+}
+
+/// Where the editor sits in a `width` x `height` window: hung from the middle of the canvas's top, at the scale that fits the capture's 1920 x 1080
+/// (SPEC-039). The drawing and every pointer path (sliders, the Brain tab's canvas) read it from here.
+#[must_use]
+pub fn place(width: f32, height: f32) -> CanvasAnchor {
+    CanvasAnchor::fitted(width, height, 0.5, 0.0)
 }
 
 /// The buttons along the top.

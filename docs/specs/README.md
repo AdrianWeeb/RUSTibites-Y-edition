@@ -2,7 +2,7 @@
 
 Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`template/SPEC-000-Template.md`](template/SPEC-000-Template.md).
 
-**Foco actual:** sin spec en curso. `SPEC-001`–`SPEC-022`, `SPEC-024`–`SPEC-034` y `SPEC-038` cerradas. Una etapa o spec por chat.
+**Foco actual:** sin spec en curso en esta rama. `SPEC-001`–`SPEC-022`, `SPEC-024`–`SPEC-034`, `SPEC-038` y `SPEC-039` cerradas. `SPEC-036` en borrador, pendiente de aprobación. `SPEC-023` (en curso), `SPEC-035` (cerrada) y `SPEC-037` (cerrada) viven en sus ramas y entran al índice al fusionarse. Una etapa o spec por chat.
 
 | Spec | Título | Estado | Ítem de `PARITY_REMAINING.md` |
 |---|---|---|---|
@@ -39,7 +39,9 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-032](SPEC-032-FertilityBackgroundGridParity.md) | FertilityBackgroundGridParity | cerrada | — (UI Preferences / Background: color picker, fertilidad, fondo y grilla) |
 | [SPEC-033](SPEC-033-DocsSimplificationAndSpecRemoval.md) | DocsSimplificationAndSpecRemoval | cerrada | — (simplificación de documentación y descarte de `docs/spec/`) |
 | [SPEC-034](SPEC-034-AnimatorNodeSelectionAndPopover.md) | AnimatorNodeSelectionAndPopover | cerrada | — (reporte de usuario: clic vs arrastre de nodos y recorte de `PointEditor`) |
+| [SPEC-036](SPEC-036-TickCatchupBursts.md) | TickCatchupBursts | borrador | — (reporte de usuario: picos de tps sin bajada de fps) |
 | [SPEC-038](SPEC-038-TesterTextAndOrganHover.md) | TesterTextAndOrganHover | cerrada | `916b821` (reportes de tester: iconos de órganos, etiqueta de spawner, edición de texto, animador) |
+| [SPEC-039](SPEC-039-CanvasAnchoredPanels.md) | CanvasAnchoredPanels | cerrada | — (reporte del usuario: la GUI falla con otras resoluciones y aspect ratios) |
 
 UI-P1-4 (informes de testers sin reproducir) sigue sin spec propia: SPEC-022 no encontró datos de reproducción; se abre cuando los haya.
 
