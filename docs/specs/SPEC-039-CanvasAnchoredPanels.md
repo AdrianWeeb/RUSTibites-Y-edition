@@ -1,6 +1,6 @@
 # SPEC-039 — CanvasAnchoredPanels
 
-- **Estado:** en curso (aprobada por el usuario el 2026-12-11; etapas 1 y 2 hechas)
+- **Estado:** en curso (aprobada por el usuario el 2026-12-11; etapas 1, 2 y 3 hechas)
 - **Rama:** `fix/spec-039-canvas-anchored-panels` (desde `develop`)
 - **Ítem:** — (reporte del usuario: la GUI falla con otras resoluciones y aspect ratios)
 
@@ -51,7 +51,7 @@ Tests sintéticos (sin `testdata/`, solo `assets/game/`):
 |---|---|---|
 | 1 | Auditoría completa: inventario de todos los paneles, ancla de cada uno según el prefab y test 1 en rojo como línea base | `33dd305` |
 | 2 | `CanvasAnchor` + HUD de gráficas, placer y diálogo de guardado + tests 2-3 | `1e5f92d` |
-| 3 | Editor de plantillas, análisis de genes, zona de rueda del inspector y resto del inventario | — |
+| 3 | Editor de plantillas, análisis de genes, zona de rueda del inspector y resto del inventario | `68bfdf1` |
 | 4 | Pop-ups, tooltips y avisos (`error_popup`, `warning_popup`, `tooltip`) + aviso del gate (test 4) | — |
 
 ## 5. Criterio de cierre
@@ -93,3 +93,11 @@ Tests sintéticos (sin `testdata/`, solo `assets/game/`):
   - **Entrada que seguía a 1920:** `graphs_legend_hovered` (ahora recibe el alto) y el deslizador de genes (`graphs_gene_canvas_x`) convertían el cursor con `width / 1920` o `scaler`; ahora usan la misma ancla. Encontrado de paso: el tooltip de barra comparaba `app.cursor.y` sin el desplazamiento (corregido).
   - **Tests:** `hand_drawn_panels_are_unchanged_at_the_capture_canvas` (test 2: huella FNV de draws + zonas + acciones de 7 paneles, tomada antes de tocar el código); test 3: `the_placers_hang_from_the_bottom_edge_of_every_canvas`, `the_save_dialog_stays_in_the_middle_of_every_canvas`, `the_graphs_page_hangs_from_the_top_middle_and_its_background_fills_the_window`, `the_legend_button_and_the_gene_slider_follow_the_page_to_where_it_is`, más 3 tests de `CanvasAnchor`.
   - **Línea base (`-- --ignored`):** de 5 fallos quedó 1: el editor de plantillas @ 1920×1080 UI Scale 1,33 (etapa 3). Pendiente de la etapa 3 del inventario: constante `540` del menú de pausa en `hud.rs` (`draw_extra_panels`).
+- **Etapa 3 (2026-12-12):**
+  - **Editor de plantillas** (D2, decisión mía; el prefab `BibiteEditor` no está en la captura): toda la ventana se cuelga del **centro del borde superior** (.5, 0) con `CanvasAnchor::fitted` (`template_editor_ui::place`), no por separado título al centro y gráfica a la derecha como anotó la etapa 1: la gráfica vive dentro de la columna derecha y moverla sola la separaría de su marco. El fondo y la zona que bloquea el mundo cubren la ventana; lo demás se dibuja en coordenadas de captura y se traslada con `UiFrame::translate_from` (los *tips* a mano). El *drawer* recibe el puntero ya sin el desplazamiento, para los *hover*.
+  - **Entrada del editor:** la pestaña Brain (`editor_brain_press/hold/drag_to/release/wheel/frame`) y los deslizadores de genes y del cerebro convierten el cursor con el mismo `place` (`App::editor_point`; `slider_x` y `press_slider` leen `slider_canvas`, que es el del editor mientras está abierto).
+  - **Zona de rueda del inspector** (`app/core.rs`): `inspector_wheel_zone` usa `UiFrame::scaler` (alto y ancho y UI Scale), ya no `screen.y / 1080`.
+  - **Menú de pausa** (`hud.rs`, la constante `540` pendiente de la etapa 2): `CanvasAnchor::new(.5, .5)`, centro del lienzo.
+  - **Análisis de genes:** ya anclado en la etapa 2 junto a las gráficas (no requirió más cambios).
+  - **Revisado y sin cambios** (el inventario de la etapa 1 los marcaba "por revisar"): `species_panel/mod.rs` `bar_button` (código muerto, `allow(dead_code)`; el panel usa `bar_button_in` con el ancho del lienzo), `editors/brain_editor.rs` `SCREEN` (tamaño de pantalla con que `FillEditor` coloca los nodos iniciales, dato de paridad que no es un panel) y `inspector_brain`/`species_panel/brain` `1080 − 350 × escala` (el comentario cita `(1080 − 350 totalScale) / UIScale` del C#: peculiaridad del juego, paridad). `host/window.rs` (vídeo del menú) queda para la etapa 4 por ser aviso/decoración, no panel.
+  - **Tests:** test 1 sin `ignore` y ampliado con la pestaña Brain del editor y el menú de pausa (`later_panels_in`; 9 paneles × 9 lienzos, verde); test 3: `the_template_editor_hangs_from_the_top_middle_of_every_canvas`, `the_editor_pointer_follows_the_editor_to_where_it_is`, `the_pause_menu_stays_in_the_middle_of_every_canvas`, `the_inspectors_wheel_zone_follows_the_ui_scaler`. El test 2 (D3) sigue en verde sin cambiar sus hashes.
