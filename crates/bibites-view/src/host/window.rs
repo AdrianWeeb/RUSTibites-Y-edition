@@ -1294,6 +1294,7 @@ pub(super) fn run_window(
                     }
                 }
                 if menu_dirty || menu_texture.is_none() {
+                    let build_started = std::time::Instant::now();
                     if let Some(themed) = themed.as_mut() {
                         (menu_texture, menu_tips) = match build_menu_texture(
                             state,
@@ -1306,6 +1307,7 @@ pub(super) fn run_window(
                             None => (None, Vec::new()),
                         };
                     }
+                    frame_log.note_menu_build(build_started.elapsed());
                     menu_dirty = false;
                 }
                 clear_background(BLACK);
@@ -1812,6 +1814,7 @@ pub(super) fn run_window(
                     }
                 }
                 if overlay_dirty || overlay_texture.is_none() {
+                    let build_started = std::time::Instant::now();
                     overlay_texture = build_menu_texture(
                         state,
                         themed,
@@ -1820,6 +1823,7 @@ pub(super) fn run_window(
                         &app.previews,
                     )
                     .map(|(texture, _)| texture);
+                    frame_log.note_menu_build(build_started.elapsed());
                     overlay_dirty = false;
                 }
                 if let Some(texture) = overlay_texture.as_ref() {
@@ -1867,6 +1871,7 @@ pub(super) fn run_window(
             } else {
                 "loop"
             };
+            frame_log.note_keys(key_repeat::frame_counts());
             frame_log.report(app.drawn_scene(), pellets, bibites, &app.time_keeper, route);
         }
     });

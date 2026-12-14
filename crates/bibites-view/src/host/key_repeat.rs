@@ -27,6 +27,8 @@ pub(super) struct KeyRepeat {
     subscriber: Option<usize>,
     /// The keys down this frame.
     pressed: HashSet<KeyCode>,
+    /// Events of tracked keys that arrived this frame (repeats included), before they collapse into `pressed`.
+    events: u32,
 }
 
 impl miniquad::EventHandler for KeyRepeat {
@@ -38,6 +40,7 @@ impl miniquad::EventHandler for KeyRepeat {
         // A repeat counts as a press: that is the whole point.
         if TRACKED.contains(&keycode) {
             self.pressed.insert(keycode);
+            self.events += 1;
         }
     }
 }
@@ -48,12 +51,14 @@ impl KeyRepeat {
         Self {
             subscriber: Some(macroquad::input::utils::register_input_subscriber()),
             pressed: HashSet::new(),
+            events: 0,
         }
     }
 
     /// A frame begins: forgets last frame's keys and takes the events that arrived since.
     pub(super) fn begin_frame(&mut self) {
         self.pressed.clear();
+        self.events = 0;
         if let Some(subscriber) = self.subscriber {
             macroquad::input::utils::repeat_all_miniquad_input(self, subscriber);
         }
@@ -64,6 +69,23 @@ impl KeyRepeat {
     pub(super) fn pressed(&self, key: KeyCode) -> bool {
         self.pressed.contains(&key)
     }
+}
+
+impl KeyRepeat {
+    /// The tracked-key events of this frame and the presses the fields can see (audit counters, `RUSTIBITES_LOG_FRAMES`).
+    #[must_use]
+    pub(super) fn counts(&self) -> (u32, u32) {
+        (
+            self.events,
+            u32::try_from(self.pressed.len()).unwrap_or(u32::MAX),
+        )
+    }
+}
+
+/// This frame's `(events, presses)`; see [`KeyRepeat::counts`].
+#[must_use]
+pub(super) fn frame_counts() -> (u32, u32) {
+    REPEAT.with(|cell| cell.borrow().as_ref().map_or((0, 0), KeyRepeat::counts))
 }
 
 thread_local! {
@@ -109,5 +131,18 @@ mod tests {
         // Keys that do not edit text are not tracked.
         repeat.key_down_event(KeyCode::A, KeyMods::default(), true);
         assert!(!repeat.pressed(KeyCode::A));
+    }
+
+    /// Audit evidence (SPEC-040, stage 1): three auto-repeats inside one slow frame reach the fields as a single press.
+    #[test]
+    fn repeats_inside_one_frame_collapse_into_one_press() {
+        let mut repeat = KeyRepeat::default();
+        for _ in 0..3 {
+            repeat.key_down_event(KeyCode::Backspace, KeyMods::default(), true);
+        }
+        // Three events from the system, one press for the field: two deletions are lost. Stage 2 turns this into (3, 3).
+        assert_eq!(repeat.counts(), (3, 1));
+        repeat.begin_frame();
+        assert_eq!(repeat.counts(), (0, 0));
     }
 }

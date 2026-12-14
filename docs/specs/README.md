@@ -45,6 +45,7 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-037](SPEC-037-TickThroughputBaseline.md) | TickThroughputBaseline | cerrada | — (petición del usuario: máximo tps estable y determinista) |
 | [SPEC-038](SPEC-038-TesterTextAndOrganHover.md) | TesterTextAndOrganHover | cerrada | `916b821` (reportes de tester: iconos de órganos, etiqueta de spawner, edición de texto, animador) |
 | [SPEC-039](SPEC-039-CanvasAnchoredPanels.md) | CanvasAnchoredPanels | cerrada | — (reporte del usuario: la GUI falla con otras resoluciones y aspect ratios) |
+| [SPEC-040](SPEC-040-UiEditorAuditPerfAndTextInput.md) | UiEditorAuditPerfAndTextInput | borrador | — (reporte del usuario: bajón de tps con las UI de edición y entrada de texto sin fluidez) |
 
 UI-P1-4 (informes de testers sin reproducir) sigue sin spec propia: SPEC-022 no encontró datos de reproducción; se abre cuando los haya.
 
