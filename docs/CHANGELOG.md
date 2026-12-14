@@ -4,9 +4,11 @@ Una sección por hito, con sus specs y hashes. Método: `AGENTS.md`.
 
 ## Rendimiento
 
+- **SPEC-023 LargeWorldPerformance (cerrada):** las ocho etapas se midieron y ninguna llegó al 10 % que exige D2; sin cambio de código de simulación. La caída de tps en sesiones largas no se reproduce en el CLI (≈190 000 ticks sin degradación); queda como hipótesis el gobernador de `Minimum FPS` del visor. Detalle en la spec. Commit `711d62a`.
+
 - **SPEC-036 TickCatchupBursts (reporte de usuario, cerrada sin corrección):** los picos de tps sin bajada de fps no se reprodujeron: los tps se ven estables en la máquina del usuario, así que D2 impide tocar el ritmo de ticks. Queda `RUSTIBITES_LOG_FRAMES` ampliado (vía de ticks, cuadro más largo y con más ticks, coste de `to_contents` y `save_picture` en el autoguardado) y un test con reloj modelo que reproduce el mecanismo candidato (un cuadro de 0,2 s deja una ráfaga que una ventana del panel lee hasta +20 tps sobre el objetivo). Sin cambios en `bibites-core`. Commits `fd9ab5a` y `05edd4f`.
 
-- **SPEC-023 LargeWorldPerformance (en curso), etapa 1:** instrumentos de medida, sin cambio de simulación: `bench --pellets`, tres etapas dentro de `sensing`, contadores de carga (`World::load_stats`: senses pendientes e islas del solver) y protocolo antes/después en `PROFILING.md`. Línea base y hallazgos en la spec. Commit `3b31bd0`.
+- **SPEC-023 LargeWorldPerformance (cerrada), etapa 1:** instrumentos de medida, sin cambio de simulación: `bench --pellets`, tres etapas dentro de `sensing`, contadores de carga (`World::load_stats`: senses pendientes e islas del solver) y protocolo antes/después en `PROFILING.md`. Línea base y hallazgos en la spec. Commit `3b31bd0`.
 
 - **SPEC-023, etapas 2 y 3 (sin cambio de código):** ni el escalado de `physics` ni el de `sensing` dieron un candidato que llegue al 10 % que exige la spec. Medidas en la spec. Commits `f0ad462` y `f6f3f51`.
 
@@ -15,6 +17,10 @@ Una sección por hito, con sus specs y hashes. Método: `AGENTS.md`.
 - **SPEC-023, etapa 8 (sin cambio de código):** en su modo normal `--sim-thread` mantiene 145 fps y 101 tps a x5 en Blood Ocean; su caída a 71 tps es un modo lento intermitente aún sin causa. Medidas en la spec.
 
 - **SPEC-023, etapa 4 (sin cambio de código):** en Blood Ocean lo que queda en serie en `pass-b` y no comparte estado son ≈0,2 ms (≈2 % del tick); no llega al 10 % que exige la spec. Medidas en la spec. Commit `5b4f60d`.
+
+- **SPEC-023, etapa 5 (sin cambio de código):** el registro de bibite (1.856 B) ya separa líneas calientes y frías con espejo de pose; lo que queda disperso en `sensing` (≈0,2 ms, ≈3 % del tick) no llega al 10 % que exige la spec y el `sweep` de `body` es cálculo, no acceso a memoria. Medidas en la spec. Commit `6357039`.
+
+- **SPEC-023, etapa 6 (sin cambio de código):** en los mundos sintéticos el solver ya reutiliza buffers y reparte las islas pequeñas en tramos; armar las islas es el 13-15 % de `solve_soft_step` (≈1,5-2,5 % del tick) y resolver es cálculo dentro de la isla (D5). No llega al 10 % que exige la spec. Sin medir en Blood Ocean ni en mundos con agarres (`fine_steps`). Medidas en la spec. Commit `7f4cbb9`.
 
 ## Paridad
 

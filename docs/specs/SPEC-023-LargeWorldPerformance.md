@@ -1,6 +1,6 @@
 # SPEC-023 — LargeWorldPerformance
 
-- **Estado:** en curso
+- **Estado:** cerrada
 - **Rama:** `perf/spec-023-large-world-performance`
 - **Ítem:** — (reporte del usuario: mundos de 2k–10k bibites no se sostienen a x2, x5 y x10)
 
@@ -44,21 +44,21 @@ Sin referencia nueva en `Here/`: no cambia ningún comportamiento de simulación
 | 2 | Escalado de `physics`: elegir serie o pool por etapa (`x-order`, `build-eggs+held`, copias) y revisar el número de hilos en CPU híbrida | medida, sin código (D2); `x-order` descartada |
 | 3 | Escalado de `sensing`: causa raíz con los contadores de la etapa 1 y parche | medida, sin código (D2) |
 | 4 | Turnos de pass-b en orden denso (boca y agarre, ≈21 % en Blood Ocean): al pool los que no comparten estado | medida, sin código (D2) (`5b4f60d`) |
-| 5 | Registro de bibite (≈2 KB): separar datos calientes y fríos para `body`, `sensing` y el puente de física | — |
-| 6 | Solver: según el histograma de islas, reducir el coste de armarlas y resolver juntas las pequeñas; si domina una isla gigante, se documenta y se cierra sin código | — |
+| 5 | Registro de bibite (≈2 KB): separar datos calientes y fríos para `body`, `sensing` y el puente de física | medida, sin código (D2) (`6357039`) |
+| 6 | Solver: según el histograma de islas, reducir el coste de armarlas y resolver juntas las pequeñas; si domina una isla gigante, se documenta y se cierra sin código | medida, sin código (D2) (`7f4cbb9`) |
 | 7 | Medición del visor (pedida por el usuario, se hace tras la 3): `RUSTIBITES_LOG_FRAMES` con Blood Ocean y el mundo `Test` a x2, x5, x10 y x100, con la vista inicial y con el mundo entero. Solo mide; un cambio de dibujo requiere ampliar el alcance antes | medida, sin código (`605a179`) |
 | 8 | Pérdida de tps con `--sim-thread` en Blood Ocean (71–114 contra 101–125): medir la causa y, si hay un parche que cumpla D2 en tps de la ventana sin bajar los fps, aplicarlo; sin cambiar lo que se dibuja | medida, sin código; modo lento intermitente sin causa |
 
 Una etapa por sesión. Las etapas 2–6 se reordenan según lo que mida la etapa 1. Si una se atasca, pasa a su propia spec.
 
 ## 5. Criterio de cierre
-- [ ] Tests de la sección 3 en verde
-- [ ] `state_fingerprint` igual antes y después en los mundos de referencia, en serie y multihilo
-- [ ] Tabla antes/después con el protocolo de la sección 3 en el registro, indicando qué objetivos de la sección 1 se alcanzan
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/BENCHMARKS.md` y `docs/CHANGELOG.md` actualizados
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests de la sección 3 en verde
+- [x] `state_fingerprint` igual antes y después en los mundos de referencia, en serie y multihilo
+- [x] Tabla antes/después con el protocolo de la sección 3 en el registro, indicando qué objetivos de la sección 1 se alcanzan
+- [x] `scripts\check.ps1` exit 0
+- [x] Invariantes de `AGENTS.md` auditadas
+- [x] `docs/PROFILING.md` y `docs/CHANGELOG.md` actualizados (`docs/BENCHMARKS.md` no existe: las medidas viven en `PROFILING.md` y en la sección 6)
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
 **Etapa 1 (cerrada).** `bench --pellets`, etapas `due-list` / `hash-refresh` / `query+apply` de `sensing`, `World::load_stats` y protocolo en `docs/PROFILING.md`.
@@ -132,3 +132,34 @@ Lo que decide las etapas siguientes (una ejecución por caso):
 - **Techo:** ≈12 % de `body` (1,7 ms) sin contar ningún sobrecoste, ≈2 % del tick. Repartirlo exige otra pasada para las instantáneas, otra sobre los registros y mezclar las colas de mordiscos en orden denso, así que no llega al 10 % de D2. Es una estimación: no se hizo prototipo.
 - **Ruido:** la misma ejecución dio entre 77 y 122 tps (navegador y un proceso `python` activos); las proporciones se mantuvieron.
 - **Hueco de pruebas:** el atajo `mouth_is_idle` del barrido está apagado con `cfg(test)`, así que los tests unitarios serie contra pool no lo ejercitan.
+
+**Etapa 5 (medida; descartada sin código ni prototipo).** `bench` sintético de 5k + 10k pellets, perfil `perf`, medianas de una ejecución por caso (1, 6 y 16 hilos), más lectura del código. Sin Blood Ocean en esta máquina.
+
+- **El registro ya está separado:** `BibiteRecord` mide 1.856 B (29 líneas), `repr(C, align(64))`, con las líneas 0-1 para lo que el puente de física lee y escribe por bibite y tick, el marcador de hueco (`SlotMarker`) en una línea caliente, el espejo `BibitePose` de 64 B por bibite y los datos fríos al final (`print_the_layout_of_a_bibite_record` imprime el mapa). La etapa pedía hacer algo que ya está hecho.
+- **`sensing`** (0,44–0,54 ms de 5,8 ms con 6 y 16 hilos; 1,69 ms con 1): `query+apply` es el 70–78 %; la lista de pendientes y el hash suman ≈0,12 ms. La escritura toca `senses` (líneas 17-18), `steering` (15-16), `fov_seen` (27, con su vector en el montón) y el `id` (1), y ya va por tramos de ranuras en orden. Techo de mover esos tres campos a otro vector: ≈0,2 ms (unos 3 % del tick), que se cobraría a los lectores (`brains`, `tick.rs`, `fov.rs`, `checkpoint.rs`) y es menor que el ruido entre ejecuciones (hasta ±25 % en la etapa 4). Es una estimación: no se hizo prototipo.
+- **`sweep` de `body`** (0,79–0,84 ms con 6 y 16 hilos): no es acceso disperso, es el turno completo de cada bibite (`pass-a`, cerebro, cabeza de `pass-b` y cierre de los ociosos) con el registro ya en L1; el coste es cálculo, no líneas de caché.
+- **`pass-b` en serie** y **`build-bibites`** (0,35–0,41 ms): leen las líneas calientes 0-3 y el espejo; sin campo frío mal colocado que mover.
+- **Conclusión (D2):** ningún candidato llega al 10 % de la fase que tocaría, y mover `senses`/`steering`/`fov_seen` exigiría la prueba de `state_fingerprint` y de ida y vuelta de guardado de la sección 3 sin ganancia que la justifique. Esa prueba solo se añade si algún día se hace el cambio.
+
+**Etapa 6 (medida; descartada sin código).** `bench` sintético (2k + 10k pellets y 10k + 20k pellets), perfil `perf`, una ejecución por caso con 1 y 16 hilos. Contadores temporales de tiempo en `solve_soft_step` (armar / resolver / cierre), no commiteados.
+
+- **Camino medido:** los mundos sintéticos no tienen agarres ni soldaduras y `fine_steps` vale 1, así que usan `solve_soft_step` (`solver.rs`), no `fine_steps` (`islands.rs`, que solo corre con varios pasos finos, agarres o soldaduras). `solve_soft_step` ya reutiliza sus 14 buffers entre ticks (SPEC-037, etapa 3) y ya reparte las islas en tramos de 8 (`ISLANDS_PER_CHUNK`) detrás de la puerta `island_constraints`: «resolver juntas las pequeñas» ya está hecho.
+- **Islas** (2k denso): 387 por pasada con 836 cuerpos; la mayor, 4,7 cuerpos de media y 7 como máximo. Sin isla gigante.
+- **Tiempo por llamada** (µs):
+
+| Mundo | Hilos | Armar | Resolver | Cierre |
+|---|---|---|---|---|
+| 2k + 10k pellets | 1 | 62 | 385 | 16 |
+| 2k + 10k pellets | 16 | 75 | 299 | 21 |
+| 10k + 20k pellets | 1 | 169 | 882 | 55 |
+| 10k + 20k pellets | 16 | 176 | 441 | 56 |
+
+- **Armar** es el 13-15 % de la función y ≈1,5 % (2k) a ≈2,5 % (10k) del tick. Quitarlo entero no llega al 10 % de la fase `solve`, y reducirlo a la mitad da ≈5-7 %. **Resolver** es el 80-85 % y es cálculo dentro de la isla: D5 impide partirlo. El pool ya lo baja un 22 % (2k) y un 50 % (10k).
+- **`solve` con 16 hilos contra 1:** tres ejecuciones dieron 0,77 / 0,54, 0,52 / 0,42 y 0,66 / 0,73 ms. Es ruido (deriva térmica de la etapa 2), no una regresión del reparto: sin candidato para las puertas.
+- **No medido:** Blood Ocean (sin el `.zip` en esta máquina). Un mundo con agarres usa `fine_steps`, que arma con ≈30 asignaciones nuevas por tick y no reutiliza buffers como `solve_soft_step`. Si su coste es relevante en un mundo real con agarres, es un candidato de otra etapa; los sintéticos no lo ejercitan.
+- **Conclusión (D2):** ningún candidato llega al 10 % de la fase `solve` en los mundos medidos; sin cambio de código, `state_fingerprint` intacto.
+
+### Cierre
+Las ocho etapas se midieron y ninguna dio un parche que cumpla D2 (10 % de su fase); el código de simulación no cambió y `state_fingerprint` queda intacto. Los objetivos de la sección 1 marcados como cumplidos ya lo estaban en la línea base; los de mejora relativa ≥ 1,3x no se alcanzan y se descartan por D2.
+
+**Caída de tps en sesiones largas (reporte del usuario, sin reproducir).** Con un autosave de 10 h cargado en el CLI, 12 tramos encadenados (≈190 000 ticks, estado persistido entre tramos) no muestran degradación sostenida (493–741 ticks/s con ruido). El motor no tiene una fuga medible. La hipótesis que queda es el gobernador de `Minimum FPS` (`time_keeper::min_fps_scale`, port de `TimeController.CheckMinFPS`): al recargar la escala del motor vuelve al objetivo y el gobernador la baja hasta el punto que sostiene el fps mínimo (la etapa 7 ya halló `Minimum FPS = 5` heredado del juego). Sin un `frames.log` de la sesión larga no se confirma; si el usuario lo aporta, se abre una spec propia.
