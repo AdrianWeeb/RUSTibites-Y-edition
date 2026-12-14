@@ -1,6 +1,6 @@
 # SPEC-023 — LargeWorldPerformance
 
-- **Estado:** en curso
+- **Estado:** cerrada
 - **Rama:** `perf/spec-023-large-world-performance`
 - **Ítem:** — (reporte del usuario: mundos de 2k–10k bibites no se sostienen a x2, x5 y x10)
 
@@ -52,13 +52,13 @@ Sin referencia nueva en `Here/`: no cambia ningún comportamiento de simulación
 Una etapa por sesión. Las etapas 2–6 se reordenan según lo que mida la etapa 1. Si una se atasca, pasa a su propia spec.
 
 ## 5. Criterio de cierre
-- [ ] Tests de la sección 3 en verde
-- [ ] `state_fingerprint` igual antes y después en los mundos de referencia, en serie y multihilo
-- [ ] Tabla antes/después con el protocolo de la sección 3 en el registro, indicando qué objetivos de la sección 1 se alcanzan
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/BENCHMARKS.md` y `docs/CHANGELOG.md` actualizados
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests de la sección 3 en verde
+- [x] `state_fingerprint` igual antes y después en los mundos de referencia, en serie y multihilo
+- [x] Tabla antes/después con el protocolo de la sección 3 en el registro, indicando qué objetivos de la sección 1 se alcanzan
+- [x] `scripts\check.ps1` exit 0
+- [x] Invariantes de `AGENTS.md` auditadas
+- [x] `docs/PROFILING.md` y `docs/CHANGELOG.md` actualizados (`docs/BENCHMARKS.md` no existe: las medidas viven en `PROFILING.md` y en la sección 6)
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
 **Etapa 1 (cerrada).** `bench --pellets`, etapas `due-list` / `hash-refresh` / `query+apply` de `sensing`, `World::load_stats` y protocolo en `docs/PROFILING.md`.
@@ -158,3 +158,8 @@ Lo que decide las etapas siguientes (una ejecución por caso):
 - **`solve` con 16 hilos contra 1:** tres ejecuciones dieron 0,77 / 0,54, 0,52 / 0,42 y 0,66 / 0,73 ms. Es ruido (deriva térmica de la etapa 2), no una regresión del reparto: sin candidato para las puertas.
 - **No medido:** Blood Ocean (sin el `.zip` en esta máquina). Un mundo con agarres usa `fine_steps`, que arma con ≈30 asignaciones nuevas por tick y no reutiliza buffers como `solve_soft_step`. Si su coste es relevante en un mundo real con agarres, es un candidato de otra etapa; los sintéticos no lo ejercitan.
 - **Conclusión (D2):** ningún candidato llega al 10 % de la fase `solve` en los mundos medidos; sin cambio de código, `state_fingerprint` intacto.
+
+### Cierre
+Las ocho etapas se midieron y ninguna dio un parche que cumpla D2 (10 % de su fase); el código de simulación no cambió y `state_fingerprint` queda intacto. Los objetivos de la sección 1 marcados como cumplidos ya lo estaban en la línea base; los de mejora relativa ≥ 1,3x no se alcanzan y se descartan por D2.
+
+**Caída de tps en sesiones largas (reporte del usuario, sin reproducir).** Con un autosave de 10 h cargado en el CLI, 12 tramos encadenados (≈190 000 ticks, estado persistido entre tramos) no muestran degradación sostenida (493–741 ticks/s con ruido). El motor no tiene una fuga medible. La hipótesis que queda es el gobernador de `Minimum FPS` (`time_keeper::min_fps_scale`, port de `TimeController.CheckMinFPS`): al recargar la escala del motor vuelve al objetivo y el gobernador la baja hasta el punto que sostiene el fps mínimo (la etapa 7 ya halló `Minimum FPS = 5` heredado del juego). Sin un `frames.log` de la sesión larga no se confirma; si el usuario lo aporta, se abre una spec propia.

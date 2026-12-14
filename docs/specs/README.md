@@ -2,7 +2,7 @@
 
 Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`template/SPEC-000-Template.md`](template/SPEC-000-Template.md).
 
-**Foco actual:** sin spec activa. `SPEC-023` en curso (su rama está fusionada; quedan sus etapas). `SPEC-001`–`SPEC-022`, `SPEC-024`–`SPEC-039` cerradas. Siguiente: cierre de `SPEC-023` (sección 5; sus ocho etapas están hechas). Una etapa o spec por chat.
+**Foco actual:** sin spec activa. `SPEC-001`–`SPEC-039` cerradas. Una etapa o spec por chat.
 
 | Spec | Título | Estado | Ítem de `PARITY_REMAINING.md` |
 |---|---|---|---|
@@ -28,7 +28,7 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-020](SPEC-020-LoadedSavePhysicsCost.md) | LoadedSavePhysicsCost | cerrada | — (reporte de tester, rendimiento) |
 | [SPEC-021](SPEC-021-BloomShaderCompile.md) | BloomShaderCompile | cerrada | — (fallo nuevo, halo de Red Death por software) |
 | [SPEC-022](SPEC-022-ParityResidualsAndTesterReports.md) | ParityResidualsAndTesterReports | cerrada | CORE-P1-3, UI-P1-3 (UI-P1-4 sigue abierto sin datos) |
-| [SPEC-023](SPEC-023-LargeWorldPerformance.md) | LargeWorldPerformance | en curso | — (reporte del usuario, rendimiento 2k–10k) |
+| [SPEC-023](SPEC-023-LargeWorldPerformance.md) | LargeWorldPerformance | cerrada | — (reporte del usuario, rendimiento 2k–10k; cerrada sin cambio de código, D2) |
 | [SPEC-024](SPEC-024-DrawBatchClamp.md) | DrawBatchClamp | cerrada | — (fallo nuevo, recorte de lotes en macroquad) |
 | [SPEC-025](SPEC-025-GrabWeldLaunchAndEditorPreview.md) | GrabWeldLaunchAndEditorPreview | cerrada | — (reporte del usuario, lanzamientos y previews) |
 | [SPEC-026](SPEC-026-DenseBroadphaseAndGrabCollision.md) | DenseBroadphaseAndGrabCollision | cerrada | — (reporte del usuario, colisiones densas y agarres) |
