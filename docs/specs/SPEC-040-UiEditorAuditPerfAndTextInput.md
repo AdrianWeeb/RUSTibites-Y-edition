@@ -1,6 +1,6 @@
 # SPEC-040 — UiEditorAuditPerfAndTextInput
 
-- **Estado:** borrador
+- **Estado:** en curso (aprobada por el usuario el 2026-12-15: «continúa con SPEC-040 etapa 2; concluiremos ese spec ahora»)
 - **Rama:** `perf/spec-040-ui-editor-audit` (desde `develop`)
 - **Ítem:** — (reporte del usuario: bajón de tps al abrir las UI de edición; escribir/borrar texto sin fluidez)
 
@@ -38,8 +38,8 @@ Tests sintéticos (sin `testdata/`), cada uno fallando antes y pasando después:
 ## 4. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Auditoría: instrumentar fases por editor abierto y teclas SO vs aplicadas; tests T1/T2/T3 que reproducen el fallo; tabla «antes» en el registro | — |
-| 2 | Corrección de la entrada de texto (D2): contador de repeticiones por tecla, ráfagas de caracteres, T1/T2/T4 en verde | — |
+| 1 | Auditoría: instrumentar fases por editor abierto y teclas SO vs aplicadas; tests T1/T2/T3 que reproducen el fallo; tabla «antes» en el registro | `ef0f428` |
+| 2 | Corrección de la entrada de texto (D2): contador de repeticiones por tecla, ráfagas de caracteres, T1/T2/T4 en verde (menús: editor y selector de color; paneles en mundo, ver registro) | etapa 2: ver registro |
 | 3 | Corrección del repintado (D3) y del coste de `ui`/`present` al abrir editores, según lo medido en la etapa 1; T3/T6 | — |
 | 4 | Contención con los ticks solapados (`join`): solo si la medición lo atribuye a la UI; T5 | — |
 | 5 | Barrido de bugs de UI en los demás editores (foco, Tab, Escape, pegar, selección); cada hallazgo confirmado con su test | — |
@@ -56,3 +56,9 @@ Si una etapa se atasca se saca a su propia spec enlazada desde esta.
 
 ## 6. Registro
 Hashes de etapa, tabla de medición antes/después y hallazgos no confirmados.
+
+### Etapa 2 (2026-12-15)
+- `host/key_repeat.rs`: el conjunto `HashSet<KeyCode>` pasa a un contador por tecla (`count`) y a un registro ordenado `Edit::{Char, Key}` con los caracteres y las teclas rastreadas tal como llegan del SO. Medida de la etapa 1 (3 repeticiones → 1 pulsación) ahora da `(3, 3)`.
+- Módulo nuevo `host/menu_text.rs` (D5: nada nuevo en `window.rs`): `apply_edits` aplica cada evento en orden al editor (`EditorTarget`) y al selector de color (`ColorPickerTarget`); sustituye el bloque «todos los caracteres, luego un Backspace, luego una tecla de cursor».
+- Tests: T1 `repeated_keys_in_one_frame_edit_once_each` y `repeats_inside_one_frame_are_all_counted`; T2 `interleaved_characters_and_backspaces_keep_their_order`; T4 `the_same_edits_split_into_frames_give_the_same_text` (mismo texto/cursor con cualquier reparto en frames).
+- **Pendiente (no confirmado, etapa 5):** los paneles en mundo (`FrameInput.backspace/key_left/...` → `app/tools_hud.rs`) siguen recibiendo booleanos por frame: ahí una ráfaga dentro de un frame sigue colapsando. Se aborda en la etapa 5 si el barrido lo confirma.

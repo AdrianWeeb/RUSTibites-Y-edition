@@ -4,6 +4,7 @@ mod button_guard;
 mod cli;
 mod headless;
 mod key_repeat;
+mod menu_text;
 #[cfg(test)]
 mod tests;
 mod window;
