@@ -39,7 +39,7 @@ Tests sintéticos (sin `testdata/`), cada uno fallando antes y pasando después:
 | Etapa | Descripción | Commit |
 |---|---|---|
 | 1 | Auditoría: instrumentar fases por editor abierto y teclas SO vs aplicadas; tests T1/T2/T3 que reproducen el fallo; tabla «antes» en el registro | `ef0f428` |
-| 2 | Corrección de la entrada de texto (D2): contador de repeticiones por tecla, ráfagas de caracteres, T1/T2/T4 en verde (menús: editor y selector de color; paneles en mundo, ver registro) | etapa 2: ver registro |
+| 2 | Corrección de la entrada de texto (D2): contador de repeticiones por tecla, ráfagas de caracteres, T1/T2/T4 en verde (menús: editor y selector de color; paneles en mundo, ver registro) | `6802cc4` |
 | 3 | Corrección del repintado (D3) y del coste de `ui`/`present` al abrir editores, según lo medido en la etapa 1; T3/T6 | — |
 | 4 | Contención con los ticks solapados (`join`): solo si la medición lo atribuye a la UI; T5 | — |
 | 5 | Barrido de bugs de UI en los demás editores (foco, Tab, Escape, pegar, selección); cada hallazgo confirmado con su test | — |
