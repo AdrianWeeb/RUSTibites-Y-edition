@@ -17,6 +17,7 @@ Separar «algo se come los tps» de «lo estoy ejecutando mal». Dos partes:
 - **D1:** la receta estándar vive en `docs/PROFILING.md` (un dato, un sitio) y el README la enlaza.
 - **D2:** toda medición de las specs 040–042 declara perfil, hilos y flags.
 - **D3:** Faithful bit-exacto; el aviso de perfil no altera el estado del mundo.
+- **D4 (lanzadores, alcance añadido el 2026-12-15 a petición del usuario):** dos lanzadores separados en `scripts\`: `play.ps1` (juego normal: `release`, `--threads 0`, ticks por defecto, sin `--sim-thread`; `-FastMath`, `-Log`, `-Perf` opcionales, y `-Save <ruta>`) y `debug.ps1` (build `dev`, solo para depurar, con aviso claro de que sus tps no valen para medir). Ambos imprimen perfil y banderas al arrancar. Reutilizan `make_shortcut.ps1` si procede. `--fast-math` rompe la bit-exactitud: el lanzador lo anuncia y las mediciones lo declaran (D2).
 
 ## 3. Pruebas
 - Test sintético: el visor reporta el perfil de build y el modo de ticks en la línea de arranque (hay precedente: «the startup line and the switch line», `host/tests.rs`).
@@ -26,9 +27,10 @@ Separar «algo se come los tps» de «lo estoy ejecutando mal». Dos partes:
 | Etapa | Descripción | Commit |
 |---|---|---|
 | 1 | Receta estándar + aviso de perfil en el visor; medir si `debug` vs `release` explica la inconsistencia | `fc66fed` |
-| 2 | Registro de tps por ventana en partidas largas; localizar la varianza | — |
-| 3 | Corrección de lo atribuido (o spec propia si es grande) | — |
-| 4 | Cierre y documentación | — |
+| 2 | Lanzadores `scripts\play.ps1` y `scripts\debug.ps1` (D4), documentados en `docs/PROFILING.md` y el README | — |
+| 3 | Registro de tps por ventana en partidas largas; localizar la varianza | — |
+| 4 | Corrección de lo atribuido (o spec propia si es grande) | — |
+| 5 | Cierre y documentación | — |
 
 ## 5. Criterio de cierre
 - [ ] Tests sintéticos de la sección 3 en verde
