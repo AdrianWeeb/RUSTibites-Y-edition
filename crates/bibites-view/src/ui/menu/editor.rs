@@ -600,6 +600,25 @@ fn write_editor_bundle(
     bibites_io::write_scenario_bundle(&bundle, path).map_err(|error| error.to_string())
 }
 
+impl MenuState {
+    /// A menu with a blank scenario draft open on its Save form (tests of the window host, no `testdata/`).
+    #[cfg(test)]
+    pub(crate) fn blank_save_form_for_test(dir: &Path) -> Self {
+        let mut menu = Self::new(None, dir);
+        menu.editor = Some(Box::new(EditorState::new(
+            PathBuf::new(),
+            bibites_core::settings::SimSettings::default(),
+            bibites_core::world::ScenarioData::default(),
+            None,
+            String::new(),
+            String::new(),
+        )));
+        menu.view = MenuView::ScenarioEditor;
+        menu.menu_command(MenuCommand::EditorSave);
+        menu
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;

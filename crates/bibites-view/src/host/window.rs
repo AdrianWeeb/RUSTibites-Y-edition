@@ -1225,10 +1225,11 @@ pub(super) fn run_window(
                         let ctrl =
                             is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
                         // Every typed character and key repeat of the frame, in arrival order (SPEC-040, D2).
-                        if menu_text::apply_edits(
-                            &mut menu_text::EditorTarget(state),
+                        if menu_repaint::editor_text_frame(
+                            state,
                             &key_repeat::frame_edits(),
                             shift,
+                            get_frame_time(),
                         ) {
                             menu_dirty = true;
                         }
@@ -1237,9 +1238,6 @@ pub(super) fn run_window(
                                 state.editor_paste(&text);
                                 menu_dirty = true;
                             }
-                        }
-                        if state.editor_tick(get_frame_time()) {
-                            menu_dirty = true;
                         }
                         if ctrl && is_key_pressed(KeyCode::A) {
                             state.editor_caret_key(
