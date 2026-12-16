@@ -24,6 +24,8 @@ pub struct TickSample {
     pub largest_island: u64,
     /// Resting-layer pellets awake at the end of the tick.
     pub awake: u64,
+    /// Corpses in the world at the end of the tick (SPEC-041).
+    pub corpses: u64,
     /// The way the tick ran (`Arm::index`: 0 inline, 1 + level on the pool).
     pub arm: u8,
     /// The way the pool tuner kept before the tick (`Arm::index`).
@@ -106,6 +108,11 @@ impl TickSampler {
                 .largest_island_bodies
                 .saturating_sub(self.load.largest_island_bodies),
             awake: sleep.awake as u64,
+            corpses: world
+                .bibites
+                .iter()
+                .filter(|(_, record)| record.body.dead)
+                .count() as u64,
             arm,
             incumbent,
             phase,
@@ -146,6 +153,8 @@ pub struct WindowSummary {
     pub largest_island: f64,
     /// Resting-layer pellets awake at the end of a tick, on average.
     pub awake: f64,
+    /// Corpses in the world, on average over the ticks of the window (SPEC-041).
+    pub corpses: f64,
     /// Ticks run inline.
     pub inline_ticks: usize,
     /// Ticks run on the pool.
@@ -202,6 +211,7 @@ fn summarize(index: usize, chunk: &[TickSample]) -> WindowSummary {
         island_bodies: chunk.iter().map(|tick| tick.island_bodies).sum::<u64>() as f64 / count,
         largest_island: chunk.iter().map(|tick| tick.largest_island).sum::<u64>() as f64 / count,
         awake: chunk.iter().map(|tick| tick.awake).sum::<u64>() as f64 / count,
+        corpses: chunk.iter().map(|tick| tick.corpses).sum::<u64>() as f64 / count,
         inline_ticks: chunk.iter().filter(|tick| tick.arm == 0).count(),
         pooled_ticks: chunk.iter().filter(|tick| tick.arm != 0).count(),
         probe_ticks: chunk.iter().filter(|tick| tick.is_probe()).count(),
@@ -306,7 +316,7 @@ pub fn attribute(samples: &[TickSample], windows: &[WindowSummary]) -> Attributi
 #[must_use]
 pub fn window_csv_header() -> String {
     let mut header = String::from(
-        "window,ticks,tps,mean_ms,p95_ms,max_ms,promoted,slept,woken,inline,pooled,probes,island_bodies,largest_island,awake",
+        "window,ticks,tps,mean_ms,p95_ms,max_ms,promoted,slept,woken,inline,pooled,probes,island_bodies,largest_island,awake,corpses",
     );
     for phase in Phase::ALL {
         header.push_str(&format!(",{}", phase.name()));
@@ -321,7 +331,7 @@ pub fn window_csv_header() -> String {
 #[must_use]
 pub fn window_csv_row(window: &WindowSummary) -> String {
     let mut row = format!(
-        "{},{},{:.2},{:.3},{:.3},{:.3},{:.1},{:.1},{:.1},{},{},{},{:.1},{:.1},{:.1}",
+        "{},{},{:.2},{:.3},{:.3},{:.3},{:.1},{:.1},{:.1},{},{},{},{:.1},{:.1},{:.1},{:.1}",
         window.index,
         window.ticks,
         window.tps,
@@ -336,7 +346,8 @@ pub fn window_csv_row(window: &WindowSummary) -> String {
         window.probe_ticks,
         window.island_bodies,
         window.largest_island,
-        window.awake
+        window.awake,
+        window.corpses
     );
     for value in window.phase_ms {
         row.push_str(&format!(",{value:.3}"));
@@ -389,6 +400,7 @@ mod tests {
             island_bodies: 0,
             largest_island: 0,
             awake: 0,
+            corpses: 0,
             arm,
             incumbent,
             phase,
