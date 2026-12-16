@@ -45,6 +45,8 @@ BENCH OPTIONS:
     --repeat <N>        Repetitions (default: 3)
     --preset <NAME>     Synthetic world: default | rich (richer zones that keep pellets) (default: default)
     --json              Emit a machine-readable report (one line per repetition, then the spread)
+    --window <N>        Log every N ticks: tps, tick ms (mean/p95/max), phases, resting pellets and pool tuner decisions (default: off)
+    --window-csv <PATH> With --window: also write every window of every repetition as CSV rows to PATH
 
 CALIBRATE OPTIONS:
     --quick             A shorter, rougher test (about a fifth of the time)
@@ -175,6 +177,10 @@ pub struct BenchArgs {
     pub fast_math: bool,
     /// Synthetic world to benchmark when no scenario is given.
     pub preset: BenchPreset,
+    /// Ticks per logged window (SPEC-042); `0` logs none.
+    pub window: u64,
+    /// File that gets every window as CSV rows (needs `window`).
+    pub window_csv: Option<PathBuf>,
 }
 
 /// The synthetic world `bench` builds when no scenario is given.
@@ -379,10 +385,16 @@ where
         json: false,
         fast_math: false,
         preset: BenchPreset::Default,
+        window: 0,
+        window_csv: None,
     };
     while let Some(raw) = it.next() {
         let (flag, inline) = split_flag(&raw);
         match flag {
+            "--window" => args.window = take_u64(it, flag, inline)?,
+            "--window-csv" => {
+                args.window_csv = Some(PathBuf::from(take_value(it, flag, inline)?));
+            }
             "--preset" => args.preset = BenchPreset::parse(&take_value(it, flag, inline)?)?,
             "--scenario" => {
                 args.scenario = Some(PathBuf::from(take_value(it, flag, inline)?));
@@ -404,6 +416,9 @@ where
                 return Err(ParseError(format!("unknown option '{other}' for 'bench'")));
             }
         }
+    }
+    if args.window_csv.is_some() && args.window == 0 {
+        return Err(ParseError("--window-csv needs --window <N>".into()));
     }
     Ok(Command::Bench(args))
 }
@@ -564,6 +579,14 @@ mod tests {
         };
         assert_eq!(args.preset, BenchPreset::Rich);
         assert!(parse_str(&["bench", "--preset=lush"]).is_err());
+        let Command::Bench(args) =
+            parse_str(&["bench", "--window", "50", "--window-csv=w.csv"]).unwrap()
+        else {
+            panic!("expected bench");
+        };
+        assert_eq!(args.window, 50);
+        assert_eq!(args.window_csv, Some(PathBuf::from("w.csv")));
+        assert!(parse_str(&["bench", "--window-csv", "w.csv"]).is_err());
         // `bench` takes no seed: each repetition has its own fixed one.
         assert!(parse_str(&["bench", "--seed", "1"]).is_err());
 

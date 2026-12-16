@@ -59,7 +59,16 @@ between repetitions (what a change has to beat to count). The JSON output has on
 line per repetition with the same numbers (`tick_ms`, `phase_ms`, `stage_ms` keyed
 `phase/stage`, `pellets_end`, `eggs_end`, `peak_bytes`) and a last line with
 `"kind":"spread"`. `--preset rich` benchmarks a synthetic world whose zones keep
-pellets (the default one is eaten out within a few thousand ticks):
+pellets (the default one is eaten out within a few thousand ticks).
+
+`bench --window <N>` (SPEC-042) logs a line every N ticks (tps; tick mean/p95/max;
+pellets promoted/slept/woken per tick; solver island bodies; inline/pool/probe ticks of
+the pool tuner) and, per repetition, the tps variation between windows, the slowest
+window against the fastest with the phases that grew, and the correlation of the tick
+time with the promoted pellets. `--window-csv <path>` appends every window (all phases
+and stages in ms/tick) to a CSV. It only reads counters after each tick: the state
+fingerprint is the same with and without it. Use `--repeat 1` per invocation to repeat
+with the same seed (a repetition inside one invocation uses its own seed).
 
 ```powershell
 # One process, full phase table per repetition.

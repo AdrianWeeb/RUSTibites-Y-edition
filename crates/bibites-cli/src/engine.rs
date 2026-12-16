@@ -16,6 +16,10 @@ use bibites_core::world::{ScenarioData, TemplateSource, World};
 
 use crate::args::{BenchArgs, BenchPreset, CalibrateArgs, RunArgs, StatsFormat};
 use crate::report::{BenchDetail, RepeatSpread, RunReport, TickTimes};
+use crate::windows::{
+    TickSample, TickSampler, attribute, largest_differences, summarize_windows, tps_variation_pct,
+    window_csv_header, window_csv_row,
+};
 
 /// Runs a world/scenario/genome and prints statistics.
 pub fn run(args: &RunArgs) -> Result<(), String> {
@@ -199,11 +203,19 @@ pub fn bench(args: &BenchArgs) -> Result<(), String> {
         // The bench times every tick from outside the world (SPEC-037 D2): `World::run` is this same loop.
         let mut tick_nanos =
             Vec::with_capacity(usize::try_from(args.ticks).unwrap_or(0).min(1 << 20));
+        // `--window`: the counters are read after each tick, outside its clock (SPEC-042).
+        let mut sampler = (args.window > 0).then(|| TickSampler::new(&world));
+        let mut samples: Vec<TickSample> = Vec::new();
         let start = Instant::now();
         for _ in 0..args.ticks {
+            let incumbent = TickSampler::incumbent(&world);
             let started = Instant::now();
             world.tick();
-            tick_nanos.push(u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX));
+            let nanos = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+            tick_nanos.push(nanos);
+            if let Some(sampler) = sampler.as_mut() {
+                samples.push(sampler.after_tick(&world, nanos, incumbent));
+            }
         }
         let wall_secs = start.elapsed().as_secs_f64();
         let state_fingerprint = bibites_core::sim::state_fingerprint(&world);
@@ -232,6 +244,9 @@ pub fn bench(args: &BenchArgs) -> Result<(), String> {
             }
             print_phase_table(&world);
         }
+        if args.window > 0 {
+            report_windows(args, repetition, &samples)?;
+        }
         reports.push(report);
     }
     if let Some(spread) = RepeatSpread::of(&reports) {
@@ -248,6 +263,94 @@ pub fn bench(args: &BenchArgs) -> Result<(), String> {
     {
         println!("best: {}", best.summary());
     }
+    Ok(())
+}
+
+/// Prints the windows of one repetition (a line per window and the attribution), and appends them to `--window-csv`.
+fn report_windows(args: &BenchArgs, repetition: u32, samples: &[TickSample]) -> Result<(), String> {
+    use std::io::Write;
+    let per_window = usize::try_from(args.window).unwrap_or(usize::MAX);
+    let windows = summarize_windows(samples, per_window);
+    if let Some(path) = &args.window_csv {
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .map_err(|error| format!("could not open {}: {error}", path.display()))?;
+        if repetition == 0 && file.metadata().map_or(true, |meta| meta.len() == 0) {
+            writeln!(file, "rep,{}", window_csv_header())
+                .map_err(|error| format!("could not write {}: {error}", path.display()))?;
+        }
+        for window in &windows {
+            writeln!(file, "{},{}", repetition + 1, window_csv_row(window))
+                .map_err(|error| format!("could not write {}: {error}", path.display()))?;
+        }
+    }
+    let out = |line: String| {
+        // With `--json` stdout stays one JSON object per line, so the window log goes to stderr.
+        if args.json {
+            eprintln!("{line}");
+        } else {
+            println!("{line}");
+        }
+    };
+    out(format!(
+        "windows of {} ticks, repetition {}: window  tps  mean/p95/max ms  promoted slept woken per tick  inline/pool/probe ticks  island bodies, largest island, awake pellets",
+        args.window,
+        repetition + 1
+    ));
+    for window in &windows {
+        out(format!(
+            "  w{:<4} {:>7.1} tps  {:>7.2}/{:>7.2}/{:>7.2} ms  {:>7.1} {:>6.1} {:>6.1}  {}/{}/{}  {:>7.0} {:>6.0} {:>7.0}",
+            window.index,
+            window.tps,
+            window.mean_ms,
+            window.p95_ms,
+            window.max_ms,
+            window.promoted,
+            window.slept,
+            window.woken,
+            window.inline_ticks,
+            window.pooled_ticks,
+            window.probe_ticks,
+            window.island_bodies,
+            window.largest_island,
+            window.awake
+        ));
+    }
+    if let Some(cv) = tps_variation_pct(&windows) {
+        out(format!("tps variation between windows (CV): {cv:.1}%"));
+    }
+    let slow = windows
+        .iter()
+        .max_by(|a, b| a.mean_ms.total_cmp(&b.mean_ms));
+    let fast = windows
+        .iter()
+        .min_by(|a, b| a.mean_ms.total_cmp(&b.mean_ms));
+    if let (Some(slow), Some(fast)) = (slow, fast) {
+        out(format!(
+            "slowest window w{} ({:.1} tps, {:.2} ms/tick) vs fastest w{} ({:.1} tps, {:.2} ms/tick); where the slow one spends more (ms/tick):",
+            slow.index, slow.tps, slow.mean_ms, fast.index, fast.tps, fast.mean_ms
+        ));
+        for (name, extra) in largest_differences(slow, fast, 6) {
+            out(format!("    {name:<28} {extra:+.3}"));
+        }
+    }
+    let verdict = attribute(samples, &windows);
+    let show = |value: Option<f64>| value.map_or_else(|| "-".to_owned(), |v| format!("{v:+.2}"));
+    out(format!(
+        "attribution: corr(tick ms, promoted pellets) per tick {} / inside windows {} / between windows {}; probes {} ticks (mean {} ms vs {:.2} ms of the others); {} of the slowest {} ticks were probes",
+        show(verdict.tick_vs_promoted),
+        show(verdict.tick_vs_promoted_within),
+        show(verdict.window_vs_promoted),
+        verdict.probe_ticks,
+        verdict
+            .probe_mean_ms
+            .map_or_else(|| "-".to_owned(), |v| format!("{v:.2}")),
+        verdict.steady_mean_ms,
+        verdict.probes_in_slowest,
+        verdict.slowest
+    ));
     Ok(())
 }
 
@@ -1361,6 +1464,44 @@ mod tests {
                 .iter()
                 .any(|(name, _)| name == "physics/solve")
         );
+    }
+
+    /// SPEC-042 D3: sampling the counters after every tick (`bench --window`) leaves the world as `World::run` leaves it.
+    #[test]
+    fn window_sampling_does_not_change_the_world() {
+        let make = || {
+            let mut world = prepare_synthetic(64, 0, 11, crate::args::BenchPreset::Rich)
+                .expect("world")
+                .world;
+            world.set_threads(2);
+            world
+        };
+        let mut plain = make();
+        plain.run(60);
+        let mut sampled = make();
+        let mut sampler = TickSampler::new(&sampled);
+        let mut samples = Vec::new();
+        for _ in 0..60 {
+            let incumbent = TickSampler::incumbent(&sampled);
+            let started = Instant::now();
+            sampled.tick();
+            let nanos = started.elapsed().as_nanos() as u64;
+            samples.push(sampler.after_tick(&sampled, nanos, incumbent));
+        }
+        assert_eq!(
+            bibites_core::sim::state_fingerprint(&plain),
+            bibites_core::sim::state_fingerprint(&sampled)
+        );
+        // The per-tick deltas add up to what the world's own counters say.
+        let phases: u64 = samples
+            .iter()
+            .map(|tick| tick.phase.iter().sum::<u64>())
+            .sum();
+        assert_eq!(phases, sampled.phase_timings().nanos.iter().sum::<u64>());
+        let promoted: u64 = samples.iter().map(|tick| tick.promoted).sum();
+        assert_eq!(promoted, sampled.pellet_sleep_stats().promoted);
+        let windows = summarize_windows(&samples, 20);
+        assert_eq!(windows.len(), 3);
     }
 
     #[test]

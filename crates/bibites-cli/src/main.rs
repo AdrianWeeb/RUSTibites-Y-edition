@@ -16,6 +16,7 @@ mod parity;
 // compiled and tested until then.
 #[allow(dead_code)]
 mod report;
+mod windows;
 
 use std::process::ExitCode;
 
