@@ -40,7 +40,7 @@ Tests sintéticos (sin `testdata/`), cada uno fallando antes y pasando después:
 |---|---|---|
 | 1 | Auditoría: instrumentar fases por editor abierto y teclas SO vs aplicadas; tests T1/T2/T3 que reproducen el fallo; tabla «antes» en el registro | `ef0f428` |
 | 2 | Corrección de la entrada de texto (D2): contador de repeticiones por tecla, ráfagas de caracteres, T1/T2/T4 en verde (menús: editor y selector de color; paneles en mundo, ver registro) | `6802cc4` |
-| 3 | Corrección del repintado (D3) y del coste de `ui`/`present` al abrir editores, según lo medido en la etapa 1; T3/T6 | — |
+| 3 | Corrección del repintado (D3) y del coste de `ui`/`present` al abrir editores, según lo medido en la etapa 1; T3/T6 | `7d02dfe` |
 | 4 | Contención con los ticks solapados (`join`): solo si la medición lo atribuye a la UI; T5 | — |
 | 5 | Barrido de bugs de UI en los demás editores (foco, Tab, Escape, pegar, selección); cada hallazgo confirmado con su test | — |
 | 6 | Medición «después», cierre y documentación | — |
@@ -62,3 +62,24 @@ Hashes de etapa, tabla de medición antes/después y hallazgos no confirmados.
 - Módulo nuevo `host/menu_text.rs` (D5: nada nuevo en `window.rs`): `apply_edits` aplica cada evento en orden al editor (`EditorTarget`) y al selector de color (`ColorPickerTarget`); sustituye el bloque «todos los caracteres, luego un Backspace, luego una tecla de cursor».
 - Tests: T1 `repeated_keys_in_one_frame_edit_once_each` y `repeats_inside_one_frame_are_all_counted`; T2 `interleaved_characters_and_backspaces_keep_their_order`; T4 `the_same_edits_split_into_frames_give_the_same_text` (mismo texto/cursor con cualquier reparto en frames).
 - **Pendiente (no confirmado, etapa 5):** los paneles en mundo (`FrameInput.backspace/key_left/...` → `app/tools_hud.rs`) siguen recibiendo booleanos por frame: ahí una ráfaga dentro de un frame sigue colapsando. Se aborda en la etapa 5 si el barrido lo confirma.
+
+### Etapa 3 (2026-12-15)
+**Medición «antes»** (mismo editor: Save form del Scenario Editor, 1920×1080, mediana de 15 repintados en CPU = `build_frame` + `menu_overlay` + `render_ui_only`, perfil optimizado; `RUSTIBITES_UI_PROFILE=1` para el desglose):
+
+| Concepto | Antes | Después |
+|---|---|---|
+| Repintado completo del menú | 79.8–84.9 ms | ≈ 73 ms |
+| Layout (`build_frame`) | 4.4 ms | 4.4 ms |
+| 2 rects de ventana completa | 15.5 ms | 6.1 ms |
+| 20 imágenes / 31 nine-slice / 27 textos | 23 / 14 / 9.5 ms | sin cambio |
+
+Lectura de `frames.log` (evidencia previa, sin contadores de menú): en el mundo, los editores no pasan por `menu_dirty`; se componen cada frame en `build_ui_frame` y la fase `ui` ronda 0.5–0.7 ms con un mundo de ~2 800 bibites. El coste de `ui` **no explica** la caída de tps: `join` (24–110 ms) y `present` dominan, y salen de los ticks solapados (etapa 4).
+
+**Hipótesis 1 (cada pulsación recompone el menú entero):** confirmada a medias. El menú del título y los paneles superpuestos (`menu_dirty` / `overlay_dirty`) se repintan **una vez por frame** con eventos y **0** sin ellos (el reloj del cursor solo repinta al cambiar el parpadeo): no había repintado espurio. Lo caro es cada repintado: ≈ 80 ms de rasterizado por CPU de la ventana entera, así que teclear en un editor del menú queda en ≈ 12 repintados por segundo.
+
+**Cambios:**
+- `host/menu_repaint.rs` (nuevo; D5): `editor_text_frame` aplica los eventos de texto del frame y avanza el reloj del cursor, y dice si hay que repintar; sale de `window.rs`. T3 `a_frame_without_events_does_not_repaint_and_a_burst_repaints_once`: 120 frames sin eventos → 0 repintados; una ráfaga de 4 eventos → 1; el frame siguiente → 0.
+- `render/software.rs`: `fill_visible` reutiliza el resultado del último `blend_over` mientras el píxel de destino no cambia (la función es pura: mismos bytes). Test `a_translucent_fill_matches_blending_each_pixel` contra el mezclado píxel a píxel.
+- T6 `the_editors_repaint_stays_inside_its_budget`: mínimo de 15 repintados ≤ 80 ms (la medición «antes» en release; no se relaja). Es un presupuesto de reloj: dentro del gate (770 tests en paralelo) midió 648 ms y con el perfil de test 85–140 ms, así que va `#[ignore]` y se ejecuta solo: `cargo test --release -p bibites-view the_editors_repaint -- --ignored`. Necesita los assets extraídos (locales). Resultado de cierre de etapa: ver línea «T6» más abajo.
+
+**Pendiente (no confirmado):** quedan 23 ms en imágenes y 14 ms en nine-slice por repintado; un repintado por regiones o una caché de la textura de fondo del editor sería el siguiente paso, pero cambia el contrato de `build_menu_texture` y no se hace aquí. Los editores en el mundo (`ui` ≈ 0.5 ms) no tienen coste que corregir.
