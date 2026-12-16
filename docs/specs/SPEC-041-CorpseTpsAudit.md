@@ -34,7 +34,7 @@ Hipótesis a **medir** (no asumidas):
 | Etapa | Descripción | Commit |
 |---|---|---|
 | 1 | Instrumentación: `bench` con cadáveres + contador por fase; tabla «antes» (0/25/50 %) | `db6ef03` |
-| 2 | Diagnóstico: atribuir el coste (física, `sensing`, pass-B, render) y contrastar con vanilla. (Alcance añadido el 2026-12-16 por informe del usuario: los cadáveres contaban en «Number of Bibites» del panel de guardado) | ver registro |
+| 2 | Diagnóstico: atribuir el coste (física, `sensing`, pass-B, render) y contrastar con vanilla. (Alcance añadido el 2026-12-16 por informe del usuario: los cadáveres contaban en «Number of Bibites» del panel de guardado) | `e99eef4` |
 | 3 | Corrección (si D2 lo permite) | — |
 | 4 | Medición «después», cierre y documentación | — |
 
