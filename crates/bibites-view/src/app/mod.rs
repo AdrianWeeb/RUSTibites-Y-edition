@@ -1661,6 +1661,11 @@ pub struct App {
     overlap_batches: u32,
     /// `wall_time` at which the current measurement of the frame rate began.
     govern_since: f64,
+    /// Seconds the window spent building and drawing the UI (panels, inspector, menus) during the current measurement of the frame rate
+    /// (SPEC-040 etapa 4): the minimum-FPS rule does not count them, see [`App::frame_rate_for_governor`].
+    ui_secs: f64,
+    /// Seconds of this frame's UI work done before its ticks were handed to the helper (the ticks' room does not lose them).
+    ui_before_dispatch: f64,
     /// Tests: the drawing and the display of every frame take this many seconds beside the ticks (a model machine, with `model_tick_secs`).
     #[cfg(test)]
     model_beside_secs: Option<f64>,

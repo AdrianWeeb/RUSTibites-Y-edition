@@ -56,6 +56,8 @@ impl App {
             overlap_wait_secs: 0.0,
             overlap_batches: 0,
             govern_since: 0.0,
+            ui_secs: 0.0,
+            ui_before_dispatch: 0.0,
             #[cfg(test)]
             model_beside_secs: None,
             sim: None,
