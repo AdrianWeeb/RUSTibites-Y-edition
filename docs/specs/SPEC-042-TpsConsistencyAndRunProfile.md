@@ -27,7 +27,7 @@ Separar «algo se come los tps» de «lo estoy ejecutando mal». Dos partes:
 | Etapa | Descripción | Commit |
 |---|---|---|
 | 1 | Receta estándar + aviso de perfil en el visor; medir si `debug` vs `release` explica la inconsistencia | `fc66fed` |
-| 2 | Lanzadores `scripts\play.ps1` y `scripts\debug.ps1` (D4), documentados en `docs/PROFILING.md` y el README | — |
+| 2 | Lanzadores `scripts\play.ps1` y `scripts\debug.ps1` (D4), documentados en `docs/PROFILING.md` y el README | `1079d98` |
 | 3 | Registro de tps por ventana en partidas largas; localizar la varianza | — |
 | 4 | Corrección de lo atribuido (o spec propia si es grande) | — |
 | 5 | Cierre y documentación | — |
@@ -68,3 +68,6 @@ Etapa 1 cerrada con el commit `fc66fed` (`check.ps1` exit 0).
 - `build-eggs+held` (`crates/bibites-core/src/body/physics_bridge.rs`, lap `PhysBuildEggs` ~l. 1510) no mide solo huevos y agarres: entre `PhysBuildPellets` (l. 1187) y ese lap cae la **promoción de pellets dormidos** (`sleep.promote_overlapping`/`promote_slots`, `close_promoted`, mezcla en orden denso, ~l. 1218-1330). El informe del bench dice 1927 pellets promovidos al paso por tick frente a 93 que se duermen (9349 dormidos / 5127 despiertos de 14 475): la promoción en modo relajado arrastra pilas enteras, así que su coste depende de cuántos pellets toquen a un cuerpo ese tick, que varía con la partida.
 - `solve` (islas): 1352 islas con 6006 cuerpos por pasada; el reparto en el pool y el `pool tuner` (inline 26 ms frente a pool 15–17 ms, 5 sondeos) añaden otra fuente de variación entre ticks.
 - Candidatas para la etapa 2/3 (sin cambiar nada aún): (a) cuántos pellets se promueven por tick y su coste por fase en una partida larga; (b) si los sondeos del `pool tuner` (ticks inline de 26 ms) producen los picos de tps; (c) `x-order` con 14 000 cuerpos.
+
+### Etapa 2: lanzadores (2026-12-15)
+`scripts\play.ps1` (release; `-Perf`, `-FastMath`, `-Log`, `-Save`, `-DryRun`) y `scripts\debug.ps1` (dev, aviso rojo) comparten `scripts\launch_common.ps1`. Comprobados con `-DryRun` y automatizados en `crates/bibites-view/tests/launchers.rs` (6 tests, solo Windows): defecto = `cargo run --release -p bibites-view -- --threads 0`; `-Perf` = `--profile perf`; `-FastMath` añade `--fast-math` y el aviso; `-Log` fija `RUSTIBITES_LOG_FRAMES=1` y redirige stderr a `target\frames-<perfil>-<hora>.log`; `-Save` pasa la ruta (entrecomillada); `debug.ps1` = `cargo run -p bibites-view` con el aviso `DEBUG BUILD`. `make_shortcut.ps1` no cambia (apunta al exe release sin consola). El camino sin `-DryRun` no se ejecutó (abriría la ventana). `check.ps1` exit 0 (commit `1079d98`).
