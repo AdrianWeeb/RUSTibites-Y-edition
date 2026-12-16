@@ -61,6 +61,28 @@ fn the_startup_line_and_the_switch_line_tell_how_the_ticks_run() {
 }
 
 #[test]
+fn the_build_line_names_the_profile_warns_on_debug_and_tells_the_tick_mode() {
+    let debug = build_line(true, true, false);
+    assert!(
+        debug.contains("DEBUG") && debug.contains("WARNING"),
+        "{debug}"
+    );
+    assert!(debug.contains("--release") && debug.contains("overlapped with drawing"));
+    let fast = build_line(false, false, false);
+    assert!(
+        fast.starts_with("build: optimised") && !fast.contains("WARNING"),
+        "{fast}"
+    );
+    assert!(fast.contains("window's thread"));
+    assert!(build_line(false, true, true).contains("simulation thread"));
+    // What this very binary says is what it was built as.
+    assert_eq!(
+        build_line(cfg!(debug_assertions), false, false).contains("DEBUG"),
+        cfg!(debug_assertions)
+    );
+}
+
+#[test]
 fn ui_first_click_routes_to_hud_action_and_suppresses_simulation() {
     use bibites_core::math::Vec2 as CoreVec2;
     let loaded = LoadedWorld::load(None, 12_345, 4, 1).expect("fallback world");

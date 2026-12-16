@@ -23,6 +23,26 @@ Start with Tier 1/2. On the current engine they already show **physics + body
 = ~85–90% of the tick**, so a profiler is only needed to divide that *within*
 physics/body.
 
+## Standard run (SPEC-042: the one recipe to play and to measure)
+
+Every tps figure in a spec or a bug report names its **build profile, threads and flags** (SPEC-042 D2). Without that, numbers
+from different binaries get compared (a `debug` viewer ticks several times slower than an optimised one).
+
+| Item | Standard | Why |
+|---|---|---|
+| Build profile | `release` (fat LTO). `perf` (no LTO, ~10 % slower, builds in a fraction of the memory) when `release` does not fit the machine; say so | `cargo run` without `--release` is `dev` (opt-level 1): **never** play or measure with it |
+| Viewer | `scripts\play.ps1 [-Save <save.zip>]` (raw recipe: `cargo run --release -p bibites-view -- --threads 0 <save.zip>`) | the exe is `target\release\rustibites-view.exe` (not `target\debug\`) |
+| Threads | `--threads 0` (every core, the default) for playing; state the number when measuring | the pool tuner picks inline/pooled by itself |
+| Tick mode | the window default (ticks overlapped with drawing). `--sim-thread` only to test it: it has an intermittent slow mode with no known cause (SPEC-023 stage 8) | the startup line says which one runs |
+| `Minimum FPS` | leave it off or **above** the fps the machine reaches. `5` pins the window to 5 fps at x10/x100 (SPEC-023 stage 7) | it throttles the sim by design |
+| Frame log | `scripts\play.ps1 -Log` (sets `RUSTIBITES_LOG_FRAMES=1` and writes `target\frames-<profile>-<timestamp>.log`; by hand: `$env:RUSTIBITES_LOG_FRAMES = "1"`; stderr, once a second: fps, ms per phase, ticks per frame, tps of the time panel) | it is what `frames.log` of SPEC-040 holds |
+| Headless | `cargo run --release -p bibites-cli -- bench ...` or `--profile perf` (see the tiers below) | no window, no GPU |
+
+Launchers (SPEC-042 D4): `scripts\play.ps1` is the only normal way to open the game (`release`, `--threads 0`, default ticks; `-Perf` when `release` does not fit, `-FastMath` breaks bit-exactness and is announced, `-DryRun` prints the command). `scripts\debug.ps1` is the `dev` build for debugging only, with a warning: its tps are not valid for measuring. Both print a `launch: profile=...; threads=...` line before the viewer's own `build: ...` line.
+
+The viewer prints on start `build: ...; ticks: ...` after the `threads: ...` line: a `debug` build says `DEBUG ... WARNING`. If a
+log lacks that line it comes from a binary older than SPEC-042 and its build is unknown.
+
 ## Tier 1: phase timings (always on, no setup)
 
 `World` times every top-level tick section into `PhaseTimings` on every tick
@@ -39,7 +59,16 @@ between repetitions (what a change has to beat to count). The JSON output has on
 line per repetition with the same numbers (`tick_ms`, `phase_ms`, `stage_ms` keyed
 `phase/stage`, `pellets_end`, `eggs_end`, `peak_bytes`) and a last line with
 `"kind":"spread"`. `--preset rich` benchmarks a synthetic world whose zones keep
-pellets (the default one is eaten out within a few thousand ticks):
+pellets (the default one is eaten out within a few thousand ticks).
+
+`bench --window <N>` (SPEC-042) logs a line every N ticks (tps; tick mean/p95/max;
+pellets promoted/slept/woken per tick; solver island bodies; inline/pool/probe ticks of
+the pool tuner) and, per repetition, the tps variation between windows, the slowest
+window against the fastest with the phases that grew, and the correlation of the tick
+time with the promoted pellets. `--window-csv <path>` appends every window (all phases
+and stages in ms/tick) to a CSV. It only reads counters after each tick: the state
+fingerprint is the same with and without it. Use `--repeat 1` per invocation to repeat
+with the same seed (a repetition inside one invocation uses its own seed).
 
 ```powershell
 # One process, full phase table per repetition.

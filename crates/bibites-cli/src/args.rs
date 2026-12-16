@@ -44,7 +44,11 @@ BENCH OPTIONS:
     --threads <N>       Worker threads; 0 = automatic (default: 0)
     --repeat <N>        Repetitions (default: 3)
     --preset <NAME>     Synthetic world: default | rich (richer zones that keep pellets) (default: default)
+    --corpses <N|P%>    Of the --bibites total, how many start as corpses (a count, or a percentage like 25%); killed through the normal death path (SPEC-041) (default: 0)
+    --corpse-decay <F>  Corpse decay factor of the synthetic world, e.g. 0.01 to keep corpses alive while measuring (default: the game's 1)
     --json              Emit a machine-readable report (one line per repetition, then the spread)
+    --window <N>        Log every N ticks: tps, tick ms (mean/p95/max), phases, resting pellets and pool tuner decisions (default: off)
+    --window-csv <PATH> With --window: also write every window of every repetition as CSV rows to PATH
 
 CALIBRATE OPTIONS:
     --quick             A shorter, rougher test (about a fifth of the time)
@@ -175,6 +179,56 @@ pub struct BenchArgs {
     pub fast_math: bool,
     /// Synthetic world to benchmark when no scenario is given.
     pub preset: BenchPreset,
+    /// Bibites of `bibites` that start as corpses (SPEC-041).
+    pub corpses: CorpseShare,
+    /// Corpse decay factor of the synthetic world; `None` keeps the game's.
+    pub corpse_decay: Option<f32>,
+    /// Ticks per logged window (SPEC-042); `0` logs none.
+    pub window: u64,
+    /// File that gets every window as CSV rows (needs `window`).
+    pub window_csv: Option<PathBuf>,
+}
+
+/// How many of the synthetic bibites of `bench` start as corpses (SPEC-041).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum CorpseShare {
+    /// None.
+    #[default]
+    None,
+    /// An exact number.
+    Count(usize),
+    /// A percentage (0 to 100) of the total.
+    Percent(f32),
+}
+
+impl CorpseShare {
+    fn parse(value: &str) -> Result<Self, ParseError> {
+        let bad = || {
+            ParseError(format!(
+                "invalid --corpses value '{value}' (expected a count or a percentage like 25%)"
+            ))
+        };
+        if let Some(percent) = value.strip_suffix('%') {
+            let percent: f32 = percent.parse().map_err(|_| bad())?;
+            if !(0.0..=100.0).contains(&percent) {
+                return Err(bad());
+            }
+            return Ok(Self::Percent(percent));
+        }
+        value.parse::<usize>().map(Self::Count).map_err(|_| bad())
+    }
+
+    /// How many of `total` bibites this share makes corpses (rounded to nearest, never more than `total`).
+    #[must_use]
+    pub fn of(self, total: usize) -> usize {
+        match self {
+            Self::None => 0,
+            Self::Count(count) => count.min(total),
+            Self::Percent(percent) => {
+                (((total as f64) * f64::from(percent) / 100.0).round() as usize).min(total)
+            }
+        }
+    }
 }
 
 /// The synthetic world `bench` builds when no scenario is given.
@@ -379,10 +433,31 @@ where
         json: false,
         fast_math: false,
         preset: BenchPreset::Default,
+        corpses: CorpseShare::None,
+        corpse_decay: None,
+        window: 0,
+        window_csv: None,
     };
     while let Some(raw) = it.next() {
         let (flag, inline) = split_flag(&raw);
         match flag {
+            "--window" => args.window = take_u64(it, flag, inline)?,
+            "--window-csv" => {
+                args.window_csv = Some(PathBuf::from(take_value(it, flag, inline)?));
+            }
+            "--corpses" => args.corpses = CorpseShare::parse(&take_value(it, flag, inline)?)?,
+            "--corpse-decay" => {
+                let value = take_value(it, flag, inline)?;
+                let factor: f32 = value.parse().map_err(|_| {
+                    ParseError(format!("--corpse-decay expects a number, got '{value}'"))
+                })?;
+                if !(0.0..=100.0).contains(&factor) {
+                    return Err(ParseError(
+                        "--corpse-decay must be between 0 and 100".into(),
+                    ));
+                }
+                args.corpse_decay = Some(factor);
+            }
             "--preset" => args.preset = BenchPreset::parse(&take_value(it, flag, inline)?)?,
             "--scenario" => {
                 args.scenario = Some(PathBuf::from(take_value(it, flag, inline)?));
@@ -404,6 +479,15 @@ where
                 return Err(ParseError(format!("unknown option '{other}' for 'bench'")));
             }
         }
+    }
+    if args.scenario.is_some() && (args.corpses != CorpseShare::None || args.corpse_decay.is_some())
+    {
+        return Err(ParseError(
+            "--corpses and --corpse-decay only apply to the synthetic world (no --scenario)".into(),
+        ));
+    }
+    if args.window_csv.is_some() && args.window == 0 {
+        return Err(ParseError("--window-csv needs --window <N>".into()));
     }
     Ok(Command::Bench(args))
 }
@@ -564,6 +648,25 @@ mod tests {
         };
         assert_eq!(args.preset, BenchPreset::Rich);
         assert!(parse_str(&["bench", "--preset=lush"]).is_err());
+        let Command::Bench(args) =
+            parse_str(&["bench", "--window", "50", "--window-csv=w.csv"]).unwrap()
+        else {
+            panic!("expected bench");
+        };
+        assert_eq!(args.window, 50);
+        assert_eq!(args.window_csv, Some(PathBuf::from("w.csv")));
+        assert!(parse_str(&["bench", "--window-csv", "w.csv"]).is_err());
+        let Command::Bench(args) =
+            parse_str(&["bench", "--corpses", "25%", "--corpse-decay=0.01"]).unwrap()
+        else {
+            panic!("expected bench");
+        };
+        assert_eq!(args.corpses, CorpseShare::Percent(25.0));
+        assert_eq!(args.corpses.of(4000), 1000);
+        assert_eq!(args.corpse_decay, Some(0.01));
+        assert_eq!(CorpseShare::Count(9000).of(4000), 4000);
+        assert!(parse_str(&["bench", "--corpses", "150%"]).is_err());
+        assert!(parse_str(&["bench", "--scenario", "a.zip", "--corpses", "5"]).is_err());
         // `bench` takes no seed: each repetition has its own fixed one.
         assert!(parse_str(&["bench", "--seed", "1"]).is_err());
 

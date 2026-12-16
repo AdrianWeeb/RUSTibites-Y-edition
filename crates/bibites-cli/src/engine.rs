@@ -14,8 +14,12 @@ use bibites_core::pellet::MaterialKind;
 use bibites_core::settings::SimSettings;
 use bibites_core::world::{ScenarioData, TemplateSource, World};
 
-use crate::args::{BenchArgs, BenchPreset, CalibrateArgs, RunArgs, StatsFormat};
+use crate::args::{BenchArgs, BenchPreset, CalibrateArgs, CorpseShare, RunArgs, StatsFormat};
 use crate::report::{BenchDetail, RepeatSpread, RunReport, TickTimes};
+use crate::windows::{
+    TickSample, TickSampler, attribute, largest_differences, summarize_windows, tps_variation_pct,
+    window_csv_header, window_csv_row,
+};
 
 /// Runs a world/scenario/genome and prints statistics.
 pub fn run(args: &RunArgs) -> Result<(), String> {
@@ -175,9 +179,19 @@ pub fn bench(args: &BenchArgs) -> Result<(), String> {
         let seed = 0x5255_5354_0000_0000 ^ u64::from(repetition);
         let prepared = match &args.scenario {
             Some(path) => prepare_zip(path, seed, None, None)?,
-            None => prepare_synthetic(args.bibites, args.pellets, seed, args.preset)?,
+            None => prepare_synthetic_with(
+                SyntheticSpec {
+                    count: args.bibites,
+                    pellets: args.pellets,
+                    corpses: args.corpses,
+                    corpse_decay: args.corpse_decay,
+                    preset: args.preset,
+                },
+                seed,
+            )?,
         };
         let mut world = prepared.world;
+        let corpses_start = world.sample_stats().counts.corpses;
         // Propagates the thread count to the sensing pool and brain-tick path.
         world.set_threads(args.threads);
         // `RUSTIBITES_GATES` picks how the tick uses the pool: `scaled` (what a world starts with: it times its own ticks inline
@@ -199,15 +213,30 @@ pub fn bench(args: &BenchArgs) -> Result<(), String> {
         // The bench times every tick from outside the world (SPEC-037 D2): `World::run` is this same loop.
         let mut tick_nanos =
             Vec::with_capacity(usize::try_from(args.ticks).unwrap_or(0).min(1 << 20));
+        // `--window`: the counters are read after each tick, outside its clock (SPEC-042).
+        let mut sampler = (args.window > 0).then(|| TickSampler::new(&world));
+        let mut samples: Vec<TickSample> = Vec::new();
         let start = Instant::now();
         for _ in 0..args.ticks {
+            let incumbent = TickSampler::incumbent(&world);
             let started = Instant::now();
             world.tick();
-            tick_nanos.push(u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX));
+            let nanos = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+            tick_nanos.push(nanos);
+            if let Some(sampler) = sampler.as_mut() {
+                samples.push(sampler.after_tick(&world, nanos, incumbent));
+            }
         }
         let wall_secs = start.elapsed().as_secs_f64();
         let state_fingerprint = bibites_core::sim::state_fingerprint(&world);
         let stats = world.sample_stats();
+        // SPEC-041: the measurement says how many corpses it was taken with (they burst into meat as they decay).
+        if !args.json && (corpses_start > 0 || stats.counts.corpses > 0) {
+            println!(
+                "corpses: {corpses_start} at the start, {} at the end (living bibites at the end: {})",
+                stats.counts.corpses, stats.counts.bibites
+            );
+        }
         let report = RunReport {
             label: format!("{} [rep {}]", prepared.label, repetition + 1),
             ticks: args.ticks,
@@ -232,6 +261,9 @@ pub fn bench(args: &BenchArgs) -> Result<(), String> {
             }
             print_phase_table(&world);
         }
+        if args.window > 0 {
+            report_windows(args, repetition, &samples)?;
+        }
         reports.push(report);
     }
     if let Some(spread) = RepeatSpread::of(&reports) {
@@ -248,6 +280,95 @@ pub fn bench(args: &BenchArgs) -> Result<(), String> {
     {
         println!("best: {}", best.summary());
     }
+    Ok(())
+}
+
+/// Prints the windows of one repetition (a line per window and the attribution), and appends them to `--window-csv`.
+fn report_windows(args: &BenchArgs, repetition: u32, samples: &[TickSample]) -> Result<(), String> {
+    use std::io::Write;
+    let per_window = usize::try_from(args.window).unwrap_or(usize::MAX);
+    let windows = summarize_windows(samples, per_window);
+    if let Some(path) = &args.window_csv {
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .map_err(|error| format!("could not open {}: {error}", path.display()))?;
+        if repetition == 0 && file.metadata().map_or(true, |meta| meta.len() == 0) {
+            writeln!(file, "rep,{}", window_csv_header())
+                .map_err(|error| format!("could not write {}: {error}", path.display()))?;
+        }
+        for window in &windows {
+            writeln!(file, "{},{}", repetition + 1, window_csv_row(window))
+                .map_err(|error| format!("could not write {}: {error}", path.display()))?;
+        }
+    }
+    let out = |line: String| {
+        // With `--json` stdout stays one JSON object per line, so the window log goes to stderr.
+        if args.json {
+            eprintln!("{line}");
+        } else {
+            println!("{line}");
+        }
+    };
+    out(format!(
+        "windows of {} ticks, repetition {}: window  tps  mean/p95/max ms  promoted slept woken per tick  inline/pool/probe ticks  island bodies, largest island, awake pellets, corpses",
+        args.window,
+        repetition + 1
+    ));
+    for window in &windows {
+        out(format!(
+            "  w{:<4} {:>7.1} tps  {:>7.2}/{:>7.2}/{:>7.2} ms  {:>7.1} {:>6.1} {:>6.1}  {}/{}/{}  {:>7.0} {:>6.0} {:>7.0} {:>7.0}",
+            window.index,
+            window.tps,
+            window.mean_ms,
+            window.p95_ms,
+            window.max_ms,
+            window.promoted,
+            window.slept,
+            window.woken,
+            window.inline_ticks,
+            window.pooled_ticks,
+            window.probe_ticks,
+            window.island_bodies,
+            window.largest_island,
+            window.awake,
+            window.corpses
+        ));
+    }
+    if let Some(cv) = tps_variation_pct(&windows) {
+        out(format!("tps variation between windows (CV): {cv:.1}%"));
+    }
+    let slow = windows
+        .iter()
+        .max_by(|a, b| a.mean_ms.total_cmp(&b.mean_ms));
+    let fast = windows
+        .iter()
+        .min_by(|a, b| a.mean_ms.total_cmp(&b.mean_ms));
+    if let (Some(slow), Some(fast)) = (slow, fast) {
+        out(format!(
+            "slowest window w{} ({:.1} tps, {:.2} ms/tick) vs fastest w{} ({:.1} tps, {:.2} ms/tick); where the slow one spends more (ms/tick):",
+            slow.index, slow.tps, slow.mean_ms, fast.index, fast.tps, fast.mean_ms
+        ));
+        for (name, extra) in largest_differences(slow, fast, 6) {
+            out(format!("    {name:<28} {extra:+.3}"));
+        }
+    }
+    let verdict = attribute(samples, &windows);
+    let show = |value: Option<f64>| value.map_or_else(|| "-".to_owned(), |v| format!("{v:+.2}"));
+    out(format!(
+        "attribution: corr(tick ms, promoted pellets) per tick {} / inside windows {} / between windows {}; probes {} ticks (mean {} ms vs {:.2} ms of the others); {} of the slowest {} ticks were probes",
+        show(verdict.tick_vs_promoted),
+        show(verdict.tick_vs_promoted_within),
+        show(verdict.window_vs_promoted),
+        verdict.probe_ticks,
+        verdict
+            .probe_mean_ms
+            .map_or_else(|| "-".to_owned(), |v| format!("{v:.2}")),
+        verdict.steady_mean_ms,
+        verdict.probes_in_slowest,
+        verdict.slowest
+    ));
     Ok(())
 }
 
@@ -608,15 +729,51 @@ fn load_template_dir(
 /// The world area scales with `sqrt(N)` so every population is benchmarked at
 /// the same density as the 2,000-bibite reference world (4,000 × 4,000 units);
 /// zone count scales with area, keeping pellet/zone density constant.
+#[cfg(test)]
 fn prepare_synthetic(
     count: usize,
     pellets: usize,
     seed: u64,
     preset: BenchPreset,
 ) -> Result<PreparedWorld, String> {
+    prepare_synthetic_with(
+        SyntheticSpec {
+            count,
+            pellets,
+            corpses: CorpseShare::None,
+            corpse_decay: None,
+            preset,
+        },
+        seed,
+    )
+}
+
+/// What `bench` asks of the synthetic world.
+struct SyntheticSpec {
+    /// Total bibites, corpses included (the population is constant across `--corpses` values).
+    count: usize,
+    pellets: usize,
+    corpses: CorpseShare,
+    corpse_decay: Option<f32>,
+    preset: BenchPreset,
+}
+
+/// Builds the synthetic world of [`SyntheticSpec`] (SPEC-041: the first `corpses` bibites are killed through the game's own
+/// death path, so they become real corpses with their bodies, colliders and joints, before the first tick is timed).
+fn prepare_synthetic_with(spec: SyntheticSpec, seed: u64) -> Result<PreparedWorld, String> {
+    let SyntheticSpec {
+        count,
+        pellets,
+        corpses,
+        corpse_decay,
+        preset,
+    } = spec;
     let mut settings = SimSettings::game_defaults();
     let scale = (count as f32 / 2_000.0).sqrt();
     settings.independents.simulation_size = (2_000.0 * scale).min(20_000.0);
+    if let Some(factor) = corpse_decay {
+        settings.scenario.corpse_decay_factor = factor;
+    }
     let mut scenario = ScenarioData::with_default_zone_group();
     if preset == BenchPreset::Rich {
         scenario.zone_groups = vec![rich_zone_group()];
@@ -626,20 +783,45 @@ fn prepare_synthetic(
     let _ = world.seed_scenario_world();
     let spawned = spawn_synthetic_bibites(&mut world, count)?;
     spawn_synthetic_pellets(&mut world, pellets)?;
+    let dead = corpses.of(count);
+    if dead > 0 {
+        make_synthetic_corpses(&mut world, dead)?;
+    }
     let kind = match preset {
         BenchPreset::Default => "synthetic",
         BenchPreset::Rich => "synthetic rich",
     };
-    let label = if pellets == 0 {
-        format!("{kind} {count} bibites")
-    } else {
-        format!("{kind} {count} bibites + {pellets} pellets")
-    };
+    let mut label = format!("{kind} {count} bibites");
+    if pellets > 0 {
+        label.push_str(&format!(" + {pellets} pellets"));
+    }
+    if dead > 0 {
+        label.push_str(&format!(" ({dead} corpses)"));
+    }
     Ok(PreparedWorld {
         world,
         spawned,
         label,
     })
+}
+
+/// Kills the first `count` bibites (by id, so the choice is deterministic) with `World::kill_bibite` and resolves the deaths,
+/// which leaves them as corpses when the world has corpses enabled (the `BibiteBody.Die` path).
+fn make_synthetic_corpses(world: &mut World, count: usize) -> Result<(), String> {
+    let ids: Vec<_> = world.bibites.ids().take(count).collect();
+    for id in ids {
+        if !world.kill_bibite(id) {
+            return Err("could not kill a synthetic bibite".into());
+        }
+    }
+    world.step_death_resolution();
+    let corpses = world.sample_stats().counts.corpses as usize;
+    if corpses != count {
+        return Err(format!(
+            "asked for {count} corpses but the world has {corpses} (are corpses enabled?)"
+        ));
+    }
+    Ok(())
 }
 
 /// The zones of `--preset rich` (SPEC-037 D4): the default group's plant zones, scaled with the world and with more
@@ -1361,6 +1543,84 @@ mod tests {
                 .iter()
                 .any(|(name, _)| name == "physics/solve")
         );
+    }
+
+    /// SPEC-042 D3: sampling the counters after every tick (`bench --window`) leaves the world as `World::run` leaves it.
+    #[test]
+    fn window_sampling_does_not_change_the_world() {
+        let make = || {
+            let mut world = prepare_synthetic(64, 0, 11, crate::args::BenchPreset::Rich)
+                .expect("world")
+                .world;
+            world.set_threads(2);
+            world
+        };
+        let mut plain = make();
+        plain.run(60);
+        let mut sampled = make();
+        let mut sampler = TickSampler::new(&sampled);
+        let mut samples = Vec::new();
+        for _ in 0..60 {
+            let incumbent = TickSampler::incumbent(&sampled);
+            let started = Instant::now();
+            sampled.tick();
+            let nanos = started.elapsed().as_nanos() as u64;
+            samples.push(sampler.after_tick(&sampled, nanos, incumbent));
+        }
+        assert_eq!(
+            bibites_core::sim::state_fingerprint(&plain),
+            bibites_core::sim::state_fingerprint(&sampled)
+        );
+        // The per-tick deltas add up to what the world's own counters say.
+        let phases: u64 = samples
+            .iter()
+            .map(|tick| tick.phase.iter().sum::<u64>())
+            .sum();
+        assert_eq!(phases, sampled.phase_timings().nanos.iter().sum::<u64>());
+        let promoted: u64 = samples.iter().map(|tick| tick.promoted).sum();
+        assert_eq!(promoted, sampled.pellet_sleep_stats().promoted);
+        let windows = summarize_windows(&samples, 20);
+        assert_eq!(windows.len(), 3);
+    }
+
+    /// SPEC-041: `--corpses` leaves the asked share of the population dead through the normal death path, keeps the total, is
+    /// deterministic, and `0` corpses is the world it was.
+    #[test]
+    fn synthetic_corpses_come_from_the_death_path_and_keep_the_population() {
+        let build = |corpses| {
+            prepare_synthetic_with(
+                SyntheticSpec {
+                    count: 40,
+                    pellets: 0,
+                    corpses,
+                    corpse_decay: Some(0.01),
+                    preset: BenchPreset::Default,
+                },
+                5,
+            )
+            .expect("world")
+        };
+        let mut none = build(CorpseShare::None);
+        let mut quarter = build(CorpseShare::Percent(25.0));
+        let again = build(CorpseShare::Percent(25.0));
+        let stats = quarter.world.sample_stats();
+        assert_eq!(stats.counts.corpses, 10);
+        // `counts.bibites` counts the living ones: with the corpses the total of bodies stays constant.
+        assert_eq!(stats.counts.bibites + stats.counts.corpses, 40);
+        assert_eq!(quarter.world.bibites.len(), 40);
+        assert_eq!(none.world.sample_stats().counts.corpses, 0);
+        assert_eq!(
+            bibites_core::sim::state_fingerprint(&quarter.world),
+            bibites_core::sim::state_fingerprint(&again.world)
+        );
+        let mut plain = prepare_synthetic(40, 0, 5, BenchPreset::Default).expect("world");
+        assert_eq!(plain.world.sample_stats().counts.corpses, 0);
+        // The corpses are real bodies: they keep being counted after ticks while decay is slow.
+        let mut world = quarter.world;
+        for _ in 0..5 {
+            world.tick();
+        }
+        assert_eq!(world.sample_stats().counts.corpses, 10);
     }
 
     #[test]
