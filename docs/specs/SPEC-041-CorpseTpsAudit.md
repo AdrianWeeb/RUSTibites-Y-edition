@@ -34,7 +34,7 @@ Hipótesis a **medir** (no asumidas):
 | Etapa | Descripción | Commit |
 |---|---|---|
 | 1 | Instrumentación: `bench` con cadáveres + contador por fase; tabla «antes» (0/25/50 %) | `db6ef03` |
-| 2 | Diagnóstico: atribuir el coste (física, `sensing`, pass-B, render) y contrastar con vanilla | — |
+| 2 | Diagnóstico: atribuir el coste (física, `sensing`, pass-B, render) y contrastar con vanilla. (Alcance añadido el 2026-12-16 por informe del usuario: los cadáveres contaban en «Number of Bibites» del panel de guardado) | ver registro |
 | 3 | Corrección (si D2 lo permite) | — |
 | 4 | Medición «después», cierre y documentación | — |
 
@@ -89,3 +89,14 @@ Añadir 1000 cadáveres a 4000 vivos sube el tick en `default` ≈ +0.5 ms (≈ 
 **Hipótesis para la etapa 2** (sin confirmar): (1) el coste de un cadáver es el de su cuerpo en `physics` (build-bibites, x-order, solve), sin extras; (2) falta contrastar `sensing` con cadáveres vistos (pocos bibites ven mucho) y el carril `dead` de pass-b en mundos con muchos cuerpos en contacto; (3) la caída de tps de SPEC-042 se explica por islas de contacto; falta comprobar cuántos cadáveres tenían esas ejecuciones (ahora la columna `corpses` de `--window` lo dice).
 
 **Conclusión (en sencillo).** Los cadáveres no se comen los tps de forma desproporcionada: cada uno cuesta como un cuerpo cualquiera y menos que un bibite vivo, porque no piensa ni mira. En el mundo normal, cada 1000 cadáveres añadidos suman ≈ 0,5 ms por tick (≈ 10 %); un bibite vivo cuesta casi el doble. En el mundo rico la física domina y los cadáveres casi no cambian nada. Lo que sí hay que vigilar es que acumular muchos cuerpos aumenta la física, igual que en el juego original. Falta la etapa 2 para confirmarlo por fase y contra vanilla.
+
+### Etapa 2 — diagnóstico y conteo del panel de guardado (2026-12-16)
+**Conteo (informe del usuario):** el panel de guardado mostraba en «Number of Bibites» `world.bibites.len() + eggs`, que incluye los cadáveres. En vanilla, `SaveGamePanel.cs:52` muestra `BibiteTracker.bibites.Count + eggs.Count`, y `Die()` saca al bibite del tracker (`BibiteTracker.BibiteDeath`). Corregido en `panels/save_panel.rs`: cuenta solo los vivos más los huevos (el `nBibites` del archivo ya los excluía). Test: `the_save_panel_does_not_count_corpses_as_bibites`.
+
+**Coste (leído en el código):**
+- El turno del cadáver ya es ligero: en pass-B solo `corpse_tick` (salud y energía), sin cerebro ni órganos. No pide agarre (`grab_slots = 0`), no mira (`fov.rs:283`) y su cuerpo se actualiza por la ruta rápida de 64 bytes.
+- **La diferencia con vanilla está en la física.** El cadáver sigue siendo un cuerpo completo del paso (broadphase, narrowphase, islas, solver) en cada tick. Unity/Box2D **duerme** los cuerpos quietos: un cadáver en reposo no cuesta nada hasta que algo lo toca. El motor de RUSTibites no modela el sueño (`physics/mod.rs`, «Sleeping … not modelled»), y los cadáveres apilados con pellets forman islas de contacto grandes; es el `solve`/`narrowphase` que crece (SPEC-042 etapa 3).
+- Además, el interruptor que duerme los pellets en reposo compara con `dense.len()`, que incluye a los cadáveres. Con muchos cadáveres puede apagarse aunque los pellets sean muchos.
+
+**Etapa 3 (corrección):** sacar del paso a los cadáveres en reposo exacto (velocidad cero, sin fuerzas, sin contacto), como ya se hace con los pellets (`pellet_sleep`), de forma bit-exacta: un cuerpo así no cambia al pasar por el paso. Medición antes/después con `bench --corpses`.
+

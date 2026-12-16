@@ -277,7 +277,14 @@ impl SavePanel {
                 is_int: false,
             }
             .format(app.world.settings.independents.simulation_size),
-            bibites: app.world.bibites.len() + app.world.eggs.len(),
+            // `SaveGamePanel.OpenPanel`: `BibiteTracker.bibites.Count + eggs.Count`, and `Die()` takes a bibite out of the tracker, so corpses do not count.
+            bibites: app
+                .world
+                .bibites
+                .iter()
+                .filter(|(_, record)| !record.body.dead)
+                .count()
+                + app.world.eggs.len(),
             pellets: counts.plant_count as usize + counts.meat_count as usize,
             preview_png: image.as_ref().and_then(|image| image.to_png_bytes().ok()),
             preview: image.map(|image| {
