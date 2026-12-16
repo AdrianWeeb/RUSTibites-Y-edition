@@ -58,13 +58,51 @@ function Invoke-RustibitesViewer {
         return 0
     }
 
+    # -Save must exist: the release exe has no console, so a bad path would
+    # otherwise die silently (exit 1, stderr invisible).
+    if ($Save -and -not (Test-Path -LiteralPath $Save)) {
+        Write-Host "error: -Save path does not exist: $Save" -ForegroundColor Red
+        Write-Host "       Check the path, or run without -Save to open the main menu." -ForegroundColor Red
+        return 2
+    }
+
     Set-Location $Root
+    # Test hook: RUSTIBITES_LAUNCHER_EXE replaces the viewer executable (and skips the build).
+    $exe = $env:RUSTIBITES_LAUNCHER_EXE
+    if (-not $exe) {
+        $buildArgs = @("build")
+        switch ($Profile) {
+            "release" { $buildArgs += "--release" }
+            "perf"    { $buildArgs += @("--profile", "perf") }
+        }
+        $buildArgs += @("-p", "bibites-view")
+        & cargo @buildArgs | Out-Host
+        if ($LASTEXITCODE -ne 0) { return $LASTEXITCODE }
+        $dir = if ($Profile -eq "dev") { "debug" } else { $Profile }
+        $exe = Join-Path $Root "target\$dir\rustibites-view.exe"
+    }
+
+    # Run the exe directly with stderr captured: the release exe is a windowed app
+    # (no console), so without this a startup error would never reach the terminal.
     if ($Log) {
         New-Item -ItemType Directory -Force (Join-Path $Root "target") | Out-Null
         Write-Host "frame log -> $logFile"
-        cmd /c $cmdline | Out-Host
+        $errFile = $logFile
     } else {
-        & cargo @cargoArgs | Out-Host
+        $errFile = [System.IO.Path]::GetTempFileName()
     }
-    return $LASTEXITCODE
+    $argLine = ($viewerArgs | ForEach-Object { if ($_ -match "\s") { '"' + $_ + '"' } else { $_ } }) -join " "
+    $proc = Start-Process -FilePath $exe -ArgumentList $argLine -WorkingDirectory $Root `
+        -RedirectStandardError $errFile -PassThru -Wait
+    $proc.WaitForExit()
+    $code = $proc.ExitCode
+    if ($code -ne 0) {
+        Write-Host "error: the viewer exited with code $code." -ForegroundColor Red
+        if (Test-Path -LiteralPath $errFile) {
+            $tail = Get-Content -LiteralPath $errFile -Tail 20
+            if ($tail) { Write-Host "viewer stderr (last lines of $errFile):" -ForegroundColor Red; $tail | ForEach-Object { Write-Host $_ } }
+        }
+    }
+    if (-not $Log) { Remove-Item -LiteralPath $errFile -ErrorAction SilentlyContinue }
+    return $code
 }
