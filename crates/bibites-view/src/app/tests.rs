@@ -1008,7 +1008,7 @@ fn model_window_frame_with_ui(app: &mut App, frame_dt: f64, beside: f64, ui: f64
     app.begin_frame();
     app.frame_started =
         std::time::Instant::now().checked_sub(std::time::Duration::from_secs_f64(ui));
-    app.note_ui_time(ui, true);
+    app.note_ui_time(ui);
     app.dispatch_overlapped_ticks();
     app.join_overlapped_ticks();
     ui + beside.max(app.last_tick_secs)
@@ -1051,6 +1051,50 @@ fn an_open_panel_does_not_slow_the_simulation_down() {
             3.0,
             "UI {} ms a frame: the time scale was lowered",
             ui * 1000.0
+        );
+    }
+}
+
+/// SPEC-042 etapa 4, the user's report: with some 70 bibites the speed read x50 to x80, fell now and then to x10 or x20 and climbed back slowly. The ticks fill
+/// their room every frame (a high time speed), so the frames wait for them; a frame held up by something else (a stall of the machine, the autosave: `stall`
+/// seconds before the ticks are handed over, every `every` frames) dragged a half second's frame rate under the minimum, and the minimum-FPS rule cut the time
+/// scale in proportion although the ticks of a frame fit in a frame of the minimum. Returns the lowest time scale of the second half.
+fn lowest_speed_with_stalls(stall: f64, every: usize) -> f32 {
+    let mut app = overlap_app(9_042, 70, true, 0.004, 15);
+    app.set_target_speed(20.0);
+    let (frames, beside) = (1_200, 0.01);
+    let mut dt = 0.01_f64;
+    let mut lowest = f32::MAX;
+    for frame in 0..frames {
+        let hold = if frame % every == every - 1 {
+            stall
+        } else {
+            0.0
+        };
+        app.model_beside_secs = Some(beside);
+        app.advance(dt as f32);
+        app.begin_frame();
+        app.frame_started =
+            std::time::Instant::now().checked_sub(std::time::Duration::from_secs_f64(hold));
+        app.dispatch_overlapped_ticks();
+        app.join_overlapped_ticks();
+        dt = hold + beside.max(app.last_tick_secs);
+        if frame >= frames / 2 {
+            lowest = lowest.min(app.engine_speed());
+        }
+    }
+    lowest
+}
+
+#[test]
+fn a_stalled_frame_does_not_cut_the_time_scale_when_the_ticks_fit() {
+    for (stall, every) in [(0.25_f64, 20_usize), (0.5, 40), (0.1, 5)] {
+        let lowest = lowest_speed_with_stalls(stall, every);
+        assert_eq!(
+            lowest,
+            20.0,
+            "a stall of {} ms every {every} frames cut the time scale to x{lowest:.2}",
+            stall * 1000.0
         );
     }
 }

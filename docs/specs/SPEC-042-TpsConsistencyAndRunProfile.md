@@ -29,7 +29,8 @@ Separar «algo se come los tps» de «lo estoy ejecutando mal». Dos partes:
 | 1 | Receta estándar + aviso de perfil en el visor; medir si `debug` vs `release` explica la inconsistencia | `fc66fed` |
 | 2 | Lanzadores `scripts\play.ps1` y `scripts\debug.ps1` (D4), documentados en `docs/PROFILING.md` y el README | `1079d98` |
 | 3 | Registro de tps por ventana en partidas largas; localizar la varianza | `21863b6` |
-| 4 | Corrección de lo atribuido (o spec propia si es grande) | — |
+| 4 | (Alcance rehecho el 2026-12-16 con el informe del usuario) La regla de Minimum FPS recortaba la velocidad por frames lentos que no causaban los ticks: picos a x10/x20 y subida lenta a x80 con ~70 bibites. Corrección y test | ver registro |
+| 4b | Coste de `solve`/`narrowphase` en islas grandes y `pool tuner` (lo atribuido en la etapa 3) | — |
 | 5 | Cierre y documentación | — |
 
 ## 5. Criterio de cierre
@@ -107,3 +108,13 @@ Entre ejecuciones largas de la misma semilla hay además **cambios de nivel de t
 Lo que ves como «tps inconsistentes» son **dos cosas distintas**. La primera es del juego: al principio hay pocos cuerpos pegados y los tps son altos; según se juntan (mundo con muchos pellets, pellets que se apilan alrededor de los bibites), el cálculo de choques (`solve`/`narrowphase`) se come el tiempo y los tps bajan a la mitad o menos de forma continua. Eso se repite igual en cada ejecución con la misma semilla; no es azar ni los pellets dormidos. La segunda es de la máquina: el mismo juego a veces va de golpe un 30–60 % más lento o más rápido durante minutos, con todas las fases a la vez (portátil, otros programas, ahorro de energía), y no se puede arreglar desde el código. Además hay tirones sueltos (un tick de 90–130 ms) que vienen en parte de las pruebas del `pool tuner`. **Etapa 4:** (1) bajar el coste de `solve`/`narrowphase` en islas grandes (donde está el 50–65 % de la caída); (2) afinar el `pool tuner` (menos sondeos en línea cuando el mundo es grande, revisar por qué no cambia en mundos pequeños); la promoción de pellets no necesita arreglo por esto.
 
 Etapa 3 cerrada: instrumentación en `21863b6`; `check.ps1` exit 0 (leído de `$LASTEXITCODE` del propio script). Pendiente para la etapa 4: lo atribuido (solve/narrowphase en islas grandes, `pool tuner`).
+
+### Etapa 4: la regla de Minimum FPS (2026-12-16)
+**Informe del usuario:** con unos 70 bibites la velocidad iba a x50–x80, caía de golpe a x10 o x20 y volvía a subir poco a poco.
+
+**Causa (leída en el código):** `TimeController.CheckMinFPS` (`time_keeper::min_fps_scale`) mide los fps cada 0,5 s y, si quedan bajo el mínimo, multiplica la velocidad por `fps / mínimo`. En el juego eso tiene sentido: allí ticks y dibujo van por turnos, así que menos ticks hacen los frames más rápidos. Aquí los ticks de cada frame ya tienen su tope (`room`, `1 / min_fps`). Con la velocidad alta, los frames esperan a los ticks, así que la excepción que ya había (frames que no esperan a los ticks) no saltaba. Un frame lento por otra cosa (un tirón de la máquina, el autosave, la UI) bajaba los fps de ese medio segundo, y la regla recortaba la velocidad en proporción. Después solo la recuperaba poco a poco, cada medio segundo.
+
+**Corrección:** `App::frame_rate_for_governor` suma lo que tardan los ticks en la ventana de medida (`overlap_tick_secs`). Si los ticks de un frame caben en un frame del mínimo, la regla no recorta: el frame lento no lo causan los ticks. Solo se recorta cuando los ticks por sí solos no caben (un tick más largo que el frame mínimo), como en el juego. De paso se quita el ajuste de los fps por el tiempo de UI de SPEC-040 etapa 4, que ya cubre esta regla (y contaba como tiempo serie el dibujo de la UI, que corre a la vez que los ticks); el hueco de los ticks sigue sin descontar la UI construida antes del reparto.
+
+**Test:** `a_stalled_frame_does_not_cut_the_time_scale_when_the_ticks_fit` (máquina modelo, 70 bibites, 4 ms por tick, x20, tirones de 100–500 ms). Sin la corrección: la velocidad cae a x5,39. Con ella: se queda en x20. `an_open_panel_does_not_slow_the_simulation_down` sigue en verde.
+

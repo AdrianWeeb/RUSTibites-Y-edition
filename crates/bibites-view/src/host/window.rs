@@ -1761,7 +1761,7 @@ pub(super) fn run_window(
                 _ => None,
             };
             frame_log.ui += section.elapsed();
-            app.note_ui_time(section.elapsed().as_secs_f64(), true);
+            app.note_ui_time(section.elapsed().as_secs_f64());
             if ui_frame.is_some() {
                 app.dispatch_overlapped_ticks();
             }
@@ -1784,7 +1784,6 @@ pub(super) fn run_window(
                 _ => draw_overlay(&app),
             }
             frame_log.ui += section.elapsed();
-            app.note_ui_time(section.elapsed().as_secs_f64(), false);
             // Settings / Library / Achievements / Tools / Credits / Load Game replay the
             // title-menu screens. (The generic "replay a whole captured session" path was
             // removed: the captures are cumulative click-throughs that leaked stale panels.)
@@ -1812,7 +1811,6 @@ pub(super) fn run_window(
                     )
                     .map(|(texture, _)| texture);
                     frame_log.note_menu_build(build_started.elapsed());
-                    app.note_ui_time(build_started.elapsed().as_secs_f64(), false);
                     overlay_dirty = false;
                 }
                 if let Some(texture) = overlay_texture.as_ref() {
