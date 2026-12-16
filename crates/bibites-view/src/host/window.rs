@@ -653,6 +653,10 @@ pub(super) fn run_window(
         let mut app = App::new(loaded, Vec2::new(screen_width(), screen_height()), assets);
         eprintln!("{}", threads_line(&app.world));
         start_sim_thread_if_asked(&mut app, &args, themed.as_ref());
+        eprintln!(
+            "{}",
+            build_line(cfg!(debug_assertions), app.overlap_ticks, app.sim.is_some())
+        );
         use_game_storage(&mut app);
         app.source_scenario = args.input.clone().filter(|path| {
             path.extension()
@@ -2090,6 +2094,25 @@ pub(super) fn threads_line(world: &bibites_core::world::World) -> String {
         };
         format!("threads: {threads} workers, {how}")
     }
+}
+
+/// The startup log line about the build and the way the frames run their ticks (SPEC-042): a `debug` build ticks several
+/// times slower than `release`, so a tester's `logs/last_run.log` must say which one measured. Reads nothing of the world.
+pub(super) fn build_line(debug: bool, overlap_ticks: bool, sim_thread: bool) -> String {
+    let profile = if debug {
+        "build: DEBUG (opt-level 1, debug assertions on) - WARNING: not for measuring or playing, tps is several times lower; \
+         use `cargo run --release -p bibites-view` (docs/PROFILING.md, \"Standard run\")"
+    } else {
+        "build: optimised (release or perf profile)"
+    };
+    let ticks = if sim_thread {
+        "ticks: simulation thread (--sim-thread)"
+    } else if overlap_ticks {
+        "ticks: overlapped with drawing"
+    } else {
+        "ticks: on the window's thread before drawing"
+    };
+    format!("{profile}; {ticks}")
 }
 
 /// The log line for a change of the way a world's ticks run (the world times them every way and keeps the fastest).

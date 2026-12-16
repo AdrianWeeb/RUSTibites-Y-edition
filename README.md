@@ -59,6 +59,10 @@ screenshot renderer (`--screenshot`), with the main menu, scenario/gene/brain
 editors, live inspector (Stats/Genes/Biology/Brain), lineage tree/grid,
 settings/color picker, and world tools:
 
+Play and measure only with an optimised build (`--release`, or `--profile perf`): a `debug` viewer is several times slower
+and prints a warning on start. The standard run (profile, threads, tick mode, `Minimum FPS`, frame log) is in
+[`docs/PROFILING.md`](docs/PROFILING.md#standard-run-spec-042-the-one-recipe-to-play-and-to-measure).
+
 ```powershell
 # Open title/main menu
 cargo run --release -p bibites-view

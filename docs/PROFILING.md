@@ -23,6 +23,24 @@ Start with Tier 1/2. On the current engine they already show **physics + body
 = ~85–90% of the tick**, so a profiler is only needed to divide that *within*
 physics/body.
 
+## Standard run (SPEC-042: the one recipe to play and to measure)
+
+Every tps figure in a spec or a bug report names its **build profile, threads and flags** (SPEC-042 D2). Without that, numbers
+from different binaries get compared (a `debug` viewer ticks several times slower than an optimised one).
+
+| Item | Standard | Why |
+|---|---|---|
+| Build profile | `release` (fat LTO). `perf` (no LTO, ~10 % slower, builds in a fraction of the memory) when `release` does not fit the machine; say so | `cargo run` without `--release` is `dev` (opt-level 1): **never** play or measure with it |
+| Viewer | `cargo run --release -p bibites-view -- <save.zip>` | the exe is `target\release\rustibites-view.exe` (not `target\debug\`) |
+| Threads | `--threads 0` (every core, the default) for playing; state the number when measuring | the pool tuner picks inline/pooled by itself |
+| Tick mode | the window default (ticks overlapped with drawing). `--sim-thread` only to test it: it has an intermittent slow mode with no known cause (SPEC-023 stage 8) | the startup line says which one runs |
+| `Minimum FPS` | leave it off or **above** the fps the machine reaches. `5` pins the window to 5 fps at x10/x100 (SPEC-023 stage 7) | it throttles the sim by design |
+| Frame log | `$env:RUSTIBITES_LOG_FRAMES = "1"` (stderr, once a second: fps, ms per phase, ticks per frame, tps of the time panel) | it is what `frames.log` of SPEC-040 holds |
+| Headless | `cargo run --release -p bibites-cli -- bench ...` or `--profile perf` (see the tiers below) | no window, no GPU |
+
+The viewer prints on start `build: ...; ticks: ...` after the `threads: ...` line: a `debug` build says `DEBUG ... WARNING`. If a
+log lacks that line it comes from a binary older than SPEC-042 and its build is unknown.
+
 ## Tier 1: phase timings (always on, no setup)
 
 `World` times every top-level tick section into `PhaseTimings` on every tick
