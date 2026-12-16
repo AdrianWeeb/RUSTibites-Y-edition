@@ -4,6 +4,7 @@ Una sección por hito, con sus specs y hashes. Método: `AGENTS.md`.
 
 ## Rendimiento
 
+- **SPEC-042, etapa 4 (corrección):** la velocidad ya no cae a x10/x20 y sube poco a poco tras un frame lento: la regla de Minimum FPS solo recorta la velocidad cuando los ticks de un frame no caben en un frame del mínimo. Commit `7c7144b`.
 - **SPEC-040, etapa 4 (corrección):** abrir paneles (settings animator, parámetros de la simulación, panel del bibite) o seguir un bibite ya no baja los tps: la regla de Minimum FPS y el hueco de los ticks solapados dejan de contar el tiempo de la UI. Commit `21d399c`.
 
 - **SPEC-023 LargeWorldPerformance (cerrada):** las ocho etapas se midieron y ninguna llegó al 10 % que exige D2; sin cambio de código de simulación. La caída de tps en sesiones largas no se reproduce en el CLI (≈190 000 ticks sin degradación); queda como hipótesis el gobernador de `Minimum FPS` del visor. Detalle en la spec. Commit `711d62a`.

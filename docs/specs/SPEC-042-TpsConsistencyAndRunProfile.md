@@ -29,7 +29,7 @@ Separar «algo se come los tps» de «lo estoy ejecutando mal». Dos partes:
 | 1 | Receta estándar + aviso de perfil en el visor; medir si `debug` vs `release` explica la inconsistencia | `fc66fed` |
 | 2 | Lanzadores `scripts\play.ps1` y `scripts\debug.ps1` (D4), documentados en `docs/PROFILING.md` y el README | `1079d98` |
 | 3 | Registro de tps por ventana en partidas largas; localizar la varianza | `21863b6` |
-| 4 | (Alcance rehecho el 2026-12-16 con el informe del usuario) La regla de Minimum FPS recortaba la velocidad por frames lentos que no causaban los ticks: picos a x10/x20 y subida lenta a x80 con ~70 bibites. Corrección y test | ver registro |
+| 4 | (Alcance rehecho el 2026-12-16 con el informe del usuario) La regla de Minimum FPS recortaba la velocidad por frames lentos que no causaban los ticks: picos a x10/x20 y subida lenta a x80 con ~70 bibites. Corrección y test | `7c7144b` |
 | 4b | Coste de `solve`/`narrowphase` en islas grandes y `pool tuner` (lo atribuido en la etapa 3) | — |
 | 5 | Cierre y documentación | — |
 
