@@ -2945,16 +2945,11 @@ impl App {
         self.ui_before_dispatch = 0.0;
     }
 
-    /// The window spent `secs` on the UI this frame (building the panels' frame, drawing it, painting a menu). In the game the UI costs next to nothing; here a
-    /// panel, a selection, a followed bibite or a menu over the world can cost milliseconds every frame, and the minimum-FPS rule answered by slowing the
-    /// simulation, which does not make those frames any quicker (SPEC-040 etapa 4: the ticks per second fell when a panel opened). `before_dispatch`: the work
-    /// came before the frame's ticks were handed to the helper.
-    pub fn note_ui_time(&mut self, secs: f64, before_dispatch: bool) {
-        let secs = secs.max(0.0);
-        self.ui_secs += secs;
-        if before_dispatch {
-            self.ui_before_dispatch += secs;
-        }
+    /// The window spent `secs` building the UI (the panels' frame) before this frame's ticks were handed to the helper. In the game the UI costs next to nothing;
+    /// here a panel, a selection or a followed bibite can cost milliseconds every frame, and the ticks' room lost them, which does not make those frames any
+    /// quicker (SPEC-040 etapa 4: the ticks per second fell when a panel opened).
+    pub fn note_ui_time(&mut self, secs: f64) {
+        self.ui_before_dispatch += secs.max(0.0);
     }
 
     /// Hands this frame's owed ticks to the helper thread (see [`crate::tick_overlap`]), to run while the frame is drawn and
@@ -3032,6 +3027,7 @@ impl App {
             .model_overlap(finished.spent)
             .unwrap_or((beside, waited));
         self.note_overlap(beside, waited);
+        self.overlap_tick_secs += finished.spent;
         self.ticks_in_flight = false;
         let husk = std::mem::replace(&mut self.world, *finished.world);
         self.world_husk = Some(husk);
@@ -3089,28 +3085,25 @@ impl App {
     /// the minimum because its ticks and its drawing take turns, so fewer ticks mean quicker frames. Here the ticks run beside the drawing: when the frames of the
     /// window did not wait for them (the drawing and the display held the frame up, a window of 4K on a modest graphics card), fewer ticks would not make the
     /// frames quicker and only slowed the simulation down to a tenth, so the rule is asked as if the frame rate were twice the minimum: it takes nothing off the
-    /// time scale and raises it towards the target again. When the frames did wait for the ticks the measured frame rate goes to the rule as it is.
+    /// time scale and raises it towards the target again.
+    ///
+    /// The same holds when the frames did wait for the ticks but the ticks of a frame fit in a frame of the minimum (SPEC-042 etapa 4): the ticks' room already
+    /// stops a frame's batch at `1 / min_fps`, so frames under the minimum were made slow by something else (a panel, a stall of the machine, the autosave), and
+    /// the rule answered every such half second by cutting the time scale in proportion (x80 to x20 at a quarter of the minimum), which then climbed back a
+    /// little every half second: the user's "spikes of x10, x20 and slowly back to x80". The measured frame rate goes to the rule as it is only when a frame's
+    /// ticks alone outlast a frame of the minimum (one tick longer than the room: fewer ticks, as in the game, are what makes the frames quicker).
     pub(super) fn frame_rate_for_governor(&mut self, present_fps: f32) -> f32 {
         let window = (self.wall_time - self.govern_since).max(1e-3);
         let batches = std::mem::take(&mut self.overlap_batches);
         let waited = std::mem::take(&mut self.overlap_wait_secs);
-        let ui = std::mem::take(&mut self.ui_secs);
+        let tick_secs = std::mem::take(&mut self.overlap_tick_secs);
         self.govern_since = self.wall_time;
-        // The frames as they would have been without the UI's work: the rule slows the simulation for frames its ticks make slow, not for a panel.
-        let ui = ui.min(0.9 * window);
-        let present_fps = if ui > 0.0 && present_fps > 0.0 {
-            (f64::from(present_fps) * window / (window - ui)) as f32
-        } else {
-            present_fps
-        };
         let minimum = self.prefs.min_fps as f32;
-        if !legacy_pacing()
-            && batches > 0
-            && minimum >= 1.0
-            && present_fps < minimum
-            && waited < 0.05 * window
-        {
-            return 2.0 * minimum;
+        if !legacy_pacing() && batches > 0 && minimum >= 1.0 && present_fps < minimum {
+            let ticks_fit = tick_secs / f64::from(batches) <= 1.0 / f64::from(minimum);
+            if waited < 0.05 * window || ticks_fit {
+                return 2.0 * minimum;
+            }
         }
         present_fps
     }
