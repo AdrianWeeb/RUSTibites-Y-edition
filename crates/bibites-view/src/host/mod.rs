@@ -4,6 +4,8 @@ mod button_guard;
 mod cli;
 mod headless;
 mod key_repeat;
+mod menu_repaint;
+mod menu_text;
 #[cfg(test)]
 mod tests;
 mod window;
@@ -67,6 +69,12 @@ struct FrameLog {
     pub(super) autosaves: u32,
     pub(super) to_contents_max: f64,
     pub(super) save_picture_max: f64,
+    /// Menu textures rebuilt in the second (`build_menu_texture`), and the time they took.
+    pub(super) menu_builds: u32,
+    pub(super) menu_build: std::time::Duration,
+    /// Text-key events the system sent in the second (first presses and auto-repeats), and how many of them reached a field (one per key per frame).
+    pub(super) key_events: u32,
+    pub(super) key_applied: u32,
 }
 
 impl FrameLog {
@@ -89,7 +97,23 @@ impl FrameLog {
             autosaves: 0,
             to_contents_max: 0.0,
             save_picture_max: 0.0,
+            menu_builds: 0,
+            menu_build: std::time::Duration::ZERO,
+            key_events: 0,
+            key_applied: 0,
         }
+    }
+
+    /// Notes one rebuilt menu texture and what it cost.
+    fn note_menu_build(&mut self, took: std::time::Duration) {
+        self.menu_builds += 1;
+        self.menu_build += took;
+    }
+
+    /// Notes the text keys of this frame (events from the system, presses the fields saw).
+    fn note_keys(&mut self, (events, applied): (u32, u32)) {
+        self.key_events += events;
+        self.key_applied += applied;
     }
 
     /// Notes one frame: its length (`get_frame_time`, the clock the viewer's time keeper runs on) and the ticks counted in it.
@@ -161,7 +185,7 @@ impl FrameLog {
         let primitives = scene.primitives.len();
         let dots = scene.dots.len();
         eprintln!(
-            "frame log: {:.1} fps over {} frames | ms/frame: advance {:.2} ({:.1} ticks/frame), scene {:.2}, draw scene {:.2}, ui {:.2}, present {:.2}, join {:.2} | {primitives} primitives ({atlas_switches} atlas switches) + {dots} dots, {pellets} pellets, {bibites} bibites | time panel: {:.0} fps / {:.0} tps / sim-real x{:.2} (counted here: {:.1} ticks/s) | route {route}: longest frame {:.1} ms ({} ticks), busiest frame {} ticks ({:.1} ms){autosave}",
+            "frame log: {:.1} fps over {} frames | ms/frame: advance {:.2} ({:.1} ticks/frame), scene {:.2}, draw scene {:.2}, ui {:.2}, present {:.2}, join {:.2} | {primitives} primitives ({atlas_switches} atlas switches) + {dots} dots, {pellets} pellets, {bibites} bibites | time panel: {:.0} fps / {:.0} tps / sim-real x{:.2} (counted here: {:.1} ticks/s) | route {route}: longest frame {:.1} ms ({} ticks), busiest frame {} ticks ({:.1} ms){autosave} | menu rebuilds {} ({:.2} ms total), text keys {} from the system / {} applied",
             frames / elapsed.as_secs_f64(),
             self.frames,
             ms(self.advance),
@@ -179,6 +203,10 @@ impl FrameLog {
             self.longest_frame_ticks,
             self.busiest_frame_ticks,
             self.busiest_frame * 1000.0,
+            self.menu_builds,
+            self.menu_build.as_secs_f64() * 1000.0,
+            self.key_events,
+            self.key_applied,
         );
         *self = Self {
             enabled: true,

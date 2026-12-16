@@ -313,8 +313,18 @@ impl<'a> Raster<'a> {
             if color[3] == 255 {
                 span.fill(color);
             } else {
+                // `blend_over` is a pure function of (destination, colour): a flat backdrop over a flat backdrop is the same answer for every pixel,
+                // so the last one is reused while the destination does not change (SPEC-040, D3; same bytes as blending each pixel).
+                let mut last: Option<(Rgba, Rgba)> = None;
                 for pixel in span {
-                    blend_over(pixel, color);
+                    match last {
+                        Some((from, to)) if from == *pixel => *pixel = to,
+                        _ => {
+                            let from = *pixel;
+                            blend_over(pixel, color);
+                            last = Some((from, *pixel));
+                        }
+                    }
                 }
             }
         }
@@ -1731,4 +1741,40 @@ pub(super) fn distance_to_segment_sq(point: Vec2, a: Vec2, b: Vec2) -> f32 {
     let t = ((point - a).dot(ab) / length_sq).clamp(0.0, 1.0);
     let closest = a + ab * t;
     (point - closest).length_sq()
+}
+
+#[cfg(test)]
+mod fill_tests {
+    use super::*;
+
+    /// SPEC-040 D3: reusing the last blend over a run of equal pixels gives the bytes that blending each pixel gives, for runs, jumps and every kind of alpha.
+    #[test]
+    fn a_translucent_fill_matches_blending_each_pixel() {
+        let (width, height) = (97_u32, 5_u32);
+        let mut raster = Raster::new(width, height, 1.0, &[]);
+        for (index, pixel) in raster.pixels.iter_mut().enumerate() {
+            let band = (index / 11) % 7;
+            *pixel = match band {
+                0 => [0, 0, 0, 0],
+                1 => [200, 30, 90, 255],
+                2 => [200, 30, 90, 255],
+                3 => [10, 250, 40, 128],
+                4 => [(index % 256) as u8, 7, 99, 77],
+                5 => [255, 255, 255, 1],
+                _ => [3, 3, 3, 254],
+            };
+        }
+        for color in [[12, 34, 56, 100], [255, 0, 0, 1], [0, 0, 0, 254]] {
+            let mut expected = raster.pixels.clone();
+            for y in 1..4_usize {
+                for x in 3..90_usize {
+                    blend_over(&mut expected[y * width as usize + x], color);
+                }
+            }
+            let mut filled = Raster::new(width, height, 1.0, &[]);
+            filled.pixels.clone_from(&raster.pixels);
+            filled.fill_visible(3, 1, 90, 4, color);
+            assert_eq!(filled.pixels, expected, "colour {color:?}");
+        }
+    }
 }

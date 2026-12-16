@@ -1018,13 +1018,12 @@ pub(super) fn run_window(
                 let live = !hosted;
                 let mut action = menu::MenuAction::None;
                 if live && state.color_picker_open() {
-                    while let Some(ch) = get_char_pressed() {
-                        if state.color_picker_type(ch) {
-                            menu_dirty = true;
-                        }
-                    }
-                    if key_repeat::key_pressed(KeyCode::Backspace) && state.color_picker_backspace()
-                    {
+                    let mut picker = menu_text::ColorPickerTarget {
+                        state,
+                        changed: false,
+                    };
+                    menu_text::apply_edits(&mut picker, &key_repeat::frame_edits(), false);
+                    if picker.changed {
                         menu_dirty = true;
                     }
                 }
@@ -1225,48 +1224,32 @@ pub(super) fn run_window(
                         state.editor_release();
                     }
                     if state.editor_typing() {
-                        while let Some(character) = get_char_pressed() {
-                            state.editor_type(character);
+                        let shift =
+                            is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
+                        let ctrl =
+                            is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl);
+                        // Every typed character and key repeat of the frame, in arrival order (SPEC-040, D2).
+                        if menu_repaint::editor_text_frame(
+                            state,
+                            &key_repeat::frame_edits(),
+                            shift,
+                            get_frame_time(),
+                        ) {
                             menu_dirty = true;
                         }
-                        if key_repeat::key_pressed(KeyCode::Backspace) {
-                            state.editor_backspace();
-                            menu_dirty = true;
-                        }
-                        if (is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl))
-                            && is_key_pressed(KeyCode::V)
-                        {
+                        if ctrl && is_key_pressed(KeyCode::V) {
                             if let Some(text) = miniquad::window::clipboard_get() {
                                 state.editor_paste(&text);
                                 menu_dirty = true;
                             }
                         }
-                        if state.editor_tick(get_frame_time()) {
+                        if ctrl && is_key_pressed(KeyCode::A) {
+                            state.editor_caret_key(
+                                Some(value_edit::CaretKey::SelectAll),
+                                false,
+                                shift,
+                            );
                             menu_dirty = true;
-                        }
-                        {
-                            use value_edit::CaretKey;
-                            let shift =
-                                is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift);
-                            let ctrl = is_key_down(KeyCode::LeftControl)
-                                || is_key_down(KeyCode::RightControl);
-                            let key = [
-                                (KeyCode::Left, CaretKey::Left),
-                                (KeyCode::Right, CaretKey::Right),
-                                (KeyCode::Home, CaretKey::Home),
-                                (KeyCode::End, CaretKey::End),
-                            ]
-                            .into_iter()
-                            .find(|(code, _)| key_repeat::key_pressed(*code))
-                            .map(|(_, key)| key)
-                            .or_else(|| {
-                                (ctrl && is_key_pressed(KeyCode::A)).then_some(CaretKey::SelectAll)
-                            });
-                            let delete = key_repeat::key_pressed(KeyCode::Delete);
-                            if key.is_some() || delete {
-                                state.editor_caret_key(key, delete, shift);
-                                menu_dirty = true;
-                            }
                         }
                         if is_key_pressed(KeyCode::Tab) {
                             state.editor_next_field();
@@ -1298,6 +1281,7 @@ pub(super) fn run_window(
                     }
                 }
                 if menu_dirty || menu_texture.is_none() {
+                    let build_started = std::time::Instant::now();
                     if let Some(themed) = themed.as_mut() {
                         (menu_texture, menu_tips) = match build_menu_texture(
                             state,
@@ -1310,6 +1294,7 @@ pub(super) fn run_window(
                             None => (None, Vec::new()),
                         };
                     }
+                    frame_log.note_menu_build(build_started.elapsed());
                     menu_dirty = false;
                 }
                 clear_background(BLACK);
@@ -1469,13 +1454,12 @@ pub(super) fn run_window(
                     overlay_dirty = true;
                 }
                 if state.color_picker_open() {
-                    while let Some(ch) = get_char_pressed() {
-                        if state.color_picker_type(ch) {
-                            overlay_dirty = true;
-                        }
-                    }
-                    if key_repeat::key_pressed(KeyCode::Backspace) && state.color_picker_backspace()
-                    {
+                    let mut picker = menu_text::ColorPickerTarget {
+                        state,
+                        changed: false,
+                    };
+                    menu_text::apply_edits(&mut picker, &key_repeat::frame_edits(), false);
+                    if picker.changed {
                         overlay_dirty = true;
                     }
                     if is_key_pressed(KeyCode::Escape) {
@@ -1816,6 +1800,7 @@ pub(super) fn run_window(
                     }
                 }
                 if overlay_dirty || overlay_texture.is_none() {
+                    let build_started = std::time::Instant::now();
                     overlay_texture = build_menu_texture(
                         state,
                         themed,
@@ -1824,6 +1809,7 @@ pub(super) fn run_window(
                         &app.previews,
                     )
                     .map(|(texture, _)| texture);
+                    frame_log.note_menu_build(build_started.elapsed());
                     overlay_dirty = false;
                 }
                 if let Some(texture) = overlay_texture.as_ref() {
@@ -1871,6 +1857,7 @@ pub(super) fn run_window(
             } else {
                 "loop"
             };
+            frame_log.note_keys(key_repeat::frame_counts());
             frame_log.report(app.drawn_scene(), pellets, bibites, &app.time_keeper, route);
         }
     });
