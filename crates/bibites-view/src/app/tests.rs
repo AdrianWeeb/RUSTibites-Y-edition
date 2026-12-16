@@ -1098,3 +1098,25 @@ fn a_stalled_frame_does_not_cut_the_time_scale_when_the_ticks_fit() {
         );
     }
 }
+
+/// SPEC-041 etapa 2, the user's report: corpses counted in the save panel's "Number of Bibites". `SaveGamePanel.OpenPanel` shows `BibiteTracker.bibites.Count +
+/// eggs.Count`, and `BibiteBody.Die` takes the bibite out of the tracker while its corpse stays in the world.
+#[test]
+fn the_save_panel_does_not_count_corpses_as_bibites() {
+    let mut app = App::new(synthetic(9_041, 12), Vec2::new(800.0, 600.0), None);
+    let ids: Vec<_> = app.world.bibites.iter().map(|(id, _)| id).take(4).collect();
+    for id in ids {
+        assert!(app.world.kill_bibite(id));
+    }
+    app.world.step_death_resolution();
+    let corpses = app
+        .world
+        .bibites
+        .iter()
+        .filter(|(_, record)| record.body.dead)
+        .count();
+    assert_eq!(corpses, 4, "the killed bibites stay as corpses");
+    let live = app.world.bibites.len() - corpses;
+    let panel = crate::save_panel::SavePanel::open(&app);
+    assert_eq!(panel.bibites, live + app.world.eggs.len());
+}
