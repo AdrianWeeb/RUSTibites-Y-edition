@@ -41,7 +41,7 @@ Tests sintéticos (sin `testdata/`), cada uno fallando antes y pasando después:
 | 1 | Auditoría: instrumentar fases por editor abierto y teclas SO vs aplicadas; tests T1/T2/T3 que reproducen el fallo; tabla «antes» en el registro | `ef0f428` |
 | 2 | Corrección de la entrada de texto (D2): contador de repeticiones por tecla, ráfagas de caracteres, T1/T2/T4 en verde (menús: editor y selector de color; paneles en mundo, ver registro) | `6802cc4` |
 | 3 | Corrección del repintado (D3) y del coste de `ui`/`present` al abrir editores, según lo medido en la etapa 1; T3/T6 | `7d02dfe` |
-| 4 | (Alcance reescrito el 2026-12-16 con aprobación del usuario) tps que caen al abrir paneles (settings animator, parámetros de la simulación, panel del bibite) o seguir un bibite: causa en el código y corrección | ver registro |
+| 4 | (Alcance reescrito el 2026-12-16 con aprobación del usuario) tps que caen al abrir paneles (settings animator, parámetros de la simulación, panel del bibite) o seguir un bibite: causa en el código y corrección | `21d399c` |
 | 5 | Barrido de bugs de UI en los demás editores (foco, Tab, Escape, pegar, selección); cada hallazgo confirmado con su test | — |
 | 6 | Medición «después», cierre y documentación | — |
 

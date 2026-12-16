@@ -4,6 +4,8 @@ Una sección por hito, con sus specs y hashes. Método: `AGENTS.md`.
 
 ## Rendimiento
 
+- **SPEC-040, etapa 4 (corrección):** abrir paneles (settings animator, parámetros de la simulación, panel del bibite) o seguir un bibite ya no baja los tps: la regla de Minimum FPS y el hueco de los ticks solapados dejan de contar el tiempo de la UI. Commit `21d399c`.
+
 - **SPEC-023 LargeWorldPerformance (cerrada):** las ocho etapas se midieron y ninguna llegó al 10 % que exige D2; sin cambio de código de simulación. La caída de tps en sesiones largas no se reproduce en el CLI (≈190 000 ticks sin degradación); queda como hipótesis el gobernador de `Minimum FPS` del visor. Detalle en la spec. Commit `711d62a`.
 
 - **SPEC-036 TickCatchupBursts (reporte de usuario, cerrada sin corrección):** los picos de tps sin bajada de fps no se reprodujeron: los tps se ven estables en la máquina del usuario, así que D2 impide tocar el ritmo de ticks. Queda `RUSTIBITES_LOG_FRAMES` ampliado (vía de ticks, cuadro más largo y con más ticks, coste de `to_contents` y `save_picture` en el autoguardado) y un test con reloj modelo que reproduce el mecanismo candidato (un cuadro de 0,2 s deja una ráfaga que una ventana del panel lee hasta +20 tps sobre el objetivo). Sin cambios en `bibites-core`. Commits `fd9ab5a` y `05edd4f`.
