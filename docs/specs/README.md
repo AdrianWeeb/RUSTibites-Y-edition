@@ -2,7 +2,7 @@
 
 Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`template/SPEC-000-Template.md`](template/SPEC-000-Template.md).
 
-**Foco actual:** sin spec activa. `SPEC-001`–`SPEC-039` cerradas. Una etapa o spec por chat.
+**Foco actual:** `SPEC-042` (etapa 1); `SPEC-040` sigue en curso en su rama. Aprobadas en cola: `SPEC-042` (primero), `SPEC-041`, `SPEC-043`. `SPEC-001`–`SPEC-039` cerradas. Una etapa o spec por chat.
 
 | Spec | Título | Estado | Ítem de `PARITY_REMAINING.md` |
 |---|---|---|---|
@@ -45,6 +45,9 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-037](SPEC-037-TickThroughputBaseline.md) | TickThroughputBaseline | cerrada | — (petición del usuario: máximo tps estable y determinista) |
 | [SPEC-038](SPEC-038-TesterTextAndOrganHover.md) | TesterTextAndOrganHover | cerrada | `916b821` (reportes de tester: iconos de órganos, etiqueta de spawner, edición de texto, animador) |
 | [SPEC-039](SPEC-039-CanvasAnchoredPanels.md) | CanvasAnchoredPanels | cerrada | — (reporte del usuario: la GUI falla con otras resoluciones y aspect ratios) |
+| [SPEC-041](SPEC-041-CorpseTpsAudit.md) | CorpseTpsAudit | aprobada | — (reporte del usuario: los cadáveres se comen los tps) |
+| [SPEC-042](SPEC-042-TpsConsistencyAndRunProfile.md) | TpsConsistencyAndRunProfile | aprobada | — (reporte del usuario: tps inconsistentes y receta de ejecución) |
+| [SPEC-043](SPEC-043-OpenSaveFolderMenus.md) | OpenSaveFolderMenus | aprobada | — (reporte del usuario: no abre carpetas de saves desde varios menús) |
 
 UI-P1-4 (informes de testers sin reproducir) sigue sin spec propia: SPEC-022 no encontró datos de reproducción; se abre cuando los haya.
 
