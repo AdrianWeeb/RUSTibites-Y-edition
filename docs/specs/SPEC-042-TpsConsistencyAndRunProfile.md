@@ -25,7 +25,7 @@ Separar «algo se come los tps» de «lo estoy ejecutando mal». Dos partes:
 ## 4. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Receta estándar + aviso de perfil en el visor; medir si `debug` vs `release` explica la inconsistencia | `HASH1` |
+| 1 | Receta estándar + aviso de perfil en el visor; medir si `debug` vs `release` explica la inconsistencia | `fc66fed` |
 | 2 | Registro de tps por ventana en partidas largas; localizar la varianza | — |
 | 3 | Corrección de lo atribuido (o spec propia si es grande) | — |
 | 4 | Cierre y documentación | — |
@@ -55,6 +55,8 @@ Lectura:
 - En el **simulador** `debug` pierde ~5–10 % de tps (opt-level 1 en el workspace, 2 en dependencias), no el factor «varias veces» que se suponía. **No explica** la inconsistencia: con mundos sin pellets la dispersión entre repeticiones del mismo binario (±6 %) es parecida a la diferencia entre perfiles.
 - Con `--preset rich` la dispersión entre repeticiones del **mismo** binario es enorme (14→26 tps en `perf`, 6→68 en `debug`, p99 de tick 25–300 ms): la inconsistencia aparece sin ventana, sin UI y sin `debug`. Eso apunta a la fuente en el mundo con pellets (SPEC-041/etapa 2), no al perfil.
 - No medido: coste de dibujo/UI del **visor** en `debug` (necesita ventana con GPU, no disponible en una sesión automática). El `frames.log` de SPEC-040 trae `join` 27–29 ms por ~1.9 ticks (≈ 14 ms/tick con 4100 bibites y 1480 pellets) y `ui 0.5 ms`, `present 1.8 ms`: nada en esas líneas delata el perfil (el arranque no registraba perfil; la línea `build:` es nueva). Como el simulador pierde ≤ 10 % en `debug`, aunque ese log saliera de `debug`, el `join` (que domina) no se infla de forma relevante; **no se anota advertencia en SPEC-040**.
+
+Etapa 1 cerrada con el commit `fc66fed` (`check.ps1` exit 0).
 
 ### Conclusión de la etapa 1
 `debug` frente a `release/perf` **no explica** la inconsistencia de tps (≤ ~10 % en el simulador). Se entrega igualmente la receta estándar (`docs/PROFILING.md`, «Standard run») y la línea de arranque `build: ...; ticks: ...` con aviso de `debug`. La varianza (repeticiones de `rich` con 2x–10x entre sí) pasa a la etapa 2.
