@@ -2942,6 +2942,19 @@ impl App {
     /// The window calls this when it begins a frame (after [`App::join_overlapped_ticks`]).
     pub fn begin_frame(&mut self) {
         self.frame_started = Some(std::time::Instant::now());
+        self.ui_before_dispatch = 0.0;
+    }
+
+    /// The window spent `secs` on the UI this frame (building the panels' frame, drawing it, painting a menu). In the game the UI costs next to nothing; here a
+    /// panel, a selection, a followed bibite or a menu over the world can cost milliseconds every frame, and the minimum-FPS rule answered by slowing the
+    /// simulation, which does not make those frames any quicker (SPEC-040 etapa 4: the ticks per second fell when a panel opened). `before_dispatch`: the work
+    /// came before the frame's ticks were handed to the helper.
+    pub fn note_ui_time(&mut self, secs: f64, before_dispatch: bool) {
+        let secs = secs.max(0.0);
+        self.ui_secs += secs;
+        if before_dispatch {
+            self.ui_before_dispatch += secs;
+        }
     }
 
     /// Hands this frame's owed ticks to the helper thread (see [`crate::tick_overlap`]), to run while the frame is drawn and
@@ -2960,9 +2973,12 @@ impl App {
         // The player's minimum FPS allows a frame `1 / min_fps` seconds. What the frame did before this point (input, the UI's
         // routing, the display list, the UI) is serial with the ticks; the drawing and the wait for the display run beside them,
         // so only the first is taken off the room.
-        let before = self
+        // The UI built before this point is not taken off the room (SPEC-040 etapa 4): fewer ticks would not make it any quicker.
+        let before = (self
             .frame_started
-            .map_or(0.0, |started| started.elapsed().as_secs_f64());
+            .map_or(0.0, |started| started.elapsed().as_secs_f64())
+            - std::mem::take(&mut self.ui_before_dispatch))
+        .max(0.0);
         // A frame whose drawing and display take longer than that (`overlap_hidden`) has the ticks for as long as they last: they run beside it and
         // hold nothing up, and a window that is slow to draw (4K) must not get the simulation less than a small one.
         let room = (self.prefs.min_fps >= 1).then(|| {
@@ -3078,7 +3094,15 @@ impl App {
         let window = (self.wall_time - self.govern_since).max(1e-3);
         let batches = std::mem::take(&mut self.overlap_batches);
         let waited = std::mem::take(&mut self.overlap_wait_secs);
+        let ui = std::mem::take(&mut self.ui_secs);
         self.govern_since = self.wall_time;
+        // The frames as they would have been without the UI's work: the rule slows the simulation for frames its ticks make slow, not for a panel.
+        let ui = ui.min(0.9 * window);
+        let present_fps = if ui > 0.0 && present_fps > 0.0 {
+            (f64::from(present_fps) * window / (window - ui)) as f32
+        } else {
+            present_fps
+        };
         let minimum = self.prefs.min_fps as f32;
         if !legacy_pacing()
             && batches > 0

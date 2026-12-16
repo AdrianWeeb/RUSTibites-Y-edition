@@ -999,3 +999,58 @@ fn vanilla_slow_motion_ticks_beside_the_drawing_are_the_loops_ticks() {
         beside.time_keeper.tps()
     );
 }
+
+/// One frame of a model machine whose UI (an open panel, a selected or followed bibite, a menu over the world) costs `ui` seconds before the frame's ticks are
+/// handed over, as the window does it: the UI is built from the world first, then the ticks run beside the drawing.
+fn model_window_frame_with_ui(app: &mut App, frame_dt: f64, beside: f64, ui: f64) -> f64 {
+    app.model_beside_secs = Some(beside);
+    app.advance(frame_dt as f32);
+    app.begin_frame();
+    app.frame_started =
+        std::time::Instant::now().checked_sub(std::time::Duration::from_secs_f64(ui));
+    app.note_ui_time(ui, true);
+    app.dispatch_overlapped_ticks();
+    app.join_overlapped_ticks();
+    ui + beside.max(app.last_tick_secs)
+}
+
+fn model_window_speed_with_ui(app: &mut App, frames: usize, beside: f64, ui: f64) -> f64 {
+    let (mut dt, mut time) = (0.01_f64, 0.0_f64);
+    let (mut ticks_then, mut time_then) = (0_u64, 0.0_f64);
+    for frame in 0..frames {
+        if frame == frames / 2 {
+            (ticks_then, time_then) = (app.sim_ticks, time);
+        }
+        dt = model_window_frame_with_ui(app, dt, beside, ui);
+        time += dt;
+    }
+    let fixed = f64::from(app.world.settings.fixed_dt());
+    (app.sim_ticks - ticks_then) as f64 * fixed / (time - time_then)
+}
+
+/// SPEC-040 etapa 4, the user's report: the ticks per second fell when a panel opened (settings animator, simulation settings, the bibite's panel) or the camera
+/// followed a bibite. Those cost the UI milliseconds every frame, and the minimum-FPS rule slowed the simulation for frames the ticks did not make slow (and the
+/// ticks' room lost the UI's time). With the UI's time left out, a costly UI takes nothing off the time scale.
+#[test]
+fn an_open_panel_does_not_slow_the_simulation_down() {
+    // 4 ms a tick and 3x asked for: 0.36 s of ticks in every second, well within reach.
+    let mut plain = overlap_app(9_040, 40, true, 0.004, 15);
+    plain.set_target_speed(3.0);
+    let without = model_window_speed_with_ui(&mut plain, 1_200, 0.01, 0.0);
+    for ui in [0.005_f64, 0.03, 0.06] {
+        let mut app = overlap_app(9_040, 40, true, 0.004, 15);
+        app.set_target_speed(3.0);
+        let with = model_window_speed_with_ui(&mut app, 1_200, 0.01, ui);
+        assert!(
+            with > 0.9 * without,
+            "UI {} ms a frame: the simulation ran at x{with:.2} against x{without:.2} with nothing open",
+            ui * 1000.0
+        );
+        assert_eq!(
+            app.engine_speed(),
+            3.0,
+            "UI {} ms a frame: the time scale was lowered",
+            ui * 1000.0
+        );
+    }
+}

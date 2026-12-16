@@ -41,7 +41,7 @@ Tests sintéticos (sin `testdata/`), cada uno fallando antes y pasando después:
 | 1 | Auditoría: instrumentar fases por editor abierto y teclas SO vs aplicadas; tests T1/T2/T3 que reproducen el fallo; tabla «antes» en el registro | `ef0f428` |
 | 2 | Corrección de la entrada de texto (D2): contador de repeticiones por tecla, ráfagas de caracteres, T1/T2/T4 en verde (menús: editor y selector de color; paneles en mundo, ver registro) | `6802cc4` |
 | 3 | Corrección del repintado (D3) y del coste de `ui`/`present` al abrir editores, según lo medido en la etapa 1; T3/T6 | `7d02dfe` |
-| 4 | Contención con los ticks solapados (`join`): solo si la medición lo atribuye a la UI; T5 | — |
+| 4 | (Alcance reescrito el 2026-12-16 con aprobación del usuario) tps que caen al abrir paneles (settings animator, parámetros de la simulación, panel del bibite) o seguir un bibite: causa en el código y corrección | ver registro |
 | 5 | Barrido de bugs de UI en los demás editores (foco, Tab, Escape, pegar, selección); cada hallazgo confirmado con su test | — |
 | 6 | Medición «después», cierre y documentación | — |
 
@@ -83,3 +83,8 @@ Lectura de `frames.log` (evidencia previa, sin contadores de menú): en el mundo
 - T6 `the_editors_repaint_stays_inside_its_budget`: mínimo de 15 repintados ≤ 80 ms (la medición «antes» en release; no se relaja). Es un presupuesto de reloj: dentro del gate (770 tests en paralelo) midió 648 ms y con el perfil de test 85–140 ms, así que va `#[ignore]` y se ejecuta solo: `cargo test --release -p bibites-view the_editors_repaint -- --ignored`. Necesita los assets extraídos (locales). Resultado de cierre de etapa: ver línea «T6» más abajo.
 
 **Pendiente (no confirmado):** quedan 23 ms en imágenes y 14 ms en nine-slice por repintado; un repintado por regiones o una caché de la textura de fondo del editor sería el siguiente paso, pero cambia el contrato de `build_menu_texture` y no se hace aquí. Los editores en el mundo (`ui` ≈ 0.5 ms) no tienen coste que corregir.
+
+### Etapa 4 (2026-12-16): tps al abrir paneles o seguir un bibite
+- **Causa (leída en el código):** la regla de «Minimum FPS» (`TimeController.CheckMinFPS`, `time_keeper::min_fps_scale`) baja la escala de tiempo en proporción a los fps medidos, y el hueco de los ticks solapados (`dispatch_overlapped_ticks`) descontaba todo lo que el frame hizo antes del reparto. En el juego la UI no cuesta casi nada; aquí un panel, una selección o un bibite seguido reconstruyen el `UiFrame` cada frame (`ui_frame_cache_key` → `None`) y los menús sobre el mundo se pintan por software: ese coste bajaba los fps y la regla respondía bajando los tps, aunque menos ticks no hacen la UI más rápida.
+- **Corrección:** la ventana informa del tiempo de UI (`App::note_ui_time`: construcción y dibujo del `UiFrame`, repintado del menú superpuesto). `frame_rate_for_governor` le pasa a la regla los fps sin ese tiempo, y el hueco de los ticks no pierde la UI construida antes del reparto. Paridad: la regla sigue igual para lo que la hace actuar en el juego (ticks lentos). Faithful intacto: solo cambia cuántos ticks se piden por segundo real, no el estado por tick.
+- **Test:** `app::tests::an_open_panel_does_not_slow_the_simulation_down` (máquina modelo, 4 ms por tick, x3, UI de 5/30/60 ms por frame). Sin la corrección falla: x0,95 frente a x3,00 con 60 ms de UI; con ella, la escala se mantiene en x3.
