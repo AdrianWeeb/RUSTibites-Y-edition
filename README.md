@@ -64,11 +64,14 @@ and prints a warning on start. The standard run (profile, threads, tick mode, `M
 [`docs/PROFILING.md`](docs/PROFILING.md#standard-run-spec-042-the-one-recipe-to-play-and-to-measure).
 
 ```powershell
-# Open title/main menu
-cargo run --release -p bibites-view
+# Open title/main menu (release, all cores; the one normal way to play)
+powershell -ExecutionPolicy Bypass -File scripts\play.ps1
 
-# Load a save or scenario directly
-cargo run --release -p bibites-view -- testdata\real\Default.zip
+# Load a save or scenario directly (-Log, -Perf, -FastMath, -DryRun also available)
+powershell -ExecutionPolicy Bypass -File scripts\play.ps1 -Save testdata\real\Default.zip
+
+# Debug build, only for debugging (its tps do not count)
+powershell -ExecutionPolicy Bypass -File scripts\debug.ps1
 
 # Deterministic headless screenshot (no GPU/display required)
 cargo run --release -p bibites-view -- --screenshot target\viewer.png --frames 90
