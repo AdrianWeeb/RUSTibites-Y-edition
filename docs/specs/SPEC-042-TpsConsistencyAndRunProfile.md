@@ -60,3 +60,9 @@ Etapa 1 cerrada con el commit `fc66fed` (`check.ps1` exit 0).
 
 ### Conclusión de la etapa 1
 `debug` frente a `release/perf` **no explica** la inconsistencia de tps (≤ ~10 % en el simulador). Se entrega igualmente la receta estándar (`docs/PROFILING.md`, «Standard run») y la línea de arranque `build: ...; ticks: ...` con aviso de `debug`. La varianza (repeticiones de `rich` con 2x–10x entre sí) pasa a la etapa 2.
+
+### Lectura del código (2026-12-15, tras la medición)
+`bench --bibites 4000 --preset rich --repeat 1` (perf, 16 hilos): `physics` = 12.9 de 16.9 ms/tick (76 %); dentro, `solve` 24 %, `build-eggs+held` 21 % (2.7 ms con **0 huevos**), `x-order` 12.5 %, `bridge-after` 11 %. El tick completo va de 14 a 23 ms entre repeticiones del mismo binario, casi todo en `physics` (10–18 ms).
+- `build-eggs+held` (`crates/bibites-core/src/body/physics_bridge.rs`, lap `PhysBuildEggs` ~l. 1510) no mide solo huevos y agarres: entre `PhysBuildPellets` (l. 1187) y ese lap cae la **promoción de pellets dormidos** (`sleep.promote_overlapping`/`promote_slots`, `close_promoted`, mezcla en orden denso, ~l. 1218-1330). El informe del bench dice 1927 pellets promovidos al paso por tick frente a 93 que se duermen (9349 dormidos / 5127 despiertos de 14 475): la promoción en modo relajado arrastra pilas enteras, así que su coste depende de cuántos pellets toquen a un cuerpo ese tick, que varía con la partida.
+- `solve` (islas): 1352 islas con 6006 cuerpos por pasada; el reparto en el pool y el `pool tuner` (inline 26 ms frente a pool 15–17 ms, 5 sondeos) añaden otra fuente de variación entre ticks.
+- Candidatas para la etapa 2/3 (sin cambiar nada aún): (a) cuántos pellets se promueven por tick y su coste por fase en una partida larga; (b) si los sondeos del `pool tuner` (ticks inline de 26 ms) producen los picos de tps; (c) `x-order` con 14 000 cuerpos.
