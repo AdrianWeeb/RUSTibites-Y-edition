@@ -14,6 +14,7 @@ Una sección por hito, con sus specs y hashes. Método: `AGENTS.md`.
 ## Rendimiento
 
 - **SPEC-046 TickCostLevelDiagnostics (en curso), etapa 1:** el log por segundo (`RUSTIBITES_LOG_FRAMES=1`) añade, para el hilo que ticka y el de la ventana, CPU y tipo de núcleo (P/E) y reloj, y para el que ticka sus ticks y ms por tick, el modo del pool tuner con el coste por brazo y el coste por fase; vale para `loop`, `overlap` y `sim-thread`. `scripts\play.ps1 -Log -SimThread` lo lanza en el hilo de simulación. Crate nuevo `bibites-sysprobe` (sondas de solo lectura). Sin cambio de simulación (fingerprint idéntico). Commit `fc6badc`.
+- **SPEC-046 etapa 2:** `scripts\tick_cost_runs.ps1 -Runs N` (1-16, por defecto 4; `-Seconds`, `-SimThread`, `-Save`) repite N arranques del visor, cierra cada uno al terminar y resume por arranque µs por tick (y por bibite), núcleo P/E, modo del tuner y fases dominantes; marca «nivel alto» si supera 1,4 × la mediana de los demás. `-Analyze` resume logs existentes y `-DryRun` imprime los comandos. Pendiente: captura del usuario y etapa 3. Commit `9bd8ef1`.
 
 - **SPEC-044 TickBurstAfterStall (cerrada), etapa 1:** ritmo estable. Un cuadro trabado ya no deja una ráfaga de ticks (la deuda por cuadro se acota en las tres vías), `tick_cost` sube rápido y baja lento, los cuadros trabados no ensanchan el margen de las tandas y cada tick se cuenta cuando corrió. Commit `9e5a895`. Sin medir ganancia (D2).
 
