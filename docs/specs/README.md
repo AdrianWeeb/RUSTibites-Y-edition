@@ -2,7 +2,7 @@
 
 Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`template/SPEC-000-Template.md`](template/SPEC-000-Template.md).
 
-**Foco actual:** todo integrado en `develop` (2026-12-16). Siguiente: bloque «tps al abrir paneles y seguir bibites» (SPEC-040 etapa 4). En curso: `SPEC-040` (etapas 1-3), `SPEC-041` (etapa 1), `SPEC-042` (etapas 1-3); aprobada: `SPEC-043`. `SPEC-001`–`SPEC-039` cerradas. Una etapa o spec por chat.
+**Foco actual:** todo integrado en `develop` (2026-12-16). Siguiente: bloque 3, errores de interfaz (botones de abrir carpeta, recarga de la miniatura en «Save Scenario», escala 0,5 con la ventana maximizada). `SPEC-041` cerrada (2026-12-16). En curso: `SPEC-040` (etapas 1-4), `SPEC-042` (etapas 1-4); aprobada: `SPEC-043`. `SPEC-001`–`SPEC-039` cerradas. Una etapa o spec por chat.
 
 | Spec | Título | Estado | Ítem de `PARITY_REMAINING.md` |
 |---|---|---|---|
@@ -46,7 +46,7 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-038](SPEC-038-TesterTextAndOrganHover.md) | TesterTextAndOrganHover | cerrada | `916b821` (reportes de tester: iconos de órganos, etiqueta de spawner, edición de texto, animador) |
 | [SPEC-039](SPEC-039-CanvasAnchoredPanels.md) | CanvasAnchoredPanels | cerrada | — (reporte del usuario: la GUI falla con otras resoluciones y aspect ratios) |
 | [SPEC-040](SPEC-040-UiEditorAuditPerfAndTextInput.md) | UiEditorAuditPerfAndTextInput | en curso (etapas 1-3 hechas) | — (reporte del usuario: bajón de tps con las UI de edición y entrada de texto sin fluidez) |
-| [SPEC-041](SPEC-041-CorpseTpsAudit.md) | CorpseTpsAudit | en curso (etapas 1-4 y 6 hechas; 5 pendiente) | — (reporte del usuario: los cadáveres se comen los tps) |
+| [SPEC-041](SPEC-041-CorpseTpsAudit.md) | CorpseTpsAudit | cerrada | — (reporte del usuario: los cadáveres se comen los tps) |
 | [SPEC-042](SPEC-042-TpsConsistencyAndRunProfile.md) | TpsConsistencyAndRunProfile | en curso (etapas 1-3 hechas) | — (reporte del usuario: tps inconsistentes y receta de ejecución) |
 | [SPEC-043](SPEC-043-OpenSaveFolderMenus.md) | OpenSaveFolderMenus | aprobada | — (reporte del usuario: no abre carpetas de saves desde varios menús) |
 

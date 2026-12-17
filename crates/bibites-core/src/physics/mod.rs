@@ -1544,6 +1544,9 @@ pub struct PhysicsScratch {
     /// Which bodies a candidate pair names (only theirs need collider poses).
     pair_bodies: Vec<bool>,
     body_order: Vec<u32>,
+    /// Which boxes were valid when `body_order` was made: the order holds those only, so a box that became valid since (a body
+    /// back in the step, SPEC-041 etapa 5) means sorting from scratch.
+    order_valid: Vec<bool>,
     /// The boxes' minimum x by body index (the serial x order's sort keys).
     order_keys: Vec<f32>,
     /// `(minimum x in total order << 32) | body index` for the bodies that take part: the pooled x order sorts these.
@@ -1636,6 +1639,7 @@ impl PhysicsScratch {
             collider_poses: Vec::new(),
             pair_bodies: Vec::new(),
             body_order: Vec::new(),
+            order_valid: Vec::new(),
             order_keys: Vec::new(),
             sort_keys: Vec::new(),
             sweep_columns: SweepColumns::default(),
@@ -2483,6 +2487,18 @@ pub fn coast_free(body: &mut PhysicsBody, config: &PhysicsConfig, dt: f32) {
     body.rot = solved.rot;
     body.vel = solved.vel;
     body.ang_vel = solved.ang_vel;
+}
+
+/// What [`step`] does to the solver copy of a body that no pair, weld or grab holds (the closed form of `integrate_free`, with the step's
+/// own limits): the resting-corpse layer asks it whether a corpse is a fixed point of the step (SPEC-041 etapa 5).
+pub(crate) fn free_motion(mut solved: SolverBody, config: &PhysicsConfig, dt: f32) -> SolverBody {
+    integrate_free(
+        &mut solved,
+        config,
+        dt,
+        config.max_rotation_speed.to_radians(),
+    );
+    solved
 }
 
 /// The search for the pairs a mouth may grab runs on the pool from this many times `min_broadphase` candidate pairs (4,096 with the default

@@ -5733,6 +5733,77 @@ mod tests {
         }
     }
 
+    /// SPEC-041 etapa 5: corpses at rest left out of the step leave the world byte for byte as it is without the layer, serial and on the
+    /// pool, while the living wander among them and the corpses are pushed, moved, eaten and killed anew.
+    #[test]
+    fn resting_corpses_leave_the_world_as_it_would_be_without_the_layer() {
+        let build = |threads: usize, on: bool| {
+            let mut settings = default_settings();
+            settings.scenario.corpses_enabled = true;
+            let mut world = audit_world_with(160, settings);
+            world.set_parallel_gates(crate::sim::ParallelGates::EAGER);
+            world.set_threads(threads);
+            world.set_corpse_sleep(on);
+            let ids: Vec<BibiteId> = world.bibites.ids().collect();
+            for (index, id) in ids.into_iter().enumerate() {
+                if index % 2 == 0 {
+                    assert!(world.kill_bibite(id));
+                }
+            }
+            world.step_death_resolution();
+            // The dead lie still at once (a corpse that slides takes a thousand ticks to come to rest).
+            let ids: Vec<BibiteId> = world.bibites.ids().collect();
+            for id in ids {
+                if let Some(record) = world.bibites.get_mut(id)
+                    && record.is_corpse
+                {
+                    record.vel = Vec2::ZERO;
+                    record.ang_vel = 0.0;
+                }
+            }
+            world
+        };
+        let worlds = run_same_checkpoints(
+            vec![
+                ("without the layer".to_owned(), build(1, false)),
+                ("layer".to_owned(), build(1, true)),
+                ("layer, 8 threads".to_owned(), build(8, true)),
+            ],
+            12,
+            20,
+            |world, round| {
+                let ids: Vec<BibiteId> = world.bibites.ids().collect();
+                let mut corpse_number = 0usize;
+                for id in ids {
+                    let Some(record) = world.bibites.get_mut(id) else {
+                        continue;
+                    };
+                    if !record.is_corpse {
+                        if round == 6 && corpse_number % 3 == 0 {
+                            record.body.health.amount = -1.0;
+                        }
+                        continue;
+                    }
+                    corpse_number += 1;
+                    match (corpse_number + round) % 9 {
+                        0 if round % 2 == 1 => record.vel = Vec2::new(6.0, -4.0),
+                        4 if round % 3 == 2 => record.pos += Vec2::new(1.5, 0.0),
+                        7 if round % 4 == 3 => record.ang_vel = 0.8,
+                        _ => {}
+                    }
+                }
+            },
+        );
+        assert_eq!(worlds[0].1.corpse_sleep_stats().skipped, 0);
+        for (name, world) in &worlds[1..] {
+            let stats = world.corpse_sleep_stats();
+            assert!(
+                stats.skipped > 5_000 && stats.slept > 50 && stats.touched > 0 && stats.changed > 0,
+                "{name}: the layer hardly did anything: {stats:?}"
+            );
+        }
+    }
+
     /// SPEC-041 etapa 6: the resting-pellet layer's rule (pellets against bodies) counts the living only. A world of a few pellets and many
     /// corpses kept the layer off, and every pellet in the step, for as long as the corpses lasted.
     #[test]
