@@ -11,7 +11,9 @@ function Invoke-RustibitesViewer {
         [string]$Root,
         # SPEC-046 D4: close the viewer after this many seconds (0 = wait for the user) and write the frame log to -LogPath.
         [int]$Seconds = 0,
-        [string]$LogPath
+        [string]$LogPath,
+        # SPEC-046 D6: the time speed the window starts at (`--speed`; 0 = the viewer's default, x1).
+        [double]$Speed = 0
     )
 
     $ErrorActionPreference = "Stop"
@@ -30,6 +32,7 @@ function Invoke-RustibitesViewer {
     # SPEC-046 D1: the ticks run on the simulation thread. Otherwise the default mode, whatever the environment says.
     if ($SimThread) { $viewerArgs += "--sim-thread" }
     else { Remove-Item Env:\RUSTIBITES_SIM_THREAD -ErrorAction SilentlyContinue }
+    if ($Speed -gt 0) { $viewerArgs += @("--speed", $Speed.ToString([System.Globalization.CultureInfo]::InvariantCulture)) }
     if ($Save) { $viewerArgs += $Save }
     $cargoArgs += $viewerArgs
 
@@ -44,6 +47,7 @@ function Invoke-RustibitesViewer {
 
     $flags = @("profile=$Profile", "threads=0 (all cores)", $(if ($SimThread) { "ticks=simulation thread (--sim-thread)" } else { "ticks=default (no --sim-thread)" }))
     if ($FastMath) { $flags += "fast-math=ON" }
+    if ($Speed -gt 0) { $flags += "speed=x$Speed" }
     if ($Log) { $flags += "frame-log=$logFile" }
     if ($Save) { $flags += "save=$Save" }
     Write-Host ("launch: " + ($flags -join "; ")) -ForegroundColor Cyan

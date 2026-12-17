@@ -208,3 +208,16 @@ fn an_unquoted_path_with_spaces_is_an_error_and_not_a_silent_analysis() {
         stdout(&out)
     );
 }
+
+#[test]
+fn speed_reaches_the_viewer_command_only_when_given() {
+    let with = stdout(&script(&["-Runs", "2", "-Speed", "5", "-DryRun"]));
+    let commands: Vec<&str> = with
+        .lines()
+        .filter(|l| l.starts_with("dry-run: cargo "))
+        .collect();
+    assert_eq!(commands.len(), 2, "{with}");
+    assert!(commands.iter().all(|c| c.contains("--speed 5")), "{with}");
+    let without = stdout(&script(&["-Runs", "1", "-DryRun"]));
+    assert!(!without.contains("--speed"), "{without}");
+}
