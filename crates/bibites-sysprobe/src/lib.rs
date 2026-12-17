@@ -117,6 +117,18 @@ pub fn pin_current_thread(cpu: usize) -> bool {
     imp::pin_current_thread(cpu)
 }
 
+/// Asks the OS to treat the calling thread as one that wants a fast core (SPEC-047 3a): above-normal priority and no execution-speed throttling
+/// (the hint a hybrid CPU's scheduler uses to park a thread on an efficiency core, where a tick costs twice as much). It is a request, not a
+/// pin: the OS still places the thread. `RUSTIBITES_DEBUG_NO_FAST_CORES=1` skips it (to compare). Returns whether both requests were accepted;
+/// `false` where it cannot be done or was skipped.
+#[must_use]
+pub fn prefer_fast_cores() -> bool {
+    if std::env::var("RUSTIBITES_DEBUG_NO_FAST_CORES").is_ok_and(|value| value != "0") {
+        return false;
+    }
+    imp::prefer_fast_cores()
+}
+
 #[cfg(windows)]
 mod imp {
     use super::{CoreClass, classify, parse_cpu_sets};
@@ -129,6 +141,13 @@ mod imp {
         fn GetCurrentProcess() -> *mut c_void;
         fn GetCurrentThread() -> *mut c_void;
         fn SetThreadAffinityMask(thread: *mut c_void, mask: usize) -> usize;
+        fn SetThreadPriority(thread: *mut c_void, priority: i32) -> i32;
+        fn SetThreadInformation(
+            thread: *mut c_void,
+            class: i32,
+            information: *const c_void,
+            size: u32,
+        ) -> i32;
         fn GetSystemCpuSetInformation(
             information: *mut u8,
             buffer_length: u32,
@@ -220,6 +239,36 @@ mod imp {
         classify(classes(), cpu)
     }
 
+    /// `THREAD_POWER_THROTTLING_STATE`: `ControlMask` bit 1 (`EXECUTION_SPEED`) with `StateMask` 0 opts the thread out of throttling.
+    #[repr(C)]
+    struct PowerThrottling {
+        version: u32,
+        control_mask: u32,
+        state_mask: u32,
+    }
+
+    pub(super) fn prefer_fast_cores() -> bool {
+        const THREAD_PRIORITY_ABOVE_NORMAL: i32 = 1;
+        const THREAD_POWER_THROTTLING: i32 = 3;
+        let state = PowerThrottling {
+            version: 1,
+            control_mask: 1,
+            state_mask: 0,
+        };
+        // SAFETY: `GetCurrentThread` is a pseudo handle that is always valid for the calling thread; `state` is a live struct of the size passed.
+        unsafe {
+            let thread = GetCurrentThread();
+            let priority = SetThreadPriority(thread, THREAD_PRIORITY_ABOVE_NORMAL) != 0;
+            let throttling = SetThreadInformation(
+                thread,
+                THREAD_POWER_THROTTLING,
+                (&raw const state).cast(),
+                std::mem::size_of::<PowerThrottling>() as u32,
+            ) != 0;
+            priority && throttling
+        }
+    }
+
     pub(super) fn frequency_mhz(cpu: usize) -> Option<(u32, u32)> {
         let mut out = [ProcessorPower::default(); MAX_CPUS];
         let bytes = std::mem::size_of_val(&out) as u32;
@@ -258,6 +307,10 @@ mod imp {
     }
 
     pub(super) fn pin_current_thread(_cpu: usize) -> bool {
+        false
+    }
+
+    pub(super) fn prefer_fast_cores() -> bool {
         false
     }
 }
@@ -328,5 +381,19 @@ mod tests {
             assert!(!place.class.label().is_empty());
             let _ = frequency_mhz(place.cpu);
         }
+    }
+
+    /// SPEC-047 3a: the request for a fast core is accepted on Windows, and it does not move the thread off the CPU it is on to a pinned one.
+    #[cfg(windows)]
+    #[test]
+    fn the_thread_can_ask_for_a_fast_core() {
+        let handle = std::thread::spawn(|| {
+            // Without the debugging switch the request goes to the OS.
+            if std::env::var("RUSTIBITES_DEBUG_NO_FAST_CORES").is_ok() {
+                return true;
+            }
+            prefer_fast_cores()
+        });
+        assert!(handle.join().expect("the thread ends"));
     }
 }

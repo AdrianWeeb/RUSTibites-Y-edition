@@ -160,6 +160,8 @@ impl Drop for TickWorker {
 }
 
 fn worker(jobs: Receiver<Batch>, outcomes: Sender<Outcome>) {
+    // SPEC-047 3a: ask the OS to keep this thread off the efficiency cores of a hybrid CPU (a tick costs twice as much there).
+    let _ = bibites_sysprobe::prefer_fast_cores();
     while let Ok(batch) = jobs.recv() {
         let outcome = catch_unwind(AssertUnwindSafe(|| run_batch(batch)));
         if outcomes.send(outcome).is_err() {
