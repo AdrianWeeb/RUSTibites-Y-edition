@@ -1256,6 +1256,12 @@ impl World {
         self.pool_tuner.stats()
     }
 
+    /// Whether the next tick may not start a probe of the pool tuner (SPEC-044): the caller says it when that tick lands on a frame that is
+    /// already long. Which way a tick runs never changes what it computes, so this only moves the probe to a tick that can take it.
+    pub fn hold_pool_probes(&mut self, hold: bool) {
+        self.pool_tuner.hold_probes(hold);
+    }
+
     /// The way the world's ticks run between probes of the others: inline, or on the pool at a level (inline for a world that does not measure).
     #[must_use]
     pub fn pool_arm(&self) -> Arm {

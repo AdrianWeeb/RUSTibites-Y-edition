@@ -378,6 +378,8 @@ fn run(world: &mut World, shared: &Shared, assets: Option<&GameAssets>) {
         // than the time they are owed runs as fast as it can, and does not owe what it cannot run.
         let mut ticked = false;
         while accumulator >= fixed {
+            // Only the first tick of a burst may start a probe of the pool tuner (SPEC-044).
+            world.hold_pool_probes(ticked);
             world.tick();
             accumulator -= fixed;
             shared

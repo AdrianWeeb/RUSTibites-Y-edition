@@ -2872,6 +2872,8 @@ impl App {
                 if steps >= 1 && room.is_some_and(|room| spent + self.tick_cost > room) {
                     break;
                 }
+                // A probe of the pool tuner costs up to twice a tick: only the tick the frame owes anyway may start one (SPEC-044).
+                self.world.hold_pool_probes(steps >= 1);
                 let started = std::time::Instant::now();
                 self.world.tick();
                 self.step_autopan(self.world.settings.fixed_dt());

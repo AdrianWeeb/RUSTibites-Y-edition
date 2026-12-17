@@ -67,6 +67,8 @@ pub fn run_batch(batch: Batch) -> Finished {
         if ticks >= 1 && room.is_some_and(|room| spent + tick_cost > room) {
             break;
         }
+        // A probe of the pool tuner costs up to twice a tick: only the tick the frame owes anyway may start one (SPEC-044).
+        world.hold_pool_probes(ticks >= 1);
         let started = Instant::now();
         world.tick();
         let took = model_tick_secs.unwrap_or_else(|| started.elapsed().as_secs_f64());

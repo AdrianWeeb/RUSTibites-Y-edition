@@ -303,6 +303,8 @@ pub struct PoolTuner {
     /// The way that won its last probe and has to win another one (see the module's documentation).
     tentative: Option<usize>,
     probe: Option<Probe>,
+    /// Whether no probe may start (see [`PoolTuner::hold_probes`]); one that is running goes on.
+    hold: bool,
     /// The size metric the measurements are for (0: none yet).
     measured_size: usize,
     /// The incumbent's mean tick time the measurements are for (`None`: not measured yet since they began), in nanoseconds.
@@ -331,6 +333,7 @@ impl PoolTuner {
             backoff: [MIN_PERIOD; ARMS],
             tentative: None,
             probe: None,
+            hold: false,
             measured_size: 0,
             measured_mean: None,
             drift: None,
@@ -353,6 +356,13 @@ impl PoolTuner {
             stats.arm_ns[self.incumbent] = Some(mean);
         }
         stats
+    }
+
+    /// Whether the next tick may not start a probe (SPEC-044): a probe of another way costs up to twice what the incumbent's tick does, and the
+    /// caller says when that tick would land on a frame that is already long. A probe that has begun is not stopped (it would be measured
+    /// short), and the measurements go on with the incumbent; the probe is only put off to a tick that may take it.
+    pub fn hold_probes(&mut self, hold: bool) {
+        self.hold = hold;
     }
 
     /// The way the world runs between probes.
@@ -484,6 +494,7 @@ impl PoolTuner {
         let arm = if let Some(probe) = self.probe {
             probe.arm
         } else if self.steady.is_some()
+            && !self.hold
             && let Some(due) = self.due_arm()
         {
             self.probe = Some(Probe {
@@ -869,6 +880,28 @@ mod tests {
             bibites,
             bodies: bibites,
         }
+    }
+
+    #[test]
+    fn a_held_tuner_starts_no_probe_and_a_released_one_does() {
+        let mut tuner = PoolTuner::new(PRIOR);
+        let run = |tuner: &mut PoolTuner, ticks: u32, hold: bool| {
+            for _ in 0..ticks {
+                tuner.hold_probes(hold);
+                let choice = tuner.choose(size(2_000));
+                if choice.timed {
+                    tuner.record(if choice.arm == Arm::Inline {
+                        1_000_000
+                    } else {
+                        1_100_000
+                    });
+                }
+            }
+        };
+        run(&mut tuner, 600, true);
+        assert_eq!(tuner.stats().probes, 0, "a held tuner probes");
+        run(&mut tuner, 3_000, false);
+        assert!(tuner.stats().probes > 0, "a released tuner never probes");
     }
 
     #[test]
