@@ -1156,6 +1156,18 @@ impl World {
         self.bibite_scratch.pellet_sleep_stats()
     }
 
+    /// Tests: what the resting-corpse layer of the physics bridge did (SPEC-041 etapa 5).
+    #[cfg(test)]
+    pub(crate) fn corpse_sleep_stats(&self) -> crate::body::CorpseSleepStats {
+        self.bibite_scratch.corpse_sleep_stats()
+    }
+
+    /// Tests: lets the resting-corpse layer put corpses to sleep or not (SPEC-041 etapa 5).
+    #[cfg(test)]
+    pub(crate) fn set_corpse_sleep(&mut self, on: bool) {
+        self.bibite_scratch.set_corpse_sleep(on);
+    }
+
     /// Tests: lets the resting-pellet layer coast pellets or not (SPEC-041 etapa 4).
     #[cfg(test)]
     pub(crate) fn set_pellet_coasting(&mut self, on: bool) {

@@ -228,6 +228,10 @@ pub struct BibiteScratch {
     pub(super) sleep: PelletSleep,
     /// The coasting pellets due this tick (reused; see `pellet_sleep`).
     pub(super) coast_due: Vec<u32>,
+    /// The corpses at rest that the physics bridge keeps out of the step (see `corpse_sleep`).
+    pub(super) corpse_sleep: super::corpse_sleep::CorpseSleep,
+    /// Per dense position of the last build: whether the corpse there sleeps (`corpse_sleep::ASLEEP`) (reused).
+    pub(super) corpse_state: Vec<u8>,
     /// The step's contacts and triggers cut into rows per bibite, for the sweep after the step.
     pub(super) bridge: BridgeRows,
     /// Tests: `(viewer tag, target tag, snapshot)` of every mouth target a dense-order turn looked at, in order; a parallel
@@ -360,6 +364,18 @@ impl BibiteScratch {
     #[cfg(test)]
     pub(crate) fn set_pellet_coasting(&mut self, on: bool) {
         self.sleep.set_coasting(on);
+    }
+
+    /// Tests: what the resting-corpse layer of the physics bridge did.
+    #[cfg(test)]
+    pub(crate) fn corpse_sleep_stats(&self) -> super::corpse_sleep::CorpseSleepStats {
+        self.corpse_sleep.stats()
+    }
+
+    /// Tests: lets the resting-corpse layer put corpses to sleep or not.
+    #[cfg(test)]
+    pub(crate) fn set_corpse_sleep(&mut self, on: bool) {
+        self.corpse_sleep.off = !on;
     }
 
     /// Dense rank of the record `id` names (`u32::MAX` when it has no live record).

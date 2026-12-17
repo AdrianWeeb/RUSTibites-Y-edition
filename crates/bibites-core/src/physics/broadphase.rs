@@ -213,7 +213,16 @@ pub(super) fn sweep_broadphase(
                 .then(a.cmp(b))
         };
         let order = &mut scratch.body_order;
-        let mut sort_from_scratch = order.len() != boxes.len();
+        // The carried order holds the bodies whose boxes were valid then: it can be repaired only for the same bodies.
+        // (Elsewhere the order is emptied when it is not kept: its length must still be the number of those bodies.)
+        let same_bodies = scratch.order_valid.len() == boxes.len()
+            && scratch
+                .order_valid
+                .iter()
+                .zip(boxes.iter())
+                .all(|(was, entry)| *was == entry.valid)
+            && order.len() == boxes.iter().filter(|entry| entry.valid).count();
+        let mut sort_from_scratch = !same_bodies;
         if !sort_from_scratch {
             // Insertion sort: positions move a little per tick, so this is ~O(n). If the carried order turns out to be far
             // from sorted (the bodies behind the indices changed) it gives up and sorts from scratch instead of going
@@ -239,6 +248,10 @@ pub(super) fn sweep_broadphase(
             order.clear();
             order.extend((0..boxes.len() as u32).filter(|index| boxes[*index as usize].valid));
             order.sort_unstable_by(by_x);
+            scratch.order_valid.clear();
+            scratch
+                .order_valid
+                .extend(boxes.iter().map(|entry| entry.valid));
         }
         for index in order.iter() {
             let body_index = *index as usize;
