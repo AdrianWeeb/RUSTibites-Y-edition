@@ -2409,6 +2409,47 @@ mod tests {
         );
     }
 
+    /// SPEC-044 D1: holding the pool tuner's probes only moves them to other ticks; what the world computes does not change.
+    #[test]
+    fn holding_pool_probes_leaves_the_world_bit_identical() {
+        use crate::brain::Brain;
+        use crate::genome::{Genome, GenomeMeta};
+        use crate::settings::{BibiteSpawn as SettingsSpawn, SpawnType};
+
+        fn fresh() -> World {
+            let mut world =
+                World::new(default_settings(), scenario_with_zone_group(), 77).expect("world");
+            world.seed_scenario_world();
+            world.set_templates(vec![TemplateSource::new(
+                "starter",
+                Genome::starter(),
+                GenomeMeta::default(),
+                Brain::starter(),
+            )]);
+            world.bibite_spawns = vec![SettingsSpawn {
+                path: "starter".to_owned(),
+                minimum: 40,
+                spawn_type: SpawnType::Continuous,
+                ..SettingsSpawn::game_defaults()
+            }];
+            world.start_fresh_scenario_spawner();
+            world.set_threads(4);
+            world
+        }
+
+        let mut plain = fresh();
+        let mut held = fresh();
+        for tick in 0..600_u32 {
+            plain.tick();
+            held.hold_pool_probes(tick % 3 != 0);
+            held.tick();
+        }
+        assert_eq!(
+            crate::sim::state_fingerprint(&held),
+            crate::sim::state_fingerprint(&plain)
+        );
+    }
+
     #[test]
     #[ignore = "very long chunked resume (100k ticks); run manually"]
     fn checkpoint_100k_chunked_resume_matches_single_run() {

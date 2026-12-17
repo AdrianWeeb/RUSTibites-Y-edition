@@ -473,12 +473,12 @@ fn tps_readings_around_a_stall(overlap: bool, stall: f32, at: usize) -> (Vec<f32
     (readings, stalled_ticks, target)
 }
 
-/// SPEC-036 stage 1: the candidate mechanism, reproduced on the model clock (the viewer's own `advance`, no window, no `bibites-core` change).
-/// A frame that stalls `0.2 s` leaves `0.2 * engine / fixed_dt` ticks that the next `advance` pays in ONE frame, and when the time panel's 0.5 s
-/// window closes in between, that window reads above the target (here up to 20 tps over 60). A steady run never does. Stage 2 (D3) turns the
-/// second half of this test around: the burst is bounded and no window reads more than a tick over.
+/// SPEC-036 stage 1 modelled the mechanism (a frame that stalls `0.2 s` left `0.2 * engine / fixed_dt` ticks that were paid in ONE frame, and the time panel's
+/// 0.5 s window that closed in between read up to 20 tps over the target); SPEC-044 stage 1 bounds it: a stalled frame owes a couple of frames' worth of ticks
+/// (the time of the stall is lost, as in the game) and every tick is counted when it ran. A steady run never read over and still does not; no window reads
+/// more than a tick over, on the loop and on the ticks beside the drawing.
 #[test]
-fn a_stalled_frame_leaves_a_burst_that_a_time_panel_window_reads_above_the_target() {
+fn a_stalled_frame_leaves_no_burst_that_a_time_panel_window_reads_above_the_target() {
     for overlap in [false, true] {
         let (steady, _, target) = tps_readings_around_a_stall(overlap, 1.0 / 60.0, 240);
         let steady_peak = steady[60..].iter().copied().fold(0.0_f32, f32::max);
@@ -494,12 +494,13 @@ fn a_stalled_frame_leaves_a_burst_that_a_time_panel_window_reads_above_the_targe
             burst = burst.max(ticks);
         }
         assert!(
-            burst >= 10,
+            burst <= 6,
             "overlap {overlap}: the stalled frame ran {burst} ticks"
         );
+        // One tick in a window of half a second is 2 tps.
         assert!(
-            worst >= 10.0,
-            "overlap {overlap}: the worst window read only {worst} tps over the target"
+            worst <= 2.0,
+            "overlap {overlap}: the worst window read {worst} tps over the target"
         );
     }
 }
@@ -507,7 +508,10 @@ fn a_stalled_frame_leaves_a_burst_that_a_time_panel_window_reads_above_the_targe
 #[test]
 fn ticks_run_beside_the_drawing_are_the_ticks_the_loop_would_have_run() {
     let mut plain = overlap_app(9_010, 40, false, 0.010, 0);
+    // The model frames are the ordinary ones: they owe all of their time (SPEC-044 bounds only the frames far above the usual).
+    plain.frame_pace.adopt(0.05);
     let mut beside = overlap_app(9_010, 40, true, 0.010, 0);
+    beside.frame_pace.adopt(0.05);
     plain.set_target_speed(3.0);
     beside.set_target_speed(3.0);
     let mut handed = 0;
@@ -577,6 +581,8 @@ fn the_ticks_beside_the_drawing_get_the_frames_room_less_what_came_before_them()
     use std::time::{Duration, Instant};
     // A tick costs 20 ms; the minimum of 15 frames a second gives a frame 66.7 ms.
     let mut app = overlap_app(9_012, 40, true, 0.020, 15);
+    // The model frames are the ordinary ones: they owe all of their time (SPEC-044 bounds only the frames far above the usual).
+    app.frame_pace.adopt(0.25);
     app.set_target_speed(100.0);
     app.advance(0.25);
     assert!(!app.ticks_deferred, "no cost to go by yet");
@@ -1119,4 +1125,60 @@ fn the_save_panel_does_not_count_corpses_as_bibites() {
     let live = app.world.bibites.len() - corpses;
     let panel = crate::save_panel::SavePanel::open(&app);
     assert_eq!(panel.bibites, live + app.world.eggs.len());
+}
+
+/// SPEC-044 etapa 1 (a): a frame whose drawing stalled (here 0.5 s beside the ticks) does not teach the pacing that the display is slow: the room of the batches
+/// that follow stays what the ordinary frames made it.
+#[test]
+fn a_stalled_frame_does_not_widen_the_room_of_the_batches_after_it() {
+    let mut app = overlap_app(9_044, 40, true, 0.004, 15);
+    app.frame_pace.adopt(0.016);
+    app.set_target_speed(3.0);
+    let frame = |app: &mut App, beside: f64| {
+        app.model_beside_secs = Some(beside);
+        app.advance(0.016);
+        app.begin_frame();
+        app.dispatch_overlapped_ticks();
+        app.join_overlapped_ticks();
+    };
+    for _ in 0..80 {
+        frame(&mut app, 0.008);
+    }
+    let learned = app.overlap_hidden;
+    assert!((learned - 0.008).abs() < 1e-3, "learned {learned}");
+    frame(&mut app, 0.5);
+    assert_eq!(app.overlap_hidden, learned, "a stall taught the display");
+    // A display that really is slow is learned all the same.
+    for _ in 0..8 {
+        frame(&mut app, 0.2);
+    }
+    assert!(app.overlap_hidden > 0.1, "{}", app.overlap_hidden);
+}
+
+/// SPEC-044 etapa 1 (c): the ticks of a batch are counted over the time they ran, so a window that closes in the middle of the batch takes only
+/// the ticks that ran before it.
+#[test]
+fn the_ticks_of_a_batch_are_counted_when_they_ran() {
+    use crate::time_keeper::{TimeKeeper, UPDATE_INTERVAL};
+    let mut keeper = TimeKeeper::new(0.0);
+    // A window of ticks, one per 50 ms, up to the half second.
+    keeper.fixed_tick(0.0, 0.02);
+    for i in 1..10 {
+        keeper.fixed_tick(f64::from(i) * 0.05, 0.02);
+    }
+    assert_eq!(keeper.tps(), 0.0, "the window is still open");
+    // A batch of 10 ticks that ran during the next 0.5 s, handed in at once: the window that closes at 0.5 s reads the ticks that ran before
+    // it, not the whole batch.
+    keeper.fixed_ticks_spread(0.45, 0.95, 10, 0.02);
+    let read = keeper.tps();
+    assert!(
+        read > 0.0 && read <= 12.0 / UPDATE_INTERVAL as f32,
+        "{read}"
+    );
+    // A tick is never counted earlier than the last one was.
+    let mut keeper = TimeKeeper::new(0.0);
+    keeper.fixed_tick(0.0, 0.02);
+    keeper.fixed_tick(1.0, 0.02);
+    keeper.fixed_tick(0.5, 0.02);
+    assert!(keeper.tps().is_finite());
 }

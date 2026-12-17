@@ -11,6 +11,10 @@ Una sección por hito, con sus specs y hashes. Método: `AGENTS.md`.
 
 ## Rendimiento
 
+- **SPEC-044 TickBurstAfterStall (cerrada), etapa 1:** ritmo estable. Un cuadro trabado ya no deja una ráfaga de ticks (la deuda por cuadro se acota en las tres vías), `tick_cost` sube rápido y baja lento, los cuadros trabados no ensanchan el margen de las tandas y cada tick se cuenta cuando corrió. Commit `9e5a895`. Sin medir ganancia (D2).
+
+- **SPEC-044, etapa 2:** los sondeos del `pool tuner` solo empiezan en el primer tick de una tanda (el que el cuadro debe de todos modos), en las tres vías; bit a bit igual. Medido: el autoguardado (`to_contents`) cuesta 2,1 ms con 1600 bibites y 4,8 ms con 42.000 pellets, así que no se mueve; el bench `--bibites 1600 --preset rich` (5,0 ms/tick) tiene un perfil plano (physics 3,3 ms, ninguna etapa sobre 0,8 ms) y no se toca ninguna fase. Commit `dc77d23`.
+
 - **Cierre de specs (2026-12-17):** `SPEC-040` y `SPEC-042` cerradas. Etapa 5 de SPEC-040 (barrido de bugs de UI) no ejecutada, sin hallazgos confirmados; ganancia de tps de la etapa 4b sin medir (solo auditoría y tests). Sin cambio de paridad.
 
 - **SPEC-041 CorpseTpsAudit (cerrada), etapas 3 a 6 (correcciones de la auditoría):**

@@ -349,6 +349,7 @@ fn run(world: &mut World, shared: &Shared, assets: Option<&GameAssets>) {
     let mut hud = HudInfo::collect(world);
     let mut seq = 0_u64;
     let mut accumulator = 0.0_f64;
+    let mut pace = crate::pacing::FramePace::default();
     let mut last = Instant::now();
     let mut next_hud = last + HUD_PERIOD;
     // Publishing: when the last snapshot was made, of what (the tick and the request), what it cost, and the time slept since.
@@ -358,7 +359,8 @@ fn run(world: &mut World, shared: &Shared, assets: Option<&GameAssets>) {
     let mut spare = Duration::ZERO;
     while !shared.stop.load(Ordering::Acquire) {
         let now = Instant::now();
-        let dt = now.duration_since(last).as_secs_f64().min(0.25);
+        // A stalled loop owes a couple of its usual iterations, not all of its time (SPEC-044, the same rule as the window's).
+        let dt = pace.debt_secs(now.duration_since(last).as_secs_f64());
         last = now;
         let engine_f32 = f32::from_bits(shared.engine.load(Ordering::Relaxed));
         let engine = f64::from(engine_f32);
@@ -376,6 +378,8 @@ fn run(world: &mut World, shared: &Shared, assets: Option<&GameAssets>) {
         // than the time they are owed runs as fast as it can, and does not owe what it cannot run.
         let mut ticked = false;
         while accumulator >= fixed {
+            // Only the first tick of a burst may start a probe of the pool tuner (SPEC-044).
+            world.hold_pool_probes(ticked);
             world.tick();
             accumulator -= fixed;
             shared

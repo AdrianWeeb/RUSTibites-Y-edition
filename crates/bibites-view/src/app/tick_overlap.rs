@@ -50,7 +50,7 @@ pub struct Finished {
 }
 
 /// Runs the ticks of `batch`: the loop of the frame pacing (one tick when one is owed, more while the next fits the room), the
-/// average cost of a tick kept as `0.7 old + 0.3 new`.
+/// average cost of a tick kept by [`crate::pacing::next_tick_cost`] (up fast, down slowly).
 #[must_use]
 pub fn run_batch(batch: Batch) -> Finished {
     let Batch {
@@ -67,17 +67,15 @@ pub fn run_batch(batch: Batch) -> Finished {
         if ticks >= 1 && room.is_some_and(|room| spent + tick_cost > room) {
             break;
         }
+        // A probe of the pool tuner costs up to twice a tick: only the tick the frame owes anyway may start one (SPEC-044).
+        world.hold_pool_probes(ticks >= 1);
         let started = Instant::now();
         world.tick();
         let took = model_tick_secs.unwrap_or_else(|| started.elapsed().as_secs_f64());
         ticks += 1;
         steps += world.steps_last_tick();
         spent += took;
-        tick_cost = if tick_cost == 0.0 {
-            took
-        } else {
-            0.7 * tick_cost + 0.3 * took
-        };
+        tick_cost = crate::pacing::next_tick_cost(tick_cost, took);
     }
     Finished {
         world,

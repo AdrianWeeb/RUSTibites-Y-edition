@@ -12,8 +12,8 @@ pub mod render;
 pub mod ui;
 
 pub use app::{
-    autopanner, importer, machine_calibration, selection, sim_thread, tick_overlap, time_format,
-    time_keeper, user_settings, warnings,
+    autopanner, importer, machine_calibration, pacing, selection, sim_thread, tick_overlap,
+    time_format, time_keeper, user_settings, warnings,
 };
 pub use data::{
     biology_popups_data, brain_panel_layout_data, gene_info_data, item_help_data, node_info_data,
