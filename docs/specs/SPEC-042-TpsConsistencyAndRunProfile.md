@@ -30,7 +30,7 @@ Separar «algo se come los tps» de «lo estoy ejecutando mal». Dos partes:
 | 2 | Lanzadores `scripts\play.ps1` y `scripts\debug.ps1` (D4), documentados en `docs/PROFILING.md` y el README | `1079d98` |
 | 3 | Registro de tps por ventana en partidas largas; localizar la varianza | `21863b6` |
 | 4 | (Alcance rehecho el 2026-12-16 con el informe del usuario) La regla de Minimum FPS recortaba la velocidad por frames lentos que no causaban los ticks: picos a x10/x20 y subida lenta a x80 con ~70 bibites. Corrección y test | `7c7144b` |
-| 4b | Coste de `solve`/`narrowphase` en islas grandes y `pool tuner` (lo atribuido en la etapa 3) | `HASH4B` |
+| 4b | Coste de `solve`/`narrowphase` en islas grandes y `pool tuner` (lo atribuido en la etapa 3) | `5a644a0` |
 | 5 | Cierre y documentación | — |
 
 ## 5. Criterio de cierre
@@ -133,5 +133,5 @@ Auditoría del código (sin benchmarks, por petición del usuario). Todo es bit 
 
 **Tests:** `physics::tests::a_big_island_with_welds_on_the_pool_equals_the_serial_step` (pila de 32 × 32 cuerpos con soldaduras entre vecinos que se tocan y que no, más 60 islas pequeñas; pool de 4 hilos frente a serie, bit a bit, con 1 y 10 pasos de solver), `islands::tests` (3: tramos de `island_runs`, `KnownPairs`, `ExtraPairs::add` sin duplicados) y en `pool_tuner::tests`: `a_world_whose_ticks_get_dearer_at_the_same_size_is_measured_again` (con el código anterior el cambio llegaba en el tick 28 128; ahora en el 21 425, cuando paga desde el ~20 900), `a_world_that_grows_on_the_pool_does_not_look_at_inline_again_at_every_step` (sondeos en línea al crecer de 2000 a 8000 bibites: 13 antes, 6 ahora, frente a 7 sin crecer) y `the_times_of_the_ways_measured_for_an_old_world_are_forgotten`. El test de ráfagas de carga (`a_near_tie_under_bursts_of_load_does_not_make_a_world_wander`) obligó a usar la media lenta: con la media rápida cada ráfaga disparaba otra medición y costaba un 13 %.
 
-Etapa 4b cerrada: commit `HASH4B`; `check.ps1` exit 0 (con `CARGO_BUILD_JOBS=4`, `RUST_TEST_THREADS=4`).
+Etapa 4b cerrada: commit `5a644a0`; `check.ps1` exit 0 (con `CARGO_BUILD_JOBS=4`, `RUST_TEST_THREADS=4`).
 
