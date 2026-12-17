@@ -8,7 +8,10 @@ function Invoke-RustibitesViewer {
         [switch]$Log,
         [switch]$SimThread,
         [switch]$DryRun,
-        [string]$Root
+        [string]$Root,
+        # SPEC-046 D4: close the viewer after this many seconds (0 = wait for the user) and write the frame log to -LogPath.
+        [int]$Seconds = 0,
+        [string]$LogPath
     )
 
     $ErrorActionPreference = "Stop"
@@ -34,7 +37,7 @@ function Invoke-RustibitesViewer {
     if ($Log) {
         $env:RUSTIBITES_LOG_FRAMES = "1"
         $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
-        $logFile = Join-Path $Root "target\frames-$Profile-$stamp.log"
+        $logFile = if ($LogPath) { $LogPath } else { Join-Path $Root "target\frames-$Profile-$stamp.log" }
     } else {
         Remove-Item Env:\RUSTIBITES_LOG_FRAMES -ErrorAction SilentlyContinue
     }
@@ -89,17 +92,30 @@ function Invoke-RustibitesViewer {
     # Run the exe directly with stderr captured: the release exe is a windowed app
     # (no console), so without this a startup error would never reach the terminal.
     if ($Log) {
-        New-Item -ItemType Directory -Force (Join-Path $Root "target") | Out-Null
+        New-Item -ItemType Directory -Force (Split-Path -Parent $logFile) | Out-Null
         Write-Host "frame log -> $logFile"
         $errFile = $logFile
     } else {
         $errFile = [System.IO.Path]::GetTempFileName()
     }
     $argLine = ($viewerArgs | ForEach-Object { if ($_ -match "\s") { '"' + $_ + '"' } else { $_ } }) -join " "
-    $proc = Start-Process -FilePath $exe -ArgumentList $argLine -WorkingDirectory $Root `
-        -RedirectStandardError $errFile -PassThru -Wait
-    $proc.WaitForExit()
-    $code = $proc.ExitCode
+    $timedOut = $false
+    if ($Seconds -gt 0) {
+        $proc = Start-Process -FilePath $exe -ArgumentList $argLine -WorkingDirectory $Root `
+            -RedirectStandardError $errFile -PassThru
+        if (-not $proc.WaitForExit($Seconds * 1000)) {
+            $timedOut = $true
+            # Ask the window to close, then force it if it does not.
+            [void]$proc.CloseMainWindow()
+            if (-not $proc.WaitForExit(5000)) { $proc.Kill(); $proc.WaitForExit() }
+        }
+    } else {
+        $proc = Start-Process -FilePath $exe -ArgumentList $argLine -WorkingDirectory $Root `
+            -RedirectStandardError $errFile -PassThru -Wait
+        $proc.WaitForExit()
+    }
+    # A viewer closed on purpose at the end of its time is not an error.
+    $code = if ($timedOut) { 0 } else { $proc.ExitCode }
     if ($code -ne 0) {
         Write-Host "error: the viewer exited with code $code." -ForegroundColor Red
         if (Test-Path -LiteralPath $errFile) {

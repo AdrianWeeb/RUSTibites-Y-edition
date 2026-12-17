@@ -37,8 +37,24 @@ Antecedentes:
 | Etapa | Descripción | Commit |
 |---|---|---|
 | 1 | D1 y D2: `-SimThread` en `play.ps1`; núcleo/CPU, tuner, ms por tick y fases en el log de las tres rutas | `fc6badc` |
-| 2 | D4: script de repeticiones y resumen; captura de arranques por el usuario | — |
+| 2 | D4: script de repeticiones y resumen (`tick_cost_runs.ps1`, análisis en `tick_cost_analysis.ps1`); captura de arranques por el usuario | etapa 2: ver registro; captura: pendiente |
 | 3 | Diagnóstico con los datos (D5 si hace falta); informe y spec de corrección enlazada | — |
+
+## 5b. Cómo capturar los arranques (usuario)
+Un arranque abre el visor de verdad, lo deja el tiempo pedido y lo cierra solo. No toques la ventana mientras corre (ni la muevas, minimices o cambies de pestaña): el objetivo es ver el coste del tick en reposo.
+
+1. Cierra otros programas pesados. Misma máquina, mismo estado de energía (enchufado y plan de energía igual) en todos los arranques.
+2. Modo por defecto, 4 arranques de 60 s con el mismo mundo:
+   `powershell -ExecutionPolicy Bypass -File scripts\tick_cost_runs.ps1 -Runs 4 -Seconds 60 -Save ruta\al\mundo.zip`
+3. Modo `--sim-thread`, mismo mundo: igual añadiendo `-SimThread`.
+4. Recomendado: 4 arranques por modo (hasta 16 con `-Runs`); si un modo no muestra nivel alto en 4, repetir otra tanda a otra hora. 60 s dan ~60 muestras por arranque; con `-Seconds 120` el nivel alto intermitente se ve mejor.
+5. Cada tanda deja `target\tick-cost\<fecha>\run-NN.log` y `summary.txt`. Para resumir logs ya existentes: `scripts\tick_cost_runs.ps1 -Analyze a.log,b.log`. Sin lanzar nada: `-DryRun`.
+
+Qué mirar en el resumen (una línea por arranque):
+- `us/tick`: coste medio ponderado por ticks; `HIGH LEVEL` = más de 1,4× la mediana de los demás arranques (no se marca con 1 arranque). `us/tick/bibite` descarta que sea solo la población.
+- `ticker cpu N [P x%, E y%]`: núcleo del hilo que ticka y qué parte de los segundos estuvo en P o E (hipótesis 2). Un arranque alto con E alto apunta a ella.
+- `tuner modo (x% de los segundos)`: brazo del pool al que se quedó (hipótesis 1); comparar el del arranque alto con los normales.
+- `top phases`: las tres fases que más cuestan; si en el arranque alto todas suben por igual es el reloj/núcleo (hipótesis 2 o 4), si sube una sola es carga del mundo (hipótesis 5). Las 17 fases por segundo siguen en el log.
 
 ## 6. Criterio de cierre
 - [ ] Pruebas de la sección 4 en verde
@@ -51,3 +67,4 @@ Antecedentes:
 Hashes de etapa y notas de auditoría.
 
 - **Etapa 1 (`fc6badc`):** `play.ps1 -Log -SimThread` pasa `--sim-thread` y lo anuncia; sin él quita `RUSTIBITES_SIM_THREAD` del entorno. Crate nuevo `bibites-sysprobe` (aísla el único `unsafe`, de solo lectura: `GetCurrentProcessorNumber`, `GetSystemCpuSetInformation` para la clase de eficiencia, `CallNtPowerInformation` para el reloj; `n/a` fuera de Windows). `app/tick_probe.rs`: cada ruta (`loop` en `advance`, `overlap` en `run_batch`, `sim-thread` en el worker) anota por tanda ticks, ns, CPU/núcleo, modo y coste por brazo del tuner y `PhaseTimings`; con el log apagado es una lectura atómica relajada por tanda (sin reloj, sin cerrojo). La línea por segundo añade `ticker: … | window: … | tuner: … | phases ms/tick: …`. Tests: formato en las tres rutas y ausente con el log apagado, fingerprint y ticks idénticos con y sin sonda, estado del tuner igual al del mundo tras forzar el nivel inicial (0-3), `-SimThread` en el lanzador, parseo de CPU sets. Notas: el reloj (`CurrentMhz`) es el que declara el SO por CPU lógica y puede ser el mismo para todas; la CPU de la ventana es la del instante del informe. Etapas 2-3 pendientes.
+- **Etapa 2 (hash pendiente):** `scripts\tick_cost_runs.ps1 -Runs N` (1-16, por defecto 4; fuera de rango sale con código 2) lanza N arranques con `Invoke-RustibitesViewer`, que gana `-Seconds` (cierra el visor al terminar: cierra la ventana y fuerza a los 5 s) y `-LogPath`; log por arranque en `target\tick-cost\<fecha>\`. El análisis vive aparte en `scripts\tick_cost_analysis.ps1` (funciones puras que parsean la línea `ticker: … | tuner: … | phases …`; media ponderada por ticks, núcleo y tipo más frecuentes, modo del tuner, tres fases dominantes, nivel alto = coste > 1,4 × mediana de los demás); `-Analyze` resume logs existentes y `-DryRun` imprime los comandos. Tests sintéticos en `crates/bibites-view/tests/tick_cost_runs.rs`: 1,6× marcado y 1,2× no, un solo arranque nunca marcado, log vacío / sin línea nueva / ausente sin romper, N fuera de 1-16 rechazado, un comando por arranque con el modo elegido. No se lanzó el visor real ni benches; el cierre temporizado se probó a mano con un ejecutable falso. Captura de datos por el usuario y etapa 3 pendientes.
