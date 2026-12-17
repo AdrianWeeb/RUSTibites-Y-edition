@@ -5818,3 +5818,77 @@ fn color_picker_swatch_tints_fill_node_without_orange_residual() {
         "Unavailable(4) should be gone for ColorDisplay"
     );
 }
+
+/// SPEC-043 T7: at interface scale 0.5 in a maximized window the scenario editor's zones stay in the preview's frame (`BackGround/Zones`), the
+/// estimation lines sit under it, and changing the interface scale rebuilds the editor (its cached frame is in window px).
+#[test]
+fn the_scenario_editor_preview_holds_at_half_interface_scale() {
+    let native = workspace_path("assets/game/ui_runtime_native.json.gz");
+    let Ok(runtime) = RuntimeUi::load_native(&native) else {
+        eprintln!("skipping: the native runtime dump is absent");
+        return;
+    };
+    let Ok(Some(mut ui)) = UiAssets::discover() else {
+        eprintln!("skipping: UI assets are absent");
+        return;
+    };
+    let _ = crate::load_native_sprite_manifest(&mut ui);
+    let mut menu = crate::menu::MenuState::blank_save_form_for_test(std::path::Path::new("x"));
+    menu.menu_command(crate::ui::MenuCommand::EditorAnswer(false));
+    // A zone wider than the world: it fills the zones' square edge to edge and no further.
+    menu.editor_add_for_capture(0);
+    let zone = &mut menu
+        .editor_mut_for_test()
+        .expect("the editor")
+        .scenario
+        .zones[0];
+    zone.radius_is_relative = true;
+    zone.radius_relative = 3.0;
+    let mut problems = Vec::new();
+    let mut scales = Vec::new();
+    for (ui_scale, w, h) in [
+        (1.0_f32, 1920.0_f32, 1080.0_f32),
+        (0.5, 1920.0, 1009.0),
+        (0.5, 2560.0, 1369.0),
+        (1.0, 1920.0, 1009.0),
+    ] {
+        crate::ui::set_ui_scale_settings(true, 1.0, ui_scale);
+        let frame = runtime
+            .build_menu_view_frame(&menu, &ui, w, h, None)
+            .expect("the editor frame");
+        let scale = frame.scale;
+        scales.push(scale);
+        let canvas = Vec2::new(w / scale, h / scale);
+        let reflow = runtime.editor_reflow(canvas);
+        let [x0, y0, x1, y1] = reflow.zones_square().map(|v| v * scale);
+        for draw in &frame.draws {
+            if let UiDraw::Pixels { pos, size, .. } = draw
+                && (pos.x < x0 - 1.0
+                    || pos.y < y0 - 1.0
+                    || pos.x + size.x > x1 + 1.0
+                    || pos.y + size.y > y1 + 1.0)
+            {
+                problems.push(format!(
+                    "{ui_scale} {w}x{h}: a zone at {pos:?} {size:?} leaves the frame {:?}",
+                    [x0, y0, x1, y1]
+                ));
+            }
+        }
+        let bottom = reflow.preview_square()[3] * scale;
+        match frame.draws.iter().find_map(|draw| match draw {
+            UiDraw::Text { text, pos, .. } if text == "Total Biomass:" => Some(*pos),
+            _ => None,
+        }) {
+            Some(pos) if pos.y >= bottom => {}
+            other => problems.push(format!(
+                "{ui_scale} {w}x{h}: Total Biomass at {other:?}, the preview ends at {bottom}"
+            )),
+        }
+    }
+    crate::ui::set_ui_scale_settings(true, 1.0, 1.0);
+    assert!(
+        (scales[3] - scales[1] * 2.0).abs() < 1e-4,
+        "the editor kept the frame of the other interface scale: {scales:?}"
+    );
+    assert!(problems.is_empty(), "{problems:#?}");
+}

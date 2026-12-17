@@ -46,6 +46,12 @@ impl MenuState {
         self.editor.as_deref()
     }
 
+    /// The open draft, to change (tests).
+    #[cfg(test)]
+    pub(crate) fn editor_mut_for_test(&mut self) -> Option<&mut EditorState> {
+        self.editor.as_deref_mut()
+    }
+
     /// `ScenarioSelectorPanel.NewScenario` / `EditScenario`: opens the editor on the Default
     /// scenario (`new`) or on the selected one, with the New Game panel's modifiers applied.
     pub(super) fn open_editor(&mut self, new: bool) {
