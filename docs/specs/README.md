@@ -2,7 +2,7 @@
 
 Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`template/SPEC-000-Template.md`](template/SPEC-000-Template.md).
 
-**Foco actual:** todo integrado en `develop` (2026-12-17). Bloque 4 hecho (`SPEC-042` etapa 4b). Siguiente: bloque 5, features (lista por dar del usuario). `SPEC-043` cerrada (2026-12-17, bloque 3 de errores de interfaz); `SPEC-041` cerrada (2026-12-16). En curso: `SPEC-040` (etapas 1-4), `SPEC-042` (etapas 1-4b). `SPEC-001`–`SPEC-039` cerradas. Una etapa o spec por chat.
+**Foco actual:** todo integrado en `develop` (2026-12-17). Bloques 0-4 hechos. `SPEC-040` y `SPEC-042` cerradas (2026-12-17). Siguiente: bloque 5, features (lista por dar del usuario). `SPEC-043` cerrada (2026-12-17, bloque 3 de errores de interfaz); `SPEC-041` cerrada (2026-12-16). `SPEC-001`–`SPEC-039` cerradas. Una etapa o spec por chat.
 
 | Spec | Título | Estado | Ítem de `PARITY_REMAINING.md` |
 |---|---|---|---|
@@ -45,9 +45,9 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-037](SPEC-037-TickThroughputBaseline.md) | TickThroughputBaseline | cerrada | — (petición del usuario: máximo tps estable y determinista) |
 | [SPEC-038](SPEC-038-TesterTextAndOrganHover.md) | TesterTextAndOrganHover | cerrada | `916b821` (reportes de tester: iconos de órganos, etiqueta de spawner, edición de texto, animador) |
 | [SPEC-039](SPEC-039-CanvasAnchoredPanels.md) | CanvasAnchoredPanels | cerrada | — (reporte del usuario: la GUI falla con otras resoluciones y aspect ratios) |
-| [SPEC-040](SPEC-040-UiEditorAuditPerfAndTextInput.md) | UiEditorAuditPerfAndTextInput | en curso (etapas 1-4 hechas; pendientes 5 y 6) | — (reporte del usuario: bajón de tps con las UI de edición y entrada de texto sin fluidez) |
+| [SPEC-040](SPEC-040-UiEditorAuditPerfAndTextInput.md) | UiEditorAuditPerfAndTextInput | cerrada (etapas 1-4; la 5 no se ejecutó, ver la spec) | — (reporte del usuario: bajón de tps con las UI de edición y entrada de texto sin fluidez) |
 | [SPEC-041](SPEC-041-CorpseTpsAudit.md) | CorpseTpsAudit | cerrada | — (reporte del usuario: los cadáveres se comen los tps) |
-| [SPEC-042](SPEC-042-TpsConsistencyAndRunProfile.md) | TpsConsistencyAndRunProfile | en curso (etapas 1-4b hechas; pendiente 5) | — (reporte del usuario: tps inconsistentes y receta de ejecución) |
+| [SPEC-042](SPEC-042-TpsConsistencyAndRunProfile.md) | TpsConsistencyAndRunProfile | cerrada (etapas 1-4b) | — (reporte del usuario: tps inconsistentes y receta de ejecución) |
 | [SPEC-043](SPEC-043-OpenSaveFolderMenus.md) | OpenSaveFolderMenus | cerrada | — (reporte del usuario: no abre carpetas de saves desde varios menús) |
 
 UI-P1-4 (informes de testers sin reproducir) sigue sin spec propia: SPEC-022 no encontró datos de reproducción; se abre cuando los haya.
@@ -65,6 +65,6 @@ El usuario ordena el trabajo por bloques; cada bloque usa specs existentes o abr
 | 4 | Física de contacto (coste de `solve`/`narrowphase` en islas grandes) y pool tuner | `SPEC-042` etapa 4b (`5a644a0`) | hecho (2026-12-17) |
 | 5 | Features (lista por dar del usuario) | — | siguiente |
 
-Pendientes sueltos de specs en curso: `SPEC-040` etapa 5 (barrido de bugs de UI en editores) y 6 (cierre); `SPEC-042` etapa 5 (cierre). Límite anotado en `SPEC-043`: la pestaña Brain del Bibite Editor no crece con un lienzo más alto.
+Sin specs en curso. `SPEC-040` etapa 5 (barrido de bugs de UI en editores) no se ejecutó: se abre spec nueva cuando haya un reporte. Límite anotado en `SPEC-043`: la pestaña Brain del Bibite Editor no crece con un lienzo más alto.
 
 Estados: `borrador` → `aprobada` → `en curso` → `cerrada`.
