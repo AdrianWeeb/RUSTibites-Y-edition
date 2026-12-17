@@ -45,7 +45,7 @@ Si tras la corrección el pico reaparece, `RUSTIBITES_LOG_FRAMES` sigue disponib
 ## 4. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | **Ritmo estable.** Corregir (a), (b) y (c): `note_overlap` ignora cuadros trabados y el margen de una tanda tiene techo; `tick_cost` pesimista; cada tick se cuenta en la ventana en que corrió, sin promediar la cifra (D4). Más un tope de deuda por cuadro común al bucle, al tick solapado y a `--sim-thread` (D3). Con sus tests sintéticos | — |
+| 1 | **Ritmo estable.** Corregir (a), (b) y (c): `note_overlap` ignora cuadros trabados y el margen de una tanda tiene techo; `tick_cost` pesimista; cada tick se cuenta en la ventana en que corrió, sin promediar la cifra (D4). Más un tope de deuda por cuadro común al bucle, al tick solapado y a `--sim-thread` (D3). Con sus tests sintéticos | `9e5a895` |
 | 2 | **Menos coste por tick.** Autoguardado (`to_contents`) fuera del hilo de la ventana, sondeos del `pool tuner` fuera de cuadros largos y la fase mayor que salga de `PhaseTimings` (`solve`/`narrowphase` en islas grandes, `body/pass-b`). Cada pieza bit-exacta y con antes/después medido (D6) | — |
 | 3 | Cierre: registro, changelog, `PARITY_REMAINING.md` si aplica, índice y foco | — |
 
@@ -58,3 +58,8 @@ Si tras la corrección el pico reaparece, `RUSTIBITES_LOG_FRAMES` sigue disponib
 
 ## 6. Registro
 Hashes de etapa y notas de auditoría.
+
+### Etapa 1 (2026-12-17)
+- `app/pacing.rs`: `FramePace::debt_secs` (un cuadro debe hasta 0,05 s o el doble de lo habitual; 3 cuadros lentos seguidos son el ritmo nuevo; también en `--sim-thread`), `next_tick_cost` (sube rápido, baja lento), `learn_hidden` (los cuadros trabados no enseñan `overlap_hidden`; techo de 0,25 s en el margen). `TimeKeeper::fixed_ticks_spread` cuenta cada tick cuando corrió, nunca antes que el anterior.
+- Tests: `pacing` (5), `a_stalled_frame_leaves_no_burst_that_a_time_panel_window_reads_above_the_target` (≤ 2 tps sobre el objetivo, ≤ 6 ticks; bucle y solapado), `a_stalled_frame_does_not_widen_the_room_of_the_batches_after_it`, `the_ticks_of_a_batch_are_counted_when_they_ran`. Siete tests antiguos marcan sus cuadros grandes como habituales (`frame_pace.adopt`), sin tocar umbrales.
+- Sin test del worker de `--sim-thread` con una traba real (solo la regla compartida). Sin benches (D2). `check.ps1` exit 0.
