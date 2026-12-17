@@ -496,8 +496,8 @@ pub enum MenuCommand {
     LoadSelected,
     /// Toggle "include autosaves" in the Load Game panel.
     ToggleAutosaves,
-    /// Import a save, bibite or template by dropping its file onto the window.
-    ImportFiles,
+    /// "Open Saves Folder" in the Load Game panel (`LoadGamePanel.OpenSaveFolder`): the folder of the saves in the file manager.
+    OpenSavesFolder,
     /// Ask to delete the selected save (the game shows a confirmation).
     DeleteSave,
     /// Answer the delete confirmation.

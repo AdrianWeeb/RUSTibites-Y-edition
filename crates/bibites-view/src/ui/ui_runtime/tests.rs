@@ -749,7 +749,7 @@ fn the_load_lists_autosaves_box_does_not_cover_the_import_button() {
         let scale = frame.scale;
         let (Some((toggle, size)), Some((button, _))) = (
             hit_of(&frame, UiAction::Menu(MenuCommand::ToggleAutosaves)),
-            hit_of(&frame, UiAction::Menu(MenuCommand::ImportFiles)),
+            hit_of(&frame, UiAction::Menu(MenuCommand::OpenSavesFolder)),
         ) else {
             problems.push(format!(
                 "{width} x {height}: the check box or the import button has no click area"

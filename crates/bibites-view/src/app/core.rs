@@ -2007,11 +2007,10 @@ impl App {
             }
             ControlCommand::OpenFolder => {
                 let path = self.storage.scenarios_dir();
-                #[cfg(not(test))]
-                {
-                    open_folder_in_os(&path);
-                }
-                self.last_action = format!("opened {}", path.display());
+                self.last_action = match open_folder_in_os(&path) {
+                    Ok(folder) => format!("opened {}", folder.display()),
+                    Err(message) => message,
+                };
             }
             ControlCommand::ScrollList => {
                 self.list_scroll = self.list_scroll.wrapping_add(1);
@@ -2304,21 +2303,31 @@ impl App {
     }
 }
 
-/// Platform file-manager launcher for opening a folder in the OS UI (SPEC-027).
-#[must_use]
-pub(crate) fn open_folder_program(os: &str) -> &'static str {
-    match os {
-        "windows" => "explorer",
-        "macos" => "open",
-        _ => "xdg-open",
+/// The folder `path` as the file manager is given it (SPEC-043 D3): an existing folder, made absolute (`explorer` opens a relative path against its
+/// own working folder, not the game's), without the `\\?\` prefix that `canonicalize` puts on Windows paths and `explorer` does not take.
+pub(crate) fn folder_for_file_manager(
+    path: &std::path::Path,
+) -> Result<std::path::PathBuf, String> {
+    if !path.is_dir() {
+        return Err(format!("Folder not found: {}", path.display()));
     }
+    let absolute = std::path::absolute(path)
+        .map_err(|error| format!("Cannot open {}: {error}", path.display()))?;
+    let text = absolute.to_string_lossy();
+    Ok(match text.strip_prefix(r"\\?\") {
+        Some(rest) if !rest.starts_with("UNC\\") => std::path::PathBuf::from(rest),
+        _ => absolute.clone(),
+    })
 }
 
-/// Spawns the OS file manager on `path` without blocking.
-#[cfg_attr(test, allow(dead_code))]
-pub(crate) fn open_folder_in_os(path: &std::path::Path) {
-    let program = open_folder_program(std::env::consts::OS);
-    let _ = std::process::Command::new(program).arg(path).spawn();
+/// Opens a folder in the platform file manager (`LoadGamePanel.OpenSaveFolder` and its kin), through the one launcher of `bibites-io` (SPEC-043 D1).
+/// Returns the folder opened, or the message to show when it could not be (D2: never swallowed). Tests never start a program.
+pub(crate) fn open_folder_in_os(path: &std::path::Path) -> Result<std::path::PathBuf, String> {
+    let folder = folder_for_file_manager(path)?;
+    #[cfg(not(test))]
+    bibites_io::storage::open_in_file_manager(&folder)
+        .map_err(|error| format!("Cannot open {}: {error}", folder.display()))?;
+    Ok(folder)
 }
 
 /// Whether `cursor` (window px) is over the inspector's 450 x 460 panel, which hangs from the top right corner of the canvas at the UI's own scale
@@ -2331,13 +2340,23 @@ pub(crate) fn inspector_wheel_zone(screen: Vec2, cursor: Vec2) -> bool {
 
 #[cfg(test)]
 mod open_folder_tests {
-    use super::open_folder_program;
+    use super::{folder_for_file_manager, open_folder_in_os};
 
+    /// SPEC-043 T2, T4: a missing folder is a message; an existing one is absolute and has no `\\?\` prefix.
     #[test]
-    fn open_folder_program_selects_platform_launcher() {
-        assert_eq!(open_folder_program("windows"), "explorer");
-        assert_eq!(open_folder_program("macos"), "open");
-        assert_eq!(open_folder_program("linux"), "xdg-open");
-        assert_eq!(open_folder_program("freebsd"), "xdg-open");
+    fn the_file_manager_gets_an_absolute_existing_folder_or_a_message() {
+        let missing = std::path::Path::new("no-such-folder-spec-043");
+        let message = open_folder_in_os(missing).expect_err("a missing folder is not opened");
+        assert!(message.contains("Folder not found"), "{message}");
+        let here = folder_for_file_manager(std::path::Path::new(".")).expect("the working folder");
+        assert!(here.is_absolute(), "{}", here.display());
+        let canonical = std::fs::canonicalize(".").expect("canonical");
+        let given = folder_for_file_manager(&canonical).expect("the canonical folder");
+        assert!(
+            !given.to_string_lossy().starts_with(r"\\?\"),
+            "{}",
+            given.display()
+        );
+        assert!(given.is_dir());
     }
 }

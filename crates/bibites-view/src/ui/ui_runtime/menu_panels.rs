@@ -408,7 +408,8 @@ pub(super) fn menu_hit_action(menu: &crate::menu::MenuState, node: &Node) -> Opt
             } else if name == "Background" && path.ends_with("/SettingToggle/Toggle/Background") {
                 MenuCommand::ToggleAutosaves
             } else if name == "Button" && path.contains("/SettingToggle/") {
-                MenuCommand::ImportFiles
+                // `LoadGamePanel.OpenSaveFolder` (the button beside "Include autosaves").
+                MenuCommand::OpenSavesFolder
             } else {
                 return None;
             };
