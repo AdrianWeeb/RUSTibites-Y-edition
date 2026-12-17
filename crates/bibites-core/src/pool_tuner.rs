@@ -539,9 +539,10 @@ impl PoolTuner {
         probe.count += 1;
         probe.sum += nanos.min(SPIKE_FACTOR * steady);
         let mean = probe.sum / f64::from(probe.count);
-        if (probe.count >= SOFT_ABORT_TICKS || over_budget) && mean > SOFT_ABORT_FACTOR * steady {
-            self.finish_probe(mean, Abort::Soft);
-        } else if over_budget && mean > steady {
+        // Clearly worse after a few ticks, or worse at all once over its budget: it loses on what it showed.
+        if (probe.count >= SOFT_ABORT_TICKS || over_budget) && mean > SOFT_ABORT_FACTOR * steady
+            || over_budget && mean > steady
+        {
             self.finish_probe(mean, Abort::Soft);
         } else if probe.count >= self.probe_block() {
             self.finish_probe(mean, Abort::No);
