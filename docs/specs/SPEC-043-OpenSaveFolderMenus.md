@@ -1,6 +1,6 @@
 # SPEC-043 — OpenSaveFolderMenus
 
-- **Estado:** en curso (aprobada por el usuario el 2026-12-15; alcance ampliado el 2026-12-17 al bloque 3 de errores de interfaz, a petición del usuario)
+- **Estado:** cerrada (2026-12-17; aprobada por el usuario el 2026-12-15; alcance ampliado el 2026-12-17 al bloque 3 de errores de interfaz, a petición del usuario)
 - **Rama:** `fix/spec-043-bloque-ui` (desde `develop`)
 - **Ítem:** — (reporte del usuario: no se pueden abrir las carpetas de saves desde varios menús)
 
@@ -46,14 +46,46 @@ Sintéticas (sin abrir ventanas: el lanzador se inyecta o se reduce a «qué pro
 ## 4. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Carpetas: lanzador único, mensajes, botón de la lista de partidas a `Savefiles` (T1-T5) | — |
-| 2 | B2: recargar la miniatura en el popup «Save Scenario» del menú (T6) | — |
-| 3 | B3: escala 0,5 con la ventana maximizada (T7) | — |
-| 4 | Cierre y documentación | — |
+| 1 | Carpetas: lanzador único, mensajes, botón de la lista de partidas a `Savefiles` (T1-T5) | `90a3800` |
+| 2 | B2: recargar la miniatura en el popup «Save Scenario» del menú (T6) | `0470021` |
+| 3 | B3: escala 0,5 con la ventana maximizada (T7) | `d8c605a` |
+| 4 | Cierre y documentación | (este commit) |
+
+### Registro
+
+**Etapa 1.**
+- El botón junto a «Include autosaves» de la lista de partidas, que es la misma en el menú y en la partida, llama ahora a `MenuCommand::OpenSavesFolder`. Abre la carpeta `Savefiles` de la primera carpeta de datos que la tenga; si ninguna la tiene, abre la carpeta que lee la lista.
+- Hay un solo lanzador, `app::open_folder_in_os`, sobre `bibites_io::storage::open_in_file_manager`.
+- Antes de lanzar, la ruta se hace absoluta y se le quita el prefijo `\\?\` (D3).
+- Si la carpeta falta o el lanzador falla, se dice en la línea de estado (D2).
+- Scenarios abre la primera carpeta de datos que tenga escenarios.
+- Mapa de menús a carpetas (D4):
+
+| Botón | Carpeta |
+|---|---|
+| Load Game | `Savefiles` (`LoadGamePanel.OpenSaveFolder`) |
+| Scenarios | `Scenarios` (`ScenarioSelectorPanel.OpenSaveFolder`) |
+| Library | `Bibites` (`BibiteTemplateSelectorPanel.OpenSaveFolder`) |
+| `ControlCommand::OpenFolder` de la partida | `Scenarios` de su almacenamiento |
+
+**Etapa 2.**
+- El formulario del menú pasa `refresh: Some(MenuCommand::EditorRefreshPreview)`, así que el botón `ResetToPreview` aparece, como en la partida.
+- Pulsarlo vuelve a dibujar la vista previa de zonas del borrador con los colores del jugador (`take_save_picture`, compartido con «Save Scenario»).
+
+**Etapa 3.** Tres causas en el código:
+1. Las zonas se dibujaban sobre `ZonePreview` entero. En vanilla, `ZonePreview.OnParentRectTransformChange` las dimensiona con su padre `BackGround/Zones`, que es `sizeDelta (-24, -24)`: 12 px dentro del marco. Ahora se dibujan en `EditorReflow::zones_square`.
+2. Las líneas de estimación seguían el lienzo solo en horizontal. Con un lienzo alto (escala 0,5: unos 4111 × 2160), la vista previa baja y las líneas quedaban dentro del cuadrado. Ahora bajan con `estimation_dy`, contrastado con las medidas del juego en 1920 × 1200 y 2560 × 1080.
+3. La caché del editor de escenarios y la del panel de ajustes de la partida solo miraban el tamaño de la ventana. Al cambiar la escala de interfaz se veía el editor de la escala anterior; ahora la clave incluye la escala.
+
+Además, el Bibite Editor (diseño fijo de 1080 colgado arriba, SPEC-039) deja vacío lo que sobra por debajo en un lienzo más alto. Ahora crecen hacia abajo:
+- la lista de genes, con una fila más por cada 60 de alto (34 de 35 con escala 0,5) y su barra;
+- el marco de la columna derecha y la descripción.
+
+La pestaña Brain conserva su lienzo de 1080: su geometría (`brain_editor_ui::EDITOR`) es fija. Queda anotado como límite, fuera de este alcance.
 
 ## 5. Criterio de cierre
-- [ ] Tests sintéticos de la sección 3 en verde
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/PARITY_REMAINING.md` y `docs/CHANGELOG.md` actualizados
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests sintéticos de la sección 3 en verde
+- [x] `scripts\check.ps1` exit 0
+- [x] Invariantes de `AGENTS.md` auditadas (sin archivos nuevos; `template_editor_ui.rs` y `ui_runtime/mod.rs` bajo el tope)
+- [x] `docs/CHANGELOG.md` actualizado (`docs/PARITY_REMAINING.md` no aplica: errores de interfaz, sin paridad de simulación)
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`

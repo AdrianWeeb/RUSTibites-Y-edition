@@ -606,6 +606,27 @@ fn write_editor_bundle(
     bibites_io::write_scenario_bundle(&bundle, path).map_err(|error| error.to_string())
 }
 
+/// The save form's picture of the scenario (`ScenarioSaver.OpenWithImage`, `RefreshToScreenshot`): its zones drawn with the player's colours.
+fn take_save_picture(
+    editor: &mut crate::scenario_editor::EditorState,
+    fertility: [u8; 4],
+    background: [u8; 4],
+) {
+    let image = crate::scenario_editor::render_zone_preview_image(
+        &editor.settings,
+        &editor.scenario,
+        fertility,
+        background,
+        crate::scenario_editor::EDITOR_PREVIEW_SIDE,
+    );
+    editor.save_preview_png = image.to_png_bytes().ok();
+    editor.save_preview = Some(std::sync::Arc::new(crate::ui::UiTexture {
+        width: image.width,
+        height: image.height,
+        rgba: image.rgba,
+    }));
+}
+
 impl MenuState {
     /// A menu with a blank scenario draft open on its Save form (tests of the window host, no `testdata/`).
     #[cfg(test)]
@@ -1273,25 +1294,4 @@ mod tests {
             ("Mine!".to_owned(), "older tex".to_owned())
         );
     }
-}
-
-/// The save form's picture of the scenario (`ScenarioSaver.OpenWithImage`, `RefreshToScreenshot`): its zones drawn with the player's colours.
-fn take_save_picture(
-    editor: &mut crate::scenario_editor::EditorState,
-    fertility: [u8; 4],
-    background: [u8; 4],
-) {
-    let image = crate::scenario_editor::render_zone_preview_image(
-        &editor.settings,
-        &editor.scenario,
-        fertility,
-        background,
-        crate::scenario_editor::EDITOR_PREVIEW_SIDE,
-    );
-    editor.save_preview_png = image.to_png_bytes().ok();
-    editor.save_preview = Some(std::sync::Arc::new(crate::ui::UiTexture {
-        width: image.width,
-        height: image.height,
-        rgba: image.rgba,
-    }));
 }
