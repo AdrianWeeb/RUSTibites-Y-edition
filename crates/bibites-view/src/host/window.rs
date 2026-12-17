@@ -679,6 +679,11 @@ pub(super) fn run_window(
         if args.select_first {
             app.select_first();
         }
+        if args.follow_first && app.select_first()
+            && let Some(id) = app.selected
+        {
+            app.select_bibite(id);
+        }
         if args.show_targets {
             app.show_targets = true;
         }

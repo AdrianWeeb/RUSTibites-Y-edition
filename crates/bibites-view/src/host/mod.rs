@@ -298,6 +298,8 @@ struct Args {
     pub(super) ui_background: Option<PathBuf>,
     /// Select the first living bibite before a screenshot (UI verification).
     pub(super) select_first: bool,
+    /// Select the first living bibite and follow it with the camera, as a click on it does (SPEC-047: tps with a followed bibite, window only).
+    pub(super) follow_first: bool,
     /// Start paused (the window's captures then show a still world).
     pub(super) paused: bool,
     /// Switch "Show Targets" on (the target labels of the selected bibite's field of view; UI verification).
@@ -471,6 +473,7 @@ impl Default for Args {
             time_load_list: false,
             ui_background: None,
             select_first: false,
+            follow_first: false,
             paused: false,
             show_targets: false,
             select_tool: false,

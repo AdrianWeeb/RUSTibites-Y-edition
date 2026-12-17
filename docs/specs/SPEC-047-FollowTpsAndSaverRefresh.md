@@ -53,8 +53,9 @@ Dos errores reportados por el usuario (se tratan como confirmados, no se abre et
 |---|---|---|
 | 1 | B: orden de dibujo y posición del botón de refrescar, clic, feedback + tests B1-B3 | etapa 1 (ver registro) |
 | 2 | A: reparto del coste en serie de un cuadro con bibite seguido (`frame.log` por fase, comparación seguido/no seguido) y tests A1 | — |
-| 2b | A: flag de ventana `--follow-first` (selecciona y sigue al primer bibite vivo) + A/B de 2 arranques con `frame.log` (fases `advance`/`scene`/`ui`/`draw`/`present`/`join`) con la máquina libre | — |
-| 3 | A: corregir lo que domine (candidatos 1 y 2 de §1b) + tests A2-A3 y medición antes/después | — |
+| 2b | A: flag de ventana `--follow-first` (selecciona y sigue al primer bibite vivo) + A/B de 2 arranques con `frame.log` (fases `advance`/`scene`/`ui`/`draw`/`present`/`join`) con la máquina libre | etapa 2b (ver registro) |
+| 3a | A: el hilo de ticks no debe caer en núcleos E (prioridad/QoS de hilo en `bibites-sysprobe`, sin afinidad) + A/B antes/después | — |
+| 3b | A: coste en serie del cuadro seguido (UI del inspector + ~1,7 ms sin atribuir) + tests A2-A3 y medición antes/después | — |
 
 Si la etapa 3 resulta ser mayor de lo previsto (p. ej. llevar la selección al hilo de la sim), se saca a su propia spec enlazada desde esta, y esta cierra con lo que sí corrigió.
 
@@ -79,3 +80,8 @@ Hashes de etapa y notas de auditoría.
   | … Brain | 11 | 737 |
 
   Lectura: seguir un bibite añade **0,6–0,85 ms** de trabajo en serie por cuadro (UI del inspector, que no se reutiliza), y la escena no sube. A 30 fps eso es ~2-3 % de un cuadro de 33 ms: **no explica** −26 % de tps (≈8 ms por cuadro). Los candidatos 1 y 2 de §1b quedan como contribución menor (se corregirá la UI del inspector solo si compensa), no como causa principal. El núcleo no sabe de la selección (`bibites-core` no la referencia), así que el coste de un tick no cambia: la diferencia está en cuántos ticks caben por cuadro o en el coste del dibujo/presentación del cuadro seguido. Eso no se ve sin ventana: falta un A/B con `frame.log` en el visor real (hace falta un flag de ventana para seleccionar y seguir al primer bibite al arrancar, y una partida del usuario; ver etapa 2b).
+
+- **Etapa 2b (A/B en ventana real, 2026-12-17, `Drifting Scenario.zip`, x100, 3 arranques de 40 s por tanda, máquina sin otros procesos del proyecto; `tick_cost_runs.ps1 [-FollowFirst]`).**
+  - Núcleo del hilo que ticka: en **2 de 6 arranques cayó en un núcleo E** (cpu 13 y 15) y el tick costó el doble: 1.323-1.455 µs/tick frente a 670-690 µs en núcleos P. Pasó igual sin seguir (2 de 3) y siguiendo (1 de 3): **no depende del seguimiento**. Es la causa de «misma sim, distintos tps» (primer punto del reporte) y reabre la hipótesis 2 de SPEC-046 (allí no se vio; aquí sí).
+  - Seguimiento en núcleo P (ticks/cuadro iguales, 42): sin seguir 33,9 fps, ui 0,32 ms, 1.437 tps; siguiendo 29,8 fps, **ui 2,15 ms** (+1,8 ms, 6 veces lo de la sonda: el inspector real con barras y texto cuesta más que el de la sonda), 1.240 tps (**−14 %**). El tiempo de los ticks (`join` ≈ 28 ms) no cambia; el cuadro se alarga ~4 ms, de los que la UI explica 1,8 y ~1,7 ms más no están en ninguna columna del log. Mecanismo: los ticks por cuadro están acotados por el hueco, así que todo ms en serie se suma al cuadro y baja los tps en proporción.
+  - Conclusión: **dos causas**: (1) el hilo de ticks cae en núcleos E (hasta 2× de coste, independiente del seguimiento); (2) seguir cuesta ~2 ms de UI en serie + ~1,7 ms sin atribuir por cuadro (−14 % en P). Etapa 3 corrige las dos: (3a) pedir al SO que el hilo de ticks no vaya a núcleos de eficiencia; (3b) bajar el coste de la UI del inspector y atribuir los ~1,7 ms.

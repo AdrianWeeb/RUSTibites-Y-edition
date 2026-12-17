@@ -16,6 +16,7 @@ function Invoke-RustibitesViewer {
         [double]$Speed = 0,
         # SPEC-046 D5 (debugging, --sim-thread): the worker builds no snapshots / pins itself to this logical CPU (-1 = leave it to the OS).
         [switch]$NoPublish,
+        [switch]$FollowFirst,
         [int]$PinCpu = -1
     )
 
@@ -34,6 +35,7 @@ function Invoke-RustibitesViewer {
     if ($FastMath) { $viewerArgs += "--fast-math" }
     # SPEC-046 D1: the ticks run on the simulation thread. Otherwise the default mode, whatever the environment says.
     if ($SimThread) { $viewerArgs += "--sim-thread" }
+    if ($FollowFirst) { $viewerArgs += "--follow-first" }
     else { Remove-Item Env:\RUSTIBITES_SIM_THREAD -ErrorAction SilentlyContinue }
     if ($Speed -gt 0) { $viewerArgs += @("--speed", $Speed.ToString([System.Globalization.CultureInfo]::InvariantCulture)) }
     if ($NoPublish) { $env:RUSTIBITES_DEBUG_NO_PUBLISH = "1" } else { Remove-Item Env:\RUSTIBITES_DEBUG_NO_PUBLISH -ErrorAction SilentlyContinue }
