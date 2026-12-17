@@ -11,6 +11,8 @@ Una sección por hito, con sus specs y hashes. Método: `AGENTS.md`.
 
 ## Rendimiento
 
+- **Cierre de specs (2026-12-17):** `SPEC-040` y `SPEC-042` cerradas. Etapa 5 de SPEC-040 (barrido de bugs de UI) no ejecutada, sin hallazgos confirmados; ganancia de tps de la etapa 4b sin medir (solo auditoría y tests). Sin cambio de paridad.
+
 - **SPEC-041 CorpseTpsAudit (cerrada), etapas 3 a 6 (correcciones de la auditoría):**
   - **Etapa 3:** menos trabajo serie por frame. Las partículas de feromonas se procesan una vez, el escaneo de logros se para si ya están desbloqueados, la imagen del autosave se dibuja en su hilo, los sondeos del pool tuner tienen tope de tiempo y el pase extra de sensores no crea un `HashSet`. Commit `1da88ec`.
   - **Etapa 4:** los pellets empujados que ya no se mueven, aunque sigan perdiendo velocidad, «planean» fuera del paso de física con un resultado idéntico bit a bit. Commit `fee2d0c`.

@@ -10,6 +10,9 @@ Single prioritized tracking board for remaining simulation, format, and viewer/U
 > Closed since the last revision (2026-12-17): corpses no longer keep a mouth sensor, as in the game (`SPEC-041` etapa 6, `79989ac`: the death paths turn the mouth off; this changed the state fingerprint). The rest of `SPEC-041` and all of `SPEC-043` change no simulation result.
 
 > [!NOTE]
+> Specs closed 2026-12-17 without parity impact: `SPEC-040` (UI editor audit; stage 5 not run, no confirmed findings), `SPEC-042` (tps consistency; stage 4b: island scheduling and `pool tuner`, bit-identical, `5a644a0`) and `SPEC-043` (folder menus, scale 0.5). None changes `state_fingerprint`. Only `SPEC-041` stage 6 (`79989ac`) did. Open items stay as listed below (UI-P1-4 awaits repro data; the Brain tab of the Bibite Editor does not grow with a taller canvas, see `SPEC-043`).
+
+> [!NOTE]
 > Each item below is tracked as an individual PR/issue against this board. No item may be closed without a deterministic regression test (synthetic CI test where possible, or local `-WithParity` verification when real game captures are required).
 
 ---

@@ -1,6 +1,6 @@
 # SPEC-040 — UiEditorAuditPerfAndTextInput
 
-- **Estado:** en curso (aprobada por el usuario el 2026-12-15: «continúa con SPEC-040 etapa 2; concluiremos ese spec ahora»)
+- **Estado:** cerrada (2026-12-17, a petición del usuario; etapas 1-4 hechas, etapa 5 no ejecutada, ver el registro)
 - **Rama:** `perf/spec-040-ui-editor-audit` (desde `develop`)
 - **Ítem:** — (reporte del usuario: bajón de tps al abrir las UI de edición; escribir/borrar texto sin fluidez)
 
@@ -42,17 +42,17 @@ Tests sintéticos (sin `testdata/`), cada uno fallando antes y pasando después:
 | 2 | Corrección de la entrada de texto (D2): contador de repeticiones por tecla, ráfagas de caracteres, T1/T2/T4 en verde (menús: editor y selector de color; paneles en mundo, ver registro) | `6802cc4` |
 | 3 | Corrección del repintado (D3) y del coste de `ui`/`present` al abrir editores, según lo medido en la etapa 1; T3/T6 | `7d02dfe` |
 | 4 | (Alcance reescrito el 2026-12-16 con aprobación del usuario) tps que caen al abrir paneles (settings animator, parámetros de la simulación, panel del bibite) o seguir un bibite: causa en el código y corrección | `21d399c` |
-| 5 | Barrido de bugs de UI en los demás editores (foco, Tab, Escape, pegar, selección); cada hallazgo confirmado con su test | — |
-| 6 | Medición «después», cierre y documentación | — |
+| 5 | Barrido de bugs de UI en los demás editores (foco, Tab, Escape, pegar, selección); cada hallazgo confirmado con su test | no ejecutada (ver registro) |
+| 6 | Medición «después», cierre y documentación | cierre documental (ver registro) |
 
 Si una etapa se atasca se saca a su propia spec enlazada desde esta.
 
 ## 5. Criterio de cierre
-- [ ] Tests sintéticos de la sección 3 en verde
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/PARITY_REMAINING.md` y `docs/CHANGELOG.md` actualizados
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests sintéticos de la sección 3 en verde (los de las etapas 1-4; `check.ps1` de la etapa 4b los volvió a correr)
+- [x] `scripts\check.ps1` exit 0 (2026-12-17, sobre `develop` con la etapa 4b)
+- [x] Invariantes de `AGENTS.md` auditadas
+- [x] `docs/PARITY_REMAINING.md` y `docs/CHANGELOG.md` actualizados
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
 Hashes de etapa, tabla de medición antes/después y hallazgos no confirmados.
@@ -88,3 +88,10 @@ Lectura de `frames.log` (evidencia previa, sin contadores de menú): en el mundo
 - **Causa (leída en el código):** la regla de «Minimum FPS» (`TimeController.CheckMinFPS`, `time_keeper::min_fps_scale`) baja la escala de tiempo en proporción a los fps medidos, y el hueco de los ticks solapados (`dispatch_overlapped_ticks`) descontaba todo lo que el frame hizo antes del reparto. En el juego la UI no cuesta casi nada; aquí un panel, una selección o un bibite seguido reconstruyen el `UiFrame` cada frame (`ui_frame_cache_key` → `None`) y los menús sobre el mundo se pintan por software: ese coste bajaba los fps y la regla respondía bajando los tps, aunque menos ticks no hacen la UI más rápida.
 - **Corrección:** la ventana informa del tiempo de UI (`App::note_ui_time`: construcción y dibujo del `UiFrame`, repintado del menú superpuesto). `frame_rate_for_governor` le pasa a la regla los fps sin ese tiempo, y el hueco de los ticks no pierde la UI construida antes del reparto. Paridad: la regla sigue igual para lo que la hace actuar en el juego (ticks lentos). Faithful intacto: solo cambia cuántos ticks se piden por segundo real, no el estado por tick.
 - **Test:** `app::tests::an_open_panel_does_not_slow_the_simulation_down` (máquina modelo, 4 ms por tick, x3, UI de 5/30/60 ms por frame). Sin la corrección falla: x0,95 frente a x3,00 con 60 ms de UI; con ella, la escala se mantiene en x3.
+
+### Cierre (2026-12-17)
+- **Etapas hechas:** 1 (`ef0f428`), 2 (`6802cc4`), 3 (`7d02dfe`), 4 (`21d399c`).
+- **Etapa 5 no ejecutada:** el barrido de bugs de UI en los demás editores no se hizo. No hay hallazgos confirmados ni reportes de reproducción que lo justifiquen (misma situación que UI-P1-4). Se abre una spec nueva (`SPEC-NNN`, enlazada desde aquí) cuando haya un reporte concreto; no queda deuda escondida en esta spec.
+- **Etapa 6:** no se hizo una medición «después» separada. La mejora de tps con paneles abiertos está probada por los tests sintéticos de las etapas 3 y 4 (con la corrección falla el caso anterior), no por un `frames.log` nuevo con GPU.
+- **Límite conocido** (de `SPEC-043`): la pestaña Brain del Bibite Editor no crece con un lienzo más alto.
+- Sin cambio de simulación: el hash del mundo no se alteró.

@@ -1,6 +1,6 @@
 # SPEC-042 — TpsConsistencyAndRunProfile
 
-- **Estado:** en curso (aprobada por el usuario el 2026-12-15)
+- **Estado:** cerrada (2026-12-17; etapas 1-4b hechas)
 - **Rama:** `perf/spec-042-tps-consistency` (desde `develop`)
 - **Ítem:** — (reporte del usuario: tps inconsistentes en todas las partidas; forma de ejecutar el juego sin estandarizar)
 
@@ -31,14 +31,14 @@ Separar «algo se come los tps» de «lo estoy ejecutando mal». Dos partes:
 | 3 | Registro de tps por ventana en partidas largas; localizar la varianza | `21863b6` |
 | 4 | (Alcance rehecho el 2026-12-16 con el informe del usuario) La regla de Minimum FPS recortaba la velocidad por frames lentos que no causaban los ticks: picos a x10/x20 y subida lenta a x80 con ~70 bibites. Corrección y test | `7c7144b` |
 | 4b | Coste de `solve`/`narrowphase` en islas grandes y `pool tuner` (lo atribuido en la etapa 3) | `5a644a0` |
-| 5 | Cierre y documentación | — |
+| 5 | Cierre y documentación | cierre documental (ver registro) |
 
 ## 5. Criterio de cierre
-- [ ] Tests sintéticos de la sección 3 en verde
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/PARITY_REMAINING.md` y `docs/CHANGELOG.md` actualizados
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests sintéticos de la sección 3 en verde (línea de arranque con perfil, lanzadores, regla de Minimum FPS, ventanas de `bench`)
+- [x] `scripts\check.ps1` exit 0 (2026-12-17, con `CARGO_BUILD_JOBS=4`, `RUST_TEST_THREADS=4`)
+- [x] Invariantes de `AGENTS.md` auditadas
+- [x] `docs/PARITY_REMAINING.md` y `docs/CHANGELOG.md` actualizados
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Mediciones y registro
 
@@ -135,3 +135,8 @@ Auditoría del código (sin benchmarks, por petición del usuario). Todo es bit 
 
 Etapa 4b cerrada: commit `5a644a0`; `check.ps1` exit 0 (con `CARGO_BUILD_JOBS=4`, `RUST_TEST_THREADS=4`).
 
+### Cierre (2026-12-17)
+- **Etapas:** 1 `fc66fed`, 2 `1079d98` (+ `b67a0ba`), 3 `21863b6`, 4 `7c7144b`, 4b `5a644a0`.
+- **Qué quedó:** receta estándar y lanzadores (`scripts\play.ps1`, `scripts\debug.ps1`); regla de Minimum FPS corregida; islas grandes y `pool tuner` (4b). La parte del nivel de la máquina (cambios de ritmo de minutos con todas las fases a la vez) no se puede corregir desde el código.
+- **No medido:** la ganancia de tps de la etapa 4b (auditoría y tests, sin benchmark, por petición del usuario). El criterio «CV antes/después en ≥ 30 min» de la sección 3 no se cumplió y se da por no exigible aquí.
+- Sin cambio de paridad: el `state_fingerprint` no cambió en ninguna etapa de esta spec.
