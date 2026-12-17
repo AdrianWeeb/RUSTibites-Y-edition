@@ -616,6 +616,14 @@ impl App {
     /// `SceneScreenShotHandler`: the whole simulation square from above, 400 x 400 (the camera's orthographic size is the simulation's).
     #[must_use]
     pub(crate) fn world_screenshot(&self) -> Option<crate::render::Image> {
+        self.world_screenshot_job().map(|job| job())
+    }
+
+    /// [`Self::world_screenshot`] in two halves: the scene is built now (it reads the world), the drawing is what the returned job does, on
+    /// whatever thread runs it (the autosave draws it on its own thread, so the frame does not wait for it).
+    pub(crate) fn world_screenshot_job(
+        &self,
+    ) -> Option<impl FnOnce() -> crate::render::Image + Send + 'static> {
         if self.world_away() {
             // The world is on the simulation thread: what the app holds is a husk.
             return None;
@@ -643,13 +651,15 @@ impl App {
             self.assets.as_ref(),
             None,
         );
-        let atlases: &[crate::assets::Atlas] = self
+        let atlases = self
             .assets
             .as_ref()
-            .map_or(&[], |assets| assets.atlases.as_slice());
-        Some(crate::render::render_scene(
-            &scene, &camera, PICTURE, PICTURE, 2, atlases,
-        ))
+            .map(|assets| std::sync::Arc::clone(&assets.atlases));
+        Some(move || {
+            let atlases: &[crate::assets::Atlas] =
+                atlases.as_ref().map_or(&[], |atlases| atlases.as_slice());
+            crate::render::render_scene(&scene, &camera, PICTURE, PICTURE, 2, atlases)
+        })
     }
 
     /// The `img.png` a save made now carries: the picture the open panel took, else a new one.

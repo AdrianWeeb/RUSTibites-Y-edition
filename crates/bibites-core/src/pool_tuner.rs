@@ -204,6 +204,10 @@ pub struct PoolSwitch {
     pub to_ns: f64,
 }
 
+/// The most a probe may cost beyond what the incumbent would have taken for the same ticks, in nanoseconds: a way that is several times slower
+/// than the incumbent (but not ten times, and in its warm-up, where the soft abort does not look) used to run up to its whole block and stall the
+/// game for a second or more; past this the probe ends with what it measured so far.
+const PROBE_BUDGET_NANOS: f64 = 2.0 * BLOCK_NANOS;
 /// Ticks after a switch of way that are not measured (cold caches, sleeping workers).
 const WARM_UP_TICKS: u32 = 3;
 /// Fewest ticks of a block (a steady mean, a probe).
@@ -264,6 +268,8 @@ struct Probe {
     sum: f64,
     /// Ticks so bad (see [`HARD_ABORT_FACTOR`]) that they were left out; a second one ends the probe.
     spikes: u32,
+    /// Every tick of the probe but the hiccups, warm-up ones included, summed, in nanoseconds (see [`PROBE_BUDGET_NANOS`]).
+    spent: f64,
 }
 
 /// Chooses, by timing the ticks of a world, how each one runs (see the module's documentation).
@@ -516,13 +522,26 @@ impl PoolTuner {
             }
             return;
         }
+        // What the probe cost beyond the incumbent, hiccups left out. In a world of heavy ticks the budget is a few of the incumbent's ticks
+        // (one cold warm-up tick must not end a probe).
+        probe.spent += nanos;
+        let ticks = self.in_arm.saturating_sub(probe.spikes).max(1);
+        let budget = PROBE_BUDGET_NANOS.max(f64::from(SOFT_ABORT_TICKS) * steady);
+        let over_budget = probe.spent - f64::from(ticks) * steady > budget;
         if self.in_arm <= WARM_UP_TICKS {
+            if over_budget {
+                // Slow enough in its warm-up alone to cost more than a whole block: it loses on what it showed.
+                let mean = probe.spent / f64::from(ticks);
+                self.finish_probe(mean, Abort::Soft);
+            }
             return;
         }
         probe.count += 1;
         probe.sum += nanos.min(SPIKE_FACTOR * steady);
         let mean = probe.sum / f64::from(probe.count);
-        if probe.count >= SOFT_ABORT_TICKS && mean > SOFT_ABORT_FACTOR * steady {
+        if (probe.count >= SOFT_ABORT_TICKS || over_budget) && mean > SOFT_ABORT_FACTOR * steady {
+            self.finish_probe(mean, Abort::Soft);
+        } else if over_budget && mean > steady {
             self.finish_probe(mean, Abort::Soft);
         } else if probe.count >= self.probe_block() {
             self.finish_probe(mean, Abort::No);
@@ -1280,5 +1299,41 @@ mod tests {
                 timed: true
             }
         );
+    }
+    #[test]
+    fn a_probe_of_a_way_several_times_slower_ends_within_its_budget() {
+        // SPEC-041 etapa 3: the incumbent takes 50 ms a tick, inline 300 ms (six times: not bad enough for the hard abort, and the soft abort
+        // does not look at the warm-up). Without a budget a look at inline ran its three warm-up ticks and four more (seven ticks, 2.1 s of
+        // stall); with it, a look ends once it has cost 0.4 s more than the incumbent would have: two ticks.
+        let machine = Machine {
+            costs: [
+                (300_000_000.0, 0.0),
+                (50_000_000.0, 0.0),
+                (60_000_000.0, 0.0),
+                (70_000_000.0, 0.0),
+                (80_000_000.0, 0.0),
+            ],
+        };
+        let mut tuner = PoolTuner::new(PRIOR);
+        let (mut streak, mut longest, mut looks) = (0, 0, 0);
+        for _ in 0..5_000 {
+            let choice = tuner.choose(size(20_000));
+            if choice.arm == Arm::Inline {
+                streak += 1;
+                if streak == 1 {
+                    looks += 1;
+                }
+                longest = longest.max(streak);
+            } else {
+                streak = 0;
+            }
+            tuner.record(machine.cost(choice.arm, 20_000) as u64);
+        }
+        assert!(looks > 0, "inline was never looked at");
+        assert!(
+            longest <= 2,
+            "a look at inline ran {longest} ticks in a row"
+        );
+        assert_eq!(tuner.incumbent(), Arm::Pooled(0));
     }
 }

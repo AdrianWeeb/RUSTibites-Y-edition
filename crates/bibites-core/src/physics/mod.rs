@@ -1526,6 +1526,8 @@ pub struct PhysicsScratch {
     sensor_entries: Vec<SensorEntry>,
     sensor_candidates: Vec<u32>,
     sensor_pair_keys: Vec<(u32, u32)>,
+    /// The step's pairs as sorted `(min, max)` body keys, reused every time instead of a fresh `HashSet` (SPEC-041 etapa 3).
+    sensor_existing_keys: Vec<(u32, u32)>,
     /// Set by the dense broadphase when the per-body pair cap dropped pairs.
     dense_cap_hit: bool,
     /// Sorted/deduped `(entry_a << 32 | entry_b)` candidate keys.
@@ -1623,6 +1625,7 @@ impl PhysicsScratch {
             sensor_entries: Vec::new(),
             sensor_candidates: Vec::new(),
             sensor_pair_keys: Vec::new(),
+            sensor_existing_keys: Vec::new(),
             dense_cap_hit: false,
             pair_keys: Vec::new(),
             body_boxes: Vec::new(),

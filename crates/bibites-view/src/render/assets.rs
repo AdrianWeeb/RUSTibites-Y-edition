@@ -381,8 +381,8 @@ pub struct GameAssets {
     pub egg_sizes: Vec<SizeEntry>,
     /// Pellet size tiers (`Objects/pellet_sizes`).
     pub pellet_sizes: Vec<SizeEntry>,
-    /// Decoded atlases, indexed by [`SpriteRef::atlas`].
-    pub atlases: Vec<Atlas>,
+    /// Decoded atlases, indexed by [`SpriteRef::atlas`]. Shared, so a picture can be drawn on another thread (the autosave's) without a copy.
+    pub atlases: std::sync::Arc<Vec<Atlas>>,
     /// Part sheets keyed by `(size index, part)`.
     sheets: HashMap<(usize, BibitePart), Sheet>,
     /// Egg sprites by egg size index.
@@ -545,7 +545,7 @@ impl GameAssets {
             part_sizes: Vec::new(),
             egg_sizes: Vec::new(),
             pellet_sizes: Vec::new(),
-            atlases: Vec::new(),
+            atlases: std::sync::Arc::default(),
             sheets: HashMap::new(),
             egg_sprites: Vec::new(),
             plant_sprites: Vec::new(),
@@ -705,7 +705,7 @@ impl GameAssets {
             part_sizes,
             egg_sizes,
             pellet_sizes,
-            atlases,
+            atlases: std::sync::Arc::new(atlases),
             sheets,
             egg_sprites,
             plant_sprites,
@@ -1122,7 +1122,7 @@ impl GameAssets {
             part_sizes,
             egg_sizes,
             pellet_sizes,
-            atlases,
+            atlases: std::sync::Arc::new(atlases),
             sheets,
             egg_sprites,
             plant_sprites,

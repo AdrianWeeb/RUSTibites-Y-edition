@@ -1614,10 +1614,20 @@ impl App {
         if contents.scene.name.trim().is_empty() {
             contents.scene.name = "RUSTibites viewer".to_owned();
         }
-        // An autosave carries the picture too (`SaveSystem` makes it for every save).
+        // An autosave carries the picture too (`SaveSystem` makes it for every save). The open Save panel's picture is taken as it is;
+        // otherwise only the scene is built here (it reads the world) and the drawing and the PNG go to the autosave's thread.
         let started = std::time::Instant::now();
-        contents.img_png = self.save_picture();
-        // Both run on the window thread: what a frame loses to them is what `RUSTIBITES_LOG_FRAMES` reports (SPEC-036).
+        let ready_picture = self
+            .save_panel
+            .as_ref()
+            .and_then(|panel| panel.preview_png.clone());
+        let picture_job = if ready_picture.is_some() {
+            None
+        } else {
+            self.world_screenshot_job()
+        };
+        contents.img_png = ready_picture;
+        // What runs on the window thread: what a frame loses to it is what `RUSTIBITES_LOG_FRAMES` reports (SPEC-036).
         self.autosave_timing = Some((to_contents_secs, started.elapsed().as_secs_f64()));
         let browser = bibites_io::storage::SaveBrowser::new(self.storage.clone());
         let stamp = autosave_timestamp();
@@ -1625,6 +1635,9 @@ impl App {
         // own, from a copy of the world's contents, so that the window does not freeze.
         let (sender, receiver) = std::sync::mpsc::channel();
         let write = move || {
+            if let Some(job) = picture_job {
+                contents.img_png = job().to_png_bytes().ok();
+            }
             let message = match browser.autosave_file(&stamp, &contents, schedule) {
                 Ok(path) => format!("autosaved {}", path.display()),
                 Err(error) => format!("autosave failed: {error}"),
