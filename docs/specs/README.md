@@ -52,6 +52,9 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-044](SPEC-044-TickBurstAfterStall.md) | TickBurstAfterStall | cerrada | — (reporte del usuario: pico de tps a x20–x50 y caída; tps estables y menos coste por tick) |
 | [SPEC-045](SPEC-045-UiScaleNotApplying.md) | UiScaleNotApplying | cerrada | — (reporte del usuario: el ajuste UI Scale no cambia nada) |
 | [SPEC-046](SPEC-046-TickCostLevelDiagnostics.md) | TickCostLevelDiagnostics | cerrada | — (SPEC-023 etapa 8: modo lento intermitente de --sim-thread y saltos de nivel del coste por tick en el modo por defecto) |
+| [SPEC-047](SPEC-047-FollowTpsAndSaverRefresh.md) | FollowTpsAndSaverRefresh | en curso | — (reporte del usuario: tps al seguir un bibite; botón de refrescar el preview al guardar escenario) |
+| [SPEC-048](SPEC-048-PhysicsBridgeAndIslandCost.md) | PhysicsBridgeAndIslandCost | borrador | — (petición del usuario: optimizar la física en Faithful; traspaso mundo↔física y coste por isla) |
+| [SPEC-049](SPEC-049-CarriedXOrder.md) | CarriedXOrder | borrador | — (petición del usuario: orden en x arrastrado entre ticks en la búsqueda de pares, tras SPEC-048) |
 
 UI-P1-4 (informes de testers sin reproducir) sigue sin spec propia: SPEC-022 no encontró datos de reproducción; se abre cuando los haya.
 

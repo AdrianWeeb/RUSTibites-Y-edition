@@ -5892,3 +5892,93 @@ fn the_scenario_editor_preview_holds_at_half_interface_scale() {
     );
     assert!(problems.is_empty(), "{problems:#?}");
 }
+
+/// SPEC-047 B1/B2: the refresh button of the save form is drawn over the picture, whole, and its click area is the rectangle it is drawn in.
+#[test]
+fn saver_form_draws_reset_to_preview_over_the_picture() {
+    let native = workspace_path("assets/game/ui_runtime_native.json.gz");
+    let Ok(runtime) = RuntimeUi::load_native(&native) else {
+        eprintln!("skipping: the native runtime dump is absent");
+        return;
+    };
+    let Ok(Some(mut ui)) = UiAssets::discover() else {
+        eprintln!("skipping: UI assets are absent");
+        return;
+    };
+    let _ = crate::load_native_sprite_manifest(&mut ui);
+    let picture = std::sync::Arc::new(crate::ui::UiTexture {
+        width: 4,
+        height: 4,
+        rgba: vec![255; 4 * 4 * 4],
+    });
+    for (ui_scale, w, h) in [
+        (1.0_f32, 1920.0_f32, 1080.0_f32),
+        (0.75, 1920.0, 1080.0),
+        (1.0, 1600.0, 1200.0),
+    ] {
+        crate::ui::set_ui_scale_settings(true, 1.0, ui_scale);
+        let scale = UiFrame::scaler(w, h);
+        let form = SaverForm {
+            name: "test",
+            description: "short",
+            focus: 0,
+            caret: crate::text_field::Caret::at_end("test"),
+            problem: None,
+            exists: false,
+            picture: Some(std::sync::Arc::clone(&picture)),
+            actions: [UiAction::Consume; 4],
+            first_hit: 43_300,
+            refresh: Some(UiAction::Consume),
+        };
+        let mut frame = UiFrame::new(scale);
+        runtime.emit_saver_form(&mut frame, &form, &ui, w, h, None);
+        let pixels_at = frame
+            .draws
+            .iter()
+            .rposition(|draw| matches!(draw, UiDraw::Pixels { .. }))
+            .expect("the picture");
+        let UiDraw::Pixels { pos, size, .. } = &frame.draws[pixels_at] else {
+            unreachable!()
+        };
+        let picture_rect = (*pos, *size);
+        // The button's draws: small squares (26 reference px) drawn after the picture.
+        let after: Vec<_> = frame.draws[pixels_at + 1..]
+            .iter()
+            .filter_map(|draw| match draw {
+                UiDraw::NineSlice { pos, size, .. } | UiDraw::Image { pos, size, .. }
+                    if (size.x - 26.0 * scale).abs() <= 2.0 * scale
+                        && (size.y - 26.0 * scale).abs() <= 2.0 * scale =>
+                {
+                    Some((*pos, *size))
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(
+            !after.is_empty(),
+            "scale {ui_scale} ({w}x{h}): the button is not drawn over the picture"
+        );
+        for (bpos, bsize) in &after {
+            assert!(
+                bpos.x >= picture_rect.0.x - 1.0
+                    && bpos.y >= picture_rect.0.y - 1.0
+                    && bpos.x + bsize.x <= picture_rect.0.x + picture_rect.1.x + 1.0
+                    && bpos.y + bsize.y <= picture_rect.0.y + picture_rect.1.y + 1.0,
+                "scale {ui_scale} ({w}x{h}): the button is not whole inside the picture's frame"
+            );
+        }
+        // B2: the click area is where the button is drawn.
+        let (_, hit_pos, hit_size) = *frame
+            .hits
+            .iter()
+            .find(|hit| hit.0 == 43_304)
+            .expect("the refresh hit");
+        let (bpos, bsize) = after[0];
+        assert!(
+            (hit_pos.x - bpos.x).abs() <= 2.0 * scale
+                && (hit_pos.y - bpos.y).abs() <= 2.0 * scale
+                && (hit_size.x - bsize.x).abs() <= 2.0 * scale,
+            "scale {ui_scale} ({w}x{h}): the click area is not the drawn rectangle"
+        );
+    }
+}
