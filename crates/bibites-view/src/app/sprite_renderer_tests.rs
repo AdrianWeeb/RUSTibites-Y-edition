@@ -1296,6 +1296,8 @@ fn a_panels_close_button_does_not_deselect_the_target() {
 #[test]
 fn a_selected_egg_hands_the_selection_to_its_newborn() {
     let mut app = App::new(synthetic(61, 6), Vec2::new(1280.0, 800.0), None);
+    // The model frames are the ordinary ones: they owe all of their time (SPEC-044 bounds only the frames far above the usual).
+    app.frame_pace.adopt(0.25);
     let parent = app.world.live_bibite_ids()[0];
     assert_eq!(app.world.lay_egg_once(parent), 1);
     let egg = app.world.eggs.ids().next().expect("an egg");
@@ -1319,6 +1321,8 @@ fn a_selected_egg_hands_the_selection_to_its_newborn() {
 #[test]
 fn an_aborted_egg_just_ends_the_selection() {
     let mut app = App::new(synthetic(62, 6), Vec2::new(1280.0, 800.0), None);
+    // The model frames are the ordinary ones: they owe all of their time (SPEC-044 bounds only the frames far above the usual).
+    app.frame_pace.adopt(0.25);
     let parent = app.world.live_bibite_ids()[0];
     assert_eq!(app.world.lay_egg_once(parent), 1);
     let egg = app.world.eggs.ids().next().expect("an egg");
@@ -2073,6 +2077,8 @@ fn the_right_button_deselects_the_target() {
 #[test]
 fn a_hotkey_pick_ends_with_its_death_but_a_click_pick_lingers_as_a_corpse() {
     let mut app = App::new(synthetic(64, 6), Vec2::new(1280.0, 800.0), None);
+    // The model frames are the ordinary ones: they owe all of their time (SPEC-044 bounds only the frames far above the usual).
+    app.frame_pace.adopt(0.05);
     app.handle_input(&FrameInput {
         select_random_bibite: true,
         dt: 0.016,
@@ -5330,7 +5336,7 @@ fn the_camera_locked_on_a_bibite_ends_every_frame_where_the_bibite_is_after_the_
         assert_eq!(
             app.sim_ticks,
             ticks + 1,
-            "a frame as long as a tick runs one tick"
+            "a frame as long as a tick runs one tick",
         );
         let after = app.world.bibites.get(id).expect("alive").pos;
         moved += usize::from(after != before);
@@ -5851,6 +5857,8 @@ fn press_k() -> FrameInput {
 #[test]
 fn k_makes_the_autopanner_the_target_and_the_camera_follows_it_while_the_world_runs() {
     let mut app = App::new(synthetic(153, 4), Vec2::new(1280.0, 800.0), None);
+    // The model frames are the ordinary ones: they owe all of their time (SPEC-044 bounds only the frames far above the usual).
+    app.frame_pace.adopt(0.2);
     assert!(
         app.autopan.pos == Vec2::ZERO,
         "the object starts at the origin"

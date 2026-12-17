@@ -1,0 +1,60 @@
+# SPEC-044 — TickBurstAfterStall
+
+- **Estado:** en curso
+- **Rama:** `fix/spec-044-tick-burst-after-stall` (desde `develop`)
+- **Ítem:** — (reporte del usuario, 2026-12-17: sim de 1600 bibites a x8; los tps saltaron un segundo a ~x20–x50 y cayeron de golpe)
+
+## 1. Objetivo y alcance
+Dos objetivos, en este orden:
+1. **Tps consistentes y estables:** sin picos por encima de lo que la máquina sostiene y sin caídas bruscas que no vengan del mundo.
+2. **Menos consumo de tps:** bajar el coste por tick de un mundo de ~1600 bibites, donde la medición diga que está.
+
+Referencia previa: `SPEC-036` (ráfagas tras un cuadro trabado; cerrada sin corrección por no reproducirse), `SPEC-041` (cadáveres y pellets dormidos) y `SPEC-042` (regla de Minimum FPS, islas grandes, `pool tuner`).
+
+### Auditoría (releída en el código de `develop`, 804c7f7)
+- `App::advance` (`app/sim_editors.rs` l. 2764-2900) suma `frame_dt.clamp(0, 0.25) * engine` al acumulador y paga hasta `catchup_cap()` ticks (32–2.000). El margen `room` corta la tanda cuando `spent + tick_cost > room`. Tras la tanda, lo que sobra se tira (`accumulator = 0`).
+- Tick solapado (`dispatch_overlapped_ticks`, l. 2958-3010; `tick_overlap::run_batch`): el `room` es `max(1/min_fps - before, overlap_hidden)`. `overlap_hidden` aprende de cualquier cuadro hasta 0,5 s (`note_overlap`, `beside.min(0.5)`), así que **un cuadro trabado ensancha el margen de las tandas siguientes** hasta cientos de ms.
+- Los ticks del lote se cuentan en `TimeKeeper` al recogerlo (`join_overlapped_ticks`), con el `wall_time` del cuadro siguiente. `TimeKeeper` lee ventanas de 0,5 s.
+- `tick_cost` es una media `0.7·viejo + 0.3·nuevo`. Con ticks que varían (sondeos en línea del `pool tuner` de 65–77 ms frente a 37–43; mundo aligerado por cuerpos dormidos de SPEC-041) la media va por detrás del tick real.
+- Autoguardado (`app/tools_hud.rs` l. 1571-1640): `World::to_contents()` y la preparación de la imagen corren en el hilo de la ventana y traban un cuadro (sin medir).
+- `--sim-thread` (`app/sim_thread.rs`): tope propio de 0,25 s y tandas de 40 ms; tercera copia de la misma lógica.
+- Costes por fase (`docs/PROFILING.md`, «Current hotspots»): physics + body ≈ 85–90 % del tick; `solve` y `narrowphase` crecen con el tamaño de las islas de contacto; `body/pass-b` es el siguiente. El `solve` dentro de una isla es Gauss-Seidel en serie: repartirlo rompe la bit-exactitud.
+
+### Defectos de código (el reporte del usuario es la evidencia; no se mide si el pico existe)
+Con 1600 bibites a x8 el tick cuesta decenas de ms y `room` ya corta la tanda, así que la deuda sola no explica un pico de x20–x50. Se corrigen los tres defectos que sí lo permiten, sin decidir cuál lo causó:
+- **(a)** `note_overlap` aprende de cuadros trabados de hasta 0,5 s e infla `overlap_hidden`, y con él el `room` de las tandas siguientes.
+- **(b)** `tick_cost` es una media `0.7·viejo + 0.3·nuevo` y va por detrás del tick real, así que `room` se pasa tras un tramo barato.
+- **(c)** Los ticks del tick solapado se cuentan en el cuadro siguiente: desfase de la ventana de 0,5 s del panel.
+
+Si tras la corrección el pico reaparece, `RUSTIBITES_LOG_FRAMES` sigue disponible y se trata como reporte nuevo.
+
+**Fuera de alcance:** el nivel de la máquina (cambios de ritmo de minutos con todas las fases a la vez, SPEC-042), suavizar la cifra del panel para esconder el síntoma (D4 de SPEC-036), y repartir el Gauss-Seidel de una isla (rompe la bit-exactitud).
+
+## 2. Contratos
+- **D1:** Faithful sigue bit a bit: el `state_fingerprint` tras N ticks no cambia, serial ni multihilo, en ninguna etapa. Ninguna etapa usa `--fast-math`.
+- **D2:** sin benches ni tests de medición para ver si el pico existe (`user-reports-are-evidence`). Los tests de la etapa 1 son sintéticos con reloj modelo, no benches.
+- **D3:** una sola función de ritmo compartida por las tres vías (bucle, tick solapado, `--sim-thread`), con test sobre cada una.
+- **D4:** el `TimeKeeper` mide como el juego. Si el pico es un artefacto de cuenta (c), se arregla **cuándo se cuenta cada tick**, no se promedia la cifra.
+- **D5:** ninguna etapa baja el tps en régimen estable (x1, x8, x100 con cuadros normales).
+- **D6:** reducción de coste (etapa 2) solo con ganancia medida en `PhaseTimings` antes/después y bit-exacta. Si una pieza se atasca, sale a su propia spec y esta sigue sin ella.
+
+## 3. Pruebas
+- **Etapa 1** (sintéticos, reloj modelo `model_tick_secs`, sin ventana), en las tres vías: un cuadro trabado no sube `overlap_hidden` ni ensancha el `room`; `tick_cost` pesimista (sube rápido, baja lento) no deja que una tanda se pase tras un tramo barato; cada tick se cuenta en la ventana en que corrió; ninguna ventana supera el objetivo en más de un tick por cuadro; mismo `state_fingerprint` tras N ticks repartidos de formas distintas; régimen estable sin pérdida (D5).
+- **Etapa 2:** por cada reducción, test de igualdad bit a bit con el camino anterior y medición de `PhaseTimings` antes/después (`bench --bibites 1600 --preset rich`), como exige `AGENTS.md` para optimizar; el autoguardado sin cuadro largo en el hilo de la ventana.
+
+## 4. Etapas
+| Etapa | Descripción | Commit |
+|---|---|---|
+| 1 | **Ritmo estable.** Corregir (a), (b) y (c): `note_overlap` ignora cuadros trabados y el margen de una tanda tiene techo; `tick_cost` pesimista; cada tick se cuenta en la ventana en que corrió, sin promediar la cifra (D4). Más un tope de deuda por cuadro común al bucle, al tick solapado y a `--sim-thread` (D3). Con sus tests sintéticos | — |
+| 2 | **Menos coste por tick.** Autoguardado (`to_contents`) fuera del hilo de la ventana, sondeos del `pool tuner` fuera de cuadros largos y la fase mayor que salga de `PhaseTimings` (`solve`/`narrowphase` en islas grandes, `body/pass-b`). Cada pieza bit-exacta y con antes/después medido (D6) | — |
+| 3 | Cierre: registro, changelog, `PARITY_REMAINING.md` si aplica, índice y foco | — |
+
+## 5. Criterio de cierre
+- [ ] Tests sintéticos de la sección 3 en verde
+- [ ] `scripts\check.ps1` exit 0
+- [ ] Invariantes de `AGENTS.md` auditadas
+- [ ] `docs/PARITY_REMAINING.md` (si aplica) y `docs/CHANGELOG.md` actualizados
+- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+
+## 6. Registro
+Hashes de etapa y notas de auditoría.

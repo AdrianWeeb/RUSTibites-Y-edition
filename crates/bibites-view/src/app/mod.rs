@@ -9,6 +9,7 @@
 pub mod autopanner;
 pub mod importer;
 pub mod machine_calibration;
+pub mod pacing;
 pub mod selection;
 pub mod sim_thread;
 pub mod tick_overlap;
@@ -1656,6 +1657,14 @@ pub struct App {
     /// How long the drawing and the wait for the display take beside the ticks (an average over the recent frames, seconds): the ticks may run that long
     /// without holding the frame up. A big window on a modest graphics card makes it long, and the ticks' room must not stay a frame of the minimum FPS.
     overlap_hidden: f64,
+    /// Frames in a row whose drawing time was left out of `overlap_hidden` as a stall (SPEC-044).
+    overlap_stalled_run: u32,
+    /// The real time (`wall_time` scale) at which the batch of ticks now on the helper began, to count each of its ticks when it ran (SPEC-044).
+    overlap_started_wall: f64,
+    /// What the recent frames took: the debt a frame may leave is bounded by it (SPEC-044).
+    frame_pace: pacing::FramePace,
+    /// `wall_time` of the last count of the simulation thread's ticks: they are spread over the time since.
+    worker_counted_at: f64,
     /// Seconds the frames of the current measurement of the frame rate waited for ticks that outlasted the drawing, and the batches of ticks of the window.
     overlap_wait_secs: f64,
     overlap_batches: u32,

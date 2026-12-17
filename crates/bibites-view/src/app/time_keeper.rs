@@ -38,6 +38,8 @@ pub struct TimeKeeper {
     was_fixed_paused: bool,
     /// `firstUpdate`: no measurement of the frame rate has been made yet (the first one does not adjust the engine scale).
     first_update: bool,
+    /// The real time of the last tick counted: ticks are never counted earlier than it (SPEC-044: ticks are stamped when they ran).
+    last_fixed_stamp: f64,
 }
 
 impl TimeKeeper {
@@ -47,6 +49,7 @@ impl TimeKeeper {
         Self {
             last_render_interval: now,
             last_fixed_interval: now,
+            last_fixed_stamp: now,
             first_update: true,
             ..Self::default()
         }
@@ -89,6 +92,8 @@ impl TimeKeeper {
 
     /// `FixedUpdate()`: one simulation tick of `fixed_dt` simulated seconds (`Time.fixedDeltaTime`) at real time `now`.
     pub fn fixed_tick(&mut self, now: f64, fixed_dt: f32) {
+        let now = now.max(self.last_fixed_stamp);
+        self.last_fixed_stamp = now;
         if self.was_fixed_paused {
             // The first tick after a pause only restarts the window.
             self.fixed_frames = 0;
@@ -102,6 +107,15 @@ impl TimeKeeper {
             self.stps = self.tps * fixed_dt;
             self.fixed_frames = 0;
             self.last_fixed_interval = now;
+        }
+    }
+
+    /// `count` ticks that ran between real times `from` and `to` (one batch of a frame): each is counted at the moment it ran, evenly over
+    /// the span, so that a window of measurement that closes in the middle of a batch takes only the ticks that ran before it (SPEC-044).
+    pub fn fixed_ticks_spread(&mut self, from: f64, to: f64, count: u32, fixed_dt: f32) {
+        let span = (to - from).max(0.0);
+        for i in 1..=count {
+            self.fixed_tick(from + span * f64::from(i) / f64::from(count), fixed_dt);
         }
     }
 

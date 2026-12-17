@@ -143,6 +143,7 @@ impl App {
         sim.set_request(request);
         sim.clear_snapshot();
         self.sim_ticks_seen = sim.ticks();
+        self.worker_counted_at = self.wall_time;
         self.sim_steps_seen = sim.steps();
         sim.run(Box::new(world));
         self.world_away = true;
@@ -199,9 +200,14 @@ impl App {
         self.autopan_owed += delta;
         // `TimeKeeper.FixedUpdate` counts steps: the ticks' own in the game's slow motion (SPEC-035 D4).
         let step = self.step_dt(self.engine_speed().clamp(MIN_SPEED, MAX_SPEED));
-        for _ in 0..steps.min(10_000) {
-            self.time_keeper.fixed_tick(self.wall_time, step);
-        }
+        // They ran since the last count: counted over that time, not all at the moment of this frame (SPEC-044).
+        self.time_keeper.fixed_ticks_spread(
+            self.worker_counted_at,
+            self.wall_time,
+            u32::try_from(steps.min(10_000)).unwrap_or(10_000),
+            step,
+        );
+        self.worker_counted_at = self.wall_time;
         delta
     }
 
@@ -2790,6 +2796,8 @@ impl App {
         // Clamp huge frame times (e.g. after dragging the window) so a single
         // stall cannot make the viewer simulate minutes in one frame.
         let dt = frame_dt.clamp(0.0, 0.25);
+        // The time the world owes for this frame: a stalled frame owes a couple of frames, not all of its time (SPEC-044).
+        let owed_dt = self.frame_pace.debt_secs(f64::from(frame_dt));
         // A selected tower that is gone (another world was loaded) leaves the selection.
         if self.selected_tool.is_some() && self.selected_tool_id().is_none() {
             self.clear_target();
@@ -2840,7 +2848,7 @@ impl App {
         let fixed = f64::from(self.world.settings.fixed_dt());
         let engine = self.engine_speed();
         self.sync_slow_motion(engine);
-        self.accumulator += f64::from(dt) * f64::from(engine);
+        self.accumulator += owed_dt * f64::from(engine);
         if self.overlap_worth_it(fixed) {
             // The owed ticks run on the helper thread while the window draws and presents this frame
             // ([`App::dispatch_overlapped_ticks`]); they stay in the accumulator until then. What follows in this method is about
@@ -2869,20 +2877,19 @@ impl App {
                 self.step_autopan(self.world.settings.fixed_dt());
                 self.accumulator -= fixed;
                 self.sim_ticks += 1;
-                // `TimeKeeper.FixedUpdate`: every step that really ran counts towards the ticks per second (a tick is several in the
-                // game's slow motion, SPEC-035 D4).
-                let step = self.step_dt(self.world.speed());
-                for _ in 0..self.world.steps_last_tick() {
-                    self.time_keeper.fixed_tick(self.wall_time, step);
-                }
                 steps += 1;
                 let took = self.tick_seconds(started.elapsed());
                 spent += took;
-                self.tick_cost = if self.tick_cost == 0.0 {
-                    took
-                } else {
-                    0.7 * self.tick_cost + 0.3 * took
-                };
+                // `TimeKeeper.FixedUpdate`: every step that really ran counts towards the ticks per second (a tick is several in the
+                // game's slow motion, SPEC-035 D4), at the moment it ran (SPEC-044).
+                let step = self.step_dt(self.world.speed());
+                self.time_keeper.fixed_ticks_spread(
+                    self.wall_time + spent - took,
+                    self.wall_time + spent,
+                    self.world.steps_last_tick(),
+                    step,
+                );
+                self.tick_cost = crate::pacing::next_tick_cost(self.tick_cost, took);
             }
             self.last_tick_secs = spent;
             if self.accumulator >= fixed {
@@ -2985,6 +2992,7 @@ impl App {
                     0.0
                 } else {
                     self.overlap_hidden
+                        .min(crate::pacing::OVERLAP_HIDDEN_CEILING_SECS)
                 })
                 .max(0.0)
         });
@@ -3005,6 +3013,14 @@ impl App {
             .start(batch);
         self.ticks_in_flight = true;
         self.overlap_dispatched = Some(std::time::Instant::now());
+        // (A model machine has no real time to add: its ticks and frames are the model's, and a run must give the same counts every time.)
+        let into_frame = if self.model_tick().is_some() {
+            0.0
+        } else {
+            self.frame_started
+                .map_or(0.0, |started| started.elapsed().as_secs_f64())
+        };
+        self.overlap_started_wall = self.wall_time + into_frame;
     }
 
     /// Takes the world back from the tick helper, waiting for the ticks it is running, and does what `advance` does for every tick
@@ -3041,9 +3057,12 @@ impl App {
         }
         // `TimeKeeper.FixedUpdate`: every step that really ran counts towards the ticks per second (SPEC-035 D4).
         let step = self.step_dt(self.world.speed());
-        for _ in 0..finished.steps {
-            self.time_keeper.fixed_tick(self.wall_time, step);
-        }
+        self.time_keeper.fixed_ticks_spread(
+            self.overlap_started_wall,
+            self.overlap_started_wall + finished.spent,
+            finished.steps,
+            step,
+        );
         self.accumulator -= f64::from(finished.ticks) * f64::from(fixed);
         if self.accumulator >= f64::from(fixed) {
             // The cap or the room is used up: drop the backlog instead of spiralling.
@@ -3057,15 +3076,9 @@ impl App {
 
     /// What a batch of ticks that ran beside `beside` seconds of drawing and display, and made the frame wait `waited` seconds for them, tells the pacing.
     pub(super) fn note_overlap(&mut self, beside: f64, waited: f64) {
-        // (One stall is not what the display usually takes.)
-        let beside = beside.min(0.5);
-        self.overlap_hidden = if self.overlap_hidden == 0.0 {
-            beside
-        } else if beside > self.overlap_hidden {
-            0.5 * self.overlap_hidden + 0.5 * beside
-        } else {
-            0.8 * self.overlap_hidden + 0.2 * beside
-        };
+        // One stall is not what the display usually takes (SPEC-044): it must not widen the room of the batches that follow.
+        self.overlap_hidden =
+            crate::pacing::learn_hidden(self.overlap_hidden, beside, &mut self.overlap_stalled_run);
         self.overlap_wait_secs += waited;
         self.overlap_batches += 1;
     }
