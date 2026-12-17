@@ -8,6 +8,8 @@ mod menu_repaint;
 mod menu_text;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod ui_scale_tests;
 mod window;
 
 pub use headless::load_native_sprite_manifest;
