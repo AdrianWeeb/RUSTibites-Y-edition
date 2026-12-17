@@ -3413,6 +3413,9 @@ mod inspector_live_tests;
 #[cfg(test)]
 mod title_hit_probe;
 
+#[cfg(test)]
+mod follow_cost_probe;
+
 /// Leaves active only the node called `name`, its descendants and the chain of its ancestors (everything else of the tree is switched off), so that
 /// a replay of the tree draws that one control (the ancestors keep their geometry and lose their pictures and texts).
 fn keep_only_named(node: &mut Node, name: &str) -> bool {

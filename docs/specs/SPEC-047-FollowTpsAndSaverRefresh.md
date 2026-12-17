@@ -53,6 +53,7 @@ Dos errores reportados por el usuario (se tratan como confirmados, no se abre et
 |---|---|---|
 | 1 | B: orden de dibujo y posición del botón de refrescar, clic, feedback + tests B1-B3 | etapa 1 (ver registro) |
 | 2 | A: reparto del coste en serie de un cuadro con bibite seguido (`frame.log` por fase, comparación seguido/no seguido) y tests A1 | — |
+| 2b | A: flag de ventana `--follow-first` (selecciona y sigue al primer bibite vivo) + A/B de 2 arranques con `frame.log` (fases `advance`/`scene`/`ui`/`draw`/`present`/`join`) con la máquina libre | — |
 | 3 | A: corregir lo que domine (candidatos 1 y 2 de §1b) + tests A2-A3 y medición antes/después | — |
 
 Si la etapa 3 resulta ser mayor de lo previsto (p. ej. llevar la selección al hilo de la sim), se saca a su propia spec enlazada desde esta, y esta cierra con lo que sí corrigió.
@@ -68,3 +69,13 @@ Si la etapa 3 resulta ser mayor de lo previsto (p. ej. llevar la selección al h
 Hashes de etapa y notas de auditoría.
 
 - **Etapa 1:** el botón se dibuja en una segunda pasada sobre la captura (esquina superior derecha del marco; `Here/` no tiene rect de `ResetToPreview`, se usó el plan B de D1) y el clic usa el rectángulo dibujado (con UI Scale 0,75 antes no coincidía). Test `saver_form_draws_reset_to_preview_over_the_picture` (B1/B2). B3 solo cubierto por el test existente de SPEC-043; D3 sin feedback propio (el tinte de pulsado general ya aplica). `check.ps1` exit 0.
+- **Etapa 2 (medición en proceso, 2026-12-17):** sonda `ui/ui_runtime/follow_cost_probe.rs` (`#[ignore]`; `cargo test --release -p bibites-view follow_cost_probe -- --ignored --nocapture --test-threads=1`): mundo de 800 bibites, 300 cuadros por estado con un tick entre cuadros, mediana en µs de `rebuild_scene` y `build_frame` (1920×1080). Máquina compartida con otro chat (sin otro `rustibites`/`cargo` activo durante la medición; carga base ~43 %).
+
+  | Estado | escena | UI |
+  |---|---|---|
+  | nada seleccionado, panel Information | 22 | 156–165 |
+  | seleccionado + seguido, pestaña Stats | 11 | 990 |
+  | … Genes | 10 | 754 |
+  | … Brain | 11 | 737 |
+
+  Lectura: seguir un bibite añade **0,6–0,85 ms** de trabajo en serie por cuadro (UI del inspector, que no se reutiliza), y la escena no sube. A 30 fps eso es ~2-3 % de un cuadro de 33 ms: **no explica** −26 % de tps (≈8 ms por cuadro). Los candidatos 1 y 2 de §1b quedan como contribución menor (se corregirá la UI del inspector solo si compensa), no como causa principal. El núcleo no sabe de la selección (`bibites-core` no la referencia), así que el coste de un tick no cambia: la diferencia está en cuántos ticks caben por cuadro o en el coste del dibujo/presentación del cuadro seguido. Eso no se ve sin ventana: falta un A/B con `frame.log` en el visor real (hace falta un flag de ventana para seleccionar y seguir al primer bibite al arrancar, y una partida del usuario; ver etapa 2b).
