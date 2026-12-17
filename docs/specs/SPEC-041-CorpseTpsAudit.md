@@ -1,6 +1,6 @@
 # SPEC-041 — CorpseTpsAudit
 
-- **Estado:** en curso (aprobada por el usuario el 2026-12-15; etapas 1-4 y 6 hechas; la 5 pendiente)
+- **Estado:** cerrada (aprobada por el usuario el 2026-12-15; cerrada el 2026-12-16)
 - **Rama:** `perf/spec-041-corpse-tps-audit` (desde `develop`)
 - **Ítem:** — (reporte del usuario: los cadáveres se comen los tps de la simulación)
 
@@ -39,16 +39,16 @@ Hipótesis a **medir** (no asumidas):
 | 2 | Diagnóstico: atribuir el coste (física, `sensing`, pass-B, render) y contrastar con vanilla. (Alcance añadido el 2026-12-16 por informe del usuario: los cadáveres contaban en «Number of Bibites» del panel de guardado) | `e99eef4` |
 | 3 | Grupo A, bit-exacto (alcance añadido el 2026-12-16 a petición del usuario, sin benches): hallazgos 5 (feromonas una vez por frame), 7 (logros), 6 (imagen del autosave fuera del frame), 9 (tope de tiempo a los sondeos del pool tuner) y 4 (pase extra de sensores sin `HashSet`) | `1da88ec` |
 | 4 | Grupo B, bit-exacto: hallazgo 11, pellets que «planean»: fuera del paso mientras solo pierden velocidad, con el mismo movimiento que el paso les da (`physics::coast_free`) | `fee2d0c` |
-| 5 | Grupo B, bit-exacto: hallazgo 2, cadáveres quietos fuera del paso (pendiente: ver registro) | — |
+| 5 | Grupo B, bit-exacto: hallazgo 2, cadáveres quietos fuera del paso, en su sitio (`body/corpse_sleep.rs`) | `655a69d` |
 | 6 | Grupo C, cambia el hash: hallazgo 1 (el cadáver pierde el sensor de la boca, paridad con vanilla), 3 (la regla del sueño de pellets cuenta solo los vivos) y 12 (montones de hasta 6 solapes) | `79989ac` |
-| 7 | Cierre y documentación | — |
+| 7 | Cierre y documentación | ver `docs/CHANGELOG.md` |
 
 ## 5. Criterio de cierre
-- [ ] Tests sintéticos de la sección 3 en verde
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/PARITY_REMAINING.md` y `docs/CHANGELOG.md` actualizados
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests sintéticos de la sección 3 en verde
+- [x] `scripts\check.ps1` exit 0
+- [x] Invariantes de `AGENTS.md` auditadas (módulo nuevo en `body/`; `physics_bridge.rs` sigue bajo 3.500 líneas)
+- [x] `docs/CHANGELOG.md` actualizado; `docs/PARITY_REMAINING.md` no tenía ítem de la boca del cadáver
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro de etapas
 
@@ -188,10 +188,23 @@ Por petición del usuario se aplicaron los hallazgos en tres grupos, sin medir a
 - 3: la regla que enciende la capa de pellets dormidos resta los cadáveres, que se cuentan en el build sin leer registros. Test `corpses_do_not_turn_the_resting_pellet_layer_off`, que falla sin el cambio.
 - 12: `MAX_OVERLAPS` pasa de 3 a 6, así que el interior de un montón hexagonal ya duerme (modo relajado; solo cambia la rotación guardada de pellets quietos).
 
-**Etapa 5 (cadáveres quietos fuera del paso), pendiente:**
-- **Por qué no entró en este lote:**
-  - Para ser exacta necesita una rejilla propia de cadáveres dormidos, con la regla de no solapar compartida con los pellets.
-  - También hay que desactivar el cuerpo en su sitio (`active = false`, para no mover los índices densos que usan `after_step`, las filas del puente y las cachés), quitar los soldados y agarrados, y despertar al cambiar la generación de colliders.
-  - Hacerlo con prisa arriesgaba el determinismo.
-- **Qué ya avanzó:** la etapa 6 deja el camino listo, porque el cadáver ya no tiene boca y por tanto no tiene eventos de trigger que perder.
-
+### Etapa 5 — cadáveres quietos fuera del paso (2026-12-16, bit-exacto)
+Un cadáver quieto se construía, se encajaba, se ordenaba y se barría en el broadphase, se integraba y se escribía de vuelta cada tick, como un bibite vivo. Ahora **duerme en su sitio** (`body/corpse_sleep.rs`):
+- **Cuándo se duerme:** al final de un paso en el que se cumplen todas estas condiciones:
+  - el paso no cambió su pose al bit;
+  - no tuvo contactos ni nada en la boca;
+  - no sujeta nada;
+  - el movimiento libre del paso (`physics::free_motion`, la forma cerrada que reciben los cuerpos sin pares) devolvería esa misma pose;
+  - su caja no solapa a otro cadáver dormido ni a un pellet dormido.
+- **Cómo queda fuera del paso:** conserva su posición densa, porque los cuerpos, las cajas, las copias del solver y las filas del barrido van por posición densa. Durante el paso queda inactivo y con caja inválida; después del paso se reactiva, y el barrido posterior no toca su registro.
+- **Qué lo despierta:**
+  - un cambio en su clave: las 14 palabras de la pose de 64 bytes que lee el movimiento libre (pose, fuerza, masa, inercia, damping y generación de colliders) y sus flags;
+  - una escritura en su registro fuera de su turno;
+  - la caja de cualquier cuerpo del paso que lo solape;
+  - una unión que lo nombre (soldado o agarre soltado);
+  - un cambio del paso de tiempo o del tamaño del mundo.
+- **Por qué es exacto:** el paso que se salta habría devuelto la misma pose.
+- **Fallo latente corregido en el broadphase:** el orden en x que se arrastra entre ticks solo se rehacía si cambiaba el número de cajas. Un cuerpo que volvía al paso con el mismo total podía quedar fuera del orden. Ahora también se rehace si cambia qué cajas son válidas. El orden es total, así que el resultado no cambia.
+- **Test:** `resting_corpses_leave_the_world_as_it_would_be_without_the_layer` compara el mundo byte a byte con y sin capa, con 1 y 8 hilos, mientras los vivos se mueven entre los cadáveres y estos son empujados, movidos, girados y aparecen muertes nuevas. En 240 ticks se saltaron 11.116 pasos de cadáver.
+  - Falla si se quita el despertar por solape (salta la aserción interna) o la condición de reposo (diferencia de bytes).
+  - Los 775 tests del núcleo pasan con la capa siempre activa; sus aserciones comparan cada paso con la referencia serie.

@@ -2236,7 +2236,6 @@ impl BibiteStore {
         scratch.clock.lap(crate::sim::Stage::PhysBridge, &mut lap);
     }
 
-    #[allow(clippy::too_many_arguments)] // body-store method mirrors the shared death path
     /// The end of the step for the resting-corpse layer (see `corpse_sleep`): a corpse of the step whose pose the step left as it was, with
     /// no contact and nothing in its mouth or held, falls asleep when the motion the step gives a body nothing holds hands its next pose
     /// back bit for bit.
@@ -2338,6 +2337,7 @@ impl BibiteStore {
         }
     }
 
+    #[allow(clippy::too_many_arguments)] // body-store method mirrors the shared death path
     pub(super) fn die_now(
         &mut self,
         id: BibiteId,
