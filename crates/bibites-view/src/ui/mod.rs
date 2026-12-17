@@ -583,6 +583,8 @@ pub enum MenuCommand {
     EditorAnswer(bool),
     /// Scenario editor save form: focus the name (0) or description (1) field.
     EditorFocus(u8),
+    /// Scenario editor save form: the refresh of the preview picture (`ScenarioSaver.RefreshToScreenshot`, the `ResetToPreview` button).
+    EditorRefreshPreview,
     /// Scenario editor: the `+` button of list `.0` (0 zones, 1 zone groups, 2 default bibites,
     /// 3 animators).
     EditorAdd(u8),

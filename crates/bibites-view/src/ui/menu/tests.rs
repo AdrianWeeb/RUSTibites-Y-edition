@@ -1712,3 +1712,30 @@ fn the_open_folder_buttons_open_the_folders_their_lists_read() {
     let _ = std::fs::remove_dir_all(&root);
 }
 
+/// SPEC-043 T6: the title editor's save form has the refresh of its picture (`ResetToPreview`, `ScenarioSaver.RefreshToScreenshot`): it takes the
+/// picture again, and the form stays open.
+#[test]
+fn the_save_form_of_the_scenario_editor_takes_its_picture_again() {
+    let mut menu = MenuState::blank_save_form_for_test(std::path::Path::new("no-saves-here"));
+    let editor = menu.editor().expect("the editor is open");
+    assert!(matches!(
+        editor.popup,
+        Some(crate::scenario_editor::EditorPopup::Save { .. })
+    ));
+    let first = editor.save_preview.clone().expect("the form has a picture");
+    menu.menu_command(MenuCommand::EditorRefreshPreview);
+    let editor = menu.editor().expect("the editor is open");
+    let again = editor.save_preview.clone().expect("the form has a picture");
+    assert!(
+        !std::sync::Arc::ptr_eq(&first, &again),
+        "the picture was not taken again"
+    );
+    assert_eq!(
+        first.rgba, again.rgba,
+        "the same scenario makes the same picture"
+    );
+    assert!(matches!(
+        editor.popup,
+        Some(crate::scenario_editor::EditorPopup::Save { .. })
+    ));
+}

@@ -2066,7 +2066,7 @@ impl RuntimeUi {
                 UiAction::Menu(crate::ui::MenuCommand::EditorAnswer(false)),
             ],
             first_hit: 43_300,
-            refresh: None,
+            refresh: Some(UiAction::Menu(crate::ui::MenuCommand::EditorRefreshPreview)),
         };
         self.emit_saver_form(frame, &form, ui, width, height, metrics);
     }
@@ -2984,7 +2984,7 @@ struct SaverForm<'a> {
     actions: [UiAction; 4],
     /// The first click-area id of the form's four controls.
     first_hit: UiId,
-    /// The refresh control of the preview (the world's saver only; the title editor has none).
+    /// The refresh control of the preview (`ResetToPreview`: the world's saver and the title editor's, SPEC-043 D5).
     refresh: Option<UiAction>,
 }
 

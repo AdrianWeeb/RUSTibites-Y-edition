@@ -2026,6 +2026,7 @@ impl MenuState {
             | MenuCommand::EditorSave
             | MenuCommand::EditorAnswer(_)
             | MenuCommand::EditorFocus(_)
+            | MenuCommand::EditorRefreshPreview
             | MenuCommand::EditorAdd(_)
             | MenuCommand::EditorChallenge(_)
             | MenuCommand::EditorDelete(..)
