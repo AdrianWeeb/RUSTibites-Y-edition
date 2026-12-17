@@ -1986,6 +1986,96 @@ mod trigger_completeness_tests {
         }
     }
 
+    /// SPEC-042, stage 4b: one island of a thousand bodies among many small ones, with welds inside the big one (some between bodies that touch,
+    /// some between bodies that do not): the pool runs the heaviest islands first and puts their outputs back in the islands' order, and the
+    /// welds' pairs are checked against the island's own through `KnownPairs`. Bit for bit the serial step, with one solver step per tick and ten.
+    #[test]
+    fn a_big_island_with_welds_on_the_pool_equals_the_serial_step() {
+        fn scene() -> Vec<PhysicsBody> {
+            let mut bodies = Vec::new();
+            let mut state = 0xB16_u64;
+            // The pile: 32 x 32 circles of radius 5 packed 9 apart (every one touches its neighbours).
+            for row in 0..32 {
+                for column in 0..32 {
+                    let tag = bodies.len() as u64;
+                    let mut body = PhysicsBody::new_dynamic(tag, LAYER_BIBITE, 1.0, 2.0);
+                    body.pos = Vec2::new(column as f32 * 9.0, row as f32 * 9.0);
+                    body.vel = Vec2::new(lcg(&mut state) - 0.5, lcg(&mut state) - 0.5) * 20.0;
+                    body.add_collider(Collider::solid(Shape::circle(5.0)));
+                    bodies.push(body);
+                }
+            }
+            // Pairs far from the pile and from each other: small islands.
+            for index in 0..60 {
+                let base = Vec2::new(
+                    1_000.0 + (index % 10) as f32 * 60.0,
+                    (index / 10) as f32 * 60.0,
+                );
+                for offset in [Vec2::ZERO, Vec2::new(8.0, 0.0)] {
+                    let tag = bodies.len() as u64;
+                    let mut body = PhysicsBody::new_dynamic(tag, LAYER_BIBITE, 1.0, 2.0);
+                    body.pos = base + offset;
+                    body.vel = Vec2::new(lcg(&mut state) - 0.5, 0.0) * 10.0;
+                    body.add_collider(Collider::solid(Shape::circle(5.0)));
+                    bodies.push(body);
+                }
+            }
+            bodies
+        }
+        // Holders in the pile: each holds its right neighbour (touching) and the body two rows up (not touching).
+        let welds = |bodies: &[PhysicsBody]| -> Vec<WeldDef> {
+            let mut welds = Vec::new();
+            for holder in (0..32 * 30).step_by(37) {
+                for held in [holder + 1, holder + 64] {
+                    welds.push(WeldDef {
+                        holder: holder as u32,
+                        held: held as u32,
+                        anchor: bodies[held].pos - bodies[holder].pos,
+                        angle: 0.0,
+                        break_force: 0.0,
+                    });
+                }
+            }
+            welds
+        };
+        for fine_steps in [1, 10] {
+            let config = PhysicsConfig {
+                fine_steps,
+                ..PhysicsConfig::default()
+            };
+            let (mut serial_bodies, mut pooled_bodies) = (scene(), scene());
+            let mut serial = PhysicsScratch::new();
+            let mut pooled = PhysicsScratch::new();
+            pooled.threads = 4;
+            pooled.min_bodies = 1;
+            pooled.min_broadphase = 1;
+            pooled.min_narrow_pairs = 1;
+            pooled.min_sort = 1;
+            pooled.min_island_bodies = 1;
+            pooled.min_island_constraints = 1;
+            let mut biggest = 0;
+            for round in 0..5 {
+                for weld in welds(&serial_bodies) {
+                    serial.add_weld(weld);
+                }
+                for weld in welds(&pooled_bodies) {
+                    pooled.add_weld(weld);
+                }
+                step(&mut serial_bodies, &config, 1.0 / 30.0, &mut serial);
+                step(&mut pooled_bodies, &config, 1.0 / 30.0, &mut pooled);
+                biggest = biggest.max(serial.load.largest_island);
+                assert!(
+                    outcome(&serial_bodies, &serial) == outcome(&pooled_bodies, &pooled),
+                    "fine steps {fine_steps}, round {round}: the pooled step differs from the serial one"
+                );
+            }
+            assert!(
+                biggest >= 500,
+                "fine steps {fine_steps}: the pile made no big island ({biggest})"
+            );
+        }
+    }
+
     #[test]
     fn dense_cluster_pair_count_is_bounded() {
         for (bibites, pellets, bound) in [(2000usize, 4000usize, 40_000usize), (4000, 8000, 60_000)]

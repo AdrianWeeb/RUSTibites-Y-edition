@@ -1,4 +1,5 @@
 use super::*;
+use std::cmp::Reverse;
 
 /// The bodies the tick's near contacts hold, stepped `config.fine_steps` times (the game's ten physics steps per tick) with the contacts found again at
 /// every step. Bodies that touch, directly or through others, form islands that do not influence each other; each island is stepped by itself (on the
@@ -167,6 +168,19 @@ pub(super) fn fine_steps(
     // was 7,000 allocations a tick in a world of 30,000 bibites, made and freed on one thread).
     let mut last_pair: Vec<(u32, u32)> = vec![(u32::MAX, u32::MAX); island_count];
     let mut contact_pairs: Vec<(u32, BodyPair)> = Vec::new();
+    // Which pairs an island has, asked for the bodies of the welds and the grabs (see `KnownPairs`).
+    let mut known = KnownPairs::new(held.len());
+    for weld in welds {
+        known.mark(place[weld.holder as usize]);
+        known.mark(place[weld.held as usize]);
+    }
+    for grab in grabs {
+        if one_step && !grab.welded && !grab.overlaps {
+            continue;
+        }
+        known.mark(place[grab.holder as usize]);
+        known.mark(place[grab.target as usize]);
+    }
     for constraint in constraints.iter().filter(|constraint| holds(constraint)) {
         let pa = place[constraint.body_a as usize] as usize;
         let pb = place[constraint.body_b as usize] as usize;
@@ -177,6 +191,7 @@ pub(super) fn fine_steps(
             continue;
         }
         last_pair[island] = (la, lb);
+        known.insert(pa as u32, pb as u32);
         contact_pairs.push((
             island as u32,
             BodyPair {
@@ -229,8 +244,8 @@ pub(super) fn fine_steps(
                 tag_a: local_bodies[new_place[pa] as usize].tag,
                 tag_b: local_bodies[new_place[pb] as usize].tag,
             },
-            &island_contact_pairs
-                [contact_start[island] as usize..contact_start[island + 1] as usize],
+            (pa as u32, pb as u32),
+            &mut known,
         );
         let tag = local_bodies[new_place[pb] as usize].tag;
         let holder_tag = local_bodies[new_place[pa] as usize].tag;
@@ -309,8 +324,8 @@ pub(super) fn fine_steps(
                 tag_a: local_bodies[new_place[pa] as usize].tag,
                 tag_b: local_bodies[new_place[pb] as usize].tag,
             },
-            &island_contact_pairs
-                [contact_start[island] as usize..contact_start[island + 1] as usize],
+            (pa as u32, pb as u32),
+            &mut known,
         );
         grab_items.push((
             island as u32,
@@ -540,12 +555,29 @@ pub(super) fn fine_steps(
         let pair_bodies = &scratch.pair_bodies[..];
         if threads > 1 && island_count >= 2 * ISLANDS_PER_CHUNK && held.len() >= min_island_bodies {
             use rayon::prelude::*;
-            let run = island_count.div_ceil(threads * 8).max(ISLANDS_PER_CHUNK);
-            pieces
-                .par_chunks_mut(run)
-                .map_init(IslandScratch::default, |work, chunk| {
+            // Runs of islands in their order, each about an even share of the work (an island bigger than a share is a run of its own), started
+            // the heaviest first: a big island that one worker picked up last was the whole step's tail. The outputs are put back in the
+            // islands' order, so what the step leaves is the serial one's (each island writes only its own bodies and its own output).
+            let weights: Vec<usize> = pieces
+                .iter()
+                .map(|piece| piece.solver.len() + piece.pairs.len())
+                .collect();
+            let runs = island_runs(&weights, threads * 8, ISLANDS_PER_CHUNK);
+            let mut tasks: Vec<(usize, usize, &mut [IslandPiece<'_>])> =
+                Vec::with_capacity(runs.len());
+            let mut rest = &mut pieces[..];
+            for (index, &(len, weight)) in runs.iter().enumerate() {
+                let (run, tail) = rest.split_at_mut(len);
+                rest = tail;
+                tasks.push((index, weight, run));
+            }
+            tasks.sort_by_key(|&(index, weight, _)| (Reverse(weight), index));
+            let mut done: Vec<(usize, IslandOutput)> = tasks
+                .into_par_iter()
+                .with_max_len(1)
+                .map_init(IslandScratch::default, |work, (index, _, run)| {
                     let mut out = IslandOutput::default();
-                    for piece in chunk.iter_mut() {
+                    for piece in run.iter_mut() {
                         run_island(
                             work,
                             piece,
@@ -560,9 +592,11 @@ pub(super) fn fine_steps(
                             &mut out,
                         );
                     }
-                    out
+                    (index, out)
                 })
-                .collect::<Vec<IslandOutput>>()
+                .collect();
+            done.sort_unstable_by_key(|&(index, _)| index);
+            done.into_iter().map(|(_, out)| out).collect()
         } else {
             let mut work = IslandScratch::default();
             let mut out = IslandOutput::default();
@@ -658,6 +692,31 @@ pub(super) fn fine_steps(
     }
 }
 
+/// Cuts islands (their weights, in order) into runs of consecutive islands for the pool: about `shares` runs of an even share of the total weight
+/// each, at least `min_len` islands a run unless one island alone is a share or more (it is a run of its own). Gives each run's length and weight.
+pub(super) fn island_runs(weights: &[usize], shares: usize, min_len: usize) -> Vec<(usize, usize)> {
+    let total: usize = weights.iter().sum();
+    let share = total.div_ceil(shares.max(1)).max(1);
+    let mut runs = Vec::new();
+    let (mut len, mut weight) = (0, 0);
+    for &island in weights {
+        if len > 0 && (island >= share || (len >= min_len && weight + island > share)) {
+            runs.push((len, weight));
+            (len, weight) = (0, 0);
+        }
+        len += 1;
+        weight += island;
+        if island >= share {
+            runs.push((len, weight));
+            (len, weight) = (0, 0);
+        }
+    }
+    if len > 0 {
+        runs.push((len, weight));
+    }
+    runs
+}
+
 /// The buffers one worker reuses for the islands it steps.
 #[derive(Default)]
 pub(super) struct IslandScratch {
@@ -706,22 +765,19 @@ pub(super) struct ExtraPairs {
 }
 
 impl ExtraPairs {
-    /// Adds `pair` to `island`'s list unless the island has it already, either way round: among its contacts' pairs (`contacts`) or the ones added.
-    pub(super) fn add(&mut self, island: usize, pair: BodyPair, contacts: &[BodyPair]) {
-        let same = |other: &BodyPair| {
-            (other.body_a == pair.body_a && other.body_b == pair.body_b)
-                || (other.body_a == pair.body_b && other.body_b == pair.body_a)
-        };
-        if contacts.iter().any(same) {
+    /// Adds `pair` to `island`'s list unless the island has it already, either way round: among its contacts' pairs or the ones added. `places` are
+    /// the pair's bodies by place among the held bodies, as `known` has them.
+    pub(super) fn add(
+        &mut self,
+        island: usize,
+        pair: BodyPair,
+        places: (u32, u32),
+        known: &mut KnownPairs,
+    ) {
+        if known.contains(places.0, places.1) {
             return;
         }
-        let mut at = self.head[island];
-        while at != u32::MAX {
-            if same(&self.pairs[at as usize]) {
-                return;
-            }
-            at = self.next[at as usize];
-        }
+        known.insert(places.0, places.1);
         let index = self.pairs.len() as u32;
         self.pairs.push(pair);
         self.next.push(u32::MAX);
@@ -730,6 +786,58 @@ impl ExtraPairs {
             tail => self.next[tail as usize] = index,
         }
         self.tail[island] = index;
+    }
+}
+
+/// The pairs the bodies of the welds and the grabs have (by place among the held bodies), so that a weld or a grab does not add a pair its island
+/// has already. Only those bodies are *marked* and only their pairs are kept, as a list per body threaded through one array: asking is a look
+/// through one body's contacts. (The first version looked through all of the island's pairs for every weld and grab: in an island of a thousand
+/// bodies with hundreds of mouths on pellets that was a million comparisons a tick, on one thread, before the islands went to the pool.)
+pub(super) struct KnownPairs {
+    marked: Vec<bool>,
+    head: Vec<u32>,
+    next: Vec<u32>,
+    other: Vec<u32>,
+}
+
+impl KnownPairs {
+    /// No body marked among `bodies` held bodies.
+    pub(super) fn new(bodies: usize) -> Self {
+        Self {
+            marked: vec![false; bodies],
+            head: vec![u32::MAX; bodies],
+            next: Vec::new(),
+            other: Vec::new(),
+        }
+    }
+
+    /// Keeps the pairs of the body at `place` from now on.
+    pub(super) fn mark(&mut self, place: u32) {
+        self.marked[place as usize] = true;
+    }
+
+    /// Notes the pair of the bodies at `a` and `b` (kept for whichever of the two is marked).
+    pub(super) fn insert(&mut self, a: u32, b: u32) {
+        for (from, to) in [(a, b), (b, a)] {
+            if self.marked[from as usize] {
+                self.other.push(to);
+                self.next.push(self.head[from as usize]);
+                self.head[from as usize] = (self.other.len() - 1) as u32;
+            }
+        }
+    }
+
+    /// Whether the pair of the bodies at `a` (marked) and `b` was noted, either way round.
+    pub(super) fn contains(&self, a: u32, b: u32) -> bool {
+        debug_assert!(self.marked[a as usize]);
+        let mut at = self.head[a as usize];
+        while at != u32::MAX {
+            if self.other[at as usize] == b {
+                return true;
+            }
+            at = self.next[at as usize];
+        }
+        false
     }
 }
 
@@ -1177,4 +1285,86 @@ pub(super) fn run_island(
     }));
     output.carried.extend_from_slice(carried);
     output.welds.extend_from_slice(welds);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn island_runs_cover_every_island_in_order_and_give_a_heavy_island_a_run_of_its_own() {
+        // 40 islands of 10 and one of 900 among them: 1,300 in all, about 100 a share.
+        let mut weights = vec![10usize; 40];
+        weights.insert(17, 900);
+        let runs = island_runs(&weights, 13, 8);
+        assert_eq!(runs.iter().map(|run| run.0).sum::<usize>(), weights.len());
+        assert_eq!(runs.iter().map(|run| run.1).sum::<usize>(), 1_300);
+        let mut at = 0;
+        for &(len, weight) in &runs {
+            assert_eq!(weights[at..at + len].iter().sum::<usize>(), weight);
+            if weights[at..at + len].contains(&900) {
+                assert_eq!((len, weight), (1, 900), "the heavy island runs alone");
+            } else {
+                assert!(
+                    weight <= 100,
+                    "a run of small islands is a share at most: {weight}"
+                );
+                assert!(
+                    len >= 8 || at + len == 17 || at + len == weights.len(),
+                    "{len} at {at}"
+                );
+            }
+            at += len;
+        }
+        // Nothing to cut, and one island.
+        assert!(island_runs(&[], 8, 8).is_empty());
+        assert_eq!(island_runs(&[5], 8, 8), vec![(1, 5)]);
+    }
+
+    #[test]
+    fn known_pairs_answer_for_the_marked_bodies_either_way_round() {
+        let mut known = KnownPairs::new(6);
+        known.mark(0);
+        known.mark(3);
+        known.insert(0, 1);
+        known.insert(2, 3);
+        known.insert(4, 5);
+        assert!(known.contains(0, 1));
+        assert!(
+            known.contains(3, 2),
+            "kept for the marked body, either way round"
+        );
+        assert!(!known.contains(0, 2));
+        assert!(!known.contains(3, 4));
+        known.insert(0, 3);
+        assert!(known.contains(0, 3) && known.contains(3, 0));
+    }
+
+    #[test]
+    fn a_weld_or_a_grab_adds_a_pair_its_island_lacks_once() {
+        let mut known = KnownPairs::new(4);
+        for place in 0..4 {
+            known.mark(place);
+        }
+        known.insert(0, 1);
+        let mut extras = ExtraPairs {
+            pairs: Vec::new(),
+            next: Vec::new(),
+            head: vec![u32::MAX; 1],
+            tail: vec![u32::MAX; 1],
+        };
+        let pair = |a: u32, b: u32| BodyPair {
+            body_a: a,
+            body_b: b,
+            tag_a: u64::from(a),
+            tag_b: u64::from(b),
+        };
+        extras.add(0, pair(1, 0), (1, 0), &mut known);
+        extras.add(0, pair(2, 3), (2, 3), &mut known);
+        extras.add(0, pair(3, 2), (3, 2), &mut known);
+        extras.add(0, pair(0, 2), (0, 2), &mut known);
+        let added: Vec<(u32, u32)> = extras.pairs.iter().map(|p| (p.body_a, p.body_b)).collect();
+        assert_eq!(added, vec![(2, 3), (0, 2)]);
+        assert_eq!(extras.next, vec![1, u32::MAX]);
+    }
 }
