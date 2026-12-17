@@ -191,3 +191,20 @@ fn dry_run_prints_one_command_per_run_with_the_chosen_mode() {
     );
     assert!(text.contains("RUSTIBITES_LOG_FRAMES=1"), "{text}");
 }
+
+#[test]
+fn an_unquoted_path_with_spaces_is_an_error_and_not_a_silent_analysis() {
+    // `-Save C:\a b\c.zip` reaches the script as `-Save C:\a` plus the stray `b\c.zip`: it must fail, not become an `-Analyze` list.
+    let out = script(&[
+        "-Runs", "1", "-Seconds", "60", "-DryRun", "-Save", "C:\\a", "b\\c.zip",
+    ]);
+    assert!(
+        !out.status.success(),
+        "a stray argument is refused: {out:?}"
+    );
+    assert!(
+        !stdout(&out).contains("log missing"),
+        "it is not taken for logs to analyse: {}",
+        stdout(&out)
+    );
+}

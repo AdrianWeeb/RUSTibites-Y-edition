@@ -9,6 +9,7 @@
 #
 # Logs go to target\tick-cost\<timestamp>\run-NN.log, the summary to summary.txt next to them.
 
+[CmdletBinding(PositionalBinding = $false)]
 param(
     [int]$Runs = 4,
     [int]$Seconds = 60,
