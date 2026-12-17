@@ -46,7 +46,7 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-038](SPEC-038-TesterTextAndOrganHover.md) | TesterTextAndOrganHover | cerrada | `916b821` (reportes de tester: iconos de órganos, etiqueta de spawner, edición de texto, animador) |
 | [SPEC-039](SPEC-039-CanvasAnchoredPanels.md) | CanvasAnchoredPanels | cerrada | — (reporte del usuario: la GUI falla con otras resoluciones y aspect ratios) |
 | [SPEC-040](SPEC-040-UiEditorAuditPerfAndTextInput.md) | UiEditorAuditPerfAndTextInput | en curso (etapas 1-3 hechas) | — (reporte del usuario: bajón de tps con las UI de edición y entrada de texto sin fluidez) |
-| [SPEC-041](SPEC-041-CorpseTpsAudit.md) | CorpseTpsAudit | en curso (etapa 1 hecha) | — (reporte del usuario: los cadáveres se comen los tps) |
+| [SPEC-041](SPEC-041-CorpseTpsAudit.md) | CorpseTpsAudit | en curso (etapas 1-4 y 6 hechas; 5 pendiente) | — (reporte del usuario: los cadáveres se comen los tps) |
 | [SPEC-042](SPEC-042-TpsConsistencyAndRunProfile.md) | TpsConsistencyAndRunProfile | en curso (etapas 1-3 hechas) | — (reporte del usuario: tps inconsistentes y receta de ejecución) |
 | [SPEC-043](SPEC-043-OpenSaveFolderMenus.md) | OpenSaveFolderMenus | aprobada | — (reporte del usuario: no abre carpetas de saves desde varios menús) |
 

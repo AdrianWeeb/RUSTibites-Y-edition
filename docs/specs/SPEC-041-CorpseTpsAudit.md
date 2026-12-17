@@ -1,6 +1,6 @@
 # SPEC-041 — CorpseTpsAudit
 
-- **Estado:** en curso (aprobada por el usuario el 2026-12-15; etapa 1 hecha)
+- **Estado:** en curso (aprobada por el usuario el 2026-12-15; etapas 1-4 y 6 hechas; la 5 pendiente)
 - **Rama:** `perf/spec-041-corpse-tps-audit` (desde `develop`)
 - **Ítem:** — (reporte del usuario: los cadáveres se comen los tps de la simulación)
 
@@ -17,7 +17,9 @@ Hipótesis a **medir** (no asumidas):
 2. El tiempo de vida del cadáver (decaimiento por metabolismo × `corpseDecayFactor`) es largo, así que se acumulan en mundos con mucha mortalidad (p. ej. Blood Ocean, Red Death).
 3. Rust y vanilla coinciden en comportamiento (por eso son «el mismo coste»); la diferencia, si la hay, está en la constante por cadáver, no en la lógica.
 
-**Fuera de alcance:** cambiar la ecología (vida del cadáver, energía): Faithful no se toca. Solo se aceptan optimizaciones bit-exactas o tras `--fast-math`.
+**Fuera de alcance:** cambiar la ecología (vida del cadáver, energía): Faithful no se toca. Solo se aceptan optimizaciones bit-exactas o tras `--fast-math`, y correcciones de paridad con vanilla (etapa 6).
+
+**Cambio de alcance (2026-12-16, usuario):** sin benches ni mediciones; los hallazgos de la auditoría de código se corrigen en tres grupos (etapas 3 a 6). D1 y D2 quedan cubiertos por la etapa 1 y la auditoría.
 
 ## 2. Contratos
 - **D1 (medir antes de tocar):** la etapa 1 añade un modo de bench con una fracción fija de cadáveres (p. ej. `bench --corpses <n>` o `--preset graveyard`) y la tabla «antes» por fase de `PhaseTimings` con 0 / 25 / 50 % de cadáveres a población total constante.
@@ -35,8 +37,11 @@ Hipótesis a **medir** (no asumidas):
 |---|---|---|
 | 1 | Instrumentación: `bench` con cadáveres + contador por fase; tabla «antes» (0/25/50 %) | `db6ef03` |
 | 2 | Diagnóstico: atribuir el coste (física, `sensing`, pass-B, render) y contrastar con vanilla. (Alcance añadido el 2026-12-16 por informe del usuario: los cadáveres contaban en «Number of Bibites» del panel de guardado) | `e99eef4` |
-| 3 | Corrección (si D2 lo permite) | — |
-| 4 | Medición «después», cierre y documentación | — |
+| 3 | Grupo A, bit-exacto (alcance añadido el 2026-12-16 a petición del usuario, sin benches): hallazgos 5 (feromonas una vez por frame), 7 (logros), 6 (imagen del autosave fuera del frame), 9 (tope de tiempo a los sondeos del pool tuner) y 4 (pase extra de sensores sin `HashSet`) | `1da88ec` |
+| 4 | Grupo B, bit-exacto: hallazgo 11, pellets que «planean»: fuera del paso mientras solo pierden velocidad, con el mismo movimiento que el paso les da (`physics::coast_free`) | `fee2d0c` |
+| 5 | Grupo B, bit-exacto: hallazgo 2, cadáveres quietos fuera del paso (pendiente: ver registro) | — |
+| 6 | Grupo C, cambia el hash: hallazgo 1 (el cadáver pierde el sensor de la boca, paridad con vanilla), 3 (la regla del sueño de pellets cuenta solo los vivos) y 12 (montones de hasta 6 solapes) | `79989ac` |
+| 7 | Cierre y documentación | — |
 
 ## 5. Criterio de cierre
 - [ ] Tests sintéticos de la sección 3 en verde
@@ -99,4 +104,94 @@ Añadir 1000 cadáveres a 4000 vivos sube el tick en `default` ≈ +0.5 ms (≈ 
 - Además, el interruptor que duerme los pellets en reposo compara con `dense.len()`, que incluye a los cadáveres. Con muchos cadáveres puede apagarse aunque los pellets sean muchos.
 
 **Etapa 3 (corrección):** sacar del paso a los cadáveres en reposo exacto (velocidad cero, sin fuerzas, sin contacto), como ya se hace con los pellets (`pellet_sleep`), de forma bit-exacta: un cuerpo así no cambia al pasar por el paso. Medición antes/después con `bench --corpses`.
+
+### Auditoría de código de fugas de tps (2026-12-16, sin tests ni benches)
+Hecha leyendo el código, a petición del usuario. Cada hallazgo dice dónde está, qué cuesta y si cambia la partida. **Nada de esto está corregido todavía.**
+
+#### A. Cadáveres
+1. **El cadáver conserva el sensor de la boca** (bug, no pasa en vanilla). Vanilla, `BibiteMouth.OnDeathStatusChange`: `mouthTrigger.enabled = alive` y `nInMouth = 0`. Rust: el tercer collider de `BibiteRecord::refresh_colliders` (`body/store.rs`) es el sensor de la boca, y nada lo quita al morir.
+   - **Coste:** cada tick, cada cadáver busca solapes de su boca con pellets y bibites, genera eventos de trigger, llena `mouth_targets` y los poda (`physics_bridge.rs`, `after_step`).
+   - **Partida:** un par boca-boca (`physics_bridge.rs` l.218) mete al cadáver como objetivo de la boca de un vivo aunque los cuerpos no se toquen. En vanilla, no.
+   - **Arreglo:** pequeño. Sin sensor de boca en el cadáver; vaciar `mouth_targets` al morir. Cambia el hash Faithful de partidas con cadáveres (corrección de paridad).
+2. **Los cadáveres nunca duermen en la física** (diferencia de motor). Unity/Box2D duerme los cuerpos quietos; `physics/mod.rs` no modela el sueño. Cada cadáver hace el paso completo en cada tick: build, caja, orden x, sweep, integración, write-back. Los que se tocan con pellets u otros cadáveres forman islas que se resuelven en cada tick (`solve`/`narrowphase`).
+   - **Coste:** medido en la etapa 1, un cadáver ≈ la mitad que un vivo. Con 70 vivos, unos cientos de cadáveres pesan tanto como todos los vivos.
+   - **Arreglo:** grande. Sacar del paso a los cadáveres en reposo exacto, como `pellet_sleep.rs` con los pellets. Ojo: los cuerpos de bibites usan arrays persistentes en orden denso (`physics_bridge.rs` l.940-1060: `bodies`, gens, coms, boxes, solver, ids), así que no basta con copiar la capa de pellets.
+3. **Los cadáveres pueden apagar el sueño de los pellets** (menor). La regla de `physics_bridge.rs` (l.1086-1100) exige `pellets × 4 ≥ dense.len()` para empezar y `× 8` para seguir, y `dense` incluye a los cadáveres. Con muchos cadáveres y pocos pellets, todos los pellets vuelven al paso. **Arreglo:** pequeño, contar solo los cuerpos vivos.
+4. **La boca del vivo junto a montones de cadáveres** (condicional). Cuando el broadphase denso llega a su tope (`dense_cap_hit`), corre `append_sensor_triggers` (`physics/broadphase.rs` l.1059). Ese pase recorre todos los cuerpos y colliders, monta una rejilla y usa un `HashSet` en ese tick. Los montones de cadáveres y pellets son justo lo que lo dispara.
+
+#### B. Visor: trabajo serie que le quita hueco a los ticks
+Todo lo que el frame hace antes de `dispatch_overlapped_ticks` se descuenta del hueco de los ticks (`room = 1/min_fps − before`).
+5. **Partículas de feromonas dos veces por frame.** `phero_particles::advance` se llama en `App::advance` (`sim_editors.rs`) y otra vez en `build_scene` (`render/mod.rs`). La segunda tiene `dt = 0`, pero igual recorre todas las manchas de feromona, recoge sus ids en un `Vec` y monta un `HashSet` nuevo (`render/phero_particles.rs`, `advance_field`). No se limita a la cámara. Con miles de manchas es trabajo serie de cada frame, repetido. **Arreglo:** pequeño, un solo pase por frame y sin crear el `Vec`/`HashSet` cada vez.
+6. **Autosave en el hilo de la ventana.** `tools_hud.rs` (l.1608-1620): `world.to_contents()` (copia de todo el mundo) y `save_picture()` (la imagen) corren en el hilo de la ventana; solo la compresión va a otro hilo. Cada autosave es un frame largo, y con la regla de Minimum FPS de antes era un recorte de velocidad (eso ya está corregido en SPEC-042 etapa 4). **Arreglo:** mediano, hacer la imagen y la copia fuera del frame o repartidas.
+7. **Escaneo de logros cada segundo** (`achievements_frame`, `sim_editors.rs` l.3194-3215). Recorre todos los registros de 2,3 KB (cadáveres incluidos, que salta uno a uno) cada segundo, aunque los dos logros ya estén desbloqueados. **Arreglo:** pequeño, dejar de escanear cuando ya están y saltar el escaneo si no hay nada que ganar.
+
+#### C. Física y pool (de SPEC-042 etapa 3, aún abiertos)
+8. **`solve`/`narrowphase` crecen con las islas de contacto** (50-65 % de la caída entre ventanas lentas y rápidas). Se suma al punto 2: los cadáveres y pellets apilados agrandan las islas.
+9. **Sondeos del `pool tuner`** en partidas largas: 14-29 ticks en línea de 65-77 ms (tirones sueltos). Queda por ver si decide con datos viejos en mundos pequeños.
+10. **Solver de islas en cuanto un bibite quiere agarrar** (por confirmar). `physics/mod.rs` l.2180: `island_mode = fine_steps > 1 || welds || any_grab`. Basta que un solo bibite tenga `desire_grab ≥ 0.15` para que todo el paso vaya por el solver de islas en lugar del plano. Falta leer si ese camino cuesta más con muchos cuerpos.
+
+#### D. Pellets en la física (auditoría del 2026-12-16)
+Vanilla: cada pellet es un `Rigidbody2D` con los valores por defecto de Unity, y Box2D lo **duerme** cuando su velocidad lineal baja de 0,01 u/s y la angular de 2°/s durante 0,5 s (`linearSleepTolerance`, `angularSleepTolerance`, `timeToSleep`; `Here/` no los cambia). Rust: `pellet_sleep.rs` solo duerme un pellet cuyo paso es la identidad bit a bit.
+
+11. **Un pellet empujado tarda cientos o miles de ticks en volver a dormirse** (la fuga principal de los pellets). `physics_bridge.rs` l.1779-1792: duerme solo si `pos`, `velocity` y `angular_velocity` no cambiaron **ni un bit** (la rotación tolera `REST_ROTATION_NOISE` en modo relajado). Pero el arrastre (`solver.rs` l.472-476: `v *= 1 / (1 + h·c)`) reduce la velocidad un poco cada tick, y los bits siguen cambiando hasta bajar a los subnormales (~1e-43).
+   - **Cuentas** con drag 5 (el valor de `BodySettings`), 30 ticks/s, plantas de densidad 0,015:
+     - Pellet de 20 de cantidad (`c ≈ 16,7`, factor 0,64 por tick): ~220 ticks (≈ 7 s) en dormirse. Vanilla: ~25 ticks.
+     - Pellet de 400 (`c ≈ 3,7`, factor 0,89): ~850 ticks (≈ 28 s).
+     - Giro (`angular_damping = drag / 2 = 2,5`, factor 0,92): **~1200 ticks (≈ 40 s)** para cualquier pellet que gire, aunque esté quieto a simple vista.
+   - **Efecto:** cada toque de un bibite, cada pellet nuevo que cae junto a otro y cada mordisco deja a ese pellet (y a lo que toque) en el paso completo durante decenas de segundos. Mientras está despierto pasa por build, caja, orden x, sweep, narrowphase y solver, y cada cuerpo del paso pregunta además a la rejilla de durmientes.
+   - **Arreglo:** decisión del dueño (cambia el hash Faithful). Opción a: umbral de reposo como Box2D (velocidad < tolerancia durante 0,5 s y entonces se pone a cero); es más fiel a vanilla, pero cambia la partida. Opción b: bit-exacta, sin cambiar la partida; hay que estudiar si se puede predecir el punto fijo de `v·k` sin simularlo.
+12. **Los montones de pellets no se duermen nunca.** `pellet_sleep.rs` (`settle`): en modo exacto, un pellet no duerme si su caja toca la de otro durmiente. En modo relajado (el de por defecto) puede tocar hasta `MAX_OVERLAPS = 3`, y un durmiente con 3 ya no admite más. En una zona densa de plantas, o en el montón de carne de un cadáver que estalla (`spawn_meat_pile`), los pellets que tocan a 4 o más se quedan despiertos para siempre, con todos sus contactos resueltos en cada tick. Box2D duerme la isla entera cuando toda está quieta. Es la fuente probable del `solve`/`narrowphase` que crece (SPEC-042 etapa 3).
+13. **Tocar un pellet de un montón dormido mete el montón entero en el paso.** `close_promoted` es transitivo: en modo relajado, si un bibite toca un pellet, entran todos los que se solapan con él, y en cadena. Es correcto (así el resultado es el mismo), pero cada bibite que pasta en una zona densa mete grupos enteros en cada tick.
+14. **Red Death despierta a todos los pellets de su zona en cada tick.** `world/step.rs` l.695: el daño de la plaga hace `change_amount` en cada pellet dentro del radio, en cada tick. Cambiar la cantidad marca el pellet como sucio (`mark_dirty`) y lo despierta. Solo pasa durante el evento.
+15. **El sueño se apaga por proporción, no por coste** (ver A3). Con pocos pellets frente a los cuerpos (cadáveres incluidos), la capa entera se desactiva y todos los pellets vuelven al paso.
+
+#### Revisado, sin fuga
+- El turno del cadáver en pass-B es solo `corpse_tick`, sin cerebro ni órganos, y su cuerpo va por la ruta rápida de 64 bytes.
+- La visión de los vivos ve al cadáver como bibite y como carne, igual que `FieldOfView` de vanilla. El cadáver no mira.
+- El hash espacial actualiza a cada bibite en cada tick de sensing, pero tiene un camino corto si no cambia de celda (`world/spatial.rs`, `update`).
+- La masa y el arrastre del cadáver no cambian (`corpse_tick` no toca geometría ni órganos); vanilla tampoco llama a `UpdateDrag` en el cadáver.
+- El cadáver suelta lo que tenía agarrado al morir (`let_go_on_death`).
+- `HudInfo::collect` (cada 0,2 s) usa resúmenes de coste constante.
+- El paso de física es 1 por tick con 5 + 3 iteraciones, como Box2D por defecto.
+
+#### Orden propuesto
+1, 3, 5 y 7 (pequeños) → 11 y 12 (pellets: el mayor coste de física; necesitan decidir entre fidelidad a Box2D o bit-exactitud) → 6 → 2 (cadáveres dormidos, que se resuelve con la misma decisión que 11-12) → 8-10 (con SPEC-042 etapa 4b).
+
+### Etapas 3, 4 y 6 — correcciones de la auditoría (2026-12-16, sin benches)
+Por petición del usuario se aplicaron los hallazgos en tres grupos, sin medir antes/después (la ganancia es trabajo que deja de hacerse).
+
+**Etapa 3, grupo A (bit-exacto, nada toca la simulación):**
+- 5: `phero_particles::advance` sale enseguida en la segunda llamada del frame (mismo reloj, mismas manchas) y ya no crea `Vec` ni `HashSet` por llamada.
+- 7: el escaneo de logros de cada segundo no recorre los registros si los dos logros ya están desbloqueados (Einstein se sigue leyendo, porque vacía un contador).
+- 6: el autosave construye la escena en el frame, pero el dibujo por software y el PNG van al hilo del autosave (`world_screenshot_job`; los atlas pasan a `Arc`).
+- 9: un sondeo del pool tuner termina cuando ha costado 0,4 s más que el titular (o 4 ticks del titular en mundos pesados). Antes, una vía seis veces más lenta corría 7 ticks seguidos. Test `a_probe_of_a_way_several_times_slower_ends_within_its_budget`, que falla sin el cambio. No se ha demostrado que esta sea la causa de los tirones de SPEC-042: es un tope.
+- 4: el pase extra de sensores usa un `Vec` ordenado y reutilizado en lugar de un `HashSet` nuevo.
+
+**Etapa 4, grupo B, pellets (bit-exacto):** en lugar de la «deuda» que se paga al despertar, el pellet **planea**:
+- **Cuándo planea:** un pellet que no está agarrado y cuya posición y rotación no cambiaron al bit en su paso (aunque cambie su velocidad) se duerme como planeador.
+- **Dónde vive:** está en la rejilla de durmientes, y cualquier cuerpo cuya caja lo toque lo promueve al paso.
+- **Qué recibe cada tick que no entra:** `physics::coast_free`, que es la misma copia (`mirror_body`), la misma forma cerrada (`integrate_free`) y el mismo write-back que el paso da a un cuerpo sin pares. Por eso el resultado es idéntico por construcción.
+- **Solapes:** un planeador no solapa a ningún otro durmiente, y nadie se duerme encima de él (su grado queda lleno).
+- **Cuándo termina:** cuando su velocidad deja de cambiar pasa a ser un durmiente normal.
+- **Cambios de dt o drag:** están en el sello de la rejilla, así que si cambian, todo despierta.
+- **Fallo encontrado y corregido durante la etapa:** un planeador que despertaba y volvía a planear en el mismo tick quedaba dos veces en la lista y recibía dos planeos.
+- **Tests:**
+  - `coasting_pellets_leave_the_world_as_the_layer_without_coasting` compara byte a byte en modo exacto y relajado, con 1 y 8 hilos, y patadas, giros, cambios de cantidad y borrados.
+  - Los tests de capa exacta frente a sin capa siguen idénticos, ahora con planeo.
+
+**Etapa 6, grupo C (determinista, cambia el hash):**
+- 1, paridad (`BibiteMouth.OnDeathStatusChange`):
+  - Al morir, por cualquiera de los dos caminos (`resolve_death` y `die_now`), `mouth_off_on_death` vacía la boca y da al registro una generación de colliders nueva.
+  - `build_bibite_physics_body` no añade el sensor si el cuerpo está muerto.
+  - `revive` devuelve la boca.
+  - Test `a_corpse_has_no_mouth_trigger_and_a_revived_bibite_gets_it_back`.
+- 3: la regla que enciende la capa de pellets dormidos resta los cadáveres, que se cuentan en el build sin leer registros. Test `corpses_do_not_turn_the_resting_pellet_layer_off`, que falla sin el cambio.
+- 12: `MAX_OVERLAPS` pasa de 3 a 6, así que el interior de un montón hexagonal ya duerme (modo relajado; solo cambia la rotación guardada de pellets quietos).
+
+**Etapa 5 (cadáveres quietos fuera del paso), pendiente:**
+- **Por qué no entró en este lote:**
+  - Para ser exacta necesita una rejilla propia de cadáveres dormidos, con la regla de no solapar compartida con los pellets.
+  - También hay que desactivar el cuerpo en su sitio (`active = false`, para no mover los índices densos que usan `after_step`, las filas del puente y las cachés), quitar los soldados y agarrados, y despertar al cambiar la generación de colliders.
+  - Hacerlo con prisa arriesgaba el determinismo.
+- **Qué ya avanzó:** la etapa 6 deja el camino listo, porque el cadáver ya no tiene boca y por tanto no tiene eventos de trigger que perder.
 

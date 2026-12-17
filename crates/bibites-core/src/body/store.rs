@@ -1013,6 +1013,16 @@ impl BibiteRecord {
         self.phys_stamp = env.epoch;
     }
 
+    /// `BibiteMouth.OnDeathStatusChange` on death: `mouthTrigger.enabled = alive` and `nInMouth = 0`. The physics body is made again
+    /// without the mouth trigger (a new collider generation; see `build_bibite_physics_body`), and nothing is in the mouth (SPEC-041 etapa 6).
+    pub(super) fn mouth_off_on_death(&mut self) {
+        if self.body.dead {
+            self.n_mouth_targets = 0;
+            self.mouth.n_in_mouth = 0;
+            self.colliders_gen = next_collider_generation();
+        }
+    }
+
     /// Revives a dead corpse (`BibiteBody.Revive`), restoring max health/energy
     /// and clearing corpse/decay state. Returns `false` for a live bibite.
     pub fn revive(&mut self) -> bool {
@@ -1030,6 +1040,8 @@ impl BibiteRecord {
         self.n_mouth_targets = 0;
         self.mouth.n_in_mouth = 0;
         self.n_held_targets = 0;
+        // Alive again, the mouth trigger is back (`OnDeathStatusChange`): the physics body is made again with it.
+        self.colliders_gen = next_collider_generation();
         true
     }
 

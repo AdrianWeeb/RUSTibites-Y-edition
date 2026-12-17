@@ -3196,15 +3196,24 @@ impl App {
             return;
         }
         self.achievements.scan_timer = 0.0;
+        // `take_einstein_births` drains a counter, so it is read on every scan; the walk over the records is only for what is still locked.
+        let want_elder = !self.achievements.is_unlocked("ACH_BIBITE_1DAY");
+        let want_matriarch = !self.achievements.is_unlocked("ACH_BIBITE_100CHILDREN");
+        if self.world.take_einstein_births() > 0 {
+            self.trigger_achievement("ACH_BIBITE_EINSTEIN");
+        }
+        if !want_elder && !want_matriarch {
+            return;
+        }
         // `InternalClock`: `timeAlive` of a living bibite past 86 400 s; `BibiteEggLayingOrgan`: 100 children.
         let (mut elder, mut matriarch) = (false, false);
         for (_, record) in self.world.bibites.iter() {
             if record.body.dead {
                 continue;
             }
-            elder |= record.clock.time_alive >= 86_400.0;
-            matriarch |= record.children.len() >= 100;
-            if elder && matriarch {
+            elder |= want_elder && record.clock.time_alive >= 86_400.0;
+            matriarch |= want_matriarch && record.children.len() >= 100;
+            if elder == want_elder && matriarch == want_matriarch {
                 break;
             }
         }
@@ -3213,10 +3222,6 @@ impl App {
         }
         if matriarch {
             self.trigger_achievement("ACH_BIBITE_100CHILDREN");
-        }
-        // `BibiteBody.Born`: a natural birth with 100 hidden nodes.
-        if self.world.take_einstein_births() > 0 {
-            self.trigger_achievement("ACH_BIBITE_EINSTEIN");
         }
     }
 

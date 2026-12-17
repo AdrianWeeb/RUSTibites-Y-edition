@@ -5671,7 +5671,94 @@ mod tests {
                 stats.asleep > 300 && stats.slept > 300 && stats.promoted > 0 && stats.woken > 0,
                 "{name}: the layer hardly did anything: {stats:?}"
             );
+            // The kicked pellets coast while the drag takes their speed (SPEC-041 etapa 4), and the world is still the same.
+            assert!(stats.coasted > 50, "{name}: nothing coasted: {stats:?}");
         }
+    }
+
+    /// SPEC-041 etapa 4: the default layer (relaxed) with coasting pellets leaves the world byte for byte as the same layer without
+    /// coasting, serial and on the pool, while bibites wander through pellets that are kicked, spun, resized and removed.
+    #[test]
+    fn coasting_pellets_leave_the_world_as_the_layer_without_coasting() {
+        for relaxed in [false, true] {
+            let build = |threads: usize, coasting: bool| {
+                let mut settings = default_settings();
+                settings.independents.biomass_density *= 10.0;
+                let mut world = audit_world_with(150, settings);
+                world.set_parallel_gates(crate::sim::ParallelGates {
+                    settle_rotation: relaxed,
+                    ..crate::sim::ParallelGates::EAGER
+                });
+                world.set_threads(threads);
+                world.set_pellet_coasting(coasting);
+                world
+            };
+            let worlds = run_same_checkpoints(
+                vec![
+                    ("without coasting".to_owned(), build(1, false)),
+                    ("coasting".to_owned(), build(1, true)),
+                    ("coasting, 8 threads".to_owned(), build(8, true)),
+                ],
+                10,
+                15,
+                |world, round| {
+                    if round % 3 == 1 {
+                        let ids: Vec<PelletId> = world.pellets.ids().collect();
+                        for (index, id) in ids.into_iter().enumerate() {
+                            match (index + round) % 23 {
+                                0 => {
+                                    world.pellets.set_velocity(id, Vec2::new(12.0, -7.0));
+                                }
+                                5 => {
+                                    world.pellets.set_angular_velocity(id, 1.5);
+                                }
+                                9 => {
+                                    world.pellets.add_amount(id, 3.0);
+                                }
+                                17 => world.despawn_pellet(id),
+                                _ => {}
+                            }
+                        }
+                    }
+                },
+            );
+            assert_eq!(worlds[0].1.pellet_sleep_stats().coasted, 0);
+            for (name, world) in &worlds[1..] {
+                let stats = world.pellet_sleep_stats();
+                assert!(
+                    stats.coasted > 1_000,
+                    "{name} (relaxed {relaxed}): hardly anything coasted: {stats:?}"
+                );
+            }
+        }
+    }
+
+    /// SPEC-041 etapa 6: the resting-pellet layer's rule (pellets against bodies) counts the living only. A world of a few pellets and many
+    /// corpses kept the layer off, and every pellet in the step, for as long as the corpses lasted.
+    #[test]
+    fn corpses_do_not_turn_the_resting_pellet_layer_off() {
+        let mut settings = default_settings();
+        settings.scenario.corpses_enabled = true;
+        let mut world = audit_world_with(300, settings);
+        world.set_parallel_gates(crate::sim::ParallelGates::FIXED);
+        let pellets: Vec<PelletId> = world.pellets.ids().collect();
+        assert!(pellets.len() >= 64, "{} pellets", pellets.len());
+        for id in pellets.into_iter().skip(64) {
+            world.despawn_pellet(id);
+        }
+        // 64 pellets: four times that is under the 300 bodies, but over the 20 that live.
+        let ids: Vec<BibiteId> = world.bibites.ids().collect();
+        for id in ids.into_iter().skip(20) {
+            assert!(world.kill_bibite(id));
+        }
+        world.step_death_resolution();
+        assert_eq!(world.bibites.len(), 300, "the dead stay as corpses");
+        world.run(5);
+        assert!(
+            world.pellet_sleep_stats().ticks > 0,
+            "the corpses kept the layer off: {:?}",
+            world.pellet_sleep_stats()
+        );
     }
 
     /// The same with every kind of pass-B turn (vomited pellets that fly and settle, grabbed ones that follow a mouth,

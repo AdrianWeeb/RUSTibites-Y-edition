@@ -4,6 +4,10 @@ Una sección por hito, con sus specs y hashes. Método: `AGENTS.md`.
 
 ## Rendimiento
 
+- **SPEC-041, etapas 3, 4 y 6 (correcciones de la auditoría):**
+  - **Etapa 3:** menos trabajo serie por frame. Las partículas de feromonas se procesan una vez, el escaneo de logros se para si ya están desbloqueados, la imagen del autosave se dibuja en su hilo, los sondeos del pool tuner tienen tope de tiempo y el pase extra de sensores no crea un `HashSet`. Commit `1da88ec`.
+  - **Etapa 4:** los pellets empujados que ya no se mueven, aunque sigan perdiendo velocidad, «planean» fuera del paso de física con un resultado idéntico bit a bit. Commit `fee2d0c`.
+  - **Etapa 6 (cambia el hash, paridad):** el cadáver no tiene boca, como en vanilla; los cadáveres ya no apagan el sueño de los pellets; los montones de pellets de hasta 6 solapes duermen. Commit `79989ac`.
 - **SPEC-041, etapa 2 (corrección):** el panel de guardado ya no cuenta los cadáveres en «Number of Bibites» (como `SaveGamePanel` de vanilla). Diagnóstico del coste de los cadáveres en la spec. Commit `e99eef4`.
 - **SPEC-042, etapa 4 (corrección):** la velocidad ya no cae a x10/x20 y sube poco a poco tras un frame lento: la regla de Minimum FPS solo recorta la velocidad cuando los ticks de un frame no caben en un frame del mínimo. Commit `7c7144b`.
 - **SPEC-040, etapa 4 (corrección):** abrir paneles (settings animator, parámetros de la simulación, panel del bibite) o seguir un bibite ya no baja los tps: la regla de Minimum FPS y el hueco de los ticks solapados dejan de contar el tiempo de la UI. Commit `21d399c`.

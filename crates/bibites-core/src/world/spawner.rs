@@ -1156,6 +1156,12 @@ impl World {
         self.bibite_scratch.pellet_sleep_stats()
     }
 
+    /// Tests: lets the resting-pellet layer coast pellets or not (SPEC-041 etapa 4).
+    #[cfg(test)]
+    pub(crate) fn set_pellet_coasting(&mut self, on: bool) {
+        self.bibite_scratch.set_pellet_coasting(on);
+    }
+
     /// How the bibites' pass-B turns were shared out between the worker pool and the calling thread on the ticks that ran in
     /// parallel (all zero for a serial world); observational, for the bench tables and the tests.
     #[must_use]

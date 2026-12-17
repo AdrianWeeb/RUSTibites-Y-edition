@@ -587,7 +587,13 @@ pub(super) fn pellet_sleep_stamp(settings: &SimSettings) -> [u32; STAMP_LEN] {
     // `pelletRotation` is not here: it acts through each pellet's own frozen flag, which marks the pellets it changes.
     let flags = (u32::from(settings.scenario.pellet_collision) << 1)
         | (u32::from(settings.scenario.pellet_merge) << 2);
-    [settings.independents.simulation_size.to_bits(), flags]
+    // The time step and the drag are the inputs of a coaster's motion (see `pellet_sleep`): a change of either starts the layer afresh.
+    [
+        settings.independents.simulation_size.to_bits(),
+        flags,
+        settings.step_dt().to_bits(),
+        settings.scenario.drag_coefficient.to_bits(),
+    ]
 }
 
 /// The box the promotion pass asks the resting pellets about, for body `index` of the step: the one the build made when there
@@ -682,6 +688,10 @@ pub(super) fn build_bibite_physics_body(
     body.linear_damping = rb.linear_damping;
     body.angular_damping = rb.angular_damping;
     for collider in record.colliders() {
+        // `BibiteMouth.OnDeathStatusChange`: `mouthTrigger.enabled = alive`. A corpse has no mouth trigger (SPEC-041 etapa 6).
+        if record.body.dead && collider.is_sensor {
+            continue;
+        }
         let _ = body.add_collider(collider);
     }
     body.grabbable = true;
@@ -894,6 +904,8 @@ impl BibiteStore {
         // The bibites that hold something, as dense positions, found by the build, which looks at every record anyway.
         let held_dense: Option<Vec<u32>>;
         let any_grab: bool;
+        // The corpses among the bodies (the resting-pellet layer's rule counts the living only, SPEC-041 etapa 6).
+        let corpses: usize;
         let count = self.dense.len();
         bodies.truncate(count);
         bodies.resize(count, phys::PhysicsBody::new_static(0, phys::LAYER_BIBITE));
@@ -923,7 +935,7 @@ impl BibiteStore {
             } else {
                 bibite_ids.truncate(count);
             }
-            let held_parts: Vec<(Vec<u32>, bool)> = bodies
+            let held_parts: Vec<(Vec<u32>, bool, usize)> = bodies
                 .par_chunks_mut(min_len)
                 .zip(body_gens.par_chunks_mut(min_len))
                 .zip(body_coms.par_chunks_mut(min_len))
@@ -936,6 +948,7 @@ impl BibiteStore {
                     |(chunk, ((((((bodies, gens), coms), boxes), solveds), ids), slots))| {
                         let mut held = Vec::new();
                         let mut local_grab = false;
+                        let mut local_corpses = 0usize;
                         for (
                             offset,
                             ((((((body, generation), com), boxed), solved), id_out), &slot_u32),
@@ -965,6 +978,7 @@ impl BibiteStore {
                                     phys::SolverBody::from_body_with_com_sc(body, *com, sin, cos);
                                 *id_out = id;
                                 local_grab |= body.grab_slots > 0;
+                                local_corpses += usize::from(flags & POSE_IS_CORPSE != 0);
                                 if flags & POSE_HELD_MASK != 0 {
                                     held.push((chunk * min_len + offset) as u32);
                                 }
@@ -986,18 +1000,20 @@ impl BibiteStore {
                                     phys::SolverBody::from_body_with_com_sc(body, *com, sin, cos);
                                 *id_out = record.id;
                                 local_grab |= body.grab_slots > 0;
+                                local_corpses += usize::from(record.is_corpse);
                                 if record.n_held_targets > 0 {
                                     held.push((chunk * min_len + offset) as u32);
                                 }
                             }
                         }
-                        (held, local_grab)
+                        (held, local_grab, local_corpses)
                     },
                 )
                 .collect();
-            any_grab = held_parts.iter().any(|(_, grab)| *grab);
+            any_grab = held_parts.iter().any(|(_, grab, _)| *grab);
+            corpses = held_parts.iter().map(|(_, _, dead)| dead).sum();
             let mut held_all = Vec::new();
-            for (part, _) in held_parts {
+            for (part, _, _) in held_parts {
                 held_all.extend(part);
             }
             held_dense = Some(held_all);
@@ -1010,6 +1026,7 @@ impl BibiteStore {
             bibite_ids.reserve(count);
             let mut held = Vec::new();
             let mut local_grab = false;
+            let mut local_corpses = 0usize;
             for (index, (((body, generation), com), &slot_u32)) in bodies
                 .iter_mut()
                 .zip(body_gens.iter_mut())
@@ -1032,6 +1049,7 @@ impl BibiteStore {
                         body, *com, sin, cos,
                     ));
                     local_grab |= body.grab_slots > 0;
+                    local_corpses += usize::from(flags & POSE_IS_CORPSE != 0);
                     if flags & POSE_HELD_MASK != 0 {
                         held.push(index as u32);
                     }
@@ -1052,6 +1070,7 @@ impl BibiteStore {
                         body, *com, sin, cos,
                     ));
                     local_grab |= body.grab_slots > 0;
+                    local_corpses += usize::from(record.is_corpse);
                     if record.n_held_targets > 0 {
                         held.push(index as u32);
                     }
@@ -1059,6 +1078,7 @@ impl BibiteStore {
                 }
             }
             any_grab = local_grab;
+            corpses = local_corpses;
             held_dense = Some(held);
         }
         #[cfg(test)]
@@ -1086,8 +1106,9 @@ impl BibiteStore {
         let sleep_gate = self.gates.sleep_pellets;
         // The layer costs a grid query for every body of the step and saves the physics of the pellets at rest, a few hundred
         // nanoseconds each: it pays when the pellets are a good part of the bibites (a quarter to start, an eighth to go on) and
-        // loses when they are a few in a hundred.
-        let bibites = self.dense.len();
+        // loses when they are a few in a hundred. Only the living count: a corpse is a body at rest, like a pellet (a world full of corpses
+        // with a few pellets used to turn the layer off).
+        let bibites = self.dense.len().saturating_sub(corpses);
         let sleep_wanted = sleep_gate != usize::MAX
             && if sleep.enabled() {
                 pellets.len().saturating_mul(2) >= sleep_gate
@@ -1776,8 +1797,10 @@ impl BibiteStore {
                 };
             }
             if sleep_wanted {
-                let unchanged = !pellets.is_held(*id)
-                    && pellets.pose(*id).is_some_and(|before| {
+                let held = pellets.is_held(*id);
+                let before = pellets.pose(*id);
+                let unchanged = !held
+                    && before.is_some_and(|before| {
                         before.pos.x.to_bits() == pose.pos.x.to_bits()
                             && before.pos.y.to_bits() == pose.pos.y.to_bits()
                             && before.velocity.x.to_bits() == pose.velocity.x.to_bits()
@@ -1788,11 +1811,73 @@ impl BibiteStore {
                                     && (before.rotation - pose.rotation).abs() < REST_ROTATION_NOISE))
                             && before.angular_velocity.to_bits() == pose.angular_velocity.to_bits()
                     });
+                // Only its speed changed (the drag takes it away): it coasts (see `pellet_sleep`).
+                let coasts = !held
+                    && before.is_some_and(|before| {
+                        before.pos.x.to_bits() == pose.pos.x.to_bits()
+                            && before.pos.y.to_bits() == pose.pos.y.to_bits()
+                            && before.rotation.to_bits() == pose.rotation.to_bits()
+                    });
                 let _ = pellets.set_pose_from_physics(*id, pose);
-                sleep.settle(id.handle().slot() as usize, unchanged, body.aabb());
+                sleep.settle(id.handle().slot() as usize, unchanged, coasts, body.aabb());
             } else {
                 let _ = pellets.set_pose_from_physics(*id, pose);
             }
+        }
+        // The coasting pellets that were not in the step: the motion the step gives a body nothing holds, bit for bit (see `pellet_sleep`).
+        if sleep_wanted {
+            let mut due = std::mem::take(&mut scratch.coast_due);
+            sleep.due_coasters(&mut due);
+            for &slot in &due {
+                let slot = slot as usize;
+                let Some(id) = pellets.live_id(slot) else {
+                    sleep.drop_coaster(slot);
+                    continue;
+                };
+                let Some(mut body) = build_pellet_physics_body(pellets, id, settings) else {
+                    sleep.drop_coaster(slot);
+                    continue;
+                };
+                let before = PelletPose {
+                    pos: body.pos,
+                    velocity: body.vel,
+                    rotation: body.rot,
+                    angular_velocity: body.ang_vel,
+                };
+                phys::coast_free(&mut body, &config, dt);
+                let mut pose = PelletPose {
+                    pos: body.pos,
+                    velocity: body.vel,
+                    rotation: body.rot,
+                    angular_velocity: body.ang_vel,
+                };
+                if !(pose.pos.is_finite()
+                    && pose.velocity.is_finite()
+                    && pose.rotation.is_finite()
+                    && pose.angular_velocity.is_finite())
+                {
+                    // As for a pellet of the step: it stays where it was, at rest.
+                    pose = PelletPose {
+                        pos: before.pos,
+                        velocity: Vec2::ZERO,
+                        rotation: before.rotation,
+                        angular_velocity: 0.0,
+                    };
+                }
+                let moved = before.pos.x.to_bits() != pose.pos.x.to_bits()
+                    || before.pos.y.to_bits() != pose.pos.y.to_bits()
+                    || before.rotation.to_bits() != pose.rotation.to_bits();
+                let rests = before.velocity.x.to_bits() == pose.velocity.x.to_bits()
+                    && before.velocity.y.to_bits() == pose.velocity.y.to_bits()
+                    && before.angular_velocity.to_bits() == pose.angular_velocity.to_bits();
+                debug_assert!(
+                    !moved,
+                    "a coasting pellet moved: its pose changes only when the step's inputs do"
+                );
+                let _ = pellets.set_pose_from_physics(id, pose);
+                sleep.coasted(slot, rests, moved);
+            }
+            scratch.coast_due = due;
         }
         // Eggs.
         let egg_start = pellet_start + pellet_ids.len();
@@ -1970,6 +2055,7 @@ impl BibiteStore {
             );
             let report = report_for_numbers(report, had_numbers);
             record.let_go_on_death(pellets);
+            record.mouth_off_on_death();
             (
                 report,
                 record.pos,

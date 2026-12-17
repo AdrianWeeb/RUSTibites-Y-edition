@@ -173,10 +173,15 @@ fn advance_field(field: &mut Field, world: &World, show: bool, strength: f32) {
         }
         return;
     }
-    let ids: Vec<PheromoneId> = world.pheromones.ids().collect();
-    let alive: std::collections::HashSet<PheromoneId> = ids.iter().copied().collect();
-    field.spots.retain(|id, _| alive.contains(id));
-    for id in ids {
+    // A second call at the same clock (the scene build after `App::advance`) with the same spots changes nothing: no time to add, no spot
+    // gone, none new. Skipping it saves a walk over every spot each frame.
+    if dt == 0.0 && field.spots.len() == world.pheromones.len() {
+        return;
+    }
+    field
+        .spots
+        .retain(|id, _| world.pheromones.get(*id).is_some());
+    for id in world.pheromones.ids() {
         let Some(spot) = world.pheromones.get(id) else {
             continue;
         };

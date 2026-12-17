@@ -1422,6 +1422,55 @@ mod b2b2_tests {
                 .any(|event| matches!(event, BibiteEvent::Death { .. }))
         );
     }
+    /// SPEC-041 etapa 6, `BibiteMouth.OnDeathStatusChange`: a corpse has no mouth trigger and nothing in its mouth; revived, the trigger is back.
+    #[test]
+    fn a_corpse_has_no_mouth_trigger_and_a_revived_bibite_gets_it_back() {
+        let (mut store, settings, genome, brain) = fixture();
+        let id = spawn_adult(&mut store, &genome, &brain, Vec2::ZERO);
+        let bs = BodySettings::from_sim_settings(&settings);
+        let sensors = |store: &BibiteStore| {
+            let record = store.get(id).expect("record");
+            let body = build_bibite_physics_body(record, &settings, &bs, 1.0 / 30.0, 0);
+            (
+                body.colliders().len(),
+                body.colliders()
+                    .iter()
+                    .filter(|collider| collider.is_sensor)
+                    .count(),
+                record.colliders_gen,
+            )
+        };
+        let (alive_colliders, alive_sensors, alive_gen) = sensors(&store);
+        assert_eq!((alive_colliders, alive_sensors), (3, 1));
+        store.get_mut(id).expect("record").n_mouth_targets = 1;
+        store.kill(id, DeathCause::Hazard);
+        let mut services = Services::new();
+        let mut eggs = EggStore::default();
+        store.resolve_pending_deaths(
+            &mut services.pellets,
+            &mut eggs,
+            0,
+            &settings,
+            &mut services.rng,
+            &mut services.events,
+        );
+        assert!(store.get(id).expect("corpse").is_corpse);
+        assert_eq!(store.get(id).expect("corpse").n_mouth_targets, 0);
+        let (dead_colliders, dead_sensors, dead_gen) = sensors(&store);
+        assert_eq!(
+            (dead_colliders, dead_sensors),
+            (2, 0),
+            "the corpse kept its mouth trigger"
+        );
+        assert_ne!(
+            dead_gen, alive_gen,
+            "the kept body must be made again without the mouth"
+        );
+        assert!(store.get_mut(id).expect("corpse").revive());
+        let (revived_colliders, revived_sensors, revived_gen) = sensors(&store);
+        assert_eq!((revived_colliders, revived_sensors), (3, 1));
+        assert_ne!(revived_gen, dead_gen);
+    }
 }
 
 #[cfg(test)]

@@ -1061,8 +1061,6 @@ pub(super) fn append_sensor_triggers(
     scratch: &mut PhysicsScratch,
     config: &PhysicsConfig,
 ) {
-    use std::collections::HashSet;
-
     if SENSOR_CANDIDATE_CAP == 0 {
         return;
     }
@@ -1166,13 +1164,16 @@ pub(super) fn append_sensor_triggers(
     }
     scratch.sensor_pair_keys.sort_unstable();
     scratch.sensor_pair_keys.dedup();
-    let existing: HashSet<(u32, u32)> = scratch
-        .pairs
-        .iter()
-        .map(|pair| (pair.body_a.min(pair.body_b), pair.body_a.max(pair.body_b)))
-        .collect();
+    scratch.sensor_existing_keys.clear();
+    scratch.sensor_existing_keys.extend(
+        scratch
+            .pairs
+            .iter()
+            .map(|pair| (pair.body_a.min(pair.body_b), pair.body_a.max(pair.body_b))),
+    );
+    scratch.sensor_existing_keys.sort_unstable();
     for key in &scratch.sensor_pair_keys {
-        if existing.contains(key) {
+        if scratch.sensor_existing_keys.binary_search(key).is_ok() {
             continue;
         }
         let (a, b) = *key;
