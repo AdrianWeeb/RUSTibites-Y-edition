@@ -1680,3 +1680,62 @@ fn color_picker_modal_edits_submits_cancels_and_respects_allow_alpha() {
 
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// SPEC-043 T1, T2, T5: "Open Saves Folder" of the Load list opens the folder of the saves the list reads (the first data folder's `Savefiles`), and says
+/// so; with no such folder it says that instead. The scenarios' button finds the first data folder that has scenarios.
+#[test]
+fn the_open_folder_buttons_open_the_folders_their_lists_read() {
+    let root = std::env::temp_dir().join(format!("rustibites-spec043-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    let empty = root.join("empty");
+    let game = root.join("game");
+    std::fs::create_dir_all(&empty).expect("empty root");
+    std::fs::create_dir_all(game.join("Savefiles")).expect("saves");
+    std::fs::create_dir_all(game.join("Scenarios")).expect("scenarios");
+    let mut menu = MenuState::new(None, &root.join("no-saves-here"));
+    menu.set_data_roots(vec![empty.clone()]);
+    assert_eq!(menu.saves_folder(), None);
+    menu.menu_command(MenuCommand::OpenSavesFolder);
+    assert_eq!(menu.status(), "Saves folder not found");
+    menu.menu_command(MenuCommand::OpenFolder);
+    assert_eq!(menu.status(), "Scenarios folder not found");
+    menu.set_data_roots(vec![empty, game.clone()]);
+    assert_eq!(menu.saves_folder(), Some(game.join("Savefiles")));
+    menu.menu_command(MenuCommand::OpenSavesFolder);
+    assert!(
+        menu.status().starts_with("Opened ") && menu.status().ends_with("Savefiles"),
+        "{}",
+        menu.status()
+    );
+    menu.menu_command(MenuCommand::OpenFolder);
+    assert!(menu.status().ends_with("Scenarios"), "{}", menu.status());
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+/// SPEC-043 T6: the title editor's save form has the refresh of its picture (`ResetToPreview`, `ScenarioSaver.RefreshToScreenshot`): it takes the
+/// picture again, and the form stays open.
+#[test]
+fn the_save_form_of_the_scenario_editor_takes_its_picture_again() {
+    let mut menu = MenuState::blank_save_form_for_test(std::path::Path::new("no-saves-here"));
+    let editor = menu.editor().expect("the editor is open");
+    assert!(matches!(
+        editor.popup,
+        Some(crate::scenario_editor::EditorPopup::Save { .. })
+    ));
+    let first = editor.save_preview.clone().expect("the form has a picture");
+    menu.menu_command(MenuCommand::EditorRefreshPreview);
+    let editor = menu.editor().expect("the editor is open");
+    let again = editor.save_preview.clone().expect("the form has a picture");
+    assert!(
+        !std::sync::Arc::ptr_eq(&first, &again),
+        "the picture was not taken again"
+    );
+    assert_eq!(
+        first.rgba, again.rgba,
+        "the same scenario makes the same picture"
+    );
+    assert!(matches!(
+        editor.popup,
+        Some(crate::scenario_editor::EditorPopup::Save { .. })
+    ));
+}

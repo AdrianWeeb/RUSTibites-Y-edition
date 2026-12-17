@@ -1414,9 +1414,11 @@ impl RuntimeUi {
                 }
                 editor.canvases.iter().find_map(find_editor)
             });
+        // The frame is in window px: the interface scale is part of what it shows, not only the window.
         let key = crate::dyn_panel::state_key(&input)
             ^ u64::from(width.to_bits()).rotate_left(17)
-            ^ u64::from(height.to_bits());
+            ^ u64::from(height.to_bits())
+            ^ u64::from(scale.to_bits()).rotate_left(41);
         if let Ok(cache) = self.dyn_cache.lock()
             && let Some((cached_key, cached)) = cache.as_ref()
             && *cached_key == key
@@ -1526,9 +1528,11 @@ impl RuntimeUi {
         let tps = menu.tps_defaults();
         let scale = UiFrame::scaler(width, height);
         let reflow = self.editor_reflow(Vec2::new(width / scale, height / scale));
+        // The frame is in window px: the interface scale is part of what it shows, not only the window.
         let key = crate::scenario_editor::state_key(editor, tps)
             ^ u64::from(width.to_bits()).rotate_left(17)
-            ^ u64::from(height.to_bits());
+            ^ u64::from(height.to_bits())
+            ^ u64::from(scale.to_bits()).rotate_left(41);
         let cached = self.dyn_cache.lock().ok().and_then(|cache| {
             cache
                 .as_ref()
@@ -1622,7 +1626,7 @@ impl RuntimeUi {
             &mut frame,
             &crate::scenario_editor::preview_shapes(&editor.settings, &editor.scenario),
             menu.user_settings().color("Fertility Color"),
-            reflow.preview_square(),
+            reflow.zones_square(),
             scale,
         );
         if let Some(popup) = editor.popup.as_ref() {
@@ -2066,7 +2070,7 @@ impl RuntimeUi {
                 UiAction::Menu(crate::ui::MenuCommand::EditorAnswer(false)),
             ],
             first_hit: 43_300,
-            refresh: None,
+            refresh: Some(UiAction::Menu(crate::ui::MenuCommand::EditorRefreshPreview)),
         };
         self.emit_saver_form(frame, &form, ui, width, height, metrics);
     }
@@ -2776,6 +2780,7 @@ impl RuntimeUi {
             challenge_dx: delta("/LeftSide Buttons/ChallengeOptions")[0],
             preview: delta("/Preview Holder/ZonePreview"),
             estimation_dx: [line[0], line[0] + line[2]],
+            estimation_dy: line[1],
         }
     }
 
@@ -2984,7 +2989,7 @@ struct SaverForm<'a> {
     actions: [UiAction; 4],
     /// The first click-area id of the form's four controls.
     first_hit: UiId,
-    /// The refresh control of the preview (the world's saver only; the title editor has none).
+    /// The refresh control of the preview (`ResetToPreview`: the world's saver and the title editor's, SPEC-043 D5).
     refresh: Option<UiAction>,
 }
 

@@ -899,7 +899,10 @@ pub(super) fn run_screenshot(
             app.open_editor_from_library(None, false);
         }
         if let (Some(rows), Some(session)) = (args.editor_scroll, app.bibite_editor.as_mut()) {
-            session.view.scroll_rows = rows.min(template_editor_ui::max_scroll_rows());
+            session.view.scroll_rows = rows.min(template_editor_ui::max_scroll_rows(
+                app.camera.screen.x,
+                app.camera.screen.y,
+            ));
         }
         if let (true, Some(session)) = (args.editor_info, app.bibite_editor.as_mut()) {
             session.view.info_open = true;

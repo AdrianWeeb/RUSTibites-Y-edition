@@ -365,3 +365,28 @@ fn nothing_moves_at_the_captures_own_canvas() {
         crate::scenario_editor::PREVIEW_SQUARE
     );
 }
+
+/// SPEC-043 T7: the estimation lines hang under the preview in every canvas the game has truth for (they move down as the game moves them).
+#[test]
+fn the_estimation_lines_follow_the_preview_down() {
+    let Some(runtime) = runtime() else {
+        eprintln!("skipping: the native runtime capture is absent");
+        return;
+    };
+    let mut checked = 0;
+    for size in SIZES {
+        let Some((canvas, rows)) = truth(size, "main_menu_scenario_editor") else {
+            continue;
+        };
+        checked += 1;
+        let reflow = runtime.editor_reflow(canvas);
+        let game = game_delta(&rows, canvas, "/ZonePreview/Estimation/Line");
+        assert!(
+            (reflow.estimation_dy - game[1]).abs() < 1.5,
+            "{size}: the lines move {} down, the game's {}",
+            reflow.estimation_dy,
+            game[1]
+        );
+    }
+    assert!(checked > 0, "no ground truth was found");
+}

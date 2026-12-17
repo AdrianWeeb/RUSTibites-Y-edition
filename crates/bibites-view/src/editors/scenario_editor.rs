@@ -1360,6 +1360,8 @@ pub struct EditorReflow {
     pub preview: [f32; 4],
     /// How far the left and the right edge of the estimation lines (under the preview) move right.
     pub estimation_dx: [f32; 2],
+    /// How far the estimation lines move down (they hang under the preview: a taller canvas takes them down with it).
+    pub estimation_dy: f32,
 }
 
 impl EditorReflow {
@@ -1370,7 +1372,23 @@ impl EditorReflow {
         let [x0, y0, x1, y1] = PREVIEW_SQUARE;
         [x0 + dx, y0 + dy, x1 + dx + dw, y1 + dy + dh]
     }
+
+    /// Where the zones are drawn: `ZonePreview/BackGround/Zones`, the parent `ZonePreview.OnParentRectTransformChange` sizes the zones by, which is
+    /// the preview's square less its frame (`BackGround` is `sizeDelta (-24, -24)`).
+    #[must_use]
+    pub fn zones_square(&self) -> [f32; 4] {
+        let [x0, y0, x1, y1] = self.preview_square();
+        [
+            x0 + PREVIEW_FRAME,
+            y0 + PREVIEW_FRAME,
+            x1 - PREVIEW_FRAME,
+            y1 - PREVIEW_FRAME,
+        ]
+    }
 }
+
+/// The frame of the preview's square around its zones (`ZonePreview/BackGround`: `sizeDelta (-24, -24)`), reference px a side.
+pub const PREVIEW_FRAME: f32 = 12.0;
 
 /// The preview's square in the capture (`ZonePreview` under `Preview Holder`), reference px, y down.
 pub const PREVIEW_SQUARE: [f32; 4] = [1173.0, 190.0, 1880.0, 897.0];
@@ -1617,7 +1635,8 @@ pub fn build(captured: &Node, input: &EditorInput<'_>) -> Option<EditorBuild> {
             if let Some([_, y0, x1, y1]) = dyn_panel::rect_of(info) {
                 let x1 = x1 + input.reflow.estimation_dx[1];
                 let left = x1 - (input.measure)(&text, size).ceil();
-                dyn_panel::set_rect(info, left, y0, x1, y1);
+                let dy = input.reflow.estimation_dy;
+                dyn_panel::set_rect(info, left, y0 + dy, x1, y1 + dy);
                 value_left = Some(left);
             }
             dyn_panel::set_text(info, &text);
@@ -1627,7 +1646,14 @@ pub fn build(captured: &Node, input: &EditorInput<'_>) -> Option<EditorBuild> {
                 dyn_panel::find_mut(&mut root, &|n: &Node| in_line(n, "Text (TMP)"))
             && let Some([x0, y0, _, y1]) = dyn_panel::rect_of(label)
         {
-            dyn_panel::set_rect(label, x0 + input.reflow.estimation_dx[0], y0, left, y1);
+            let dy = input.reflow.estimation_dy;
+            dyn_panel::set_rect(
+                label,
+                x0 + input.reflow.estimation_dx[0],
+                y0 + dy,
+                left,
+                y1 + dy,
+            );
         }
     }
     if let Some((nodes, popup_hits, popup_tips)) = creator {

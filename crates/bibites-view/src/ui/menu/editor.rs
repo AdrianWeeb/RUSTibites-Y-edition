@@ -46,6 +46,12 @@ impl MenuState {
         self.editor.as_deref()
     }
 
+    /// The open draft, to change (tests).
+    #[cfg(test)]
+    pub(crate) fn editor_mut_for_test(&mut self) -> Option<&mut EditorState> {
+        self.editor.as_deref_mut()
+    }
+
     /// `ScenarioSelectorPanel.NewScenario` / `EditScenario`: opens the editor on the Default
     /// scenario (`new`) or on the selected one, with the New Game panel's modifiers applied.
     pub(super) fn open_editor(&mut self, new: bool) {
@@ -171,27 +177,17 @@ impl MenuState {
             }
             MenuCommand::EditorBack => editor.popup = Some(EditorPopup::ExitWarning),
             MenuCommand::EditorSave => {
-                let fertility = self.user_settings.color("Fertility Color");
-                let bg = self.user_settings.color("Background Color");
                 editor.save_name = editor.title.clone();
                 editor.save_description = editor.description.clone();
                 editor.save_carets = [
                     crate::text_field::Caret::at_end(&editor.save_name),
                     crate::text_field::Caret::at_end(&editor.save_description),
                 ];
-                let image = crate::scenario_editor::render_zone_preview_image(
-                    &editor.settings,
-                    &editor.scenario,
-                    fertility,
-                    bg,
-                    crate::scenario_editor::EDITOR_PREVIEW_SIDE,
+                take_save_picture(
+                    editor,
+                    self.user_settings.color("Fertility Color"),
+                    self.user_settings.color("Background Color"),
                 );
-                editor.save_preview_png = image.to_png_bytes().ok();
-                editor.save_preview = Some(std::sync::Arc::new(crate::ui::UiTexture {
-                    width: image.width,
-                    height: image.height,
-                    rgba: image.rgba,
-                }));
                 editor.popup = Some(EditorPopup::Save { focus: 0 });
             }
             // `DefaultBibitesPanel.AddBibiteButtonPressed`: the template selector opens and the
@@ -226,6 +222,16 @@ impl MenuState {
             }
             MenuCommand::EditorFocus(field) => {
                 editor.focus_save_field(field);
+            }
+            // `ScenarioSaver.RefreshToScreenshot`: the picture is taken again, of the scenario as it is now.
+            MenuCommand::EditorRefreshPreview => {
+                if matches!(editor.popup, Some(EditorPopup::Save { .. })) {
+                    take_save_picture(
+                        editor,
+                        self.user_settings.color("Fertility Color"),
+                        self.user_settings.color("Background Color"),
+                    );
+                }
             }
             MenuCommand::EditorAnswer(yes) => {
                 let popup = editor.popup.take();
@@ -598,6 +604,27 @@ fn write_editor_bundle(
         bundle.img_png = image.to_png_bytes().ok();
     }
     bibites_io::write_scenario_bundle(&bundle, path).map_err(|error| error.to_string())
+}
+
+/// The save form's picture of the scenario (`ScenarioSaver.OpenWithImage`, `RefreshToScreenshot`): its zones drawn with the player's colours.
+fn take_save_picture(
+    editor: &mut crate::scenario_editor::EditorState,
+    fertility: [u8; 4],
+    background: [u8; 4],
+) {
+    let image = crate::scenario_editor::render_zone_preview_image(
+        &editor.settings,
+        &editor.scenario,
+        fertility,
+        background,
+        crate::scenario_editor::EDITOR_PREVIEW_SIDE,
+    );
+    editor.save_preview_png = image.to_png_bytes().ok();
+    editor.save_preview = Some(std::sync::Arc::new(crate::ui::UiTexture {
+        width: image.width,
+        height: image.height,
+        rgba: image.rgba,
+    }));
 }
 
 impl MenuState {

@@ -1384,7 +1384,8 @@ impl App {
 
     /// A control of the Bibite Editor was clicked.
     pub fn apply_editor_action(&mut self, action: crate::template_editor_ui::EditorAction) {
-        use crate::template_editor_ui::{EditorAction, VISIBLE_ROWS, max_scroll_rows};
+        use crate::template_editor_ui::{EditorAction, max_scroll_rows, visible_rows};
+        let (width, height) = (self.camera.screen.x, self.camera.screen.y);
         let Some(session) = self.bibite_editor.as_mut() else {
             return;
         };
@@ -1419,10 +1420,11 @@ impl App {
             }
             EditorAction::Page(up) => {
                 let rows = &mut session.view.scroll_rows;
+                let (page, max) = (visible_rows(width, height), max_scroll_rows(width, height));
                 *rows = if up {
-                    rows.saturating_sub(VISIBLE_ROWS)
+                    (*rows).min(max).saturating_sub(page)
                 } else {
-                    (*rows + VISIBLE_ROWS).min(max_scroll_rows())
+                    (*rows + page).min(max)
                 };
             }
             EditorAction::Brain(action) => self.editor_brain_action(action),
@@ -1611,6 +1613,7 @@ impl App {
     /// and scrolls its lists (`cursor` in window px).
     pub fn editor_wheel(&mut self, cursor: Vec2, notches: f32) {
         use crate::template_editor_ui::{Tab, max_scroll_rows};
+        let max = max_scroll_rows(self.camera.screen.x, self.camera.screen.y);
         let Some(session) = self.bibite_editor.as_mut() else {
             return;
         };
@@ -1623,9 +1626,9 @@ impl App {
         }
         let rows = &mut session.view.scroll_rows;
         *rows = if notches > 0.0 {
-            rows.saturating_sub(1)
+            (*rows).min(max).saturating_sub(1)
         } else {
-            (*rows + 1).min(max_scroll_rows())
+            (*rows + 1).min(max)
         };
     }
 

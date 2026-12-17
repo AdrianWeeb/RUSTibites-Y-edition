@@ -2,6 +2,13 @@
 
 Una sección por hito, con sus specs y hashes. Método: `AGENTS.md`.
 
+## Interfaz
+
+- **SPEC-043 OpenSaveFolderMenus (cerrada), bloque 3 de errores de interfaz:**
+  - **Etapa 1:** «Open Saves Folder» de la lista de partidas abre la carpeta de partidas; antes estaba conectado a «importar archivos» y solo mostraba un mensaje. Hay un solo lanzador, con ruta absoluta y mensaje si falla. Commit `90a3800`.
+  - **Etapa 2:** el popup «Save Scenario» del editor de escenarios del menú tiene el botón para recargar la miniatura. Commit `0470021`.
+  - **Etapa 3:** escala 0,5 con la ventana maximizada. El círculo de la vista previa queda dentro de su marco y las estadísticas debajo. Cambiar la escala rehace el editor. El Bibite Editor llega al fondo de la ventana. Commit `d8c605a`.
+
 ## Rendimiento
 
 - **SPEC-041 CorpseTpsAudit (cerrada), etapas 3 a 6 (correcciones de la auditoría):**

@@ -408,7 +408,8 @@ pub(super) fn menu_hit_action(menu: &crate::menu::MenuState, node: &Node) -> Opt
             } else if name == "Background" && path.ends_with("/SettingToggle/Toggle/Background") {
                 MenuCommand::ToggleAutosaves
             } else if name == "Button" && path.contains("/SettingToggle/") {
-                MenuCommand::ImportFiles
+                // `LoadGamePanel.OpenSaveFolder` (the button beside "Include autosaves").
+                MenuCommand::OpenSavesFolder
             } else {
                 return None;
             };
@@ -1253,7 +1254,7 @@ pub(super) fn emit_editor_zone_preview(
     square: [f32; 4],
     scale: f32,
 ) {
-    // The preview square (reference px): `ZonePreview` under `Preview Holder`, where the canvas puts it (`EditorReflow::preview_square`).
+    // The zones' square (reference px): `ZonePreview/BackGround/Zones`, where the canvas puts it (`EditorReflow::zones_square`).
     emit_zone_preview(frame, shapes, base, square, scale);
 }
 

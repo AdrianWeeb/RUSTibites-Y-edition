@@ -467,9 +467,13 @@ fn the_template_editor_hangs_from_the_top_middle_of_every_canvas() {
                 capture[index] + delta
             );
         }
-        // 1920 x 1200 only has more height: the editor keeps its top and its place across.
+        // 1920 x 1200 only has more height: the editor keeps its top and its place across, and its panels reach down the 120 more (SPEC-043 D6).
         let tall = find(1920.0, 1200.0);
-        assert_eq!(tall, capture, "{tab} @ 1920x1200");
+        assert_eq!(
+            tall,
+            [capture[0], capture[1], capture[2], capture[3] + 120.0],
+            "{tab} @ 1920x1200"
+        );
     }
 }
 
