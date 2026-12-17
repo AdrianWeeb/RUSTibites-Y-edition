@@ -6,8 +6,17 @@ function Invoke-RustibitesViewer {
         [string]$Save,
         [switch]$FastMath,
         [switch]$Log,
+        [switch]$SimThread,
         [switch]$DryRun,
-        [string]$Root
+        [string]$Root,
+        # SPEC-046 D4: close the viewer after this many seconds (0 = wait for the user) and write the frame log to -LogPath.
+        [int]$Seconds = 0,
+        [string]$LogPath,
+        # SPEC-046 D6: the time speed the window starts at (`--speed`; 0 = the viewer's default, x1).
+        [double]$Speed = 0,
+        # SPEC-046 D5 (debugging, --sim-thread): the worker builds no snapshots / pins itself to this logical CPU (-1 = leave it to the OS).
+        [switch]$NoPublish,
+        [int]$PinCpu = -1
     )
 
     $ErrorActionPreference = "Stop"
@@ -23,6 +32,12 @@ function Invoke-RustibitesViewer {
     $cargoArgs += @("-p", "bibites-view", "--")
     $viewerArgs = @("--threads", "0")
     if ($FastMath) { $viewerArgs += "--fast-math" }
+    # SPEC-046 D1: the ticks run on the simulation thread. Otherwise the default mode, whatever the environment says.
+    if ($SimThread) { $viewerArgs += "--sim-thread" }
+    else { Remove-Item Env:\RUSTIBITES_SIM_THREAD -ErrorAction SilentlyContinue }
+    if ($Speed -gt 0) { $viewerArgs += @("--speed", $Speed.ToString([System.Globalization.CultureInfo]::InvariantCulture)) }
+    if ($NoPublish) { $env:RUSTIBITES_DEBUG_NO_PUBLISH = "1" } else { Remove-Item Env:\RUSTIBITES_DEBUG_NO_PUBLISH -ErrorAction SilentlyContinue }
+    if ($PinCpu -ge 0) { $env:RUSTIBITES_DEBUG_PIN_CPU = "$PinCpu" } else { Remove-Item Env:\RUSTIBITES_DEBUG_PIN_CPU -ErrorAction SilentlyContinue }
     if ($Save) { $viewerArgs += $Save }
     $cargoArgs += $viewerArgs
 
@@ -30,13 +45,16 @@ function Invoke-RustibitesViewer {
     if ($Log) {
         $env:RUSTIBITES_LOG_FRAMES = "1"
         $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
-        $logFile = Join-Path $Root "target\frames-$Profile-$stamp.log"
+        $logFile = if ($LogPath) { $LogPath } else { Join-Path $Root "target\frames-$Profile-$stamp.log" }
     } else {
         Remove-Item Env:\RUSTIBITES_LOG_FRAMES -ErrorAction SilentlyContinue
     }
 
-    $flags = @("profile=$Profile", "threads=0 (all cores)", "ticks=default (no --sim-thread)")
+    $flags = @("profile=$Profile", "threads=0 (all cores)", $(if ($SimThread) { "ticks=simulation thread (--sim-thread)" } else { "ticks=default (no --sim-thread)" }))
     if ($FastMath) { $flags += "fast-math=ON" }
+    if ($Speed -gt 0) { $flags += "speed=x$Speed" }
+    if ($NoPublish) { $flags += "debug: no snapshots" }
+    if ($PinCpu -ge 0) { $flags += "debug: pin cpu $PinCpu" }
     if ($Log) { $flags += "frame-log=$logFile" }
     if ($Save) { $flags += "save=$Save" }
     Write-Host ("launch: " + ($flags -join "; ")) -ForegroundColor Cyan
@@ -55,6 +73,8 @@ function Invoke-RustibitesViewer {
     if ($DryRun) {
         Write-Host "dry-run: $cmdline"
         Write-Host ("dry-run: RUSTIBITES_LOG_FRAMES=" + $(if ($Log) { "1" } else { "<unset>" }))
+        Write-Host ("dry-run: RUSTIBITES_DEBUG_NO_PUBLISH=" + $(if ($NoPublish) { "1" } else { "<unset>" }))
+        Write-Host ("dry-run: RUSTIBITES_DEBUG_PIN_CPU=" + $(if ($PinCpu -ge 0) { "$PinCpu" } else { "<unset>" }))
         return 0
     }
 
@@ -85,17 +105,30 @@ function Invoke-RustibitesViewer {
     # Run the exe directly with stderr captured: the release exe is a windowed app
     # (no console), so without this a startup error would never reach the terminal.
     if ($Log) {
-        New-Item -ItemType Directory -Force (Join-Path $Root "target") | Out-Null
+        New-Item -ItemType Directory -Force (Split-Path -Parent $logFile) | Out-Null
         Write-Host "frame log -> $logFile"
         $errFile = $logFile
     } else {
         $errFile = [System.IO.Path]::GetTempFileName()
     }
     $argLine = ($viewerArgs | ForEach-Object { if ($_ -match "\s") { '"' + $_ + '"' } else { $_ } }) -join " "
-    $proc = Start-Process -FilePath $exe -ArgumentList $argLine -WorkingDirectory $Root `
-        -RedirectStandardError $errFile -PassThru -Wait
-    $proc.WaitForExit()
-    $code = $proc.ExitCode
+    $timedOut = $false
+    if ($Seconds -gt 0) {
+        $proc = Start-Process -FilePath $exe -ArgumentList $argLine -WorkingDirectory $Root `
+            -RedirectStandardError $errFile -PassThru
+        if (-not $proc.WaitForExit($Seconds * 1000)) {
+            $timedOut = $true
+            # Ask the window to close, then force it if it does not.
+            [void]$proc.CloseMainWindow()
+            if (-not $proc.WaitForExit(5000)) { $proc.Kill(); $proc.WaitForExit() }
+        }
+    } else {
+        $proc = Start-Process -FilePath $exe -ArgumentList $argLine -WorkingDirectory $Root `
+            -RedirectStandardError $errFile -PassThru -Wait
+        $proc.WaitForExit()
+    }
+    # A viewer closed on purpose at the end of its time is not an error.
+    $code = if ($timedOut) { 0 } else { $proc.ExitCode }
     if ($code -ne 0) {
         Write-Host "error: the viewer exited with code $code." -ForegroundColor Red
         if (Test-Path -LiteralPath $errFile) {

@@ -2867,6 +2867,8 @@ impl App {
             let mut spent = 0.0_f64;
             let mut steps = 0_u32;
             let cap = self.catchup_cap();
+            // SPEC-046: the frame's ticks are timed for the frame log only when it is on.
+            let probe_started = super::tick_probe::enabled().then(std::time::Instant::now);
             while self.accumulator >= fixed && steps < cap {
                 // One tick always runs when one is owed; more only while the next is expected to fit the room.
                 if steps >= 1 && room.is_some_and(|room| spent + self.tick_cost > room) {
@@ -2894,6 +2896,10 @@ impl App {
                 self.tick_cost = crate::pacing::next_tick_cost(self.tick_cost, took);
             }
             self.last_tick_secs = spent;
+            if let Some(started) = probe_started {
+                let nanos = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+                super::tick_probe::note(&self.world, u64::from(steps), nanos);
+            }
             if self.accumulator >= fixed {
                 // The cap or the room is used up: drop the backlog instead of spiralling.
                 self.accumulator = 0.0;

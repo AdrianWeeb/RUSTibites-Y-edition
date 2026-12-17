@@ -4,6 +4,7 @@
 #   powershell -ExecutionPolicy Bypass -File scripts\play.ps1
 #   powershell -ExecutionPolicy Bypass -File scripts\play.ps1 -Save path\to\save.zip
 #   powershell -ExecutionPolicy Bypass -File scripts\play.ps1 -Log        # frame log under target\
+#   powershell -ExecutionPolicy Bypass -File scripts\play.ps1 -Log -SimThread  # ticks on their own thread (SPEC-046)
 #   powershell -ExecutionPolicy Bypass -File scripts\play.ps1 -Perf       # when `release` does not fit the machine
 #   powershell -ExecutionPolicy Bypass -File scripts\play.ps1 -FastMath   # breaks bit-exactness
 #   powershell -ExecutionPolicy Bypass -File scripts\play.ps1 -DryRun     # print the command, do not run
@@ -14,6 +15,7 @@ param(
     [string]$Save,
     [switch]$FastMath,
     [switch]$Log,
+    [switch]$SimThread,
     [switch]$Perf,
     [switch]$DryRun
 )
@@ -22,5 +24,5 @@ $ErrorActionPreference = "Stop"
 . (Join-Path $PSScriptRoot "launch_common.ps1")
 $root = Split-Path -Parent $PSScriptRoot
 $profileName = if ($Perf) { "perf" } else { "release" }
-$code = Invoke-RustibitesViewer -Profile $profileName -Save $Save -FastMath:$FastMath -Log:$Log -DryRun:$DryRun -Root $root
+$code = Invoke-RustibitesViewer -Profile $profileName -Save $Save -FastMath:$FastMath -Log:$Log -SimThread:$SimThread -DryRun:$DryRun -Root $root
 exit $code

@@ -39,7 +39,7 @@ the headless core.
 
 ## 2. Crate graph
 
-The workspace consists of **6 crates** (`edition = "2024"`, `rust-version = "1.85"`):
+The workspace consists of **7 crates** (`bibites-sysprobe`, SPEC-046: read-only OS probes for the viewer's frame log — current CPU, P/E core class, clock; its `unsafe` is confined there so `bibites-view` stays `forbid(unsafe_code)`) (`edition = "2024"`, `rust-version = "1.85"`):
 
 ```
 bibites-prefetch (zero external deps; isolated `_mm_prefetch` + SSE2 broadphase helper)
