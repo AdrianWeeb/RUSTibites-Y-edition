@@ -110,6 +110,13 @@ pub fn frequency_mhz(cpu: usize) -> Option<(u32, u32)> {
     imp::frequency_mhz(cpu)
 }
 
+/// Pins the calling thread to logical CPU `cpu` (SPEC-046 D5, a debugging control: it tells whether where the OS puts the
+/// ticking thread explains a slow run). Returns whether the OS accepted it; `false` where it cannot be done.
+#[must_use]
+pub fn pin_current_thread(cpu: usize) -> bool {
+    imp::pin_current_thread(cpu)
+}
+
 #[cfg(windows)]
 mod imp {
     use super::{CoreClass, classify, parse_cpu_sets};
@@ -120,6 +127,8 @@ mod imp {
     unsafe extern "system" {
         fn GetCurrentProcessorNumber() -> u32;
         fn GetCurrentProcess() -> *mut c_void;
+        fn GetCurrentThread() -> *mut c_void;
+        fn SetThreadAffinityMask(thread: *mut c_void, mask: usize) -> usize;
         fn GetSystemCpuSetInformation(
             information: *mut u8,
             buffer_length: u32,
@@ -160,6 +169,14 @@ mod imp {
     pub(super) fn current_cpu() -> Option<usize> {
         // SAFETY: `GetCurrentProcessorNumber` takes no arguments and only reads the calling thread's state.
         Some(unsafe { GetCurrentProcessorNumber() } as usize)
+    }
+
+    pub(super) fn pin_current_thread(cpu: usize) -> bool {
+        if cpu >= usize::BITS as usize {
+            return false;
+        }
+        // SAFETY: `GetCurrentThread` is a pseudo handle for the calling thread; the mask names one CPU. A result of 0 is an error.
+        unsafe { SetThreadAffinityMask(GetCurrentThread(), 1_usize << cpu) != 0 }
     }
 
     fn classes() -> &'static [(usize, u8)] {
@@ -239,6 +256,10 @@ mod imp {
     pub(super) fn frequency_mhz(_cpu: usize) -> Option<(u32, u32)> {
         None
     }
+
+    pub(super) fn pin_current_thread(_cpu: usize) -> bool {
+        false
+    }
 }
 
 #[cfg(test)]
@@ -281,6 +302,24 @@ mod tests {
         assert_eq!(classify(&classes, 7), CoreClass::Unknown);
         assert_eq!(classify(&[(0, 0), (1, 0)], 1), CoreClass::Uniform);
         assert_eq!(CoreClass::Unknown.label(), "n/a");
+    }
+
+    #[test]
+    fn a_thread_can_be_pinned_to_the_cpu_it_runs_on_and_a_wild_cpu_is_refused() {
+        assert!(!pin_current_thread(usize::MAX));
+        // On its own thread, so the pin does not leak into the test runner's.
+        let pinned = std::thread::spawn(|| {
+            let place = current_place()?;
+            let ok = pin_current_thread(place.cpu);
+            Some((ok, place.cpu, current_place()?.cpu))
+        })
+        .join()
+        .expect("thread");
+        if let Some((ok, wanted, now)) = pinned
+            && ok
+        {
+            assert_eq!(wanted, now, "a pinned thread stays on its CPU");
+        }
     }
 
     #[test]

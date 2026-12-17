@@ -221,3 +221,21 @@ fn speed_reaches_the_viewer_command_only_when_given() {
     let without = stdout(&script(&["-Runs", "1", "-DryRun"]));
     assert!(!without.contains("--speed"), "{without}");
 }
+
+#[test]
+fn the_debug_controls_reach_the_viewer_environment_only_when_given() {
+    let on = stdout(&script(&[
+        "-Runs",
+        "1",
+        "-SimThread",
+        "-NoPublish",
+        "-PinCpu",
+        "6",
+        "-DryRun",
+    ]));
+    assert!(on.contains("RUSTIBITES_DEBUG_NO_PUBLISH=1"), "{on}");
+    assert!(on.contains("RUSTIBITES_DEBUG_PIN_CPU=6"), "{on}");
+    let off = stdout(&script(&["-Runs", "1", "-SimThread", "-DryRun"]));
+    assert!(off.contains("RUSTIBITES_DEBUG_NO_PUBLISH=<unset>"), "{off}");
+    assert!(off.contains("RUSTIBITES_DEBUG_PIN_CPU=<unset>"), "{off}");
+}

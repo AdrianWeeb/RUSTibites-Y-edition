@@ -16,6 +16,8 @@ param(
     [string]$Save,
     [switch]$SimThread,
     [double]$Speed = 0,
+    [switch]$NoPublish,
+    [int]$PinCpu = -1,
     [switch]$Perf,
     [switch]$FastMath,
     [string[]]$Analyze,
@@ -48,6 +50,8 @@ $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
 $outDir = Join-Path $root "target\tick-cost\$stamp"
 $mode = if ($SimThread) { "--sim-thread" } else { "default tick mode" }
 if ($Speed -gt 0) { $mode += ", x$Speed" }
+if ($NoPublish) { $mode += ", no snapshots" }
+if ($PinCpu -ge 0) { $mode += ", pinned to cpu $PinCpu" }
 Write-Host "tick-cost: $Runs run(s) x $Seconds s, $mode, logs in $outDir" -ForegroundColor Cyan
 
 $logs = @()
@@ -55,7 +59,7 @@ for ($i = 1; $i -le $Runs; $i++) {
     $logFile = Join-Path $outDir ("run-{0:D2}.log" -f $i)
     $logs += $logFile
     Write-Host ("--- run {0}/{1} ---" -f $i, $Runs) -ForegroundColor Cyan
-    $code = Invoke-RustibitesViewer -Profile $profileName -Save $Save -FastMath:$FastMath -Log -SimThread:$SimThread -Speed $Speed `
+    $code = Invoke-RustibitesViewer -Profile $profileName -Save $Save -FastMath:$FastMath -Log -SimThread:$SimThread -Speed $Speed -NoPublish:$NoPublish -PinCpu $PinCpu `
         -DryRun:$DryRun -Root $root -Seconds $Seconds -LogPath $logFile
     if ($code -ne 0) { Write-Host "error: run $i failed (exit $code); stopping." -ForegroundColor Red; exit $code }
 }

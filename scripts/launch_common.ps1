@@ -13,7 +13,10 @@ function Invoke-RustibitesViewer {
         [int]$Seconds = 0,
         [string]$LogPath,
         # SPEC-046 D6: the time speed the window starts at (`--speed`; 0 = the viewer's default, x1).
-        [double]$Speed = 0
+        [double]$Speed = 0,
+        # SPEC-046 D5 (debugging, --sim-thread): the worker builds no snapshots / pins itself to this logical CPU (-1 = leave it to the OS).
+        [switch]$NoPublish,
+        [int]$PinCpu = -1
     )
 
     $ErrorActionPreference = "Stop"
@@ -33,6 +36,8 @@ function Invoke-RustibitesViewer {
     if ($SimThread) { $viewerArgs += "--sim-thread" }
     else { Remove-Item Env:\RUSTIBITES_SIM_THREAD -ErrorAction SilentlyContinue }
     if ($Speed -gt 0) { $viewerArgs += @("--speed", $Speed.ToString([System.Globalization.CultureInfo]::InvariantCulture)) }
+    if ($NoPublish) { $env:RUSTIBITES_DEBUG_NO_PUBLISH = "1" } else { Remove-Item Env:\RUSTIBITES_DEBUG_NO_PUBLISH -ErrorAction SilentlyContinue }
+    if ($PinCpu -ge 0) { $env:RUSTIBITES_DEBUG_PIN_CPU = "$PinCpu" } else { Remove-Item Env:\RUSTIBITES_DEBUG_PIN_CPU -ErrorAction SilentlyContinue }
     if ($Save) { $viewerArgs += $Save }
     $cargoArgs += $viewerArgs
 
@@ -48,6 +53,8 @@ function Invoke-RustibitesViewer {
     $flags = @("profile=$Profile", "threads=0 (all cores)", $(if ($SimThread) { "ticks=simulation thread (--sim-thread)" } else { "ticks=default (no --sim-thread)" }))
     if ($FastMath) { $flags += "fast-math=ON" }
     if ($Speed -gt 0) { $flags += "speed=x$Speed" }
+    if ($NoPublish) { $flags += "debug: no snapshots" }
+    if ($PinCpu -ge 0) { $flags += "debug: pin cpu $PinCpu" }
     if ($Log) { $flags += "frame-log=$logFile" }
     if ($Save) { $flags += "save=$Save" }
     Write-Host ("launch: " + ($flags -join "; ")) -ForegroundColor Cyan
@@ -66,6 +73,8 @@ function Invoke-RustibitesViewer {
     if ($DryRun) {
         Write-Host "dry-run: $cmdline"
         Write-Host ("dry-run: RUSTIBITES_LOG_FRAMES=" + $(if ($Log) { "1" } else { "<unset>" }))
+        Write-Host ("dry-run: RUSTIBITES_DEBUG_NO_PUBLISH=" + $(if ($NoPublish) { "1" } else { "<unset>" }))
+        Write-Host ("dry-run: RUSTIBITES_DEBUG_PIN_CPU=" + $(if ($PinCpu -ge 0) { "$PinCpu" } else { "<unset>" }))
         return 0
     }
 
