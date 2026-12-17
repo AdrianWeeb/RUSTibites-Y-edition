@@ -48,7 +48,11 @@ const DEFAULT_SEED: u64 = 12_345;
 ///
 /// SPEC-036 adds what a tick-rate burst needs: the longest frame of the second (its length and the ticks it ran), the frame that ran the
 /// most ticks (and its length), the route the ticks take (`loop`, `overlap` or `sim-thread`), and, when an autosave started, the seconds
-/// `to_contents` and `save_picture` held the window thread. Nothing here changes the pace of the ticks.
+/// `to_contents` and `save_picture` held the window thread.
+///
+/// SPEC-046 adds, for the thread that ticks and for the window's, the CPU and the kind of core (P/E) it runs on and its clock, and, for the
+/// ticker, its ticks and ms per tick, the way the pool tuner runs them and what each way costs, and the cost of each phase of a tick
+/// (`app::tick_probe`). Nothing here changes the pace of the ticks.
 struct FrameLog {
     pub(super) enabled: bool,
     pub(super) since: std::time::Instant,
@@ -81,8 +85,11 @@ struct FrameLog {
 
 impl FrameLog {
     fn from_env() -> Self {
+        let enabled = std::env::var("RUSTIBITES_LOG_FRAMES").is_ok_and(|value| value != "0");
+        // SPEC-046: the routes that tick time their batches for this log only while it is on.
+        app::tick_probe::set_enabled(enabled);
         Self {
-            enabled: std::env::var("RUSTIBITES_LOG_FRAMES").is_ok_and(|value| value != "0"),
+            enabled,
             since: std::time::Instant::now(),
             frames: 0,
             ticks: 0,
@@ -186,8 +193,13 @@ impl FrameLog {
         };
         let primitives = scene.primitives.len();
         let dots = scene.dots.len();
+        // SPEC-046: where the ticker and the window run, what the tuner does, and where a tick's time goes.
+        let ticker = app::tick_probe::fields(
+            app::tick_probe::drain().as_ref(),
+            bibites_sysprobe::current_place(),
+        );
         eprintln!(
-            "frame log: {:.1} fps over {} frames | ms/frame: advance {:.2} ({:.1} ticks/frame), scene {:.2}, draw scene {:.2}, ui {:.2}, present {:.2}, join {:.2} | {primitives} primitives ({atlas_switches} atlas switches) + {dots} dots, {pellets} pellets, {bibites} bibites | time panel: {:.0} fps / {:.0} tps / sim-real x{:.2} (counted here: {:.1} ticks/s) | route {route}: longest frame {:.1} ms ({} ticks), busiest frame {} ticks ({:.1} ms){autosave} | menu rebuilds {} ({:.2} ms total), text keys {} from the system / {} applied",
+            "frame log: {:.1} fps over {} frames | ms/frame: advance {:.2} ({:.1} ticks/frame), scene {:.2}, draw scene {:.2}, ui {:.2}, present {:.2}, join {:.2} | {primitives} primitives ({atlas_switches} atlas switches) + {dots} dots, {pellets} pellets, {bibites} bibites | time panel: {:.0} fps / {:.0} tps / sim-real x{:.2} (counted here: {:.1} ticks/s) | route {route}: longest frame {:.1} ms ({} ticks), busiest frame {} ticks ({:.1} ms){autosave} | menu rebuilds {} ({:.2} ms total), text keys {} from the system / {} applied | {ticker}",
             frames / elapsed.as_secs_f64(),
             self.frames,
             ms(self.advance),

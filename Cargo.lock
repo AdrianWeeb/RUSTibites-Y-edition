@@ -68,12 +68,17 @@ name = "bibites-prefetch"
 version = "0.2.3"
 
 [[package]]
+name = "bibites-sysprobe"
+version = "0.2.3"
+
+[[package]]
 name = "bibites-view"
 version = "0.2.3"
 dependencies = [
  "bibites-brainsort",
  "bibites-core",
  "bibites-io",
+ "bibites-sysprobe",
  "flate2",
  "fontdue",
  "macroquad",

@@ -13,6 +13,7 @@ pub mod pacing;
 pub mod selection;
 pub mod sim_thread;
 pub mod tick_overlap;
+pub mod tick_probe;
 pub mod time_format;
 pub mod time_keeper;
 pub mod user_settings;
@@ -2235,3 +2236,6 @@ mod sprite_renderer_tests;
 
 #[cfg(test)]
 mod simulation_thread_tests;
+
+#[cfg(test)]
+mod tick_probe_tests;

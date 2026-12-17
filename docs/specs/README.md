@@ -2,7 +2,7 @@
 
 Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`template/SPEC-000-Template.md`](template/SPEC-000-Template.md).
 
-**Foco actual:** `SPEC-045` cerrada e integrada en `develop` (2026-12-17, merge `fa23b9b`: UI Scale ya cambia el HUD en reposo). Antes: `SPEC-044` cerrada (2026-12-17, etapas 1-3: ritmo estable y freno de sondeos). Antes: todo integrado en `develop` (2026-12-17). Bloques 0-4 hechos. `SPEC-040` y `SPEC-042` cerradas (2026-12-17). Siguiente: bloque 5, features (lista por dar del usuario). `SPEC-043` cerrada (2026-12-17, bloque 3 de errores de interfaz); `SPEC-041` cerrada (2026-12-16). `SPEC-001`–`SPEC-039` cerradas. Una etapa o spec por chat.
+**Foco actual:** `SPEC-046` en curso (etapa 1 hecha: diagnóstico del coste por tick en el log; sigue la etapa 2). Antes: `SPEC-045` cerrada e integrada en `develop` (2026-12-17, merge `fa23b9b`: UI Scale ya cambia el HUD en reposo). Antes: `SPEC-044` cerrada (2026-12-17, etapas 1-3: ritmo estable y freno de sondeos). Antes: todo integrado en `develop` (2026-12-17). Bloques 0-4 hechos. `SPEC-040` y `SPEC-042` cerradas (2026-12-17). Siguiente: bloque 5, features (lista por dar del usuario). `SPEC-043` cerrada (2026-12-17, bloque 3 de errores de interfaz); `SPEC-041` cerrada (2026-12-16). `SPEC-001`–`SPEC-039` cerradas. Una etapa o spec por chat.
 
 | Spec | Título | Estado | Ítem de `PARITY_REMAINING.md` |
 |---|---|---|---|
@@ -51,7 +51,7 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-043](SPEC-043-OpenSaveFolderMenus.md) | OpenSaveFolderMenus | cerrada | — (reporte del usuario: no abre carpetas de saves desde varios menús) |
 | [SPEC-044](SPEC-044-TickBurstAfterStall.md) | TickBurstAfterStall | cerrada | — (reporte del usuario: pico de tps a x20–x50 y caída; tps estables y menos coste por tick) |
 | [SPEC-045](SPEC-045-UiScaleNotApplying.md) | UiScaleNotApplying | cerrada | — (reporte del usuario: el ajuste UI Scale no cambia nada) |
-| [SPEC-046](SPEC-046-SimThreadDiagnostics.md) | SimThreadDiagnostics | borrador | — (SPEC-023 etapa 8: modo lento intermitente de --sim-thread; se trabaja en otro chat) |
+| [SPEC-046](SPEC-046-TickCostLevelDiagnostics.md) | TickCostLevelDiagnostics | en curso | — (SPEC-023 etapa 8: modo lento intermitente de --sim-thread y saltos de nivel del coste por tick en el modo por defecto) |
 
 UI-P1-4 (informes de testers sin reproducir) sigue sin spec propia: SPEC-022 no encontró datos de reproducción; se abre cuando los haya.
 

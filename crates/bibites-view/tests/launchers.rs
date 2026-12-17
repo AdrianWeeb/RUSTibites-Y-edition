@@ -62,6 +62,15 @@ fn play_log_sets_frame_log_variable() {
     assert!(command_line(&out).contains("2>>"), "{out}");
 }
 
+/// SPEC-046 D1: `-SimThread` (with the frame log) asks for the simulation thread and says so.
+#[test]
+fn play_sim_thread_is_passed_with_the_frame_log() {
+    let out = dry_run("play.ps1", &["-Log", "-SimThread"]);
+    assert!(command_line(&out).contains("--sim-thread"), "{out}");
+    assert!(out.contains("ticks=simulation thread"), "{out}");
+    assert!(out.contains("RUSTIBITES_LOG_FRAMES=1"), "{out}");
+}
+
 #[test]
 fn play_save_path_is_forwarded() {
     let out = dry_run("play.ps1", &["-Save", "C:\\some dir\\a.zip"]);

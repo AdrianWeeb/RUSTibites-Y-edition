@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/bibites-core",
     "crates/bibites-prefetch",
+    "crates/bibites-sysprobe",
     "crates/bibites-brainsort",
     "crates/bibites-io",
     "crates/bibites-cli",
@@ -18,6 +19,7 @@ license = "MIT OR Apache-2.0"
 [workspace.dependencies]
 bibites-core = { path = "crates/bibites-core" }
 bibites-prefetch = { path = "crates/bibites-prefetch" }
+bibites-sysprobe = { path = "crates/bibites-sysprobe" }
 bibites-brainsort = { path = "crates/bibites-brainsort" }
 bibites-io = { path = "crates/bibites-io" }
 

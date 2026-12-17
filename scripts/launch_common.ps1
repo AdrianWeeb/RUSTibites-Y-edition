@@ -6,6 +6,7 @@ function Invoke-RustibitesViewer {
         [string]$Save,
         [switch]$FastMath,
         [switch]$Log,
+        [switch]$SimThread,
         [switch]$DryRun,
         [string]$Root
     )
@@ -23,6 +24,9 @@ function Invoke-RustibitesViewer {
     $cargoArgs += @("-p", "bibites-view", "--")
     $viewerArgs = @("--threads", "0")
     if ($FastMath) { $viewerArgs += "--fast-math" }
+    # SPEC-046 D1: the ticks run on the simulation thread. Otherwise the default mode, whatever the environment says.
+    if ($SimThread) { $viewerArgs += "--sim-thread" }
+    else { Remove-Item Env:\RUSTIBITES_SIM_THREAD -ErrorAction SilentlyContinue }
     if ($Save) { $viewerArgs += $Save }
     $cargoArgs += $viewerArgs
 
@@ -35,7 +39,7 @@ function Invoke-RustibitesViewer {
         Remove-Item Env:\RUSTIBITES_LOG_FRAMES -ErrorAction SilentlyContinue
     }
 
-    $flags = @("profile=$Profile", "threads=0 (all cores)", "ticks=default (no --sim-thread)")
+    $flags = @("profile=$Profile", "threads=0 (all cores)", $(if ($SimThread) { "ticks=simulation thread (--sim-thread)" } else { "ticks=default (no --sim-thread)" }))
     if ($FastMath) { $flags += "fast-math=ON" }
     if ($Log) { $flags += "frame-log=$logFile" }
     if ($Save) { $flags += "save=$Save" }

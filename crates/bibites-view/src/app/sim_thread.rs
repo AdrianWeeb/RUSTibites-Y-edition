@@ -377,6 +377,9 @@ fn run(world: &mut World, shared: &Shared, assets: Option<&GameAssets>) {
         // progress; a burst that runs out of time while it is still behind drops the rest: a world whose ticks take longer
         // than the time they are owed runs as fast as it can, and does not owe what it cannot run.
         let mut ticked = false;
+        // SPEC-046: the burst is timed for the frame log only when it is on.
+        let probe_started = super::tick_probe::enabled().then(Instant::now);
+        let ticks_before = shared.ticks.load(Ordering::Relaxed);
         while accumulator >= fixed {
             // Only the first tick of a burst may start a probe of the pool tuner (SPEC-044).
             world.hold_pool_probes(ticked);
@@ -396,6 +399,11 @@ fn run(world: &mut World, shared: &Shared, assets: Option<&GameAssets>) {
                 }
                 break;
             }
+        }
+        if let Some(started) = probe_started {
+            let ran = shared.ticks.load(Ordering::Relaxed) - ticks_before;
+            let nanos = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+            super::tick_probe::note(world, ran, nanos);
         }
         let now = Instant::now();
         if now >= next_hud {

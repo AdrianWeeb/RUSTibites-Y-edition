@@ -63,6 +63,8 @@ pub fn run_batch(batch: Batch) -> Finished {
     let mut spent = 0.0_f64;
     let mut ticks = 0_u32;
     let mut steps = 0_u32;
+    // SPEC-046: the batch is timed for the frame log only when it is on.
+    let probe_started = super::tick_probe::enabled().then(Instant::now);
     while ticks < owed {
         if ticks >= 1 && room.is_some_and(|room| spent + tick_cost > room) {
             break;
@@ -76,6 +78,10 @@ pub fn run_batch(batch: Batch) -> Finished {
         steps += world.steps_last_tick();
         spent += took;
         tick_cost = crate::pacing::next_tick_cost(tick_cost, took);
+    }
+    if let Some(started) = probe_started {
+        let nanos = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        super::tick_probe::note(&world, u64::from(ticks), nanos);
     }
     Finished {
         world,
