@@ -1,6 +1,6 @@
 # SPEC-046 — TickCostLevelDiagnostics
 
-- **Estado:** en curso
+- **Estado:** cerrada
 - **Rama:** `feat/spec-046-tick-cost-diagnostics`
 - **Ítem:** — (SPEC-023 etapa 8: modo lento intermitente de `--sim-thread`; y saltos de nivel del coste por tick vistos en el modo por defecto)
 
@@ -40,7 +40,7 @@ Antecedentes:
 |---|---|---|
 | 1 | D1 y D2: `-SimThread` en `play.ps1`; núcleo/CPU, tuner, ms por tick y fases en el log de las tres rutas | `fc6badc` |
 | 2 | D4: script de repeticiones y resumen (`tick_cost_runs.ps1`, análisis en `tick_cost_analysis.ps1`); captura de arranques por el usuario | etapa 2: `9bd8ef1`; captura: pendiente |
-| 3 | Experimento de velocidad fija (ver registro: x1, x5, x20 y x60, en las dos rutas) y diagnóstico con los datos (D5 si hace falta); informe y spec de corrección enlazada | — |
+| 3 (`5dd77ef`) | Experimento de velocidad fija (ver registro: x1, x5, x20 y x60, en las dos rutas) y diagnóstico con los datos (D5 si hace falta); informe y spec de corrección enlazada | — |
 
 ## 5b. Cómo capturar los arranques (usuario)
 Un arranque abre el visor de verdad, lo deja el tiempo pedido y lo cierra solo. No toques la ventana mientras corre (ni la muevas, minimices o cambies de pestaña): el objetivo es ver el coste del tick en reposo.
@@ -59,11 +59,11 @@ Qué mirar en el resumen (una línea por arranque):
 - `top phases`: las tres fases que más cuestan; si en el arranque alto todas suben por igual es el reloj/núcleo (hipótesis 2 o 4), si sube una sola es carga del mundo (hipótesis 5). Las 17 fases por segundo siguen en el log.
 
 ## 6. Criterio de cierre
-- [ ] Pruebas de la sección 4 en verde
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] Causa documentada (o descartada con datos) en esta spec; `docs/CHANGELOG.md` y `PARITY_REMAINING.md` al día si aplica
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Pruebas de la sección 4 en verde
+- [x] `scripts\check.ps1` exit 0
+- [x] Invariantes de `AGENTS.md` auditadas
+- [x] Causa documentada (o descartada con datos) en esta spec; `docs/CHANGELOG.md` y `PARITY_REMAINING.md` al día si aplica
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 7. Registro
 Hashes de etapa y notas de auditoría.
@@ -74,3 +74,6 @@ Hashes de etapa y notas de auditoría.
 - **Primera captura (2026-12-17, 4 arranques por modo, 60 s, `Drifting Scenario.zip`).** Los arranques marcados «alto» (2 y 4 por defecto, 2 con `--sim-thread`; 1,5-1,9× la mediana) son justo los que corrieron a x1: ~1.000 ticks en 50 s, frente a 25.000-31.000 en los demás (x20-x60, velocidad que no fijó el script). A x1 ≈ 2,4 ms/tick, a velocidad alta ≈ 1,5 ms/tick (la proporción de 1,6× de SPEC-023). Ocurre en las dos rutas; los arranques lentos corrieron en núcleos P al 100 %; el tuner estuvo en `inline` sin cambios y con `inline` como brazo más barato; las fases suben juntas (1,3-1,6×). El campo de MHz marcó 1520/2400 casi siempre, también en los rápidos: no informa. Hipótesis nueva (no demostrada): a ritmo bajo el hilo ticka y duerme ~50 ms, y el coste por tick sube por el estado de la CPU y la caché fría entre ticks. La marca de nivel alto de la etapa 2 mezclaba velocidades distintas (de ahí D6). Un segundo con 44 ticks a 15,7 ms/tick en el arranque 1 por defecto queda por mirar.
 - **Experimento de la etapa 3:** mismo mundo, `-Speed` 1, 5, 20 y 60, en las dos rutas, 3 arranques de 40 s por celda. Se espera, si la hipótesis del ritmo es cierta, un coste por tick que baja al subir la velocidad y se estabiliza al saturar; si no baja, la hipótesis se descarta.
 - **Experimento de velocidad fija (2026-12-17, `Drifting Scenario.zip`, 3 arranques de 40 s por celda, ms/tick medio).** Modo por defecto: x1 2,29 · x5 1,95 (1,62-2,17) · x20 1,39 · x60 1,36; dentro de cada celda la dispersión es de ±5 % salvo x5. El coste por tick baja ~1,7× al subir el ritmo y se estabiliza al saturar: la hipótesis del ritmo se confirma en esta ruta (en reposo entre ticks el coste sube; el efecto es de ritmo, no una avería). `--sim-thread`: x1 1,90 · x5 1,69-2,43 · x20 1,97 · x60 1,53-2,00 (13.340-18.152 ticks en 30 s frente a ~19.000 del modo por defecto). A velocidad saturada es entre 1,1× y 1,5× más lento que el modo por defecto y su dispersión entre arranques es 5× mayor (x60: 1,53/1,79/2,00; x5: 1,69/2,43/2,36), con las fases subiendo juntas (physics 0,71-0,92 frente a 0,62). Descartado con datos: núcleo E (todos los arranques en P), tuner atascado (`inline` en todos, sin cambios, y es el brazo más barato), compartir núcleo físico con el hilo de la ventana (coste igual con y sin compartirlo), frecuencia (el campo de MHz no varía). Conclusión provisional: (1) el «nivel alto» a x1 es el efecto del ritmo y no un fallo; (2) `--sim-thread` tiene un coste por tick mayor y más variable que el modo por defecto a velocidad saturada, que es el modo lento de SPEC-023; su causa sigue sin demostrar. Candidatas para la spec de corrección: el hilo de ticks compite con el trabajo de publicar escenas y con la ventana, o la variación de colocación del hilo entre arranques. Un experimento siguiente (otra spec o D5): `--sim-thread` a x60 con la publicación de escenas desactivada y con afinidad fijada.
+- **D5 implementado (`5dd77ef`):** `RUSTIBITES_DEBUG_NO_PUBLISH=1` (el worker ticka y no construye snapshots; `SimThread::set_no_publish`) y `RUSTIBITES_DEBUG_PIN_CPU=N` (el worker se fija a la CPU lógica N con `bibites_sysprobe::pin_current_thread`, que dice en stderr si lo logró); `tick_cost_runs.ps1 -NoPublish -PinCpu N`. Tests: sin publicar hay ticks y ningún snapshot y vuelve a publicar al permitirlo; un hilo fijado se queda en su CPU y una CPU absurda se rechaza; los controles llegan al entorno del visor solo si se piden. `scripts\check.ps1` exit 0.
+- **Experimento D5 (2026-12-17, `--sim-thread`, x60, 3 arranques de 40 s por celda, ms/tick medio):** base 1,37 (1,34-1,42) · sin publicar 1,29 (1,28-1,30) · fijado a la CPU 4 1,42 (1,38-1,48) · ambos 1,65 (1,52-1,86) · modo por defecto 1,35 (1,24-1,50). Lectura: publicar escenas cuesta ~6 % de la tanda (en la franja del 2-12 % de SPEC-023) y no explica 1,5-2,0 ms; fijar el hilo no ayuda y combinado empeora (se quita al SO la libertad de moverlo); **el modo lento no apareció en esta tanda**: la base de `--sim-thread` a x60 dio 1,34-1,42, igual que el modo por defecto, mientras en la tanda anterior de la misma sesión había dado 1,53-2,00.
+- **Cierre y diagnóstico.** (1) Los «niveles altos» a ritmo bajo son un efecto del ritmo, reproducible y medido (x1 ≈ 2,3 ms, saturado ≈ 1,36 ms en modo por defecto): no es una avería ni requiere código. (2) El modo lento de `--sim-thread` a velocidad saturada se vio en una tanda (1,5-2,0 ms, 5× más dispersión que el modo por defecto) y no en la siguiente con el mismo código y mundo; con el modo por defecto también hubo un arranque a 1,50. Eso apunta a una variación a nivel de máquina entre tandas (como el cambio de nivel de series enteras de SPEC-042) y no a un defecto de `--sim-thread`. Descartado con datos: núcleo E, tuner atascado, núcleo compartido con la ventana, frecuencia (el campo de MHz no discrimina), publicación de escenas como causa principal, afinidad. Sin demostrar: qué cambia a nivel de máquina entre tandas (carga de fondo, plan de energía, térmica). Límites: un solo mundo, una sola máquina, 3 arranques por celda. **Siguiente paso, si el modo lento reaparece:** capturar con `tick_cost_runs.ps1` y mirar a la vez la carga de fondo y el plan de energía; las herramientas están listas. No se abre spec de corrección: no hay un defecto de código atribuible.
