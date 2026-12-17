@@ -315,6 +315,9 @@ pub(super) fn solve_soft_step(
             && island_count >= 2 * ISLANDS_PER_CHUNK
         {
             use rayon::prelude::*;
+            // The heaviest islands first (a big island that a worker picked up last was the step's tail). Each island writes only its own
+            // bodies and constraints, so the order they run in changes nothing.
+            pieces.sort_by_key(|(bodies, cons)| std::cmp::Reverse(bodies.len() + cons.len()));
             pieces
                 .into_par_iter()
                 .with_min_len(ISLANDS_PER_CHUNK)

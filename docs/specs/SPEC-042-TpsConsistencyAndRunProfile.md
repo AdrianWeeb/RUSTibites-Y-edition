@@ -30,7 +30,7 @@ Separar «algo se come los tps» de «lo estoy ejecutando mal». Dos partes:
 | 2 | Lanzadores `scripts\play.ps1` y `scripts\debug.ps1` (D4), documentados en `docs/PROFILING.md` y el README | `1079d98` |
 | 3 | Registro de tps por ventana en partidas largas; localizar la varianza | `21863b6` |
 | 4 | (Alcance rehecho el 2026-12-16 con el informe del usuario) La regla de Minimum FPS recortaba la velocidad por frames lentos que no causaban los ticks: picos a x10/x20 y subida lenta a x80 con ~70 bibites. Corrección y test | `7c7144b` |
-| 4b | Coste de `solve`/`narrowphase` en islas grandes y `pool tuner` (lo atribuido en la etapa 3) | — |
+| 4b | Coste de `solve`/`narrowphase` en islas grandes y `pool tuner` (lo atribuido en la etapa 3) | `HASH4B` |
 | 5 | Cierre y documentación | — |
 
 ## 5. Criterio de cierre
@@ -117,4 +117,21 @@ Etapa 3 cerrada: instrumentación en `21863b6`; `check.ps1` exit 0 (leído de `$
 **Corrección:** `App::frame_rate_for_governor` suma lo que tardan los ticks en la ventana de medida (`overlap_tick_secs`). Si los ticks de un frame caben en un frame del mínimo, la regla no recorta: el frame lento no lo causan los ticks. Solo se recorta cuando los ticks por sí solos no caben (un tick más largo que el frame mínimo), como en el juego. De paso se quita el ajuste de los fps por el tiempo de UI de SPEC-040 etapa 4, que ya cubre esta regla (y contaba como tiempo serie el dibujo de la UI, que corre a la vez que los ticks); el hueco de los ticks sigue sin descontar la UI construida antes del reparto.
 
 **Test:** `a_stalled_frame_does_not_cut_the_time_scale_when_the_ticks_fit` (máquina modelo, 70 bibites, 4 ms por tick, x20, tirones de 100–500 ms). Sin la corrección: la velocidad cae a x5,39. Con ella: se queda en x20. `an_open_panel_does_not_slow_the_simulation_down` sigue en verde.
+
+### Etapa 4b: islas grandes y `pool tuner` (2026-12-17)
+Auditoría del código (sin benchmarks, por petición del usuario). Todo es bit a bit igual que antes: solo cambia el orden en que el pool reparte trabajo independiente y cuándo el `pool tuner` vuelve a medir.
+
+**Islas (`physics/islands.rs`, `physics/solver.rs`):**
+- **Coste cuadrático antes del pool.** Por cada soldadura (boca que sujeta) y cada agarre, `ExtraPairs::add` recorría **todos** los pares de contacto de su isla para no repetir el par. En una isla de ~1500 cuerpos con cientos de bocas sobre pellets eran del orden de un millón de comparaciones por tick, en un solo hilo y antes del reparto. Ahora `KnownPairs` guarda solo los pares de los cuerpos de soldaduras y agarres, como lista por cuerpo: cada consulta mira los contactos de un cuerpo. Mismo resultado (la consulta solo decide si el par ya estaba).
+- **La isla grande al final.** El pool repartía las islas en tramos consecutivos de igual número de islas. Un tramo con la isla grande (1490 cuerpos frente a ~8 de media) podía empezar el último y era la cola del paso entero. Ahora `island_runs` corta tramos de igual peso (cuerpos + pares) y una isla que pesa un tramo o más va sola; los tramos empiezan del más pesado al más ligero y sus salidas se vuelven a poner en el orden de las islas (cada isla solo escribe sus cuerpos y su salida). En el paso suave (`solve_soft_step`), las islas se ordenan de mayor a menor (cada una escribe solo lo suyo).
+- Lo que no se toca: el trabajo **dentro** de una isla (Gauss-Seidel en serie: repartirlo cambiaría el orden de las sumas y rompería la bit-exactitud) y el narrowphase global (ya va por tramos de pares en paralelo y crece con los pares, no con el tamaño de las islas).
+
+**`pool tuner` (`pool_tuner.rs`):**
+- **Sondeos en línea repetidos al crecer el mundo.** Cada cambio de tamaño del 41 % ponía a cero la espera de **todos** los modos, así que el modo en línea (el más lento en un mundo grande, y cada sondeo un tirón de 65–77 ms frente a 37–43) volvía a probarse tras cada escalón. Ahora, si el mundo crece solo vuelven a empezar los modos más paralelos; si encoge, los menos paralelos. Los demás conservan su espera.
+- **Datos viejos.** El tuner solo volvía a medir si cambiaba el tamaño. Con el mismo número de bibites apiñándose en islas grandes, el tick se encarece al doble y la espera de un modo que perdió puede ser de 8192 ticks. Ahora también vuelve a medir cuando una media lenta del tick (~500 ticks, para que una ráfaga de carga de otro programa no la mueva) se aparta un 41 % de la que tenía al medir. En ese caso no se sabe qué lado favorece (las islas grandes van a un solo hilo cada una), así que empiezan de nuevo todos los modos.
+- Al volver a medir se olvidan los tiempos de los otros modos (`PoolTunerStats::arm_ns`). La duda de la etapa 3 («inline 6,8 ms frente a pool 8,7–10 ms y no cambia») era eso: un tiempo de en línea medido cuando el mundo era otro. Las decisiones siempre comparan un sondeo nuevo con la media viva.
+
+**Tests:** `physics::tests::a_big_island_with_welds_on_the_pool_equals_the_serial_step` (pila de 32 × 32 cuerpos con soldaduras entre vecinos que se tocan y que no, más 60 islas pequeñas; pool de 4 hilos frente a serie, bit a bit, con 1 y 10 pasos de solver), `islands::tests` (3: tramos de `island_runs`, `KnownPairs`, `ExtraPairs::add` sin duplicados) y en `pool_tuner::tests`: `a_world_whose_ticks_get_dearer_at_the_same_size_is_measured_again` (con el código anterior el cambio llegaba en el tick 28 128; ahora en el 21 425, cuando paga desde el ~20 900), `a_world_that_grows_on_the_pool_does_not_look_at_inline_again_at_every_step` (sondeos en línea al crecer de 2000 a 8000 bibites: 13 antes, 6 ahora, frente a 7 sin crecer) y `the_times_of_the_ways_measured_for_an_old_world_are_forgotten`. El test de ráfagas de carga (`a_near_tie_under_bursts_of_load_does_not_make_a_world_wander`) obligó a usar la media lenta: con la media rápida cada ráfaga disparaba otra medición y costaba un 13 %.
+
+Etapa 4b cerrada: commit `HASH4B`; `check.ps1` exit 0 (con `CARGO_BUILD_JOBS=4`, `RUST_TEST_THREADS=4`).
 
