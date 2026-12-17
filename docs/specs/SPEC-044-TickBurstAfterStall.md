@@ -1,6 +1,6 @@
 # SPEC-044 — TickBurstAfterStall
 
-- **Estado:** en curso
+- **Estado:** cerrada
 - **Rama:** `fix/spec-044-tick-burst-after-stall` (desde `develop`)
 - **Ítem:** — (reporte del usuario, 2026-12-17: sim de 1600 bibites a x8; los tps saltaron un segundo a ~x20–x50 y cayeron de golpe)
 
@@ -47,14 +47,14 @@ Si tras la corrección el pico reaparece, `RUSTIBITES_LOG_FRAMES` sigue disponib
 |---|---|---|
 | 1 | **Ritmo estable.** Corregir (a), (b) y (c): `note_overlap` ignora cuadros trabados y el margen de una tanda tiene techo; `tick_cost` pesimista; cada tick se cuenta en la ventana en que corrió, sin promediar la cifra (D4). Más un tope de deuda por cuadro común al bucle, al tick solapado y a `--sim-thread` (D3). Con sus tests sintéticos | `9e5a895` |
 | 2 | **Menos coste por tick.** Autoguardado (`to_contents`) fuera del hilo de la ventana, sondeos del `pool tuner` fuera de cuadros largos y la fase mayor que salga de `PhaseTimings` (`solve`/`narrowphase` en islas grandes, `body/pass-b`). Cada pieza bit-exacta y con antes/después medido (D6) | `dc77d23` |
-| 3 | Cierre: registro, changelog, `PARITY_REMAINING.md` si aplica, índice y foco | — |
+| 3 | Cierre: registro, changelog, `PARITY_REMAINING.md` si aplica, índice y foco | commit `docs(spec-044): etapa 3` |
 
 ## 5. Criterio de cierre
-- [ ] Tests sintéticos de la sección 3 en verde
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/PARITY_REMAINING.md` (si aplica) y `docs/CHANGELOG.md` actualizados
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests sintéticos de la sección 3 en verde
+- [x] `scripts\check.ps1` exit 0
+- [x] Invariantes de `AGENTS.md` auditadas
+- [x] `docs/PARITY_REMAINING.md` (si aplica) y `docs/CHANGELOG.md` actualizados
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
 Hashes de etapa y notas de auditoría.
@@ -69,3 +69,6 @@ Hashes de etapa y notas de auditoría.
 - **Autoguardado:** medido, no se toca. `World::to_contents()` con 1600 bibites tarda 2,1 ms con 2.400 pellets y 4,8 ms con 42.000 (perf, 16 hilos): menos que un tick de ese mundo y por debajo de un cuadro, una vez cada varios minutos. Sacarlo del hilo de la ventana obligaría a copiar el mundo (coste parecido) o a parar los ticks varios cuadros. La imagen ya se dibuja en el hilo del autoguardado (SPEC-041 etapa 3).
 - **Fase mayor (bench `--bibites 1600 --preset rich --ticks 300 --repeat 3`, perf, sin cambios de código, ms por tick, reps 2-3):** tick 5,0; physics 3,3–3,4 (`solve` 0,70, `bridge-after` 0,40–0,43, `build-eggs+held` 0,44–0,45, `broadphase` 0,36, `narrowphase` 0,30–0,33, `x-order` 0,33–0,36, `build-bibites` 0,29–0,31); body 1,1 (`sweep` 0,60–0,71, `pass-b` 0,38–0,46); sensing 0,30. El perfil es plano: ninguna etapa pasa de 0,8 ms (la rep 1 es de arranque en frío: 6,1 ms). No hay una pieza con ganancia clara que se pueda hacer bit a bit sin tocar el Gauss-Seidel de una isla. El mundo del reporte (ticks de decenas de ms) está limitado por islas grandes, que este bench en mundo disperso no reproduce; medirlo pide un preset con montones (`run_cluster.ps1`, `PROFILING.md`) y es trabajo de una spec propia si el usuario lo pide.
 - `check.ps1` exit 0 (1061 tests en `bibites-core`/`view`).
+
+### Etapa 3 (2026-12-17)
+- Cierre. `PARITY_REMAINING.md` no aplica (sin cambio de paridad). Invariantes auditadas: sin archivos nuevos, `state_fingerprint` sin cambio (test de igualdad con y sin freno). Fuera de la spec, sin hacer: medir y reducir el coste de las islas de contacto grandes (pide preset con montones, spec propia) y el test del worker de `--sim-thread` con una traba real.
