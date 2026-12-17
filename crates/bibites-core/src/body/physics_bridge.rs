@@ -688,6 +688,10 @@ pub(super) fn build_bibite_physics_body(
     body.linear_damping = rb.linear_damping;
     body.angular_damping = rb.angular_damping;
     for collider in record.colliders() {
+        // `BibiteMouth.OnDeathStatusChange`: `mouthTrigger.enabled = alive`. A corpse has no mouth trigger (SPEC-041 etapa 6).
+        if record.body.dead && collider.is_sensor {
+            continue;
+        }
         let _ = body.add_collider(collider);
     }
     body.grabbable = true;
@@ -900,6 +904,8 @@ impl BibiteStore {
         // The bibites that hold something, as dense positions, found by the build, which looks at every record anyway.
         let held_dense: Option<Vec<u32>>;
         let any_grab: bool;
+        // The corpses among the bodies (the resting-pellet layer's rule counts the living only, SPEC-041 etapa 6).
+        let corpses: usize;
         let count = self.dense.len();
         bodies.truncate(count);
         bodies.resize(count, phys::PhysicsBody::new_static(0, phys::LAYER_BIBITE));
@@ -929,7 +935,7 @@ impl BibiteStore {
             } else {
                 bibite_ids.truncate(count);
             }
-            let held_parts: Vec<(Vec<u32>, bool)> = bodies
+            let held_parts: Vec<(Vec<u32>, bool, usize)> = bodies
                 .par_chunks_mut(min_len)
                 .zip(body_gens.par_chunks_mut(min_len))
                 .zip(body_coms.par_chunks_mut(min_len))
@@ -942,6 +948,7 @@ impl BibiteStore {
                     |(chunk, ((((((bodies, gens), coms), boxes), solveds), ids), slots))| {
                         let mut held = Vec::new();
                         let mut local_grab = false;
+                        let mut local_corpses = 0usize;
                         for (
                             offset,
                             ((((((body, generation), com), boxed), solved), id_out), &slot_u32),
@@ -971,6 +978,7 @@ impl BibiteStore {
                                     phys::SolverBody::from_body_with_com_sc(body, *com, sin, cos);
                                 *id_out = id;
                                 local_grab |= body.grab_slots > 0;
+                                local_corpses += usize::from(flags & POSE_IS_CORPSE != 0);
                                 if flags & POSE_HELD_MASK != 0 {
                                     held.push((chunk * min_len + offset) as u32);
                                 }
@@ -992,18 +1000,20 @@ impl BibiteStore {
                                     phys::SolverBody::from_body_with_com_sc(body, *com, sin, cos);
                                 *id_out = record.id;
                                 local_grab |= body.grab_slots > 0;
+                                local_corpses += usize::from(record.is_corpse);
                                 if record.n_held_targets > 0 {
                                     held.push((chunk * min_len + offset) as u32);
                                 }
                             }
                         }
-                        (held, local_grab)
+                        (held, local_grab, local_corpses)
                     },
                 )
                 .collect();
-            any_grab = held_parts.iter().any(|(_, grab)| *grab);
+            any_grab = held_parts.iter().any(|(_, grab, _)| *grab);
+            corpses = held_parts.iter().map(|(_, _, dead)| dead).sum();
             let mut held_all = Vec::new();
-            for (part, _) in held_parts {
+            for (part, _, _) in held_parts {
                 held_all.extend(part);
             }
             held_dense = Some(held_all);
@@ -1016,6 +1026,7 @@ impl BibiteStore {
             bibite_ids.reserve(count);
             let mut held = Vec::new();
             let mut local_grab = false;
+            let mut local_corpses = 0usize;
             for (index, (((body, generation), com), &slot_u32)) in bodies
                 .iter_mut()
                 .zip(body_gens.iter_mut())
@@ -1038,6 +1049,7 @@ impl BibiteStore {
                         body, *com, sin, cos,
                     ));
                     local_grab |= body.grab_slots > 0;
+                    local_corpses += usize::from(flags & POSE_IS_CORPSE != 0);
                     if flags & POSE_HELD_MASK != 0 {
                         held.push(index as u32);
                     }
@@ -1058,6 +1070,7 @@ impl BibiteStore {
                         body, *com, sin, cos,
                     ));
                     local_grab |= body.grab_slots > 0;
+                    local_corpses += usize::from(record.is_corpse);
                     if record.n_held_targets > 0 {
                         held.push(index as u32);
                     }
@@ -1065,6 +1078,7 @@ impl BibiteStore {
                 }
             }
             any_grab = local_grab;
+            corpses = local_corpses;
             held_dense = Some(held);
         }
         #[cfg(test)]
@@ -1092,8 +1106,9 @@ impl BibiteStore {
         let sleep_gate = self.gates.sleep_pellets;
         // The layer costs a grid query for every body of the step and saves the physics of the pellets at rest, a few hundred
         // nanoseconds each: it pays when the pellets are a good part of the bibites (a quarter to start, an eighth to go on) and
-        // loses when they are a few in a hundred.
-        let bibites = self.dense.len();
+        // loses when they are a few in a hundred. Only the living count: a corpse is a body at rest, like a pellet (a world full of corpses
+        // with a few pellets used to turn the layer off).
+        let bibites = self.dense.len().saturating_sub(corpses);
         let sleep_wanted = sleep_gate != usize::MAX
             && if sleep.enabled() {
                 pellets.len().saturating_mul(2) >= sleep_gate
@@ -2040,6 +2055,7 @@ impl BibiteStore {
             );
             let report = report_for_numbers(report, had_numbers);
             record.let_go_on_death(pellets);
+            record.mouth_off_on_death();
             (
                 report,
                 record.pos,

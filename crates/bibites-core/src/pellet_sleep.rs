@@ -60,9 +60,11 @@ const QUERY_MARGIN: f32 = 1e-3;
 /// Relaxed mode: a pellet whose rotation moved by less than this many radians in a step (and whose position, velocity and angular
 /// velocity did not change at all) did not move. The drift of a pair at rest is a few 1e-10 radians a tick.
 pub(crate) const REST_ROTATION_NOISE: f32 = 1e-6;
-/// Relaxed mode: how many other sleepers a sleeper's box may overlap, and how many a sleeper may be overlapped by (a pile of pellets
-/// that all touch each other stays awake: a pile wakes as one, and one that holds hundreds would be in every step it was touched in).
-const MAX_OVERLAPS: usize = 3;
+/// Relaxed mode: how many other sleepers a sleeper's box may overlap, and how many a sleeper may be overlapped by. Six since SPEC-041
+/// etapa 6 (it was three): a pellet inside a packed pile touches six others (the circles of a pile pack in a hexagon), so with three the
+/// piles of plants and of the meat of a corpse never slept and had every contact solved every tick; a pile is promoted whole when one
+/// of its pellets is touched, which is what it costs anyway while it is awake.
+const MAX_OVERLAPS: usize = 6;
 
 /// What the sleeping layer did, for the bench table.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -881,26 +883,27 @@ mod tests {
 
     #[test]
     fn relaxed_mode_keeps_a_crowd_awake_and_counts_overlaps_back_when_a_sleeper_wakes() {
-        let mut store = store_with(6);
+        let crowd = MAX_OVERLAPS + 2;
+        let mut store = store_with(crowd + 1);
         let mut sleep = PelletSleep::default();
         sleep.set_relaxed(true);
         sleep.begin_tick(&mut store, [1000.0f32.to_bits(), 0, 0, 0], 1000.0);
-        // Five boxes that all overlap each other: the fifth would overlap four sleepers.
-        for slot in 0..5 {
+        // Boxes that all overlap each other: the last would overlap one sleeper more than a sleeper may.
+        for slot in 0..crowd {
             sleep.settle(slot, true, false, Some(boxed(slot as f32 * 0.5, 0.0, 2.5)));
         }
         assert_eq!(
             sleep.stats().asleep,
-            4,
-            "four overlap each other, the fifth stays awake"
+            crowd - 1,
+            "all but the last overlap each other, the last stays awake"
         );
-        // Waking the first one takes it off the others' counts: the fifth can rest now.
+        // Waking the first one takes it off the others' counts: the last can rest now.
         let id = store.live_id(0).expect("live");
         store.set_velocity(id, Vec2::new(1.0, 0.0));
         sleep.begin_tick(&mut store, [1000.0f32.to_bits(), 0, 0, 0], 1000.0);
-        assert_eq!(sleep.stats().asleep, 3);
-        sleep.settle(4, true, false, Some(boxed(2.0, 0.0, 2.5)));
-        assert_eq!(sleep.stats().asleep, 4);
+        assert_eq!(sleep.stats().asleep, crowd - 2);
+        sleep.settle(crowd - 1, true, false, Some(boxed(2.0, 0.0, 2.5)));
+        assert_eq!(sleep.stats().asleep, crowd - 1);
         // A change of mode forgets the sleepers (the exact layer would not hold overlapping ones).
         sleep.set_relaxed(false);
         sleep.begin_tick(&mut store, [1000.0f32.to_bits(), 0, 0, 0], 1000.0);

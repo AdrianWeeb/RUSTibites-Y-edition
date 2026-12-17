@@ -5733,6 +5733,34 @@ mod tests {
         }
     }
 
+    /// SPEC-041 etapa 6: the resting-pellet layer's rule (pellets against bodies) counts the living only. A world of a few pellets and many
+    /// corpses kept the layer off, and every pellet in the step, for as long as the corpses lasted.
+    #[test]
+    fn corpses_do_not_turn_the_resting_pellet_layer_off() {
+        let mut settings = default_settings();
+        settings.scenario.corpses_enabled = true;
+        let mut world = audit_world_with(300, settings);
+        world.set_parallel_gates(crate::sim::ParallelGates::FIXED);
+        let pellets: Vec<PelletId> = world.pellets.ids().collect();
+        assert!(pellets.len() >= 64, "{} pellets", pellets.len());
+        for id in pellets.into_iter().skip(64) {
+            world.despawn_pellet(id);
+        }
+        // 64 pellets: four times that is under the 300 bodies, but over the 20 that live.
+        let ids: Vec<BibiteId> = world.bibites.ids().collect();
+        for id in ids.into_iter().skip(20) {
+            assert!(world.kill_bibite(id));
+        }
+        world.step_death_resolution();
+        assert_eq!(world.bibites.len(), 300, "the dead stay as corpses");
+        world.run(5);
+        assert!(
+            world.pellet_sleep_stats().ticks > 0,
+            "the corpses kept the layer off: {:?}",
+            world.pellet_sleep_stats()
+        );
+    }
+
     /// The same with every kind of pass-B turn (vomited pellets that fly and settle, grabbed ones that follow a mouth,
     /// eaten and bitten ones, meat from the dead) in a pile of bibites among thousands of pellets.
     #[test]

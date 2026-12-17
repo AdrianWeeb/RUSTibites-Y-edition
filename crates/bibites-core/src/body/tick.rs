@@ -1876,6 +1876,7 @@ impl BibiteStore {
             );
             let report = report_for_numbers(report, had_numbers);
             record.let_go_on_death(ctx.pellets);
+            record.mouth_off_on_death();
             (
                 report,
                 record.pos,
