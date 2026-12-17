@@ -1,6 +1,6 @@
 # SPEC-047 — FollowTpsAndSaverRefresh
 
-- **Estado:** en curso
+- **Estado:** cerrada
 - **Rama:** `fix/spec-047-follow-tps-saver-refresh`
 - **Ítem:** — (reporte del usuario: tps distintos en la misma sim al seguir un bibite; botón de refrescar el preview al guardar un escenario)
 
@@ -60,11 +60,11 @@ Dos errores reportados por el usuario (se tratan como confirmados, no se abre et
 Si la etapa 3 resulta ser mayor de lo previsto (p. ej. llevar la selección al hilo de la sim), se saca a su propia spec enlazada desde esta, y esta cierra con lo que sí corrigió.
 
 ## 5. Criterio de cierre
-- [ ] Tests sintéticos de la sección 3 en verde
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/PARITY_REMAINING.md` (si aplica) y `docs/CHANGELOG.md` actualizados
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests sintéticos de la sección 3 en verde (B1/B2 y la sonda; A2/A3 no se escribieron, ver cierre)
+- [x] `scripts\check.ps1` exit 0
+- [x] Invariantes de `AGENTS.md` auditadas
+- [x] `docs/PARITY_REMAINING.md` (si aplica) y `docs/CHANGELOG.md` actualizados
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
 Hashes de etapa y notas de auditoría.
@@ -87,3 +87,5 @@ Hashes de etapa y notas de auditoría.
   - Conclusión: **dos causas**: (1) el hilo de ticks cae en núcleos E (hasta 2× de coste, independiente del seguimiento); (2) seguir cuesta ~2 ms de UI en serie + ~1,7 ms sin atribuir por cuadro (−14 % en P). Etapa 3 corrige las dos: (3a) pedir al SO que el hilo de ticks no vaya a núcleos de eficiencia; (3b) bajar el coste de la UI del inspector y atribuir los ~1,7 ms.
 
 - **Etapa 3a:** `bibites_sysprobe::prefer_fast_cores()` (prioridad por encima de lo normal y sin limitación de velocidad de ejecución del hilo; es una petición, no una afinidad) se llama al arrancar el hilo de `tick_overlap` y el de `sim_thread`; `RUSTIBITES_DEBUG_NO_FAST_CORES=1` la omite para comparar. Test `the_thread_can_ask_for_a_fast_core`. **A/B (6 arranques de 30 s por tanda, `Drifting Scenario.zip`, x100, sin seguir):** con la petición, 6 de 6 en núcleo P, 678-710 µs/tick; sin ella, 5 de 6 en núcleo E (69-81 % del tiempo), 1.038-1.156 µs/tick (+50 %), 1 en P (773 µs). `check.ps1` exit 0.
+
+- **Cierre (2026-12-17):** cerrada por decisión del usuario con la etapa 3b sin hacer. Resuelto: B (botón del preview) y la variación de tps entre arranques (hilo de ticks en núcleos E, 3a). **No cumplido:** D4 (seguir un bibite no recorta más del 5 %): en núcleo P sigue en −14 % (UI del inspector +1,8 ms por cuadro y ~1,7 ms sin atribuir); tests A2/A3 y la reutilización del marco de UI del inspector (D6) no se hicieron. Sin spec de continuación abierta; la sonda `follow_cost_probe` y `--follow-first` / `-FollowFirst` quedan para retomarlo.
