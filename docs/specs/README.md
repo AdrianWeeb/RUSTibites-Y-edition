@@ -50,6 +50,8 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-042](SPEC-042-TpsConsistencyAndRunProfile.md) | TpsConsistencyAndRunProfile | cerrada (etapas 1-4b) | — (reporte del usuario: tps inconsistentes y receta de ejecución) |
 | [SPEC-043](SPEC-043-OpenSaveFolderMenus.md) | OpenSaveFolderMenus | cerrada | — (reporte del usuario: no abre carpetas de saves desde varios menús) |
 | [SPEC-044](SPEC-044-TickBurstAfterStall.md) | TickBurstAfterStall | cerrada | — (reporte del usuario: pico de tps a x20–x50 y caída; tps estables y menos coste por tick) |
+| [SPEC-045](SPEC-045-UiScaleNotApplying.md) | UiScaleNotApplying | en curso | — (reporte del usuario: el ajuste UI Scale no cambia nada) |
+| [SPEC-046](SPEC-046-SimThreadDiagnostics.md) | SimThreadDiagnostics | borrador | — (SPEC-023 etapa 8: modo lento intermitente de --sim-thread; se trabaja en otro chat) |
 
 UI-P1-4 (informes de testers sin reproducir) sigue sin spec propia: SPEC-022 no encontró datos de reproducción; se abre cuando los haya.
 

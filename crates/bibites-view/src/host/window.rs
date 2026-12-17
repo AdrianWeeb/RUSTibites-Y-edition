@@ -333,6 +333,8 @@ pub(super) fn build_ui_frame(app: &App, themed: &ThemedUi, width: f32, height: f
 pub(super) struct UiFrameCacheKey {
     width: u32,
     height: u32,
+    /// SPEC-045 D1: `ui_scale_settings()` (automatic detection, resolution factor, UI scale).
+    scale: (bool, u32, u32),
     cursor_x: u32,
     cursor_y: u32,
     time_text: String,
@@ -433,6 +435,10 @@ pub(super) fn ui_frame_cache_key(
     Some(UiFrameCacheKey {
         width: width.to_bits(),
         height: height.to_bits(),
+        scale: {
+            let (automatic, resolution, scale) = ui::ui_scale_settings();
+            (automatic, resolution.to_bits(), scale.to_bits())
+        },
         cursor_x: app.cursor.x.to_bits(),
         cursor_y: app.cursor.y.to_bits(),
         time_text: time_keeper::time_panel_text(app.simulated_time(), &app.time_keeper),
