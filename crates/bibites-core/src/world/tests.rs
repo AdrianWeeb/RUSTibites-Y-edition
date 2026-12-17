@@ -5671,6 +5671,65 @@ mod tests {
                 stats.asleep > 300 && stats.slept > 300 && stats.promoted > 0 && stats.woken > 0,
                 "{name}: the layer hardly did anything: {stats:?}"
             );
+            // The kicked pellets coast while the drag takes their speed (SPEC-041 etapa 4), and the world is still the same.
+            assert!(stats.coasted > 50, "{name}: nothing coasted: {stats:?}");
+        }
+    }
+
+    /// SPEC-041 etapa 4: the default layer (relaxed) with coasting pellets leaves the world byte for byte as the same layer without
+    /// coasting, serial and on the pool, while bibites wander through pellets that are kicked, spun, resized and removed.
+    #[test]
+    fn coasting_pellets_leave_the_world_as_the_layer_without_coasting() {
+        for relaxed in [false, true] {
+            let build = |threads: usize, coasting: bool| {
+                let mut settings = default_settings();
+                settings.independents.biomass_density *= 10.0;
+                let mut world = audit_world_with(150, settings);
+                world.set_parallel_gates(crate::sim::ParallelGates {
+                    settle_rotation: relaxed,
+                    ..crate::sim::ParallelGates::EAGER
+                });
+                world.set_threads(threads);
+                world.set_pellet_coasting(coasting);
+                world
+            };
+            let worlds = run_same_checkpoints(
+                vec![
+                    ("without coasting".to_owned(), build(1, false)),
+                    ("coasting".to_owned(), build(1, true)),
+                    ("coasting, 8 threads".to_owned(), build(8, true)),
+                ],
+                10,
+                15,
+                |world, round| {
+                    if round % 3 == 1 {
+                        let ids: Vec<PelletId> = world.pellets.ids().collect();
+                        for (index, id) in ids.into_iter().enumerate() {
+                            match (index + round) % 23 {
+                                0 => {
+                                    world.pellets.set_velocity(id, Vec2::new(12.0, -7.0));
+                                }
+                                5 => {
+                                    world.pellets.set_angular_velocity(id, 1.5);
+                                }
+                                9 => {
+                                    world.pellets.add_amount(id, 3.0);
+                                }
+                                17 => world.despawn_pellet(id),
+                                _ => {}
+                            }
+                        }
+                    }
+                },
+            );
+            assert_eq!(worlds[0].1.pellet_sleep_stats().coasted, 0);
+            for (name, world) in &worlds[1..] {
+                let stats = world.pellet_sleep_stats();
+                assert!(
+                    stats.coasted > 1_000,
+                    "{name} (relaxed {relaxed}): hardly anything coasted: {stats:?}"
+                );
+            }
         }
     }
 

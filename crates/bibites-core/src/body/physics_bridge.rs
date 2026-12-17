@@ -587,7 +587,13 @@ pub(super) fn pellet_sleep_stamp(settings: &SimSettings) -> [u32; STAMP_LEN] {
     // `pelletRotation` is not here: it acts through each pellet's own frozen flag, which marks the pellets it changes.
     let flags = (u32::from(settings.scenario.pellet_collision) << 1)
         | (u32::from(settings.scenario.pellet_merge) << 2);
-    [settings.independents.simulation_size.to_bits(), flags]
+    // The time step and the drag are the inputs of a coaster's motion (see `pellet_sleep`): a change of either starts the layer afresh.
+    [
+        settings.independents.simulation_size.to_bits(),
+        flags,
+        settings.step_dt().to_bits(),
+        settings.scenario.drag_coefficient.to_bits(),
+    ]
 }
 
 /// The box the promotion pass asks the resting pellets about, for body `index` of the step: the one the build made when there
@@ -1776,8 +1782,10 @@ impl BibiteStore {
                 };
             }
             if sleep_wanted {
-                let unchanged = !pellets.is_held(*id)
-                    && pellets.pose(*id).is_some_and(|before| {
+                let held = pellets.is_held(*id);
+                let before = pellets.pose(*id);
+                let unchanged = !held
+                    && before.is_some_and(|before| {
                         before.pos.x.to_bits() == pose.pos.x.to_bits()
                             && before.pos.y.to_bits() == pose.pos.y.to_bits()
                             && before.velocity.x.to_bits() == pose.velocity.x.to_bits()
@@ -1788,11 +1796,73 @@ impl BibiteStore {
                                     && (before.rotation - pose.rotation).abs() < REST_ROTATION_NOISE))
                             && before.angular_velocity.to_bits() == pose.angular_velocity.to_bits()
                     });
+                // Only its speed changed (the drag takes it away): it coasts (see `pellet_sleep`).
+                let coasts = !held
+                    && before.is_some_and(|before| {
+                        before.pos.x.to_bits() == pose.pos.x.to_bits()
+                            && before.pos.y.to_bits() == pose.pos.y.to_bits()
+                            && before.rotation.to_bits() == pose.rotation.to_bits()
+                    });
                 let _ = pellets.set_pose_from_physics(*id, pose);
-                sleep.settle(id.handle().slot() as usize, unchanged, body.aabb());
+                sleep.settle(id.handle().slot() as usize, unchanged, coasts, body.aabb());
             } else {
                 let _ = pellets.set_pose_from_physics(*id, pose);
             }
+        }
+        // The coasting pellets that were not in the step: the motion the step gives a body nothing holds, bit for bit (see `pellet_sleep`).
+        if sleep_wanted {
+            let mut due = std::mem::take(&mut scratch.coast_due);
+            sleep.due_coasters(&mut due);
+            for &slot in &due {
+                let slot = slot as usize;
+                let Some(id) = pellets.live_id(slot) else {
+                    sleep.drop_coaster(slot);
+                    continue;
+                };
+                let Some(mut body) = build_pellet_physics_body(pellets, id, settings) else {
+                    sleep.drop_coaster(slot);
+                    continue;
+                };
+                let before = PelletPose {
+                    pos: body.pos,
+                    velocity: body.vel,
+                    rotation: body.rot,
+                    angular_velocity: body.ang_vel,
+                };
+                phys::coast_free(&mut body, &config, dt);
+                let mut pose = PelletPose {
+                    pos: body.pos,
+                    velocity: body.vel,
+                    rotation: body.rot,
+                    angular_velocity: body.ang_vel,
+                };
+                if !(pose.pos.is_finite()
+                    && pose.velocity.is_finite()
+                    && pose.rotation.is_finite()
+                    && pose.angular_velocity.is_finite())
+                {
+                    // As for a pellet of the step: it stays where it was, at rest.
+                    pose = PelletPose {
+                        pos: before.pos,
+                        velocity: Vec2::ZERO,
+                        rotation: before.rotation,
+                        angular_velocity: 0.0,
+                    };
+                }
+                let moved = before.pos.x.to_bits() != pose.pos.x.to_bits()
+                    || before.pos.y.to_bits() != pose.pos.y.to_bits()
+                    || before.rotation.to_bits() != pose.rotation.to_bits();
+                let rests = before.velocity.x.to_bits() == pose.velocity.x.to_bits()
+                    && before.velocity.y.to_bits() == pose.velocity.y.to_bits()
+                    && before.angular_velocity.to_bits() == pose.angular_velocity.to_bits();
+                debug_assert!(
+                    !moved,
+                    "a coasting pellet moved: its pose changes only when the step's inputs do"
+                );
+                let _ = pellets.set_pose_from_physics(id, pose);
+                sleep.coasted(slot, rests, moved);
+            }
+            scratch.coast_due = due;
         }
         // Eggs.
         let egg_start = pellet_start + pellet_ids.len();

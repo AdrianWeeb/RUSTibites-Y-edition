@@ -226,6 +226,8 @@ pub struct BibiteScratch {
     pub(super) lanes: PassBLanes,
     /// The pellets at rest that the physics bridge keeps out of the step.
     pub(super) sleep: PelletSleep,
+    /// The coasting pellets due this tick (reused; see `pellet_sleep`).
+    pub(super) coast_due: Vec<u32>,
     /// The step's contacts and triggers cut into rows per bibite, for the sweep after the step.
     pub(super) bridge: BridgeRows,
     /// Tests: `(viewer tag, target tag, snapshot)` of every mouth target a dense-order turn looked at, in order; a parallel
@@ -352,6 +354,12 @@ impl BibiteScratch {
     #[must_use]
     pub fn pellet_sleep_stats(&self) -> crate::pellet_sleep::SleepStats {
         self.sleep.stats()
+    }
+
+    /// Tests: lets the resting-pellet layer coast pellets or not.
+    #[cfg(test)]
+    pub(crate) fn set_pellet_coasting(&mut self, on: bool) {
+        self.sleep.set_coasting(on);
     }
 
     /// Dense rank of the record `id` names (`u32::MAX` when it has no live record).

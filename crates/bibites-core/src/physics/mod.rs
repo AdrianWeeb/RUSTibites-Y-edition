@@ -1870,37 +1870,7 @@ pub fn step(
     let sort_workers =
         |items: usize, from: usize| crate::sim::ParallelGates::workers_for(items, from, pool);
     let max_angular = config.max_rotation_speed.to_radians();
-    let mirror = |body: &PhysicsBody, solved: &mut SolverBody| {
-        let dynamic = body.active && !body.is_static;
-        let com = if dynamic {
-            centre_of_mass(body)
-        } else {
-            Vec2::ZERO
-        };
-        let pos = if com == Vec2::ZERO {
-            body.pos
-        } else {
-            body.pos + com.rotate(body.rot)
-        };
-        *solved = SolverBody {
-            pos,
-            rot: body.rot,
-            vel: body.vel,
-            ang_vel: body.ang_vel,
-            inv_mass: if dynamic { body.inv_mass } else { 0.0 },
-            inv_inertia: if dynamic { body.inv_inertia } else { 0.0 },
-            linear_damping: body.linear_damping,
-            angular_damping: body.angular_damping,
-            force: if dynamic { body.force } else { Vec2::ZERO },
-            torque: if dynamic { body.torque } else { 0.0 },
-            com,
-            pos0: pos,
-            rot0: body.rot,
-            rot_tick: body.rot,
-            touched: false,
-            is_static: !dynamic,
-        };
-    };
+    let mirror = mirror_body;
     let known_solver = known_solver.min(bodies.len()).min(scratch.solver.len());
     #[cfg(test)]
     for (index, body) in bodies[..known_solver].iter().enumerate() {
@@ -2455,6 +2425,64 @@ pub fn step(
         }
     }
     scratch.clock.lap(Stage::PhysWriteBack, &mut lap);
+}
+
+/// The solver's copy of a body at the start of a step (the centre of mass found from the colliders).
+#[inline]
+fn mirror_body(body: &PhysicsBody, solved: &mut SolverBody) {
+    let dynamic = body.active && !body.is_static;
+    let com = if dynamic {
+        centre_of_mass(body)
+    } else {
+        Vec2::ZERO
+    };
+    let pos = if com == Vec2::ZERO {
+        body.pos
+    } else {
+        body.pos + com.rotate(body.rot)
+    };
+    *solved = SolverBody {
+        pos,
+        rot: body.rot,
+        vel: body.vel,
+        ang_vel: body.ang_vel,
+        inv_mass: if dynamic { body.inv_mass } else { 0.0 },
+        inv_inertia: if dynamic { body.inv_inertia } else { 0.0 },
+        linear_damping: body.linear_damping,
+        angular_damping: body.angular_damping,
+        force: if dynamic { body.force } else { Vec2::ZERO },
+        torque: if dynamic { body.torque } else { 0.0 },
+        com,
+        pos0: pos,
+        rot0: body.rot,
+        rot_tick: body.rot,
+        touched: false,
+        is_static: !dynamic,
+    };
+}
+
+/// What [`step`] does to a body that no pair, weld or grab holds (it moves in closed form, see `integrate_free`), for a body that is left
+/// out of the step: the same mirror, the same motion and the same write-back, so the body ends bit for bit where the step would have left it.
+/// The resting-pellet layer coasts with it the pellets that nothing touches while their speed dies away (`pellet_sleep`).
+pub fn coast_free(body: &mut PhysicsBody, config: &PhysicsConfig, dt: f32) {
+    let mut solved = SolverBody::default();
+    mirror_body(body, &mut solved);
+    integrate_free(
+        &mut solved,
+        config,
+        dt,
+        config.max_rotation_speed.to_radians(),
+    );
+    if solved.com != Vec2::ZERO {
+        solved.pos -= solved.com.rotate(solved.rot);
+    }
+    if !body.active || body.is_static {
+        return;
+    }
+    body.pos = solved.pos;
+    body.rot = solved.rot;
+    body.vel = solved.vel;
+    body.ang_vel = solved.ang_vel;
 }
 
 /// The search for the pairs a mouth may grab runs on the pool from this many times `min_broadphase` candidate pairs (4,096 with the default
