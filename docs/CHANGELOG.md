@@ -13,7 +13,7 @@ Una sección por hito, con sus specs y hashes. Método: `AGENTS.md`.
 
 ## Rendimiento
 
-- **SPEC-046 TickCostLevelDiagnostics (en curso), etapa 1:** el log por segundo (`RUSTIBITES_LOG_FRAMES=1`) añade, para el hilo que ticka y el de la ventana, CPU y tipo de núcleo (P/E) y reloj, y para el que ticka sus ticks y ms por tick, el modo del pool tuner con el coste por brazo y el coste por fase; vale para `loop`, `overlap` y `sim-thread`. `scripts\play.ps1 -Log -SimThread` lo lanza en el hilo de simulación. Crate nuevo `bibites-sysprobe` (sondas de solo lectura). Sin cambio de simulación (fingerprint idéntico). Commit `HASH1`.
+- **SPEC-046 TickCostLevelDiagnostics (en curso), etapa 1:** el log por segundo (`RUSTIBITES_LOG_FRAMES=1`) añade, para el hilo que ticka y el de la ventana, CPU y tipo de núcleo (P/E) y reloj, y para el que ticka sus ticks y ms por tick, el modo del pool tuner con el coste por brazo y el coste por fase; vale para `loop`, `overlap` y `sim-thread`. `scripts\play.ps1 -Log -SimThread` lo lanza en el hilo de simulación. Crate nuevo `bibites-sysprobe` (sondas de solo lectura). Sin cambio de simulación (fingerprint idéntico). Commit `fc6badc`.
 
 - **SPEC-044 TickBurstAfterStall (cerrada), etapa 1:** ritmo estable. Un cuadro trabado ya no deja una ráfaga de ticks (la deuda por cuadro se acota en las tres vías), `tick_cost` sube rápido y baja lento, los cuadros trabados no ensanchan el margen de las tandas y cada tick se cuenta cuando corrió. Commit `9e5a895`. Sin medir ganancia (D2).
 

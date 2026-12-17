@@ -36,7 +36,7 @@ Antecedentes:
 ## 5. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | D1 y D2: `-SimThread` en `play.ps1`; núcleo/CPU, tuner, ms por tick y fases en el log de las tres rutas | `HASH1` |
+| 1 | D1 y D2: `-SimThread` en `play.ps1`; núcleo/CPU, tuner, ms por tick y fases en el log de las tres rutas | `fc6badc` |
 | 2 | D4: script de repeticiones y resumen; captura de arranques por el usuario | — |
 | 3 | Diagnóstico con los datos (D5 si hace falta); informe y spec de corrección enlazada | — |
 
@@ -50,4 +50,4 @@ Antecedentes:
 ## 7. Registro
 Hashes de etapa y notas de auditoría.
 
-- **Etapa 1 (`HASH1`):** `play.ps1 -Log -SimThread` pasa `--sim-thread` y lo anuncia; sin él quita `RUSTIBITES_SIM_THREAD` del entorno. Crate nuevo `bibites-sysprobe` (aísla el único `unsafe`, de solo lectura: `GetCurrentProcessorNumber`, `GetSystemCpuSetInformation` para la clase de eficiencia, `CallNtPowerInformation` para el reloj; `n/a` fuera de Windows). `app/tick_probe.rs`: cada ruta (`loop` en `advance`, `overlap` en `run_batch`, `sim-thread` en el worker) anota por tanda ticks, ns, CPU/núcleo, modo y coste por brazo del tuner y `PhaseTimings`; con el log apagado es una lectura atómica relajada por tanda (sin reloj, sin cerrojo). La línea por segundo añade `ticker: … | window: … | tuner: … | phases ms/tick: …`. Tests: formato en las tres rutas y ausente con el log apagado, fingerprint y ticks idénticos con y sin sonda, estado del tuner igual al del mundo tras forzar el nivel inicial (0-3), `-SimThread` en el lanzador, parseo de CPU sets. Notas: el reloj (`CurrentMhz`) es el que declara el SO por CPU lógica y puede ser el mismo para todas; la CPU de la ventana es la del instante del informe. Etapas 2-3 pendientes.
+- **Etapa 1 (`fc6badc`):** `play.ps1 -Log -SimThread` pasa `--sim-thread` y lo anuncia; sin él quita `RUSTIBITES_SIM_THREAD` del entorno. Crate nuevo `bibites-sysprobe` (aísla el único `unsafe`, de solo lectura: `GetCurrentProcessorNumber`, `GetSystemCpuSetInformation` para la clase de eficiencia, `CallNtPowerInformation` para el reloj; `n/a` fuera de Windows). `app/tick_probe.rs`: cada ruta (`loop` en `advance`, `overlap` en `run_batch`, `sim-thread` en el worker) anota por tanda ticks, ns, CPU/núcleo, modo y coste por brazo del tuner y `PhaseTimings`; con el log apagado es una lectura atómica relajada por tanda (sin reloj, sin cerrojo). La línea por segundo añade `ticker: … | window: … | tuner: … | phases ms/tick: …`. Tests: formato en las tres rutas y ausente con el log apagado, fingerprint y ticks idénticos con y sin sonda, estado del tuner igual al del mundo tras forzar el nivel inicial (0-3), `-SimThread` en el lanzador, parseo de CPU sets. Notas: el reloj (`CurrentMhz`) es el que declara el SO por CPU lógica y puede ser el mismo para todas; la CPU de la ventana es la del instante del informe. Etapas 2-3 pendientes.
