@@ -2,7 +2,7 @@
 
 Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`template/SPEC-000-Template.md`](template/SPEC-000-Template.md).
 
-**Foco actual:** `SPEC-045` cerrada (2026-12-17, UI Scale ya cambia el HUD en reposo). Antes: `SPEC-044` cerrada (2026-12-17, etapas 1-3: ritmo estable y freno de sondeos). Antes: todo integrado en `develop` (2026-12-17). Bloques 0-4 hechos. `SPEC-040` y `SPEC-042` cerradas (2026-12-17). Siguiente: bloque 5, features (lista por dar del usuario). `SPEC-043` cerrada (2026-12-17, bloque 3 de errores de interfaz); `SPEC-041` cerrada (2026-12-16). `SPEC-001`–`SPEC-039` cerradas. Una etapa o spec por chat.
+**Foco actual:** `SPEC-045` cerrada e integrada en `develop` (2026-12-17, merge `fa23b9b`: UI Scale ya cambia el HUD en reposo). Antes: `SPEC-044` cerrada (2026-12-17, etapas 1-3: ritmo estable y freno de sondeos). Antes: todo integrado en `develop` (2026-12-17). Bloques 0-4 hechos. `SPEC-040` y `SPEC-042` cerradas (2026-12-17). Siguiente: bloque 5, features (lista por dar del usuario). `SPEC-043` cerrada (2026-12-17, bloque 3 de errores de interfaz); `SPEC-041` cerrada (2026-12-16). `SPEC-001`–`SPEC-039` cerradas. Una etapa o spec por chat.
 
 | Spec | Título | Estado | Ítem de `PARITY_REMAINING.md` |
 |---|---|---|---|

@@ -4,7 +4,7 @@ Una sección por hito, con sus specs y hashes. Método: `AGENTS.md`.
 
 ## Interfaz
 
-- **SPEC-045 UiScaleNotApplying (cerrada):** el ajuste «UI Scale» (y «Screen Resolution») ya reescala el HUD de la partida al instante: la clave de la caché del HUD en reposo no incluía `ui_scale_settings()`. Con escala 1.0 el cuadro es idéntico. Commit `e7669bd`.
+- **SPEC-045 UiScaleNotApplying (cerrada):** el ajuste «UI Scale» (y «Screen Resolution») ya reescala el HUD de la partida al instante: la clave de la caché del HUD en reposo no incluía `ui_scale_settings()`. Con escala 1.0 el cuadro es idéntico. Commit `e7669bd`; integrada en `develop` con el merge `fa23b9b`.
 
 - **SPEC-043 OpenSaveFolderMenus (cerrada), bloque 3 de errores de interfaz:**
   - **Etapa 1:** «Open Saves Folder» de la lista de partidas abre la carpeta de partidas; antes estaba conectado a «importar archivos» y solo mostraba un mensaje. Hay un solo lanzador, con ruta absoluta y mensaje si falla. Commit `90a3800`.
