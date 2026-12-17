@@ -1,6 +1,6 @@
 # SPEC-045 — UiScaleNotApplying
 
-- **Estado:** en curso
+- **Estado:** cerrada
 - **Rama:** `fix/spec-045-ui-scale`
 - **Ítem:** — (reporte del usuario: el ajuste «UI Scale» no cambia nada en pantalla)
 
@@ -30,17 +30,17 @@ Referencia: `Here/` `UIScaler.totalScale` (`CanvasScaler.scaleFactor` = `ScreenR
 ## 5. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | T1–T4 en rojo; escala en la clave del HUD; comprobación de las demás cachés por tamaño; arreglo de lo que T3 revele | hecha (hash en etapa 2) |
-| 2 | Cierre: `scripts\check.ps1`, hashes, `CHANGELOG.md`, índice | — |
+| 1 | T1–T4 en rojo; escala en la clave del HUD; comprobación de las demás cachés por tamaño; arreglo de lo que T3 revele | `e7669bd` |
+| 2 | Cierre: `scripts\check.ps1`, hashes, `CHANGELOG.md`, índice | cierre (este commit) |
 
 ## 6. Criterio de cierre
-- [ ] Tests T1–T4 en verde
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/CHANGELOG.md` actualizado
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests T1–T4 en verde
+- [x] `scripts\check.ps1` exit 0
+- [x] Invariantes de `AGENTS.md` auditadas
+- [x] `docs/CHANGELOG.md` actualizado
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 7. Registro
 - **Etapa 1:** causa confirmada: `ui_frame_cache_key` no incluía la escala; T1, T2 y T3 fallaban antes del arreglo (T4 pasaba). Arreglo: `UiFrameCacheKey.scale` = `ui_scale_settings()` (los tres valores). Tests en `host/ui_scale_tests.rs` (T1–T4; los que construyen el HUD temático se omiten sin fuentes locales, como los demás de `host/tests.rs`).
 - Auditoría de las demás cachés por tamaño: menú de título y panel de ajustes en partida no cachean cuadro (`build_menu_texture` reconstruye con `UiFrame::scaler` cuando `overlay_dirty`, que cada clic activa); `ui_runtime/mod.rs` ~1419 y ~1533 ya mezclan `scale`. T3 no reveló otra causa. `cargo test -p bibites-view` y clippy en verde.
-- Hashes y notas de cierre: etapa 2.
+- **Etapa 2:** `scripts\check.ps1` exit 0. Invariantes auditadas (solo `host/`, archivo de tests nuevo pequeño). Hash de la etapa 1: `e7669bd`.
