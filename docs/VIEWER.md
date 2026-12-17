@@ -147,7 +147,9 @@ before any world is loaded. It uses the exact game menu geometry/labels/sprites 
 `main_menu_title` runtime session (`Continue`, `New`, `Load`, `Bibite Library`, `Settings`,
 `Achievements`, `Additional Tools`, `Credits`, `Quit`) and the game fonts; a dark backdrop stands in
 for the menu background art that the hidden-lab capture could not expose. Functional rows are
-**Continue (latest save)**, **New Game (Default.zip)**, **Load Game** (save list), **Settings**
+**Continue (latest save)**, **New Game (Default.zip)**, **Load Game** (save list; its folder button opens the
+`Savefiles` folder the list reads, and the Scenarios and Library buttons open `Scenarios` and `Bibites`: a missing folder or
+a launch error shows in the status line), **Settings**
 (minimum overlay with Grid/Pellets/Pheromones toggles), and **Quit**; arrow keys/Enter/Esc and mouse
 clicks navigate (mouse hits use the runtime node rects). A chosen world shows a loading panel
 (software-rendered like the menu) before entering the normal viewer. `--menu --screenshot PATH`

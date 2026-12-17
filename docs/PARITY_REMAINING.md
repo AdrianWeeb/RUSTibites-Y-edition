@@ -7,6 +7,9 @@ Single prioritized tracking board for remaining simulation, format, and viewer/U
 - **Intentional divergences:** [`DEVIATIONS.md`](DEVIATIONS.md)
 
 > [!NOTE]
+> Closed since the last revision (2026-12-17): corpses no longer keep a mouth sensor, as in the game (`SPEC-041` etapa 6, `79989ac`: the death paths turn the mouth off; this changed the state fingerprint). The rest of `SPEC-041` and all of `SPEC-043` change no simulation result.
+
+> [!NOTE]
 > Each item below is tracked as an individual PR/issue against this board. No item may be closed without a deterministic regression test (synthetic CI test where possible, or local `-WithParity` verification when real game captures are required).
 
 ---

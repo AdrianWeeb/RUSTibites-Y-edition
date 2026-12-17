@@ -61,6 +61,7 @@ bibites-cli (`rustibites`: `serde`,       bibites-view (`lib.rs` + `rustibites-v
 - **`bibites-core`** — pure headless simulation (`#![forbid(unsafe_code)]`). External dependencies are strictly `rayon = "1.10"` (persistent worker pool for deterministic parallel stages) and optional `bibites-prefetch` (default feature `prefetch`). Never depends on `bibites-io` or rendering crates.
 - **`bibites-io`** — serde/zip-based readers and writers for `.bb8` / `.bb8template`, `.bb8settings`, saves, scenarios, and checkpoints. Dependencies: `bibites-core`, `serde`, `serde_json` (`preserve_order`, `float_roundtrip`), `zip` (`deflate`), `sha2`.
 - **`bibites-cli`** — headless runner and benchmark harness (`rustibites` binary). Dependencies: `bibites-core`, `bibites-io`, `serde`, `serde_json`, `sha2`.
+- **`bibites-view`** — opens folders in the file manager only through `bibites_io::storage::open_in_file_manager` (`app::open_folder_in_os`: absolute path without `\\?\`, the error shown in the status line; SPEC-043).
 - **`bibites-view`** — windowed 2D viewer and headless screenshot renderer (`lib.rs` + thin `rustibites-view` entrypoint). Dependencies: `bibites-core`, `bibites-io`, `bibites-brainsort`, `macroquad`, `png`, `serde`, `serde_json` (`raw_value`), `fontdue`, `flate2`.
 
 Adding an external dependency to `bibites-core` requires strong justification: the simulation must remain auditable, deterministic, and portable.
@@ -431,8 +432,15 @@ egg to lay, no pheromone to emit, no vomit); the others keep their dense-order t
 them from snapshots taken before the pool ran. Pellets at rest (their pose came out of a step bit for bit as it went in,
 nobody holds them) are kept out of the physics step in a grid of sleepers (`pellet_sleep`); a body's box that overlaps a
 sleeper promotes it into the step, and any write to a pellet through the store wakes it, so the world is identical to the
-one the full step gives (checked byte for byte, `RUSTIBITES_GATES=nosleep` for the reference). The pellet spatial-hash sync
-visits only the pellets the store marked since the last sync. See [archive/BENCHMARKS.md](archive/BENCHMARKS.md#parallel-tick-and-resting-pellets-2026-11-05).
+one the full step gives (checked byte for byte, `RUSTIBITES_GATES=nosleep` for the reference). Pushed pellets that only
+coast (a free motion the step would give them bit for bit) stay out of the step the same way (SPEC-041 etapa 4). Corpses
+at rest get a layer of their own (`body/corpse_sleep.rs`, SPEC-041 etapa 5): a corpse whose pose came out of the step as it
+went in, with no contact, mouth target, hold, joint or wrap, and whose free motion is the identity, is left out of the
+step (inactive, static solver mirror) until a body's box overlaps it, something holds it, or anything in its key (pose,
+velocities, pending force and torque, mass, inertia, damping, collider generation) changes. Corpses have no mouth
+sensor (vanilla turns the mouth off on death, `mouth_off_on_death`). The broadphase repairs the x-order it carries from
+the last tick only when the set of valid boxes is the same (`PhysicsScratch.order_valid`); otherwise it sorts from
+scratch. The pellet spatial-hash sync visits only the pellets the store marked since the last sync. See [archive/BENCHMARKS.md](archive/BENCHMARKS.md#parallel-tick-and-resting-pellets-2026-11-05).
 
 **The pool sized to the work, then measured (2026-11-15; the owner: "make multithreading ALWAYS run", then, shown what that cost, "I want it" to the version that sizes the pool to the work, then "the policy should be good for all machines").** The sizes from which a stage used the pool
 (`ParallelGates`: 3,000 records, 4,096 bodies, 20,000 due bibites for sensing, ...) were wrong in both directions: too high for the stages that pay at a few hundred bibites (the narrowphase, the bibites' body build), and the

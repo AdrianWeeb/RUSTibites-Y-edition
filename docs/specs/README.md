@@ -45,11 +45,26 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-037](SPEC-037-TickThroughputBaseline.md) | TickThroughputBaseline | cerrada | — (petición del usuario: máximo tps estable y determinista) |
 | [SPEC-038](SPEC-038-TesterTextAndOrganHover.md) | TesterTextAndOrganHover | cerrada | `916b821` (reportes de tester: iconos de órganos, etiqueta de spawner, edición de texto, animador) |
 | [SPEC-039](SPEC-039-CanvasAnchoredPanels.md) | CanvasAnchoredPanels | cerrada | — (reporte del usuario: la GUI falla con otras resoluciones y aspect ratios) |
-| [SPEC-040](SPEC-040-UiEditorAuditPerfAndTextInput.md) | UiEditorAuditPerfAndTextInput | en curso (etapas 1-3 hechas) | — (reporte del usuario: bajón de tps con las UI de edición y entrada de texto sin fluidez) |
+| [SPEC-040](SPEC-040-UiEditorAuditPerfAndTextInput.md) | UiEditorAuditPerfAndTextInput | en curso (etapas 1-4 hechas; pendientes 5 y 6) | — (reporte del usuario: bajón de tps con las UI de edición y entrada de texto sin fluidez) |
 | [SPEC-041](SPEC-041-CorpseTpsAudit.md) | CorpseTpsAudit | cerrada | — (reporte del usuario: los cadáveres se comen los tps) |
-| [SPEC-042](SPEC-042-TpsConsistencyAndRunProfile.md) | TpsConsistencyAndRunProfile | en curso (etapas 1-3 hechas) | — (reporte del usuario: tps inconsistentes y receta de ejecución) |
+| [SPEC-042](SPEC-042-TpsConsistencyAndRunProfile.md) | TpsConsistencyAndRunProfile | en curso (etapas 1-4 hechas; pendientes 4b y 5) | — (reporte del usuario: tps inconsistentes y receta de ejecución) |
 | [SPEC-043](SPEC-043-OpenSaveFolderMenus.md) | OpenSaveFolderMenus | cerrada | — (reporte del usuario: no abre carpetas de saves desde varios menús) |
 
 UI-P1-4 (informes de testers sin reproducir) sigue sin spec propia: SPEC-022 no encontró datos de reproducción; se abre cuando los haya.
+
+## Plan por bloques (desde 2026-12-16, a petición del usuario)
+
+El usuario ordena el trabajo por bloques; cada bloque usa specs existentes o abre las suyas.
+
+| Bloque | Contenido | Specs | Estado |
+|---|---|---|---|
+| 0 | Integrar todo en `develop` | — | hecho (2026-12-16) |
+| 1 | Caída de tps al abrir paneles o seguir un bibite; tps inconsistentes | `SPEC-040` etapa 4 (`21d399c`), `SPEC-042` etapa 4 (`7c7144b`) | hecho |
+| 2 | Cadáveres y física: fugas de tps | `SPEC-041` etapas 3-7 | hecho (2026-12-16) |
+| 3 | Errores de interfaz: abrir carpetas, miniatura de «Save Scenario», escala 0,5 con la ventana maximizada | `SPEC-043` | hecho (2026-12-17) |
+| 4 | Física de contacto (coste de `solve`/`narrowphase` en islas grandes) y pool tuner | `SPEC-042` etapa 4b (y spec nueva si hace falta) | siguiente |
+| 5 | Features (lista por dar del usuario) | — | pendiente |
+
+Pendientes sueltos de specs en curso: `SPEC-040` etapa 5 (barrido de bugs de UI en editores) y 6 (cierre); `SPEC-042` etapa 5 (cierre). Límite anotado en `SPEC-043`: la pestaña Brain del Bibite Editor no crece con un lienzo más alto.
 
 Estados: `borrador` → `aprobada` → `en curso` → `cerrada`.
