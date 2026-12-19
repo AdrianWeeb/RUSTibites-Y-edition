@@ -19,6 +19,30 @@ pub const OVERLAP_HIDDEN_CEILING_SECS: f64 = 0.25;
 const HIDDEN_STALL_FACTOR: f64 = 3.0;
 const HIDDEN_STALL_MARGIN_SECS: f64 = 0.05;
 
+/// The length of each frame of the window, read on the monotonic clock (SPEC-051). macroquad's `get_frame_time` is a difference of
+/// `SystemTime` (the wall clock, which the system may correct) taken before the buffers are swapped, so it can be negative, zero or
+/// a jump; the pacing, the time panel's windows and the debt all run on this one instead, and `wall_time` is then the real time elapsed.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FrameClock {
+    last: Option<std::time::Instant>,
+}
+
+impl FrameClock {
+    /// Seconds since the previous call (a frame of 1/60 s the first time).
+    pub fn lap(&mut self) -> f64 {
+        self.lap_at(std::time::Instant::now())
+    }
+
+    /// [`FrameClock::lap`] at the instant `now` (tests).
+    pub fn lap_at(&mut self, now: std::time::Instant) -> f64 {
+        let dt = self
+            .last
+            .map_or(1.0 / 60.0, |last| now.saturating_duration_since(last).as_secs_f64());
+        self.last = Some(now);
+        dt
+    }
+}
+
 /// What the recent frames took: the debt one frame may leave is bounded by it.
 #[derive(Clone, Debug, Default)]
 pub struct FramePace {
@@ -107,6 +131,28 @@ pub fn learn_hidden(hidden: f64, beside: f64, stalled_run: &mut u32) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_frame_clock_is_monotonic_and_never_negative() {
+        use std::time::{Duration, Instant};
+        let start = Instant::now();
+        let mut clock = FrameClock::default();
+        assert_eq!(clock.lap_at(start), 1.0 / 60.0);
+        let dt = clock.lap_at(start + Duration::from_millis(20));
+        assert!((dt - 0.02).abs() < 1e-9);
+        // An instant before the last one (the clock cannot go back, but the guard must hold) reads zero, not a negative frame.
+        assert_eq!(clock.lap_at(start), 0.0);
+    }
+
+    #[test]
+    fn a_frame_time_that_is_not_a_time_owes_nothing_and_leaves_the_pace_alone() {
+        let mut pace = FramePace::default();
+        pace.adopt(1.0 / 60.0);
+        for bad in [f64::NAN, f64::INFINITY, -1.0, 0.0] {
+            assert_eq!(pace.debt_secs(bad), 0.0, "{bad}");
+        }
+        assert_eq!(pace.debt_secs(1.0 / 60.0), 1.0 / 60.0);
+    }
 
     #[test]
     fn an_ordinary_frame_owes_all_of_its_time() {

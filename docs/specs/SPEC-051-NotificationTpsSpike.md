@@ -25,17 +25,17 @@ El reporte indica el síntoma; la causa concreta por el código es la asimetría
 - **D3:** **todos los hilos que ejecutan trabajo del tick piden lo mismo que el hilo que lo orquesta.** El pool global de rayon se construye una vez, antes de su primer uso, con `start_handler` que llama a `bibites_sysprobe::prefer_fast_cores()` (el `unsafe` sigue solo en `bibites-sysprobe`). Mismo número de hilos que hoy (`RAYON_NUM_THREADS` se respeta).
 - **D4:** donde el SO no lo ofrezca (no Windows, llamada rechazada) el pool arranca igual y sin error; se anota una vez en el registro de diagnóstico (SPEC-046).
 - **D5:** régimen estable sin pérdida: ningún camino baja el tps de un run sin notificaciones (x1, x8, x100).
-- **D6 (defensa, etapa 2):** el cuadro se mide con `Instant`, y un `frame_dt` no finito, negativo o cero no da deuda ni avanza `wall_time`; la deuda acotada se expresa también en segundos simulados. `tps` se calcula con `max(sello, tiempo real)` como denominador.
+- **D6 (defensa, etapa 2):** el cuadro se mide con `Instant` (`FrameClock`), y un `frame_dt` no finito, negativo o cero no da deuda ni avanza `wall_time`. Con un solo reloj monótono `wall_time` es el tiempo real transcurrido, así que el denominador de `tps` ya no puede ser menor que él: no hace falta un `max(sello, real)` aparte ni acotar la deuda en segundos simulados (se descartan al implementar).
 
 ## 3. Pruebas
 - **Etapa 1** (sintéticos): el pool global lo construye una función única que aplica el `start_handler` a cada hilo (test con un contador de llamadas y un pool de N hilos: N llamadas); es idempotente si ya existe un pool; un `RAYON_NUM_THREADS` dado se respeta; mismo `state_fingerprint` tras N ticks con 4 hilos, con el pool nuevo y con el antiguo; el `start_handler` que falla no impide arrancar.
-- **Etapa 2** (reloj modelo que puede mentir, sin ventana, en bucle, tick solapado y `--sim-thread`): un `frame_dt` que subestima (mitad, cero, negativo) no hace que ninguna ventana de 0,5 s lea más de un tick por cuadro sobre el objetivo; un salto del reloj de pared no mueve `wall_time` ni crea deuda; el cierre de ventana usa `max(sello, real)`; régimen estable igual que antes (D5).
+- **Etapa 2** (reloj modelo que puede mentir, sin ventana, en bucle, tick solapado y `--sim-thread`): un `frame_dt` que subestima (mitad, cero, negativo) no hace que ninguna ventana de 0,5 s lea más de un tick por cuadro sobre el objetivo; el reloj del cuadro nunca da un valor negativo; régimen estable igual que antes (D5).
 
 ## 4. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
 | 1 | **Pool de rayon con los mismos permisos que su hilo.** Construir el pool global con `start_handler` → `prefer_fast_cores()` (D3, D4), en el arranque de la ventana (el CLI y sus benches quedan como están, para que las cifras históricas sigan siendo comparables). Con sus tests | — |
-| 2 | **Defensa del reloj.** `Instant` para el cuadro, `frame_dt` anómalo sin deuda, deuda en segundos simulados, `tps` con `max(sello, real)` (D6). Con sus tests | — |
+| 2 | **Defensa del reloj.** `FrameClock` (`Instant`) para el cuadro y `frame_dt` anómalo sin deuda (D6). Con sus tests | — |
 | 3 | Cierre: registro, changelog, índice y foco | — |
 
 ## 5. Criterio de cierre
