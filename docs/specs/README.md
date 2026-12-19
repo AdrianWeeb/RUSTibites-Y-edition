@@ -56,6 +56,7 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-048](SPEC-048-PhysicsBridgeAndIslandCost.md) | PhysicsBridgeAndIslandCost | en curso | — (petición del usuario: optimizar la física en Faithful; traspaso mundo↔física y coste por isla) |
 | [SPEC-049](SPEC-049-CarriedXOrder.md) | CarriedXOrder | borrador | — (petición del usuario: orden en x arrastrado entre ticks en la búsqueda de pares, tras SPEC-048) |
 | [SPEC-050](SPEC-050-PerStagePoolGates.md) | PerStagePoolGates | borrador | — (petición del usuario: cada etapa usa el pool solo donde gana en esta máquina; tras SPEC-048 y 049) |
+| [SPEC-051](SPEC-051-NotificationTpsSpike.md) | NotificationTpsSpike | en curso | — (reporte del usuario: una notificación de Windows dispara los tps; los fps no cambian) |
 
 UI-P1-4 (informes de testers sin reproducir) sigue sin spec propia: SPEC-022 no encontró datos de reproducción; se abre cuando los haya.
 
