@@ -14,7 +14,10 @@
 param(
     [string]$Version = "",
     [string]$OutputRoot = "target/release-package",
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+    # Leave out everything extracted from the game (assets/game, tools/ui runtime data): nothing of The Bibites is redistributed.
+    # The viewer then falls back to its procedural renderer.
+    [switch]$ExcludeGameAssets
 )
 
 $ErrorActionPreference = "Stop"
@@ -59,16 +62,22 @@ try {
         if (Test-Path $path) { Copy-Item $path $docs }
     }
     if (Test-Path "assets") {
-        Copy-Item -Recurse "assets" (Join-Path $stage "assets")
+        if ($ExcludeGameAssets) {
+            $assetsStage = Join-Path $stage "assets"
+            New-Item -ItemType Directory -Force $assetsStage | Out-Null
+            Get-ChildItem "assets" -Directory | Where-Object { $_.Name -ne "game" } | ForEach-Object { Copy-Item -Recurse $_.FullName $assetsStage }
+        } else {
+            Copy-Item -Recurse "assets" (Join-Path $stage "assets")
+        }
     }
     # Runtime HUD data: the viewer discovers the UI atlas + runtime layout
     # relative to its working directory (`tools/ui/...`), so the portable build
     # must ship these small JSON/gzip files (the PNG sprites live under assets).
     $uiStage = Join-Path $stage "tools/ui"
-    New-Item -ItemType Directory -Force $uiStage | Out-Null
+    if (-not $ExcludeGameAssets) { New-Item -ItemType Directory -Force $uiStage | Out-Null }
     foreach ($uiFile in @("ui_atlas.json", "ui_runtime_atlas.json.gz", "ui_runtime_atlas.index.json")) {
         $uiPath = Join-Path $repo "tools/ui/$uiFile"
-        if (Test-Path $uiPath) { Copy-Item $uiPath $uiStage }
+        if (-not $ExcludeGameAssets -and (Test-Path $uiPath)) { Copy-Item $uiPath $uiStage }
     }
 
     @(

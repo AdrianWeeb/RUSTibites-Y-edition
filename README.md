@@ -13,6 +13,10 @@ single-threaded, multi-threaded, and checkpoint/resume runs.
 
 ## Current Status
 
+- **Version `0.3.0` (2026-12-19):** `SPEC-001`–`SPEC-052` closed. Only two
+  performance gains are measured (`SPEC-047`, `SPEC-049`); the rest of the
+  recent specs are fixes not measured in a real game or instruments (see
+  [docs/CHANGELOG.md](docs/CHANGELOG.md)).
 - **Parity (`SPEC-001`–`SPEC-032`):** all P0 core, format, and viewer/UI parity
   gaps are closed against *The Bibites* `0.6.3.1` (see
   [docs/PARITY_REMAINING.md](docs/PARITY_REMAINING.md) and
@@ -97,13 +101,14 @@ licenses. See `assets/game/README.md` and `assets/game/LICENSE-ASSETS.txt`.
 ## Workspace Layout
 
 ```text
-Cargo.toml                  Workspace manifest (6 crates)
+Cargo.toml                  Workspace manifest (7 crates)
 crates/bibites-core/        Pure simulation core (body/, world/, physics/, brain/, organs, senses)
 crates/bibites-io/          .bb8 / .bb8template / .bb8settings / .zip / .bb8state I/O & migrations
 crates/bibites-cli/         Headless runner, capture tool, and benchmark harness
 crates/bibites-view/        2D viewer, native UI runtime, editors, and headless screenshotter
 crates/bibites-brainsort/   Brain topology sorting helper
 crates/bibites-prefetch/    Optional cache prefetch & SSE2 broadphase helpers
+crates/bibites-sysprobe/    Read-only OS probes (CPU, P/E core class) for the viewer's frame log
 docs/                       Active documentation (see docs/README.md)
 scripts/check.ps1           Unified fmt + clippy + test gate
 Here/                       Local read-only decompiled 0.6.3.1 C# reference (gitignored)
@@ -116,7 +121,7 @@ Full index: [docs/README.md](docs/README.md). Key entry points:
 - [User Guide](docs/USER_GUIDE.md) — CLI workflows, saving, templates, settings, and determinism.
 - [Install Guide](docs/INSTALL.md) — building from source and Windows linker setup.
 - [Viewer Guide](docs/VIEWER.md) — controls, runtime UI, and headless screenshots.
-- [Architecture](docs/ARCHITECTURE.md) — 6-crate workspace graph, SoA layout, determinism, and performance.
+- [Architecture](docs/ARCHITECTURE.md) — 7-crate workspace graph, SoA layout, determinism, and performance.
 - [Interfaces](docs/INTERFACES.md) — cross-module contracts.
 - [API Tour](docs/API.md) — Rust library usage for `bibites-core` and `bibites-io`.
 - [Parity Board](docs/PARITY_REMAINING.md) & [Deviations](docs/DEVIATIONS.md) — residual gaps and intentional divergences.

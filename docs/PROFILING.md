@@ -40,6 +40,8 @@ from different binaries get compared (a `debug` viewer ticks several times slowe
 
 Launchers (SPEC-042 D4): `scripts\play.ps1` is the only normal way to open the game (`release`, `--threads 0`, default ticks; `-Perf` when `release` does not fit, `-FastMath` breaks bit-exactness and is announced, `-DryRun` prints the command). `scripts\debug.ps1` is the `dev` build for debugging only, with a warning: its tps are not valid for measuring. Both print a `launch: profile=...; threads=...` line before the viewer's own `build: ...` line.
 
+Tick-cost diagnostics (SPEC-046/047, version 0.3.0): with `RUSTIBITES_LOG_FRAMES=1` the log also shows, for the ticking thread and the window thread, CPU, P/E core class and clock, plus the pool tuner mode. `scripts\tick_cost_runs.ps1 -Runs N` (1-16, default 4; `-Seconds`, `-Speed`, `-SimThread`, `-Save`, `-FollowFirst`, `-Analyze <logs>`, `-DryRun`) repeats N viewer starts and summarises µs per tick, core class, tuner mode and dominant phases; it flags a start as "high level" when it costs more than 1.4 × the median of the others at the same speed. `--follow-first` / `-FollowFirst` follows the first bibite from the start. Debug switches (not for normal play): `RUSTIBITES_DEBUG_NO_FAST_CORES=1` skips the fast-core request, `RUSTIBITES_DEBUG_NO_PUBLISH=1` and `RUSTIBITES_DEBUG_PIN_CPU=N` (`-NoPublish`, `-PinCpu`) for `--sim-thread`. `RUSTIBITES_GATES=<mode>[,<stage>=<size|max>]` (SPEC-050) overrides the pool gates, per stage if wanted (details in "Current hotspots").
+
 The viewer prints on start `build: ...; ticks: ...` after the `threads: ...` line: a `debug` build says `DEBUG ... WARNING`. If a
 log lacks that line it comes from a binary older than SPEC-042 and its build is unknown.
 

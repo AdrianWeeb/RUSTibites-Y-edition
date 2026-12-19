@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "rustibites-tools"
-version = "0.2.3"
+version = "0.3.0"
 description = "Auxiliary asset extraction, parity verification, benchmarking and release tooling for RUSTibites"
 readme = "README.md"
 requires-python = ">=3.10"
