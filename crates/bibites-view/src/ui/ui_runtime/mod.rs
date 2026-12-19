@@ -2287,7 +2287,13 @@ impl RuntimeUi {
         if let Some(node) = find_mut(&mut root, &|n: &Node| n.name == "Upload new image") {
             set_active(node, false);
         }
-        let refresh_rect = [preview_x + 2.0, content_top + 38.1, 26.0, 26.0];
+        // Top-right corner of the picture (SPEC-047 D1): the picture is drawn after the form, so the button is drawn again over it below.
+        let refresh_rect = [
+            preview_x + 400.0 - 40.0,
+            content_top + 28.1 + 14.0,
+            26.0,
+            26.0,
+        ];
         if let Some(node) = find_mut(&mut root, &|n: &Node| n.name == "ResetToPreview") {
             if form.refresh.is_some() {
                 set_rect(
@@ -2325,6 +2331,26 @@ impl RuntimeUi {
                 }
             }
         }
+        // The button's own layer (SPEC-047 D1): the form is drawn without it, the picture goes over the form and the button over the picture.
+        let button_layer = if form.refresh.is_some() {
+            let mut only_button = root.clone();
+            keep_only_named(&mut only_button, "ResetToPreview");
+            if let Some(node) = find_mut(&mut root, &|n: &Node| n.name == "ResetToPreview") {
+                set_active(node, false);
+            }
+            self.replay_replacement(
+                "main_menu_scenario_editor",
+                &is_saver,
+                &only_button,
+                ui,
+                width,
+                height,
+                metrics,
+                43_150,
+            )
+        } else {
+            None
+        };
         let Some(layer) = self.replay_replacement(
             "main_menu_scenario_editor",
             &is_saver,
@@ -2377,6 +2403,20 @@ impl RuntimeUi {
                 size,
             });
         }
+        // The click area is the rectangle the button is drawn in (it is not `refresh_rect` when the UI scale is not 1).
+        let mut refresh_drawn: Option<(Vec2, Vec2)> = None;
+        if let Some(button) = button_layer {
+            refresh_drawn = button.draws.iter().find_map(|draw| match draw {
+                UiDraw::NineSlice { pos, size, .. } | UiDraw::Image { pos, size, .. }
+                    if (size.x - 26.0 * scale).abs() <= 2.0 * scale
+                        && (size.y - 26.0 * scale).abs() <= 2.0 * scale =>
+                {
+                    Some((*pos, *size))
+                }
+                _ => None,
+            });
+            frame.draws.extend(button.draws);
+        }
         let hit = |frame: &mut UiFrame, id: UiId, rect: [f32; 4], action: UiAction| {
             frame.hit(
                 id,
@@ -2413,7 +2453,10 @@ impl RuntimeUi {
             form.actions[3],
         );
         if let Some(refresh) = form.refresh {
-            hit(frame, first + 4, refresh_rect, refresh);
+            match refresh_drawn {
+                Some((pos, size)) => frame.hit(first + 4, pos, size, refresh),
+                None => hit(frame, first + 4, refresh_rect, refresh),
+            }
         }
     }
 
@@ -3369,3 +3412,25 @@ mod inspector_live_tests;
 
 #[cfg(test)]
 mod title_hit_probe;
+
+#[cfg(test)]
+mod follow_cost_probe;
+
+/// Leaves active only the node called `name`, its descendants and the chain of its ancestors (everything else of the tree is switched off), so that
+/// a replay of the tree draws that one control (the ancestors keep their geometry and lose their pictures and texts).
+fn keep_only_named(node: &mut Node, name: &str) -> bool {
+    if node.name == name {
+        crate::dyn_panel::set_active(node, true);
+        return true;
+    }
+    let mut found = false;
+    for child in &mut node.children {
+        found |= keep_only_named(child, name);
+    }
+    node.active = found;
+    node.active_in_hierarchy = found;
+    // An ancestor stays only as the chain the button hangs from: it draws nothing of its own.
+    node.images.clear();
+    node.texts.clear();
+    found
+}

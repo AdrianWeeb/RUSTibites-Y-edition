@@ -335,6 +335,7 @@ fn worker(
 ) {
     let assets = assets_root.and_then(|root| GameAssets::load(&root).ok());
     pin_worker_if_asked();
+    let _ = bibites_sysprobe::prefer_fast_cores();
     let _ = events.send(Event::Ready);
     while let Ok(command) = commands.recv() {
         match command {
