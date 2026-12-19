@@ -125,9 +125,9 @@ Auditoría del 2026-12-19 (contra `develop` con `SPEC-048`, `049`, `051` y `052`
 
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Tabla de referencia **re-medida** tras `SPEC-048`/`049`/`051`; anulación por etapa en `RUSTIBITES_GATES` (D4); comentario de `sorts` al día; decisión de seguir a la etapa 2 según el techo medido | `HASH1` |
+| 1 | Tabla de referencia **re-medida** tras `SPEC-048`/`049`/`051`; anulación por etapa en `RUSTIBITES_GATES` (D4); comentario de `sorts` al día; decisión de seguir a la etapa 2 según el techo medido | `f3c8d4f` |
 | 2 | Paso de calibración por etapa (D2), campos nuevos en `MachineProfile` y `Calibration`, aplicación en `with_profile`; tests | no se escribe (techo < D5) |
-| 3 | Cierre: tabla re-medida, `PROFILING.md`, índice y changelog | `HASH3` |
+| 3 | Cierre: tabla re-medida, `PROFILING.md`, índice y changelog | `1235d8e` |
 
 ## 5. Criterio de cierre
 
@@ -141,10 +141,10 @@ Auditoría del 2026-12-19 (contra `develop` con `SPEC-048`, `049`, `051` y `052`
 
 ## 6. Registro
 
-- 2026-12-19: **cierre sin cambio de comportamiento.** Tabla re-medida (binario `perf`, `--repeat 1`, rondas alternas, cada puerta en `max` de una en una
+- 2026-12-19: **cierre sin cambio de comportamiento.** Tabla re-medida (binario `perf`, `--repeat 1`, primera pasada con la máquina algo cargada, de ahí tantos ticks/s menos que en la tabla de abajo; rondas alternas, cada puerta en `max` de una en una
   sobre `fixed`; `state_fingerprint` idéntico en todas las celdas: 10830611088511835643 en `rich` 2000 y el de 5000 bibetes igual en todas las filas).
-  Las conclusiones de §1 cambian con `SPEC-051`/`049`: **`sensing` ya gana con el pool** (`sensing=max`: −18 % de ticks/s en `rich` 2000 y
-  −20 % en 5000), igual que `bodies` (−13 % / −22 %), `sweep` (−5 % / −25 %) y `records` (solo en 5000, −19 %); `fixed` supera al `pool tuner` (+2 % / +7 %) pero el tuner queda fuera de alcance. Solo `brains`, `sorts`, `scans`,
+  Las conclusiones de §1 cambian con `SPEC-051`/`049`: **`sensing` ya gana con el pool** (`sensing=max`: −19 % de ticks/s en `rich` 2000 y
+  −21 % en 5000), igual que `bodies` (−15 % / −22 %), `sweep` (−7 % / −25 %) y `records` (solo en 5000, −19 %; en `rich` −1 %); `fixed` supera al `pool tuner` (+2 % / +7 %) pero el tuner queda fuera de alcance. Solo `brains`, `sorts`, `scans`,
   `due_brains` e `island_bodies` en línea dan algo, todo dentro del ruido por separado (0–2 %); poniéndolas **todas a la vez** en
   línea (7 rondas alternas, máquina sin carga, mediana de ticks/s, `fixed` frente a `fixed,brains=max,sorts=max,scans=max,due_brains=max,island_bodies=max`):
 

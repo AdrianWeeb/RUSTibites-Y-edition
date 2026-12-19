@@ -281,7 +281,7 @@ impl ParallelGates {
     pub fn from_mode(mode: &str) -> Option<Self> {
         // `<mode>,<stage>=<size>,...` (SPEC-050 D4): the sizes named by hand win over the mode's (and over a calibration).
         let mut parts = mode.split(',');
-        let base = Self::from_base_mode(parts.next()?.trim())?;
+        let base = Self::from_base_mode(parts.next()?)?;
         parts.try_fold(base, |gates, part| {
             let (name, value) = part.split_once('=')?;
             let value = value.trim();
