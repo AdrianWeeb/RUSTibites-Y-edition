@@ -127,7 +127,7 @@ Auditoría del 2026-12-19 (contra `develop` con `SPEC-048`, `049`, `051` y `052`
 |---|---|---|
 | 1 | Tabla de referencia **re-medida** tras `SPEC-048`/`049`/`051`; anulación por etapa en `RUSTIBITES_GATES` (D4); comentario de `sorts` al día; decisión de seguir a la etapa 2 según el techo medido | `f3c8d4f` |
 | 2 | Paso de calibración por etapa (D2), campos nuevos en `MachineProfile` y `Calibration`, aplicación en `with_profile`; tests | no se escribe (techo < D5) |
-| 3 | Cierre: tabla re-medida, `PROFILING.md`, índice y changelog | `1235d8e` |
+| 3 | Cierre: tabla re-medida, `PROFILING.md`, índice y changelog | commit `perf(spec-050): etapa 3` (el siguiente a `f3c8d4f`) |
 
 ## 5. Criterio de cierre
 
