@@ -1,6 +1,6 @@
 # SPEC-051 — NotificationTpsSpike
 
-- **Estado:** en curso
+- **Estado:** cerrada
 - **Rama:** `fix/spec-051-notification-tps-spike` (desde `develop`)
 - **Ítem:** — (reporte del usuario, 2026-12-18: al llegar una notificación del sistema de Windows los tps se disparan; los fps no se ven afectados)
 
@@ -34,16 +34,27 @@ El reporte indica el síntoma; la causa concreta por el código es la asimetría
 ## 4. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | **Pool de rayon con los mismos permisos que su hilo.** Construir el pool global con `start_handler` → `prefer_fast_cores()` (D3, D4), en el arranque de la ventana (el CLI y sus benches quedan como están, para que las cifras históricas sigan siendo comparables). Con sus tests | — |
-| 2 | **Defensa del reloj.** `FrameClock` (`Instant`) para el cuadro y `frame_dt` anómalo sin deuda (D6). Con sus tests | — |
-| 3 | Cierre: registro, changelog, índice y foco | — |
+| 1 | **Pool de rayon con los mismos permisos que su hilo.** Construir el pool global con `start_handler` → `prefer_fast_cores()` (D3, D4), en el arranque de la ventana (el CLI y sus benches quedan como están, para que las cifras históricas sigan siendo comparables). Con sus tests | `bfc6a2e` |
+| 2 | **Defensa del reloj.** `FrameClock` (`Instant`) para el cuadro y `frame_dt` anómalo sin deuda (D6). Con sus tests | `106d823` |
+| 3 | Cierre: registro, changelog, índice y foco | commit `docs(spec-051): cierre` |
 
 ## 5. Criterio de cierre
-- [ ] Tests sintéticos de la sección 3 en verde
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/PARITY_REMAINING.md` (si aplica) y `docs/CHANGELOG.md` actualizados
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests sintéticos de la sección 3 en verde
+- [x] `scripts\check.ps1` exit 0
+- [x] Invariantes de `AGENTS.md` auditadas
+- [x] `docs/PARITY_REMAINING.md` (si aplica) y `docs/CHANGELOG.md` actualizados
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
 Hashes de etapa y notas de auditoría.
+
+### Etapa 1 (2026-12-18)
+- `world/pool_init.rs`: `install_global_pool` construye el pool global de rayon con `start_handler`; `host::run` lo llama con `prefer_fast_cores()` antes del primer uso. Tests: hook en cada hilo y tamaño conservado, segunda instalación sin efecto, `a_pool_with_a_start_hook_leaves_the_world_bit_identical` (mismo `state_fingerprint`, 300 ticks, 4 hilos).
+- El CLI y sus benches no cambian (cifras históricas comparables).
+
+### Etapa 2 (2026-12-18)
+- `pacing::FrameClock` (`Instant`): el bucle de la ventana mide cada iteración con él en vez de `get_frame_time()`. Tests: reloj nunca negativo; `frame_dt` NaN/infinito/negativo/cero sin deuda. No se añadió `max(sello, real)` ni deuda en segundos simulados: con un reloj monótono `wall_time` ya es el tiempo real.
+
+### Etapa 3 (2026-12-18)
+- `check.ps1` exit 0. Primer intento: solo rustfmt; segundo: 4 tests de UI fallaban por faltar `assets/game/` en el worktree (copiado del checkout principal, ignorado por git); pasan.
+- No medido: la causa (hilos del pool sin petición de cores rápidos) es una hipótesis de código, apoyada por la medición de SPEC-047 (núcleo E ~1.050 µs/tick frente a P ~700 µs). Si el pico persiste, reporte nuevo con `RUSTIBITES_LOG_FRAMES`.
