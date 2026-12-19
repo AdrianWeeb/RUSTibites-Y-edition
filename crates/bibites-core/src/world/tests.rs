@@ -2733,6 +2733,27 @@ mod tests {
         assert_eq!(world.clock.dt(), world.settings.fixed_dt());
     }
 
+    /// SPEC-052 H1: the per-tick recount of species members goes through the species that have members (or had them), not through every species
+    /// ever recorded: a world that ran for hours holds thousands of extinct ones and its tick cost must not grow with them.
+    #[test]
+    fn the_species_recount_does_not_visit_extinct_species() {
+        let mut world = World::new(default_settings(), ScenarioData::default(), 5).expect("world");
+        let (genome, brain) = (Genome::starter(), Brain::starter());
+        for n in 0..3000 {
+            world
+                .species
+                .add_template_species(&format!("Zz{n} zzspecies"), "", &genome, &brain);
+        }
+        world.reconcile_species_counts();
+        world.reconcile_species_counts();
+        assert!(
+            world.species.recount_visits() <= 64,
+            "the recount visited {} of {} species",
+            world.species.recount_visits(),
+            world.species.species_count()
+        );
+    }
+
     /// `GlobalLineageManager.Awake` subscribes `UpdateEffectiveSpeciesSpan` to the `OnChange` of `speciesGeneticSpan` and of
     /// `speciesSpanScalingFactor`: an edit of either recounts the active species, so the species that died out since the span was last read (the
     /// species log drops them without recounting) stop being counted. An edit of any other setting does not.
