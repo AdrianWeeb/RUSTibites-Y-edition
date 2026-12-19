@@ -1,6 +1,6 @@
 # SPEC-050 — PerStagePoolGates
 
-- **Estado:** en curso (aprobada por el usuario el 2026-12-19, tras la auditoría del registro)
+- **Estado:** cerrada (2026-12-19, sin cambio de comportamiento: la etapa 2 no se escribe; ver §6)
 - **Rama:** `perf/spec-050-per-stage-pool-gates`
 - **Ítem:** — (petición del usuario: «ataca el pool», en lugar de la parte en serie de `body`)
 
@@ -125,22 +125,41 @@ Auditoría del 2026-12-19 (contra `develop` con `SPEC-048`, `049`, `051` y `052`
 
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Tabla de referencia **re-medida** tras `SPEC-048`/`049`/`051`; anulación por etapa en `RUSTIBITES_GATES` (D4); comentario de `sorts` al día; decisión de seguir a la etapa 2 según el techo medido | — |
-| 2 | Paso de calibración por etapa (D2), campos nuevos en `MachineProfile` y `Calibration`, aplicación en `with_profile`; tests | — |
-| 3 | Cierre: calibración en esta máquina, tabla antes/después, `PROFILING.md`, índice y changelog | — |
+| 1 | Tabla de referencia **re-medida** tras `SPEC-048`/`049`/`051`; anulación por etapa en `RUSTIBITES_GATES` (D4); comentario de `sorts` al día; decisión de seguir a la etapa 2 según el techo medido | `f3c8d4f` |
+| 2 | Paso de calibración por etapa (D2), campos nuevos en `MachineProfile` y `Calibration`, aplicación en `with_profile`; tests | no se escribe (techo < D5) |
+| 3 | Cierre: tabla re-medida, `PROFILING.md`, índice y changelog | commit `perf(spec-050): etapa 3` (el siguiente a `f3c8d4f`) |
 
 ## 5. Criterio de cierre
 
-- [ ] Tests sintéticos de la sección 3 en verde
-- [ ] `state_fingerprint` idéntico con cualquier juego de tamaños (D1)
-- [ ] Ganancia que cumple D5 (o cierre sin cambio, anotado)
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/PROFILING.md` y `docs/CHANGELOG.md` actualizados
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests sintéticos de la sección 3 en verde
+- [x] `state_fingerprint` idéntico con cualquier juego de tamaños (D1)
+- [x] Ganancia que cumple D5 (o cierre sin cambio, anotado): cierre sin cambio, ver §6
+- [x] `scripts\check.ps1` exit 0
+- [x] Invariantes de `AGENTS.md` auditadas
+- [x] `docs/PROFILING.md` y `docs/CHANGELOG.md` actualizados
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
 
+- 2026-12-19: **cierre sin cambio de comportamiento.** Tabla re-medida (binario `perf`, `--repeat 1`, primera pasada con la máquina algo cargada, de ahí tantos ticks/s menos que en la tabla de abajo; rondas alternas, cada puerta en `max` de una en una
+  sobre `fixed`; `state_fingerprint` idéntico en todas las celdas: 10830611088511835643 en `rich` 2000 y el de 5000 bibetes igual en todas las filas).
+  Las conclusiones de §1 cambian con `SPEC-051`/`049`: **`sensing` ya gana con el pool** (`sensing=max`: −19 % de ticks/s en `rich` 2000 y
+  −21 % en 5000), igual que `bodies` (−15 % / −22 %), `sweep` (−7 % / −25 %) y `records` (solo en 5000, −19 %; en `rich` −1 %); `fixed` supera al `pool tuner` (+2 % / +7 %) pero el tuner queda fuera de alcance. Solo `brains`, `sorts`, `scans`,
+  `due_brains` e `island_bodies` en línea dan algo, todo dentro del ruido por separado (0–2 %); poniéndolas **todas a la vez** en
+  línea (7 rondas alternas, máquina sin carga, mediana de ticks/s, `fixed` frente a `fixed,brains=max,sorts=max,scans=max,due_brains=max,island_bodies=max`):
+
+  | Mundo | Hilos | `fixed` | las cinco en línea | Techo |
+  |---|---|---|---|---|
+  | `rich` 2000 + 10000 | 6 | 190,8–191,5 | 198,7 | +4 % |
+  | `rich` 2000 + 10000 | auto (16) | 182,0–183,2 | 186,0 | +1,5 % |
+  | 5000 + 10000 | 6 | 215,0–215,5 | 224,4 | +4 % |
+  | 5000 + 10000 | auto (16) | 133,8 | 133,9 | 0 % |
+
+  El techo (cota superior: una calibración por etapa no lo alcanzaría entero, y costaría hasta +50 % de `calibrate`) queda por debajo del 5 % de D5. Por la
+  regla de la auditoría, la etapa 2 (D2, D3, campos de `MachineProfile`) no se escribe. Queda hecha la anulación por etapa (D4) y el
+  comentario de `sorts`.
+- 2026-12-19: etapa 1: `ParallelGates::from_mode` acepta `<modo>,<etapa>=<tamaño|max>` (`with_stage_size`; 14 nombres: las 12 etapas
+  más `pool_bibites` y `pool_bodies`; rechaza nombres desconocidos, 0 y no numéricos); test `stage_sizes_by_hand`.
 - 2026-12-19: auditoría contra `develop` (con `SPEC-048`, `049`, `051` y `052`): las mediciones de §1 son anteriores a `SPEC-051` y `049` y se
   repiten en la etapa 1; añadidos el recuento de puertas, que solo actúan dentro de un tick del pool, el tope de tiempo de la
   calibración y la salida «sin cambio» si el techo es pequeño. Aprobada por el usuario; la ejecuta su propia sesión.

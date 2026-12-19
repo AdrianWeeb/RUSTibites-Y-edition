@@ -313,6 +313,11 @@ task's scope is only `tools/profiling/` + this document.
 
 ## Current hotspots (as of the last audit)
 
+- **Per-stage pool gates (SPEC-050, `bench` `rich` 2000 + 10000 / 5000 + 10000, ticks/s, `fixed` vs a stage's gate at
+  `max`, i.e. inline):** `sensing` 116.9 -> 95.1 / 135.9 -> 107.8, `bodies` -> 99.6 / 106.4, `sweep` -> 108.9 / 102.3: the pool pays
+  there. Inline `brains`, `sorts`, `scans`, `due_brains` and `island_bodies` together: +4 % (6 threads, both worlds), +1.5 % / 0 %
+  (16 threads): below the 5 % bar, so no per-stage calibration. `RUSTIBITES_GATES=fixed,sensing=max` (any stage,
+  `<size>` or `max`) sets a stage by hand. `state_fingerprint` unchanged.
 - **Carried x order (SPEC-049, `bench` 2000 bibites + 10000 pellets `rich` / 5000 + 10000, ms/tick of
   `x-order`):** the sweep keeps the order of the last tick by body tag, so bodies entering and leaving the step
   (resting pellets waking and sleeping, births, deaths) no longer force a sort from scratch: 1 thread 0.311 -> 0.163

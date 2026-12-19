@@ -174,8 +174,8 @@ pub struct ParallelGates {
     /// Record slots from which the scans of the store's per-slot summaries (a few ns a slot) run on the pool.
     pub scans: usize,
     /// Bodies and boxes (and, twice as many, candidate pairs) from which the physics step's sorts and column copies run on the
-    /// pool. The x order is sorted from scratch there instead of repaired from the last step's, which the pool only beats in a big
-    /// world, or in one where the repair gives up (the number of bodies changes every step).
+    /// pool. The x order is carried from the last step (SPEC-049, serial and pooled alike: only the changed tags are merged in) and
+    /// sorted from scratch only when that repair gives up (the number of bodies changes a lot between steps).
     pub sorts: usize,
     /// Bodies held by near contacts from which the physics step's islands of fine steps use the pool (with sixteen islands or
     /// more: the pool takes the islands eight to a chunk).
@@ -275,9 +275,52 @@ impl ParallelGates {
     /// pool at that level of eagerness, 0 to 3, without measuring: `pooled:3` is `always`), `always`, `eager`, `nosleep`
     /// (`scaled` with the resting-pellet layer off, the reference the layer is checked against), `exact` (`scaled` with the layer that
     /// does not let the rotation noise of touching pellets rest: bit for bit the world with no layer) or `sleep:<pellets>` (`scaled`
-    /// with the layer from that many pellets on: where it pays). `None` for any other name.
+    /// with the layer from that many pellets on: where it pays). Any of them takes, after a comma, sizes by stage
+    /// (`scaled,sensing=2000,sorts=max`: see [`ParallelGates::with_stage_size`]; `max` is never on the pool). `None` for any other name.
     #[must_use]
     pub fn from_mode(mode: &str) -> Option<Self> {
+        // `<mode>,<stage>=<size>,...` (SPEC-050 D4): the sizes named by hand win over the mode's (and over a calibration).
+        let mut parts = mode.split(',');
+        let base = Self::from_base_mode(parts.next()?)?;
+        parts.try_fold(base, |gates, part| {
+            let (name, value) = part.split_once('=')?;
+            let value = value.trim();
+            let size = if value.eq_ignore_ascii_case("max") {
+                usize::MAX
+            } else {
+                value.parse::<usize>().ok().filter(|size| *size > 0)?
+            };
+            gates.with_stage_size(name.trim(), size)
+        })
+    }
+
+    /// These gates with the size of the stage called `name` (any case: `sweep`, `records`, `bodies`, `broadphase`, `narrow_pairs`,
+    /// `due_brains`, `brains`, `sensing`, `scans`, `sorts`, `island_bodies`, `island_constraints`, or the world's `pool_bibites` and
+    /// `pool_bodies`) set to `size` (`usize::MAX`: the stage never uses the pool). `None` for any other name.
+    #[must_use]
+    pub fn with_stage_size(mut self, name: &str, size: usize) -> Option<Self> {
+        let slot = match name.to_ascii_lowercase().as_str() {
+            "pool_bibites" => &mut self.pool_bibites,
+            "pool_bodies" => &mut self.pool_bodies,
+            "sweep" => &mut self.sweep,
+            "records" => &mut self.records,
+            "bodies" => &mut self.bodies,
+            "broadphase" => &mut self.broadphase,
+            "narrow_pairs" => &mut self.narrow_pairs,
+            "due_brains" => &mut self.due_brains,
+            "brains" => &mut self.brains,
+            "sensing" => &mut self.sensing,
+            "scans" => &mut self.scans,
+            "sorts" => &mut self.sorts,
+            "island_bodies" => &mut self.island_bodies,
+            "island_constraints" => &mut self.island_constraints,
+            _ => return None,
+        };
+        *slot = size;
+        Some(self)
+    }
+
+    fn from_base_mode(mode: &str) -> Option<Self> {
         let is = |name: &str| mode.eq_ignore_ascii_case(name);
         if is("scaled") {
             Some(Self::SCALED)
@@ -2195,6 +2238,58 @@ mod tests {
         assert_eq!(ParallelGates::from_mode("scaled "), None);
         assert_eq!(ParallelGates::from_mode("tuned"), None);
         assert_eq!(ParallelGates::from_mode("serial"), None);
+    }
+
+    #[test]
+    fn stage_sizes_by_hand() {
+        // SPEC-050 D4: sizes after a comma win over the mode's; the rest is the mode's, exactly.
+        let by_hand = ParallelGates::from_mode("scaled,sensing=2000").expect("a size");
+        assert_eq!(by_hand.sensing, 2000);
+        assert_eq!(
+            ParallelGates {
+                sensing: ParallelGates::SCALED.sensing,
+                ..by_hand
+            },
+            ParallelGates::SCALED
+        );
+        let never = ParallelGates::from_mode("FIXED, Sorts=max,island_bodies=7").expect("sizes");
+        assert_eq!(never.sorts, usize::MAX);
+        assert_eq!(never.island_bodies, 7);
+        assert!(!never.adaptive);
+        let percent = ParallelGates::from_mode("scaled:50,brains=9").expect("a mode with a size");
+        assert_eq!(percent.brains, 9);
+        assert_eq!(percent.sensing, ParallelGates::SCALED.sensing / 2);
+        for name in [
+            "sweep",
+            "records",
+            "bodies",
+            "broadphase",
+            "narrow_pairs",
+            "due_brains",
+            "brains",
+            "sensing",
+            "scans",
+            "sorts",
+            "island_bodies",
+            "island_constraints",
+        ] {
+            let gates = ParallelGates::from_mode(&format!("scaled,{name}=11")).expect(name);
+            assert_ne!(gates, ParallelGates::SCALED, "{name}");
+        }
+        for bad in [
+            "scaled,",
+            "scaled,sensing",
+            "scaled,sensing=",
+            "scaled,sensing=fast",
+            "scaled,sensing=0",
+            "scaled,sensing=-3",
+            "scaled,grid_bodies=5",
+            "scaled,nothing=5",
+            ",sensing=5",
+            "tuned,sensing=5",
+        ] {
+            assert_eq!(ParallelGates::from_mode(bad), None, "{bad}");
+        }
     }
 
     #[test]
