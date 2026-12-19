@@ -813,6 +813,12 @@ pub enum Stage {
     PhysBuildPellets,
     /// Physics bridge: one physics body per egg, and the held pellets following their holders' mouths.
     PhysBuildEggs,
+    /// Inside `PhysBuildEggs` (SPEC-048): the eggs' bodies and the list of holders.
+    PhysEggBodies,
+    /// Inside `PhysBuildEggs` (SPEC-048): the resting pellets and corpses that a body of the step overlaps join it.
+    PhysPromote,
+    /// Inside `PhysBuildEggs` (SPEC-048): the welds of what each holder holds, the released grabs and the sleeping corpses' wake-ups.
+    PhysWelds,
     /// Physics step: the solver mirror copy.
     PhysMirror,
     /// Physics step: velocity integration.
@@ -831,14 +837,28 @@ pub enum Stage {
     PhysNarrow,
     /// Physics step: the velocity and position solvers.
     PhysSolve,
+    /// Inside `PhysSolve` (SPEC-048): the islands found and the bodies, pairs, welds and grabs laid out island by island.
+    PhysSolveSetup,
+    /// Inside `PhysSolve` (SPEC-048): the fine steps of every island (the pool's tasks included).
+    PhysSolveIslands,
+    /// Inside `PhysSolve` (SPEC-048): the islands' bodies put back and their outputs merged.
+    PhysSolveMerge,
     /// Physics step: publishing impulses and writing the bodies back.
     PhysWriteBack,
     /// Physics bridge: contact bookkeeping, mouth triggers, collision damage and the pass after the step.
     PhysBridge,
+    /// Inside `PhysBridge` (SPEC-048): the grabs the steps made, the record bookkeeping of the bibites and the poses.
+    PhysAfterBibites,
+    /// Inside `PhysBridge` (SPEC-048): the pellets' poses and rest, and the coasting pellets that were not in the step.
+    PhysAfterPellets,
+    /// Inside `PhysBridge` (SPEC-048): the eggs' poses.
+    PhysAfterEggs,
+    /// Inside `PhysBridge` (SPEC-048): the contacts' collision damage, the deaths and the scratch put back.
+    PhysAfterContacts,
 }
 
 /// Number of timed stages.
-pub const STAGE_COUNT: usize = 24;
+pub const STAGE_COUNT: usize = 34;
 
 impl Stage {
     /// All stages in tick order.
@@ -856,6 +876,9 @@ impl Stage {
         Stage::PhysBuild,
         Stage::PhysBuildPellets,
         Stage::PhysBuildEggs,
+        Stage::PhysEggBodies,
+        Stage::PhysPromote,
+        Stage::PhysWelds,
         Stage::PhysMirror,
         Stage::PhysIntegrate,
         Stage::PhysAabb,
@@ -865,8 +888,15 @@ impl Stage {
         Stage::PhysPoses,
         Stage::PhysNarrow,
         Stage::PhysSolve,
+        Stage::PhysSolveSetup,
+        Stage::PhysSolveIslands,
+        Stage::PhysSolveMerge,
         Stage::PhysWriteBack,
         Stage::PhysBridge,
+        Stage::PhysAfterBibites,
+        Stage::PhysAfterPellets,
+        Stage::PhysAfterEggs,
+        Stage::PhysAfterContacts,
     ];
 
     /// The phase this stage belongs to.
@@ -882,6 +912,24 @@ impl Stage {
             | Stage::BodyPassB
             | Stage::BodyTails => Phase::Body,
             _ => Phase::Physics,
+        }
+    }
+
+    /// The stage this one is a part of (its time is counted in the parent's too), or `None` for a top-level stage.
+    #[must_use]
+    pub fn parent(self) -> Option<Stage> {
+        match self {
+            Stage::PhysEggBodies | Stage::PhysPromote | Stage::PhysWelds => {
+                Some(Stage::PhysBuildEggs)
+            }
+            Stage::PhysSolveSetup | Stage::PhysSolveIslands | Stage::PhysSolveMerge => {
+                Some(Stage::PhysSolve)
+            }
+            Stage::PhysAfterBibites
+            | Stage::PhysAfterPellets
+            | Stage::PhysAfterEggs
+            | Stage::PhysAfterContacts => Some(Stage::PhysBridge),
+            _ => None,
         }
     }
 
@@ -902,6 +950,9 @@ impl Stage {
             Stage::PhysBuild => "build-bibites",
             Stage::PhysBuildPellets => "build-pellets",
             Stage::PhysBuildEggs => "build-eggs+held",
+            Stage::PhysEggBodies => "held/egg-bodies",
+            Stage::PhysPromote => "held/promote",
+            Stage::PhysWelds => "held/welds",
             Stage::PhysMirror => "mirror",
             Stage::PhysIntegrate => "integrate-vel",
             Stage::PhysAabb => "aabb",
@@ -911,8 +962,15 @@ impl Stage {
             Stage::PhysPoses => "poses",
             Stage::PhysNarrow => "narrowphase",
             Stage::PhysSolve => "solve",
+            Stage::PhysSolveSetup => "solve/setup",
+            Stage::PhysSolveIslands => "solve/islands",
+            Stage::PhysSolveMerge => "solve/merge",
             Stage::PhysWriteBack => "write-back",
             Stage::PhysBridge => "bridge-after",
+            Stage::PhysAfterBibites => "after/bibites",
+            Stage::PhysAfterPellets => "after/pellets",
+            Stage::PhysAfterEggs => "after/eggs",
+            Stage::PhysAfterContacts => "after/contacts",
         }
     }
 }
@@ -961,10 +1019,18 @@ impl LoadStats {
 }
 
 /// Nanoseconds accumulated per [`Stage`] by the code that runs it; the world moves them into its [`PhaseTimings`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StageClock {
     /// Nanoseconds per stage (index = stage as usize).
     pub nanos: [u64; STAGE_COUNT],
+}
+
+impl Default for StageClock {
+    fn default() -> Self {
+        Self {
+            nanos: [0; STAGE_COUNT],
+        }
+    }
 }
 
 impl StageClock {
@@ -991,7 +1057,7 @@ impl StageClock {
 /// Always-on measurement (17 `Instant` pairs per tick, sub-microsecond) so the
 /// CLI bench breakdown is always available. Timings are observational only and
 /// never affect simulation state or determinism.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PhaseTimings {
     /// Nanoseconds accumulated per [`Phase`] (index = phase as usize).
     pub nanos: [u64; PHASE_COUNT],
@@ -999,6 +1065,16 @@ pub struct PhaseTimings {
     pub ticks: u64,
     /// Nanoseconds accumulated per [`Stage`] inside the body and physics phases (index = stage as usize).
     pub stage_nanos: [u64; STAGE_COUNT],
+}
+
+impl Default for PhaseTimings {
+    fn default() -> Self {
+        Self {
+            nanos: [0; PHASE_COUNT],
+            ticks: 0,
+            stage_nanos: [0; STAGE_COUNT],
+        }
+    }
 }
 
 impl PhaseTimings {

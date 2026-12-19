@@ -1312,6 +1312,7 @@ impl BibiteStore {
         // Eggs.
         let mut egg_ids = std::mem::take(&mut scratch.egg_ids);
         egg_ids.clear();
+        let mut sub = std::time::Instant::now();
         for id in eggs.ids() {
             let Some(egg) = eggs.get(id) else {
                 continue;
@@ -1334,6 +1335,9 @@ impl BibiteStore {
             self.holders(crate::sim::ParallelExecutor::Serial),
             "the holders the build listed are not the ones a scan finds"
         );
+        scratch
+            .clock
+            .lap(crate::sim::Stage::PhysEggBodies, &mut sub);
         if sleep_wanted {
             // The sleepers that a body of the step overlaps join it, in the place the dense order gives them (a pair needs
             // two overlapping boxes, and a sleeper nobody overlaps would not have taken part in anything).
@@ -1501,6 +1505,7 @@ impl BibiteStore {
                 );
             }
         }
+        scratch.clock.lap(crate::sim::Stage::PhysPromote, &mut sub);
         if !holders_now.is_empty() || !scratch.pending_releases.is_empty() {
             let mut max_slot = 0usize;
             for id in &pellet_ids {
@@ -1674,6 +1679,7 @@ impl BibiteStore {
         }
         scratch.pending_releases.clear();
         scratch.weld_frames = frames_now;
+        scratch.clock.lap(crate::sim::Stage::PhysWelds, &mut sub);
         scratch
             .clock
             .lap(crate::sim::Stage::PhysBuildEggs, &mut lap);
@@ -1800,6 +1806,7 @@ impl BibiteStore {
                 .sort_unstable_by_key(|frame| (frame.0, frame.1));
         }
         // The step timed its own stages; the bridge's second half starts here.
+        let mut sub = std::time::Instant::now();
         lap = std::time::Instant::now();
         let pellet_end = bibite_count + pellet_ids.len();
         #[cfg(test)]
@@ -1987,6 +1994,9 @@ impl BibiteStore {
                 );
             }
         }
+        scratch
+            .clock
+            .lap(crate::sim::Stage::PhysAfterBibites, &mut sub);
         // Pellets. A pellet whose pose the step left as it was, and that nobody holds, rests from now on.
         for (index, id) in pellet_ids.iter().enumerate() {
             let body = &bodies[pellet_start + index];
@@ -2093,6 +2103,9 @@ impl BibiteStore {
             }
             scratch.coast_due = due;
         }
+        scratch
+            .clock
+            .lap(crate::sim::Stage::PhysAfterPellets, &mut sub);
         // Eggs.
         let egg_start = pellet_start + pellet_ids.len();
         for (index, id) in egg_ids.iter().enumerate() {
@@ -2114,6 +2127,9 @@ impl BibiteStore {
                 }
             }
         }
+        scratch
+            .clock
+            .lap(crate::sim::Stage::PhysAfterEggs, &mut sub);
         // Solid contacts → two-sided collision damage.
         // `OnCollisionEnter2D` fires once when a collider pair starts
         // touching and the game reads `GetContact(0)` only, so damage is
@@ -2233,6 +2249,9 @@ impl BibiteStore {
         scratch.bibite_body_gens = body_gens;
         scratch.bibite_body_coms = body_coms;
         scratch.kept_bibite_bodies = bibite_count;
+        scratch
+            .clock
+            .lap(crate::sim::Stage::PhysAfterContacts, &mut sub);
         scratch.clock.lap(crate::sim::Stage::PhysBridge, &mut lap);
     }
 
