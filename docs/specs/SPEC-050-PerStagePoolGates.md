@@ -1,6 +1,6 @@
 # SPEC-050 — PerStagePoolGates
 
-- **Estado:** borrador
+- **Estado:** en curso (aprobada por el usuario el 2026-12-19, tras la auditoría del registro)
 - **Rama:** `perf/spec-050-per-stage-pool-gates`
 - **Ítem:** — (petición del usuario: «ataca el pool», en lugar de la parte en serie de `body`)
 
@@ -49,6 +49,30 @@ Techo de la ganancia en Murfus: poner en línea las etapas que pierden con el po
 ~6 ms, un 6–7 %. En mundos más grandes, o en máquinas con otra mezcla de núcleos, el reparto óptimo cambia: por eso se mide en cada
 máquina y no se escribe a mano otro tamaño fijo.
 
+Auditoría del 2026-12-19 (contra `develop` con `SPEC-048`, `049`, `051` y `052` integradas; ver el registro):
+
+- **Las mediciones de arriba son anteriores a `SPEC-051` y `SPEC-049`.** `SPEC-051` hace que cada hilo del pool de rayon pida núcleos
+  rápidos (`prefer_fast_cores`; antes solo lo pedía el hilo que reparte): puede mover justo lo que la tabla dice de los núcleos E y de «6
+  hilos rinden lo mismo que 16». `SPEC-049` arrastra el orden en x también en el barrido (en el pool con el barrido forzado, −24 % a
+  −29 % de `x-order`) y `SPEC-048` añade temporizadores anidados. La tabla se **vuelve a medir antes de diseñar nada** (etapa 1) y las
+  conclusiones de «Lectura» se revalidan con ella; las filas de arriba quedan como punto de partida, no como dato.
+- **Las puertas son 14 tamaños en unidades distintas** (`ParallelGates`, `sim.rs`): `sweep`, `records`, `bodies`, `broadphase`,
+  `narrow_pairs`, `due_brains`, `brains`, `sensing`, `scans`, `sorts`, `island_bodies`, `island_constraints` (más `pool_bibites` y
+  `pool_bodies`, que ya calibra `calibrate`). `sleep_pellets`, `settle_rotation`, `grid_bodies` y `start_level` **no** son tamaños del
+  pool de una etapa y quedan fuera. Cada puerta cuenta una cosa distinta (bibites con percepción pendiente, bodies, pares, islas), así
+  que calibrar una etapa exige contar **sus** elementos en cada mundo sintético, no los bibites del mundo.
+- **Una puerta solo actúa con el mundo ya en el pool.** Por debajo de `pool_bibites`/`pool_bodies` el tick entero va en línea y ninguna
+  puerta de etapa se mira; las puertas deciden qué etapas se quedan en línea **dentro** de un tick del pool. Por eso la calibración por
+  etapa se mide con el mundo forzado al pool (`Arm::Pooled`), no entre «en línea» y «pool».
+- **`MachineProfile` es `Copy + Eq`** y hoy lleva cuatro campos (`workers`, `pool_bibites`, `pool_bodies`, `start_level`); doce
+  `usize` más siguen cabiendo. `with_profile` (`sim.rs`) los aplicaría, y `scaled_by` ya los multiplica por nivel (D3).
+- **El comentario de `sorts`** (`sim.rs`, «the x order is sorted from scratch there instead of repaired») quedó desfasado por `SPEC-049`
+  y se corrige en la etapa 1.
+- **Contador de `calibrate`:** la calibración completa dura «media minuto en un escritorio» (`Config::full`); el paso nuevo no puede
+  pasar de +50 % de ese tiempo (D2).
+- **Riesgo reconocido:** el techo medido en Murfus es de ~6–7 % (arriba). Si la tabla nueva baja de un 2–3 % de techo en los mundos de
+  referencia, la spec se cierra sin cambio de comportamiento con la tabla y la anulación por etapa (etapa 1), sin escribir la etapa 2.
+
 **Fuera de alcance:** el coste de `solve` y del traspaso (`SPEC-048`); el orden en x (`SPEC-049`); la lógica de sondeos del `pool tuner`
 (`SPEC-042` etapa 4b, `SPEC-044`); cambiar lo que calcula cualquier etapa.
 
@@ -57,17 +81,24 @@ máquina y no se escribe a mano otro tamaño fijo.
 - **D1 (paridad):** los tamaños de las etapas solo deciden **quién** hace el trabajo, nunca qué se calcula: los ticks en serie y en el pool
   son idénticos bit a bit, se mezclen como se mezclen (invariante de `pool_tuner.rs` y `calibration.rs`). El `state_fingerprint` es el
   mismo con cualquier juego de tamaños. Un tamaño que lo cambie es un defecto de la etapa, no de esta spec.
-- **D2 (tamaños por etapa calibrados):** `calibrate` gana un paso por etapa: con los trabajadores ya elegidos, en mundos sintéticos de
-  varios tamaños, mide cada etapa que usa el pool con su tamaño actual y con múltiplos mayores y menores (alternando, como el paso de
-  «paisaje», porque el coste de un mundo sintético deriva), y guarda el tamaño desde el que el pool gana a ir en línea en esa etapa.
+- **D2 (tamaños por etapa calibrados):** `calibrate` gana un paso por etapa: con los trabajadores ya elegidos y el mundo forzado al pool, en
+  mundos sintéticos de varios tamaños, mide el temporizador de cada etapa (los de `PhaseTimings`, con los anidados de `SPEC-048`) con la
+  puerta de esa etapa en 1 (siempre en el pool) y en `usize::MAX` (siempre en línea), alternando como el paso de «paisaje» (el coste de
+  un mundo sintético deriva), y lo cruza con **cuántos elementos tuvo esa etapa** en ese mundo (los contadores de carga de `bench`: los
+  mismos de `load_stats_*`). Guarda el tamaño, en las unidades de la etapa, desde el que el pool gana a ir en línea. Tope de tiempo:
+  +50 % de `Config::full`; sin ganancia clara (menos del 8 % de la etapa) conserva el tamaño de `SCALED`.
   `MachineProfile` y `Calibration::to_text` llevan esos tamaños; `with_profile` los aplica. Sin calibración, `SCALED` sigue igual.
 - **D3 (niveles relativos):** los niveles del `pool tuner` siguen multiplicando los tamaños, ahora los calibrados: el tuner no cambia.
-- **D4 (anulación a mano):** `RUSTIBITES_GATES` acepta tamaños por etapa (por ejemplo `scaled,sensing=2000`) para medir y para tests; un
-  tamaño puesto a mano gana a la calibración, como hoy.
+- **D4 (anulación a mano):** `RUSTIBITES_GATES` acepta, tras el nombre del modo que ya admite (`ParallelGates::from_mode`: `scaled`,
+  `scaled:<percent>`, `fixed`, `pooled:<level>`, `sleep:<n>`, …), tamaños por etapa separados por comas, por ejemplo
+  `scaled,sensing=2000` o `fixed,sensing=max`, para medir y para tests; `max` es `usize::MAX` (siempre en línea). Un tamaño puesto a mano
+  gana a la calibración, como hoy (`BY_HAND` en `calibrated()`). `from_mode` sin sufijo de tamaños se comporta exactamente como hoy.
 - **D5 (umbral de ganancia, regla de `SPEC-023`):** con la calibración nueva, al menos un 5 % más de ticks/s en un mundo de referencia de
   §3 y ninguna pérdida mayor del 3 % en otro. (El 10 % por etapa de `SPEC-023` no aplica: aquí la etapa que se toca se pasa de pool a
   línea y su ganancia es la suma de varias etapas.)
-- **D6:** sin archivos planos nuevos en la raíz de `src/`; `calibration.rs` (1116 LOC) y `sim.rs` siguen bajo ~3500 LOC.
+- **D6:** sin archivos planos nuevos en la raíz de `src/`; `calibration.rs` (1116 LOC) y `sim.rs` (3223 LOC con sus tests, el 2026-12-19)
+  siguen bajo ~3500 LOC de producción: si el código nuevo no cabe, el paso por etapa va a un archivo propio (`calibration/` o
+  `gates.rs` bajo un directorio que ya exista), no a `sim.rs`.
 
 ## 3. Pruebas
 
@@ -94,7 +125,7 @@ máquina y no se escribe a mano otro tamaño fijo.
 
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Anulación por etapa en `RUSTIBITES_GATES` (D4) y tabla por etapa, en línea frente a pool, en los mundos de referencia | — |
+| 1 | Tabla de referencia **re-medida** tras `SPEC-048`/`049`/`051`; anulación por etapa en `RUSTIBITES_GATES` (D4); comentario de `sorts` al día; decisión de seguir a la etapa 2 según el techo medido | — |
 | 2 | Paso de calibración por etapa (D2), campos nuevos en `MachineProfile` y `Calibration`, aplicación en `with_profile`; tests | — |
 | 3 | Cierre: calibración en esta máquina, tabla antes/después, `PROFILING.md`, índice y changelog | — |
 
@@ -110,5 +141,8 @@ máquina y no se escribe a mano otro tamaño fijo.
 
 ## 6. Registro
 
+- 2026-12-19: auditoría contra `develop` (con `SPEC-048`, `049`, `051` y `052`): las mediciones de §1 son anteriores a `SPEC-051` y `049` y se
+  repiten en la etapa 1; añadidos el recuento de puertas, que solo actúan dentro de un tick del pool, el tope de tiempo de la
+  calibración y la salida «sin cambio» si el techo es pequeño. Aprobada por el usuario; la ejecuta su propia sesión.
 - 2026-12-17: borrador a partir de la auditoría y las mediciones de §1. Orden de trabajo: después de `SPEC-048` y `SPEC-049`, porque las
   dos cambian el coste de etapas que esta calibra (calibrar antes obligaría a repetirla).
