@@ -884,6 +884,8 @@ pub struct SpeciesRegistry {
     cached_span_active_count: usize,
     /// Prunes the world has not applied to its members yet (`removed`, `survivor`).
     merges: Vec<(SpeciesId, SpeciesId)>,
+    /// Records the last recount went through (a probe for the tests of SPEC-052: it must follow the live species, not every species ever).
+    recount_visits: usize,
 }
 
 impl Default for SpeciesRegistry {
@@ -921,6 +923,7 @@ impl SpeciesRegistry {
             cached_span: 0.0,
             cached_span_active_count: usize::MAX,
             merges: Vec::new(),
+            recount_visits: 0,
         }
     }
 
@@ -1763,6 +1766,12 @@ impl SpeciesRegistry {
         before.saturating_sub(self.active.len())
     }
 
+    /// Records the last recount of member counts went through.
+    #[must_use]
+    pub fn recount_visits(&self) -> usize {
+        self.recount_visits
+    }
+
     /// Number of species-log records taken so far (`GlobalLineageManager.nRecords`).
     #[must_use]
     pub fn n_records(&self) -> u64 {
@@ -1798,6 +1807,7 @@ impl SpeciesRegistry {
     where
         F: FnMut(SpeciesId) -> u32,
     {
+        self.recount_visits = self.records.len();
         for record in &mut self.records {
             record.stats.count = count_of(record.id);
         }
