@@ -1,6 +1,6 @@
 # SPEC-049 — CarriedXOrder
 
-- **Estado:** borrador
+- **Estado:** cerrada
 - **Rama:** `perf/spec-049-carried-x-order`
 - **Ítem:** — (petición del usuario: punto 4 tras `SPEC-048`, búsqueda de pares de la física)
 
@@ -74,21 +74,63 @@ mitad de `x-order`.
 
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Contadores de D3 en `bench` y su test; tabla de cuánto repara y se rinde hoy en los mundos de referencia | — |
-| 2 | Orden arrastrado por `tag` que sobrevive a altas y bajas (D4), en serie y en el pool, con sus tests de paridad; D5 si la etapa 1 lo pide | — |
-| 3 | Cierre: tabla antes/después, `PROFILING.md`, índice y changelog | — |
+| 1 | Contadores de D3 en `bench` y su test; tabla de cuánto repara y se rinde hoy en los mundos de referencia | `3db10e4` |
+| 2 | Orden arrastrado por `tag` que sobrevive a altas y bajas (D4), en serie y en el pool, con sus tests de paridad; D5 si la etapa 1 lo pide | `ce62591` |
+| 3 | Cierre: tabla antes/después, `PROFILING.md`, índice y changelog | este commit |
+
+### Resultado de la etapa 1 (2026-12-19, contadores de D3, `--ticks` de §3, máquina sin carga)
+
+| Mundo | Hilos | Reparado | Desde cero: cambió el conjunto | Desde cero: presupuesto | Desde cero: pool |
+|---|---|---|---|---|---|
+| `rich` 2000 + 10000 pellets | 1 | 0 % | 97 % | 3 % | 0 % |
+| `rich` 2000 + 10000 pellets | auto (16) | 0 % | 81 % | 0 % | 19 % |
+| 5000 + 10000 pellets | 1 | 0 % | 99 % | 1 % | 0 % |
+| 5000 + 10000 pellets | auto (16) | 0 % | 100 % | 0 % | 0 % |
+
+La reparación actual no rinde casi nunca: el conjunto de cuerpos cambia en casi todos los ticks (capa de pellets dormidos), así que el
+orden se ordena desde cero. D5 (presupuesto) no hace falta: el presupuesto casi no se agota; el candidato es D4.
+
+### Resultado de la etapa 2 (2026-12-19, `perf`, máquina sin carga, 5 ejecuciones alternas base/nuevo, mediana y rango)
+
+Se implementó D4: el orden arrastrado se guarda por índice de cuerpo junto con el `tag` de cada uno (`order_tags`); cuando cambia el
+conjunto de cuerpos se busca cada `tag` del orden anterior en una tabla de direccionamiento abierto de los cuerpos de este tick, se
+descartan los que salieron, se repara por inserción el resto, se ordenan los que entraron y se mezclan. El orden arrastrado es solo una
+pista: el resultado es siempre el orden total (inicio de la caja por `total_cmp`, empates por índice), el mismo que desde cero. Se cae al
+ordenamiento desde cero si se agota el presupuesto de la reparación o si se conservan menos de la mitad de los cuerpos. La vía del pool
+usa el mismo orden arrastrado (las entradas se construyen en paralelo); su ordenamiento paralelo desde cero queda de respaldo.
+
+| Mundo | Vía | `x-order` base | `x-order` nuevo | Cambio | ticks/s base → nuevo |
+|---|---|---|---|---|---|
+| `rich` 2000 + 10000 pellets | serie (1 hilo) | 0,311 [0,310–0,316] | 0,163 [0,159–0,169] | **−48 %** | 145 → 148 |
+| 5000 + 10000 pellets | serie (1 hilo) | 0,391 [0,387–0,401] | 0,186 [0,182–0,188] | **−52 %** | 120 → 123 |
+| `rich` 2000 + 10000 pellets | pool, barrido forzado (`RUSTIBITES_BROADPHASE=sweep`, 16 / 4 hilos) | 0,392 / 0,365 | 0,280 / 0,258 | **−29 % / −29 %** | 174 → 179 / 181 → 183 |
+| 5000 + 10000 pellets | pool, barrido forzado (16 / 4 hilos) | 0,430 / 0,408 | 0,318 / 0,310 | **−26 % / −24 %** | 199 → 200 / 208 → 215 |
+| ambos | automático (16 hilos), rejilla activa | 0,64–0,67 | 0,62–0,66 | sin cambio | sin cambio |
+
+D2: la ganancia en `x-order` es de 24–52 % (mínimo exigido 10 %) y ningún mundo pierde en el total (los ticks/s suben o quedan dentro
+del ruido, 0–3 %). `broadphase` no cambia. En automático con 16 hilos los mundos de referencia usan la rejilla (`grid_broadphase`,
+fuera de alcance), cuyo tiempo es el que se anota como `x-order`; el barrido y su orden solo corren ahí en ticks sueltos, por eso no
+cambia. El orden arrastrado vale para el barrido en serie y en el pool (mundos pequeños, pocos hilos o `RUSTIBITES_BROADPHASE=sweep`).
+Ya no hace falta D5: tras D4 el presupuesto casi no se agota (0 % en los mundos de referencia).
+
+`state_fingerprint` idéntico antes/después: `rich` 2000 + 10000 pellets, 300 ticks = 10830611088511835643 (1 y 4 hilos con barrido
+forzado, 1 hilo y automático con rejilla); 5000 + 10000 pellets, 200 ticks = 4506715381631885385 (1 y 4 hilos, barrido forzado). El test
+`carried_x_order_is_the_one_from_scratch_through_entries_and_exits` compara tick a tick (60 ticks por configuración) el orden, los
+pares candidatos y las posiciones con un `PhysicsScratch` nuevo, en serie y con pool, con cajas del mismo inicio, altas en índices
+arbitrarios, bajas, cuerpos inactivos o sin colisionador, entrada masiva, vaciado total y repoblado.
 
 ## 5. Criterio de cierre
 
-- [ ] Tests sintéticos de la sección 3 en verde
-- [ ] Pares y `state_fingerprint` idénticos antes/después en serie y en el pool (D1)
-- [ ] Ganancia que cumple D2 (o cierre sin cambio, anotado)
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariantes de `AGENTS.md` auditadas
-- [ ] `docs/PROFILING.md` y `docs/CHANGELOG.md` actualizados
-- [ ] Estado `cerrada` y foco rotado en `docs/specs/README.md`
+- [x] Tests sintéticos de la sección 3 en verde
+- [x] Pares y `state_fingerprint` idénticos antes/después en serie y en el pool (D1)
+- [x] Ganancia que cumple D2 (o cierre sin cambio, anotado)
+- [x] `scripts\check.ps1` exit 0
+- [x] Invariantes de `AGENTS.md` auditadas
+- [x] `docs/PROFILING.md` y `docs/CHANGELOG.md` actualizados
+- [x] Estado `cerrada` y foco rotado en `docs/specs/README.md`
 
 ## 6. Registro
 
 - 2026-12-17: borrador a partir de la auditoría y las mediciones de §1. Depende de `SPEC-048` solo por orden de trabajo (otra etapa de la
   física: no se implementan a la vez).
+- 2026-12-19: aprobada por el usuario y ejecutada entera (etapas 1–3). D4 cumple D2; D5 no hace falta. Cerrada.

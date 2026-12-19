@@ -1368,6 +1368,170 @@ mod tests {
         assert_eq!(x_order_of(&scrambled), sorted_by_hand);
     }
 
+    /// SPEC-049 D3: every sweep is counted once, by how its x order was reached, and the counters do not change the order.
+    #[test]
+    fn x_order_counters_add_up_to_the_ticks() {
+        let config = PhysicsConfig::default();
+        let dt = 1.0 / 30.0;
+        let bodies = lattice(40, 30);
+        let mut counted = PhysicsScratch::new();
+        counted.sweep_only = true;
+        // Tick 1: nothing carried yet (from scratch). Tick 2: same bodies, repaired. Tick 3: one body less (carried through it).
+        step(&mut bodies.clone(), &config, dt, &mut counted);
+        step(&mut bodies.clone(), &config, dt, &mut counted);
+        let mut fewer = bodies.clone();
+        fewer.pop();
+        step(&mut fewer, &config, dt, &mut counted);
+        // Tick 4: the whole x order scrambled: the repair spends its budget.
+        let mut shuffled = fewer.clone();
+        for index in 0..shuffled.len() {
+            shuffled[index].pos.x = ((index * 7919) % shuffled.len()) as f32;
+        }
+        step(&mut shuffled, &config, dt, &mut counted);
+        // Tick 5: on the pool, far from the carried order (budget again).
+        counted.threads = 4;
+        counted.min_bodies = 1;
+        step(&mut bodies.clone(), &config, dt, &mut counted);
+        let order = counted.load.order;
+        assert_eq!(order.ticks(), 5, "{order:?}");
+        assert_eq!(order.repaired, 1, "{order:?}");
+        assert_eq!(order.carried_changed, 1, "{order:?}");
+        assert_eq!(order.scratch_changed, 1, "{order:?}");
+        assert_eq!(order.scratch_budget, 2, "{order:?}");
+        assert_eq!(order.pooled, 1, "{order:?}");
+        // The order itself is the one of the sorted bodies, counters or not.
+        let mut plain = PhysicsScratch::new();
+        plain.sweep_only = true;
+        plain.threads = 4;
+        plain.min_bodies = 1;
+        step(&mut bodies.clone(), &config, dt, &mut plain);
+        assert_eq!(x_order_of(&counted), x_order_of(&plain));
+    }
+
+    /// A small deterministic generator for the world sequences below.
+    struct Lcg(u64);
+    impl Lcg {
+        fn next(&mut self) -> u64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            self.0 >> 33
+        }
+        fn below(&mut self, n: usize) -> usize {
+            (self.next() % n.max(1) as u64) as usize
+        }
+    }
+
+    fn sequence_body(tag: u64, rng: &mut Lcg, coarse: bool) -> PhysicsBody {
+        let mut body = PhysicsBody::new_dynamic(tag, LAYER_PELLETS, 1.0, 1.0);
+        // `coarse` puts the starts on a few columns: many boxes start at exactly the same x.
+        let x = if coarse {
+            (rng.below(12) * 10) as f32
+        } else {
+            rng.below(4000) as f32 * 0.1
+        };
+        body.pos = Vec2::new(x, rng.below(400) as f32 * 0.1);
+        let _ = body.add_collider(Collider::solid(Shape::circle(1.0)));
+        body
+    }
+
+    /// SPEC-049 D1: through ticks where bodies enter at any index, leave, go inactive, lose their colliders, all go and come back in
+    /// a mass, the x order and the candidate pairs the carried order gives are the ones of sorting from scratch, serial and on the pool.
+    #[test]
+    fn carried_x_order_is_the_one_from_scratch_through_entries_and_exits() {
+        let config = PhysicsConfig::default();
+        let dt = 1.0 / 30.0;
+        for (threads, coarse) in [(0usize, false), (4, false), (0, true), (4, true)] {
+            let mut rng = Lcg(0x5EED_0000 + threads as u64);
+            let mut next_tag = 1u64;
+            let mut bodies: Vec<PhysicsBody> = Vec::new();
+            let mut carried = PhysicsScratch::new();
+            carried.sweep_only = true;
+            carried.threads = threads;
+            carried.min_bodies = 1;
+            let mut carried_ticks = 0u64;
+            for tick in 0..60 {
+                match tick {
+                    // Mass entry (more new bodies than old), a total clearing, then a mass entry again.
+                    0 | 31 => {
+                        for _ in 0..600 {
+                            bodies.push(sequence_body(next_tag, &mut rng, coarse));
+                            next_tag += 1;
+                        }
+                    }
+                    20 => {
+                        for _ in 0..1500 {
+                            let at = rng.below(bodies.len() + 1);
+                            bodies.insert(at, sequence_body(next_tag, &mut rng, coarse));
+                            next_tag += 1;
+                        }
+                    }
+                    30 => bodies.clear(),
+                    _ => {
+                        // A few leave, a few enter at random places, a few go inactive or lose their collider, the rest drift.
+                        for _ in 0..rng.below(12) {
+                            if !bodies.is_empty() {
+                                let at = rng.below(bodies.len());
+                                bodies.remove(at);
+                            }
+                        }
+                        for _ in 0..rng.below(12) {
+                            let at = rng.below(bodies.len() + 1);
+                            bodies.insert(at, sequence_body(next_tag, &mut rng, coarse));
+                            next_tag += 1;
+                        }
+                        for _ in 0..rng.below(4) {
+                            if !bodies.is_empty() {
+                                let at = rng.below(bodies.len());
+                                bodies[at].active = !bodies[at].active;
+                            }
+                        }
+                        if tick % 7 == 0 && !bodies.is_empty() {
+                            let at = rng.below(bodies.len());
+                            bodies[at] = PhysicsBody::new_static(next_tag, LAYER_PELLETS);
+                            next_tag += 1;
+                        }
+                        for body in bodies.iter_mut() {
+                            if rng.below(3) == 0 {
+                                body.pos.x += (rng.below(21) as f32 - 10.0) * 0.05;
+                            }
+                        }
+                    }
+                }
+                let mut a = bodies.clone();
+                let mut b = bodies.clone();
+                step(&mut a, &config, dt, &mut carried);
+                let mut fresh = PhysicsScratch::new();
+                fresh.sweep_only = true;
+                fresh.threads = threads;
+                fresh.min_bodies = 1;
+                step(&mut b, &config, dt, &mut fresh);
+                let label = format!("threads={threads} coarse={coarse} tick={tick}");
+                assert_eq!(x_order_of(&carried), x_order_of(&fresh), "{label}");
+                assert_eq!(carried.pairs, fresh.pairs, "{label}");
+                let bits = |bodies: &[PhysicsBody]| -> Vec<(u32, u32)> {
+                    bodies
+                        .iter()
+                        .map(|body| (body.pos.x.to_bits(), body.pos.y.to_bits()))
+                        .collect()
+                };
+                assert_eq!(bits(&a), bits(&b), "{label}");
+                carried_ticks = carried.load.order.ticks();
+            }
+            let order = carried.load.order;
+            // (the tick without any body never reaches the sweep)
+            assert_eq!(carried_ticks, 59, "{order:?}");
+            assert!(
+                order.carried_changed > 20,
+                "threads={threads}: the order was hardly ever carried through changes: {order:?}"
+            );
+            if threads > 0 {
+                assert_eq!(order.pooled, 59, "{order:?}");
+            }
+        }
+    }
+
     /// A bibite holding a maze pellet (a plant of 423,000 u^2 has a collider of radius 364, and in the maze save, with plants at a mass density of 1e35, a mass past the largest
     /// f32): the weld between them is 364 units long, and the holder, which weighs a few units, is the only body of the pair that can move. The weld's anchor used to be the
     /// held body's origin, 364 units from the holder, and the 3 x 3 block that the weld solves (`b2WeldJoint`'s) then has terms of 7,000 and a determinant of 0.02: solved

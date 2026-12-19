@@ -991,6 +991,33 @@ pub struct LoadStats {
     pub largest_island_bodies: u64,
     /// Bodies in the largest island seen.
     pub largest_island: u32,
+    /// How the x order of each sweep was reached (SPEC-049 D3).
+    pub order: OrderStats,
+}
+
+/// Counts of how the x order of the sweep was reached, summed over the ticks (observational only).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OrderStats {
+    /// Ticks whose order was carried from the last tick (same bodies) and repaired.
+    pub repaired: u64,
+    /// Ticks whose order was carried although bodies entered or left the step (leavers dropped, entrants merged in).
+    pub carried_changed: u64,
+    /// Ticks sorted from scratch because too few of the bodies were there before.
+    pub scratch_changed: u64,
+    /// Ticks sorted from scratch because the repair ran out of its budget.
+    pub scratch_budget: u64,
+    /// Ticks whose order was reached on the pool (carried or sorted from scratch there); not part of [`Self::ticks`].
+    pub pooled: u64,
+    /// Swaps of the repairs that finished (the given-up ones are not counted).
+    pub swaps: u64,
+}
+
+impl OrderStats {
+    /// Ticks counted.
+    #[must_use]
+    pub fn ticks(&self) -> u64 {
+        self.repaired + self.carried_changed + self.scratch_changed + self.scratch_budget
+    }
 }
 
 impl LoadStats {
@@ -1014,6 +1041,12 @@ impl LoadStats {
         total.island_bodies += self.island_bodies;
         total.largest_island_bodies += self.largest_island_bodies;
         total.largest_island = total.largest_island.max(self.largest_island);
+        total.order.repaired += self.order.repaired;
+        total.order.scratch_changed += self.order.scratch_changed;
+        total.order.scratch_budget += self.order.scratch_budget;
+        total.order.carried_changed += self.order.carried_changed;
+        total.order.pooled += self.order.pooled;
+        total.order.swaps += self.order.swaps;
         *self = Self::default();
     }
 }

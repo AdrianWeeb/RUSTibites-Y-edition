@@ -1270,6 +1270,19 @@ fn print_phase_table(world: &World) {
             load.largest_island
         );
     }
+    let order = load.order;
+    if order.ticks() > 0 {
+        let counted = order.ticks() as f64;
+        println!(
+            "x-order: {:.1}% repaired, {:.1}% carried through bodies entering or leaving ({:.1} swaps per carried tick); sorted from scratch {:.1}% (too few bodies kept), {:.1}% (budget spent); {:.1}% of the ticks on the pool",
+            order.repaired as f64 / counted * 100.0,
+            order.carried_changed as f64 / counted * 100.0,
+            order.swaps as f64 / (order.repaired + order.carried_changed).max(1) as f64,
+            order.scratch_changed as f64 / counted * 100.0,
+            order.scratch_budget as f64 / counted * 100.0,
+            order.pooled as f64 / counted * 100.0
+        );
+    }
     // Which of the bibites' pass-B turns ran on the worker pool (parallel ticks only).
     let lanes = world.pass_b_lanes();
     let turns = (lanes.light + lanes.heavy).max(1) as f64;

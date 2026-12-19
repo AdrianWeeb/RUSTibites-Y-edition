@@ -162,11 +162,63 @@ pub(super) fn sweep_broadphase(
     // not) or carried from the last tick and repaired - and nothing depends on the history of the order.
     scratch.entries.clear();
     let order_workers = sort_workers(boxes.len(), min_sort);
-    if order_workers > 1 {
+    // The x order carried from the last tick (SPEC-049): kept by the bodies' tags, so it survives bodies entering and leaving the
+    // step. `Some(..)` leaves it in `body_order` (body indices, sorted); `None` means it is to be sorted from scratch.
+    scratch.order_keys.clear();
+    scratch
+        .order_keys
+        .extend(boxes.iter().map(|entry| entry.aabb.min.x));
+    let carry = carry_order(scratch);
+    let carried = carry.is_some();
+    {
+        let order = &mut scratch.load.order;
+        match carry {
+            Some(OrderCarry::Same) => order.repaired += 1,
+            Some(OrderCarry::Changed) => order.carried_changed += 1,
+            None => {}
+        }
+        if order_workers > 1 {
+            order.pooled += 1;
+        }
+    }
+    let boxes = &scratch.body_boxes;
+    if carried {
+        if order_workers > 1 {
+            let min_len =
+                crate::sim::ParallelGates::chunk_len(boxes.len(), min_sort, order_workers, 4);
+            scratch
+                .entries
+                .par_extend(
+                    scratch
+                        .body_order
+                        .par_iter()
+                        .with_min_len(min_len)
+                        .map(|index| {
+                            let entry = &boxes[*index as usize];
+                            BodyEntry {
+                                body: *index,
+                                tag: entry.tag,
+                                layer: entry.layer,
+                                aabb: entry.aabb,
+                            }
+                        }),
+                );
+        } else {
+            scratch
+                .entries
+                .extend(scratch.body_order.iter().map(|index| {
+                    let entry = &boxes[*index as usize];
+                    BodyEntry {
+                        body: *index,
+                        tag: entry.tag,
+                        layer: entry.layer,
+                        aabb: entry.aabb,
+                    }
+                }));
+        }
+    } else if order_workers > 1 {
         // On the pool the order is sorted from scratch as plain integers: the box's start in total order over the body index
-        // (equal starts then go by body index, as the order wants), so a comparison looks nothing up. The carried order (the
-        // serial repair below) is not kept; with the resting-pellet layer on, the number of bodies changes every tick and
-        // the repair gave up and sorted from scratch anyway.
+        // (equal starts then go by body index, as the order wants), so a comparison looks nothing up.
         let min_len = crate::sim::ParallelGates::chunk_len(boxes.len(), min_sort, order_workers, 4);
         let mut keys = std::mem::take(&mut scratch.sort_keys);
         keys.clear();
@@ -199,77 +251,192 @@ pub(super) fn sweep_broadphase(
                     aabb: entry.aabb,
                 }
             }));
-        scratch.sort_keys = keys;
+        // What the next tick carries: the order, by body index.
         scratch.body_order.clear();
-    } else {
-        scratch.order_keys.clear();
         scratch
-            .order_keys
-            .extend(boxes.iter().map(|entry| entry.aabb.min.x));
+            .body_order
+            .extend(keys.iter().map(|key| (*key & 0xFFFF_FFFF) as u32));
+        scratch.sort_keys = keys;
+        remember_order_set(scratch);
+    } else {
         let keys = &scratch.order_keys;
-        let by_x = |a: &u32, b: &u32| {
+        let order = &mut scratch.body_order;
+        order.clear();
+        order.extend((0..boxes.len() as u32).filter(|index| boxes[*index as usize].valid));
+        order.sort_unstable_by(|a, b| {
             keys[*a as usize]
                 .total_cmp(&keys[*b as usize])
                 .then(a.cmp(b))
-        };
-        let order = &mut scratch.body_order;
-        // The carried order holds the bodies whose boxes were valid then: it can be repaired only for the same bodies.
-        // (Elsewhere the order is emptied when it is not kept: its length must still be the number of those bodies.)
-        let same_bodies = scratch.order_valid.len() == boxes.len()
-            && scratch
-                .order_valid
-                .iter()
-                .zip(boxes.iter())
-                .all(|(was, entry)| *was == entry.valid)
-            && order.len() == boxes.iter().filter(|entry| entry.valid).count();
-        let mut sort_from_scratch = !same_bodies;
-        if !sort_from_scratch {
-            // Insertion sort: positions move a little per tick, so this is ~O(n). If the carried order turns out to be far
-            // from sorted (the bodies behind the indices changed) it gives up and sorts from scratch instead of going
-            // quadratic.
-            let mut budget = order.len().saturating_mul(8).saturating_add(1024);
-            'repair: for i in 1..order.len() {
-                let mut j = i;
-                while j > 0 {
-                    if by_x(&order[j - 1], &order[j]) != std::cmp::Ordering::Greater {
-                        break;
-                    }
-                    if budget == 0 {
-                        sort_from_scratch = true;
-                        break 'repair;
-                    }
-                    budget -= 1;
-                    order.swap(j - 1, j);
-                    j -= 1;
-                }
-            }
-        }
-        if sort_from_scratch {
-            order.clear();
-            order.extend((0..boxes.len() as u32).filter(|index| boxes[*index as usize].valid));
-            order.sort_unstable_by(by_x);
-            scratch.order_valid.clear();
-            scratch
-                .order_valid
-                .extend(boxes.iter().map(|entry| entry.valid));
-        }
-        for index in order.iter() {
-            let body_index = *index as usize;
-            let entry = &boxes[body_index];
-            if !entry.valid {
-                continue;
-            }
-            scratch.entries.push(BodyEntry {
-                body: body_index as u32,
+        });
+        scratch.entries.extend(order.iter().map(|index| {
+            let entry = &boxes[*index as usize];
+            BodyEntry {
+                body: *index,
                 tag: entry.tag,
                 layer: entry.layer,
                 aabb: entry.aabb,
-            });
-        }
+            }
+        }));
+        remember_order_set(scratch);
     }
     scratch.clock.lap(Stage::PhysOrder, lap);
     build_broadphase(scratch);
     scratch.clock.lap(Stage::PhysBroadphase, lap);
+}
+
+/// How the x order was carried from the last tick.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum OrderCarry {
+    /// The same bodies as the last tick (by tag): the order only needed repairing.
+    Same,
+    /// Bodies entered or left the step: the leavers were dropped, the entrants sorted and merged in, and the rest repaired.
+    Changed,
+}
+
+/// What the x order carried to the next tick needs to know of this one: which bodies took part, by body index (valid or not, and the
+/// tag of the valid ones).
+fn remember_order_set(scratch: &mut PhysicsScratch) {
+    scratch.order_valid.clear();
+    scratch.order_tags.clear();
+    for entry in &scratch.body_boxes {
+        scratch.order_valid.push(entry.valid);
+        scratch
+            .order_tags
+            .push(if entry.valid { entry.tag } else { 0 });
+    }
+}
+
+/// Insertion sort of `order` (body indices) by `by_x`: positions move a little per tick, so this is about O(n). Returns the swaps it
+/// made, or `None` if the order is so far from sorted that it spent its budget (the caller sorts from scratch instead of going
+/// quadratic).
+fn repair_order(order: &mut [u32], by_x: impl Fn(&u32, &u32) -> std::cmp::Ordering) -> Option<u64> {
+    let mut budget = order.len().saturating_mul(8).saturating_add(1024);
+    let mut swaps = 0u64;
+    for i in 1..order.len() {
+        let mut j = i;
+        while j > 0 {
+            if by_x(&order[j - 1], &order[j]) != std::cmp::Ordering::Greater {
+                break;
+            }
+            if budget == 0 {
+                return None;
+            }
+            budget -= 1;
+            swaps += 1;
+            order.swap(j - 1, j);
+            j -= 1;
+        }
+    }
+    Some(swaps)
+}
+
+/// The x order of this tick from the one of the last (SPEC-049 D4), left in `scratch.body_order` (body indices, in the order of
+/// "box start by `total_cmp`, equal starts by body index"). The carried order is only a hint: the result is a total order of the bodies
+/// of this tick whatever the hint was, so it is the one sorting from scratch gives. `None` when the hint is too far off to pay
+/// (the repair spent its budget, or fewer than half of the bodies were there before): the caller sorts from scratch and
+/// remembers it. `scratch.order_keys` must hold the boxes' start x.
+fn carry_order(scratch: &mut PhysicsScratch) -> Option<OrderCarry> {
+    let boxes = &scratch.body_boxes;
+    let keys = &scratch.order_keys;
+    let by_x = |a: &u32, b: &u32| {
+        keys[*a as usize]
+            .total_cmp(&keys[*b as usize])
+            .then(a.cmp(b))
+    };
+    let valid_count = boxes.iter().filter(|entry| entry.valid).count();
+    let same_bodies = scratch.order_valid.len() == boxes.len()
+        && scratch.body_order.len() == valid_count
+        && scratch
+            .order_valid
+            .iter()
+            .zip(scratch.order_tags.iter())
+            .zip(boxes.iter())
+            .all(|((was, tag), entry)| *was == entry.valid && (!entry.valid || *tag == entry.tag));
+    if same_bodies {
+        let Some(swaps) = repair_order(&mut scratch.body_order, by_x) else {
+            scratch.load.order.scratch_budget += 1;
+            return None;
+        };
+        scratch.load.order.swaps += swaps;
+        return Some(OrderCarry::Same);
+    }
+    if scratch.body_order.len() * 2 < valid_count {
+        scratch.load.order.scratch_changed += 1;
+        return None;
+    }
+    // The bodies of this tick by tag (open addressing; a slot holds a body index, found by its box's tag).
+    let bits = (valid_count * 2)
+        .next_power_of_two()
+        .max(16)
+        .trailing_zeros();
+    let slot_of = |tag: u64| (tag.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - bits)) as usize;
+    let mask = (1usize << bits) - 1;
+    let table = &mut scratch.order_table;
+    table.clear();
+    table.resize(1usize << bits, u32::MAX);
+    for (index, entry) in boxes.iter().enumerate() {
+        if entry.valid {
+            let mut slot = slot_of(entry.tag);
+            while table[slot] != u32::MAX {
+                slot = (slot + 1) & mask;
+            }
+            table[slot] = index as u32;
+        }
+    }
+    // The carried order, with the leavers dropped and the survivors at their new body indices.
+    let placed = &mut scratch.order_placed;
+    placed.clear();
+    placed.resize(boxes.len(), false);
+    let survivors = &mut scratch.order_next;
+    survivors.clear();
+    for old in scratch.body_order.iter() {
+        let Some(tag) = scratch.order_tags.get(*old as usize).copied() else {
+            continue;
+        };
+        let mut slot = slot_of(tag);
+        while table[slot] != u32::MAX {
+            let index = table[slot] as usize;
+            if boxes[index].tag == tag && !placed[index] {
+                placed[index] = true;
+                survivors.push(index as u32);
+                break;
+            }
+            slot = (slot + 1) & mask;
+        }
+    }
+    if survivors.len() * 2 < valid_count {
+        scratch.load.order.scratch_changed += 1;
+        return None;
+    }
+    let Some(swaps) = repair_order(survivors, by_x) else {
+        scratch.load.order.scratch_budget += 1;
+        return None;
+    };
+    scratch.load.order.swaps += swaps;
+    // The entrants, sorted, merged into the survivors.
+    let entrants = &mut scratch.order_new;
+    entrants.clear();
+    entrants.extend(
+        (0..boxes.len() as u32)
+            .filter(|index| boxes[*index as usize].valid && !placed[*index as usize]),
+    );
+    entrants.sort_unstable_by(by_x);
+    let order = &mut scratch.body_order;
+    order.clear();
+    let (mut a, mut b) = (0, 0);
+    while a < survivors.len() && b < entrants.len() {
+        if by_x(&survivors[a], &entrants[b]) == std::cmp::Ordering::Less {
+            order.push(survivors[a]);
+            a += 1;
+        } else {
+            order.push(entrants[b]);
+            b += 1;
+        }
+    }
+    order.extend_from_slice(&survivors[a..]);
+    order.extend_from_slice(&entrants[b..]);
+    remember_order_set(scratch);
+    Some(OrderCarry::Changed)
 }
 
 /// The grid broadphase and the sweep give the same candidate pairs; this says from how many bodies the step asks the grid first.

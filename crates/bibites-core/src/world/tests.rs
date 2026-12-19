@@ -5241,7 +5241,12 @@ mod tests {
             stats.largest_island_bodies >= u64::from(stats.largest_island),
             "{stats:?}"
         );
-        assert_eq!(stats, run(4).load_stats());
+        // (The x-order counters say how the broadphase got there - grid or sweep, pool or not - so they do depend on the threads.)
+        let without_order = |stats: crate::sim::LoadStats| crate::sim::LoadStats {
+            order: crate::sim::OrderStats::default(),
+            ..stats
+        };
+        assert_eq!(without_order(stats), without_order(run(4).load_stats()));
     }
 
     #[test]
