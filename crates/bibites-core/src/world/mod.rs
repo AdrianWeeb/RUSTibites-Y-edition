@@ -1097,6 +1097,7 @@ impl World {
 
 mod fov;
 mod io_surface;
+mod pool_init;
 mod spatial;
 mod spawner;
 mod step;
@@ -1105,5 +1106,6 @@ mod tests;
 
 pub(crate) use fov::*;
 pub use io_surface::*;
+pub use pool_init::install_global_pool;
 pub use spatial::*;
 pub use step::random_inside_unit_circle;

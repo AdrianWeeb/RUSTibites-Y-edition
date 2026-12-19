@@ -801,7 +801,10 @@ pub(super) fn run_window(
         if load_user_settings().flag("Fullscreen") {
             miniquad::window::set_fullscreen(true);
         }
+        let mut frame_clock = crate::pacing::FrameClock::default();
         loop {
+            // SPEC-051: every iteration (menus too) is timed on the monotonic clock, not on macroquad's wall-clock difference.
+            let lap_dt = frame_clock.lap() as f32;
             // The text keys' presses of this frame, with the system's auto-repeat.
             key_repeat::begin_frame();
             // The ticks of the last frame ran beside its drawing (`tick_overlap`): the world is home before anything reads it.
@@ -1361,7 +1364,7 @@ pub(super) fn run_window(
                 next_frame().await;
                 continue;
             }
-            let frame_dt = get_frame_time();
+            let frame_dt = lap_dt;
             world_frames += 1;
             // The animated shaders (a radiation tower's area) run on the game's `Time.time`: the window's clock.
             render::set_effect_time(get_time() as f32);
