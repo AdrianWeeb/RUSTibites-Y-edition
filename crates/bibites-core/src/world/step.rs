@@ -906,6 +906,7 @@ impl World {
         };
         let mut by_id: Vec<u32> = Vec::new();
         let mut wild: std::collections::BTreeMap<u32, u32> = std::collections::BTreeMap::new();
+        let mut present: Vec<crate::ids::SpeciesId> = Vec::new();
         let limit = live.len().saturating_mul(4).saturating_add(4096);
         for species in &live {
             let at = species.value() as usize;
@@ -914,11 +915,19 @@ impl World {
                     by_id.resize(at + 1, 0);
                 }
                 by_id[at] += 1;
+                if by_id[at] == 1 {
+                    present.push(*species);
+                }
             } else {
-                *wild.entry(species.value()).or_default() += 1;
+                let members = wild.entry(species.value()).or_default();
+                *members += 1;
+                if *members == 1 {
+                    present.push(*species);
+                }
             }
         }
-        self.species.reconcile_counts_with(|species| {
+        // Only the species that have (or just had) members are visited: a world that ran for hours holds thousands of extinct ones.
+        self.species.reconcile_counts_sparse(&present, |species| {
             let at = species.value() as usize;
             if at < by_id.len() {
                 by_id[at]
