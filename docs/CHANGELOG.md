@@ -13,6 +13,8 @@ Una sección por hito, con sus specs y hashes. Método: `AGENTS.md`.
 
 ## Rendimiento
 
+- **Integración (2026-12-19):** `SPEC-048`, `SPEC-051` y `SPEC-052` integradas en `develop` (merges `d95da09`, `3e74a0c`, `04b7a54`); `scripts\check.ps1` exit 0. Siguiente: `SPEC-049`, luego `SPEC-050`.
+
 - **SPEC-048 PhysicsBridgeAndIslandCost (cerrada, sin cambio de comportamiento):** diez temporizadores anidados nuevos en `bench` y en el log (`held/egg-bodies|promote|welds` dentro de `build-eggs+held`; `solve/setup|islands|merge` dentro de `solve`; `after/bibites|pellets|eggs|contacts` dentro de `bridge-after`; `Stage::parent`). Medido en Murfus a 1 hilo: `solve` 0,85 ms = setup 0,16 + islas 0,49 + merge 0,06; ~1 µs por isla, menos que lo que cuesta repartirla en el pool. Dos candidatos de D4 (búsqueda binaria en lugar de `pellet_body_offset`; reutilizar los buffers de `fine_steps`) no dan ≥10 % y se descartan (D2, como `SPEC-029`); `state_fingerprint` idéntico en los mundos de referencia, serie y pool. Commits `708ceac` (etapa 1) y `97ff161` (etapa 2).
 
 - **SPEC-052 LongRunTpsDecay (cerrada):** el coste por tick ya no crece con las especies extintas acumuladas en ejecuciones largas (20/50 h de mundo). El recuento de miembros por especie, que corría en cada tick sobre todas las especies jamás registradas, visita solo las que tienen o tuvieron miembros; `SpeciesRegistry::get` usa un índice por id; el registro de estadísticas y la poda del árbol dejan de buscar linealmente. Bit a bit igual (oráculo del recuento completo en los tests del mundo). Etapas: `dc3bda3` (sonda y test), `34f59cf` (índice y recuento disperso), `c23eed5` (log y poda). Sin medición de tps real; el historial `infinite` de los logs se mantiene como en vanilla.
