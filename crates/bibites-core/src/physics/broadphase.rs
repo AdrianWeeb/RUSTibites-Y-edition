@@ -201,6 +201,7 @@ pub(super) fn sweep_broadphase(
             }));
         scratch.sort_keys = keys;
         scratch.body_order.clear();
+        scratch.load.order.scratch_pool += 1;
     } else {
         scratch.order_keys.clear();
         scratch
@@ -223,6 +224,8 @@ pub(super) fn sweep_broadphase(
                 .all(|(was, entry)| *was == entry.valid)
             && order.len() == boxes.iter().filter(|entry| entry.valid).count();
         let mut sort_from_scratch = !same_bodies;
+        let mut gave_up = false;
+        let mut swaps = 0u64;
         if !sort_from_scratch {
             // Insertion sort: positions move a little per tick, so this is ~O(n). If the carried order turns out to be far
             // from sorted (the bodies behind the indices changed) it gives up and sorts from scratch instead of going
@@ -236,13 +239,24 @@ pub(super) fn sweep_broadphase(
                     }
                     if budget == 0 {
                         sort_from_scratch = true;
+                        gave_up = true;
                         break 'repair;
                     }
                     budget -= 1;
+                    swaps += 1;
                     order.swap(j - 1, j);
                     j -= 1;
                 }
             }
+        }
+        let load = &mut scratch.load.order;
+        if !sort_from_scratch {
+            load.repaired += 1;
+            load.swaps += swaps;
+        } else if gave_up {
+            load.scratch_budget += 1;
+        } else {
+            load.scratch_changed += 1;
         }
         if sort_from_scratch {
             order.clear();

@@ -1,6 +1,6 @@
 # SPEC-049 — CarriedXOrder
 
-- **Estado:** borrador
+- **Estado:** en curso
 - **Rama:** `perf/spec-049-carried-x-order`
 - **Ítem:** — (petición del usuario: punto 4 tras `SPEC-048`, búsqueda de pares de la física)
 
@@ -74,9 +74,21 @@ mitad de `x-order`.
 
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | Contadores de D3 en `bench` y su test; tabla de cuánto repara y se rinde hoy en los mundos de referencia | — |
+| 1 | Contadores de D3 en `bench` y su test; tabla de cuánto repara y se rinde hoy en los mundos de referencia | etapa 1 |
 | 2 | Orden arrastrado por `tag` que sobrevive a altas y bajas (D4), en serie y en el pool, con sus tests de paridad; D5 si la etapa 1 lo pide | — |
 | 3 | Cierre: tabla antes/después, `PROFILING.md`, índice y changelog | — |
+
+### Resultado de la etapa 1 (2026-12-19, contadores de D3, `--ticks` de §3, máquina sin carga)
+
+| Mundo | Hilos | Reparado | Desde cero: cambió el conjunto | Desde cero: presupuesto | Desde cero: pool |
+|---|---|---|---|---|---|
+| `rich` 2000 + 10000 pellets | 1 | 0 % | 97 % | 3 % | 0 % |
+| `rich` 2000 + 10000 pellets | auto (16) | 0 % | 81 % | 0 % | 19 % |
+| 5000 + 10000 pellets | 1 | 0 % | 99 % | 1 % | 0 % |
+| 5000 + 10000 pellets | auto (16) | 0 % | 100 % | 0 % | 0 % |
+
+La reparación actual no rinde casi nunca: el conjunto de cuerpos cambia en casi todos los ticks (capa de pellets dormidos), así que el
+orden se ordena desde cero. D5 (presupuesto) no hace falta: el presupuesto casi no se agota; el candidato es D4.
 
 ## 5. Criterio de cierre
 

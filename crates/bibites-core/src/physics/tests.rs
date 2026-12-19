@@ -1368,6 +1368,45 @@ mod tests {
         assert_eq!(x_order_of(&scrambled), sorted_by_hand);
     }
 
+    /// SPEC-049 D3: every sweep is counted once, by how its x order was reached, and the counters do not change the order.
+    #[test]
+    fn x_order_counters_add_up_to_the_ticks() {
+        let config = PhysicsConfig::default();
+        let dt = 1.0 / 30.0;
+        let bodies = lattice(40, 30);
+        let mut counted = PhysicsScratch::new();
+        counted.sweep_only = true;
+        // Tick 1: nothing carried (from scratch, the set of bodies changed). Tick 2: same bodies, repaired. Tick 3: one body less.
+        step(&mut bodies.clone(), &config, dt, &mut counted);
+        step(&mut bodies.clone(), &config, dt, &mut counted);
+        let mut fewer = bodies.clone();
+        fewer.pop();
+        step(&mut fewer, &config, dt, &mut counted);
+        // Tick 4: the whole x order scrambled: the repair spends its budget.
+        let mut shuffled = fewer.clone();
+        for index in 0..shuffled.len() {
+            shuffled[index].pos.x = ((index * 7919) % shuffled.len()) as f32;
+        }
+        step(&mut shuffled, &config, dt, &mut counted);
+        // Tick 5: on the pool.
+        counted.threads = 4;
+        counted.min_bodies = 1;
+        step(&mut bodies.clone(), &config, dt, &mut counted);
+        let order = counted.load.order;
+        assert_eq!(order.ticks(), 5, "{order:?}");
+        assert_eq!(order.repaired, 1, "{order:?}");
+        assert_eq!(order.scratch_changed, 2, "{order:?}");
+        assert_eq!(order.scratch_budget, 1, "{order:?}");
+        assert_eq!(order.scratch_pool, 1, "{order:?}");
+        // The order itself is the one of the sorted bodies, counters or not.
+        let mut plain = PhysicsScratch::new();
+        plain.sweep_only = true;
+        plain.threads = 4;
+        plain.min_bodies = 1;
+        step(&mut bodies.clone(), &config, dt, &mut plain);
+        assert_eq!(x_order_of(&counted), x_order_of(&plain));
+    }
+
     /// A bibite holding a maze pellet (a plant of 423,000 u^2 has a collider of radius 364, and in the maze save, with plants at a mass density of 1e35, a mass past the largest
     /// f32): the weld between them is 364 units long, and the holder, which weighs a few units, is the only body of the pair that can move. The weld's anchor used to be the
     /// held body's origin, 364 units from the holder, and the 3 x 3 block that the weld solves (`b2WeldJoint`'s) then has terms of 7,000 and a determinant of 0.02: solved
