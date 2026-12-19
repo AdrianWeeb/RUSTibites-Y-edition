@@ -1547,8 +1547,17 @@ pub struct PhysicsScratch {
     /// Which boxes were valid when `body_order` was made: the order holds those only, so a box that became valid since (a body
     /// back in the step, SPEC-041 etapa 5) means sorting from scratch.
     order_valid: Vec<bool>,
-    /// The boxes' minimum x by body index (the serial x order's sort keys).
+    /// The tag of every body that took part when `body_order` was made, by body index (0 for those that did not): the carried order
+    /// finds its bodies again by tag when bodies enter or leave the step (SPEC-049).
+    order_tags: Vec<u64>,
+    /// The boxes' minimum x by body index (the x order's sort keys).
     order_keys: Vec<f32>,
+    /// The carried order's scratch: the bodies of the step by tag (open addressing), the ones already found, the survivors in
+    /// carried order and the entrants.
+    order_table: Vec<u32>,
+    order_placed: Vec<bool>,
+    order_next: Vec<u32>,
+    order_new: Vec<u32>,
     /// `(minimum x in total order << 32) | body index` for the bodies that take part: the pooled x order sorts these.
     sort_keys: Vec<u64>,
     /// The boxes of `entries` by field, for the sweep.
@@ -1641,6 +1650,11 @@ impl PhysicsScratch {
             body_order: Vec::new(),
             order_valid: Vec::new(),
             order_keys: Vec::new(),
+            order_tags: Vec::new(),
+            order_table: Vec::new(),
+            order_placed: Vec::new(),
+            order_next: Vec::new(),
+            order_new: Vec::new(),
             sort_keys: Vec::new(),
             sweep_columns: SweepColumns::default(),
             known_boxes: 0,

@@ -75,7 +75,7 @@ mitad de `x-order`.
 | Etapa | Descripción | Commit |
 |---|---|---|
 | 1 | Contadores de D3 en `bench` y su test; tabla de cuánto repara y se rinde hoy en los mundos de referencia | etapa 1 |
-| 2 | Orden arrastrado por `tag` que sobrevive a altas y bajas (D4), en serie y en el pool, con sus tests de paridad; D5 si la etapa 1 lo pide | — |
+| 2 | Orden arrastrado por `tag` que sobrevive a altas y bajas (D4), en serie y en el pool, con sus tests de paridad; D5 si la etapa 1 lo pide | etapa 2 |
 | 3 | Cierre: tabla antes/después, `PROFILING.md`, índice y changelog | — |
 
 ### Resultado de la etapa 1 (2026-12-19, contadores de D3, `--ticks` de §3, máquina sin carga)
