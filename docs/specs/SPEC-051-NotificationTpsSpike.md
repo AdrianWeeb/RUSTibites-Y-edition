@@ -34,7 +34,7 @@ El reporte indica el síntoma; la causa concreta por el código es la asimetría
 ## 4. Etapas
 | Etapa | Descripción | Commit |
 |---|---|---|
-| 1 | **Pool de rayon con los mismos permisos que su hilo.** Construir el pool global con `start_handler` → `prefer_fast_cores()` (D3, D4), en el arranque de la ventana y del CLI. Con sus tests | — |
+| 1 | **Pool de rayon con los mismos permisos que su hilo.** Construir el pool global con `start_handler` → `prefer_fast_cores()` (D3, D4), en el arranque de la ventana (el CLI y sus benches quedan como están, para que las cifras históricas sigan siendo comparables). Con sus tests | — |
 | 2 | **Defensa del reloj.** `Instant` para el cuadro, `frame_dt` anómalo sin deuda, deuda en segundos simulados, `tps` con `max(sello, real)` (D6). Con sus tests | — |
 | 3 | Cierre: registro, changelog, índice y foco | — |
 

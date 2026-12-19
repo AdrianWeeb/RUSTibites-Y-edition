@@ -2450,6 +2450,50 @@ mod tests {
         );
     }
 
+    /// SPEC-051 D1: a pool whose threads run a start hook (the OS request for fast cores) computes what the default pool computes.
+    #[test]
+    fn a_pool_with_a_start_hook_leaves_the_world_bit_identical() {
+        use crate::brain::Brain;
+        use crate::genome::{Genome, GenomeMeta};
+        use crate::settings::{BibiteSpawn as SettingsSpawn, SpawnType};
+
+        fn run(pool: &rayon::ThreadPool) -> u64 {
+            let mut world =
+                World::new(default_settings(), scenario_with_zone_group(), 77).expect("world");
+            world.seed_scenario_world();
+            world.set_templates(vec![TemplateSource::new(
+                "starter",
+                Genome::starter(),
+                GenomeMeta::default(),
+                Brain::starter(),
+            )]);
+            world.bibite_spawns = vec![SettingsSpawn {
+                path: "starter".to_owned(),
+                minimum: 40,
+                spawn_type: SpawnType::Continuous,
+                ..SettingsSpawn::game_defaults()
+            }];
+            world.start_fresh_scenario_spawner();
+            world.set_threads(4);
+            pool.install(|| {
+                for _ in 0..300 {
+                    world.tick();
+                }
+            });
+            crate::sim::state_fingerprint(&world)
+        }
+
+        let plain = rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap();
+        let hooked = rayon::ThreadPoolBuilder::new()
+            .num_threads(4)
+            .start_handler(|_| {
+                std::hint::black_box(());
+            })
+            .build()
+            .unwrap();
+        assert_eq!(run(&plain), run(&hooked));
+    }
+
     #[test]
     #[ignore = "very long chunked resume (100k ticks); run manually"]
     fn checkpoint_100k_chunked_resume_matches_single_run() {

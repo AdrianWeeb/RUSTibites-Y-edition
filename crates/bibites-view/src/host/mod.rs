@@ -550,6 +550,10 @@ pub fn run_main() {
 }
 
 fn run() -> Result<(), String> {
+    // SPEC-051: the pool that runs the ticks' parallel work asks for fast cores like the thread that hands it the batches.
+    bibites_core::world::install_global_pool(|| {
+        let _ = bibites_sysprobe::prefer_fast_cores();
+    });
     // Read the installed game's preferences (registry) while the assets load.
     bibites_io::prefs::GamePrefs::prefetch();
     // The title menu's gallery shows the unlocks of this port too.
