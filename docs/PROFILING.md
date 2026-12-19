@@ -313,6 +313,13 @@ task's scope is only `tools/profiling/` + this document.
 
 ## Current hotspots (as of the last audit)
 
+- **Carried x order (SPEC-049, `bench` 2000 bibites + 10000 pellets `rich` / 5000 + 10000, ms/tick of
+  `x-order`):** the sweep keeps the order of the last tick by body tag, so bodies entering and leaving the step
+  (resting pellets waking and sleeping, births, deaths) no longer force a sort from scratch: 1 thread 0.311 -> 0.163
+  and 0.391 -> 0.186; pooled sweep (`RUSTIBITES_BROADPHASE=sweep`) 0.39 -> 0.28 and 0.43 -> 0.32. With 16 threads
+  the reference worlds go through the grid broadphase, whose time is what `x-order` shows there (unchanged). `bench`
+  prints a line `x-order: ...% repaired, ...% carried through bodies entering or leaving, sorted from scratch ...`
+  (`LoadStats::order`). `state_fingerprint` is the same before and after.
 - **Physics bridge and islands (SPEC-048, Murfus save, 1 thread, ms/tick):**
   `solve` 0.85 = `solve/setup` 0.16 + `solve/islands` 0.49 + `solve/merge` 0.06
   (+0.11 before `fine_steps`); `build-eggs+held` 0.25 = `held/promote` 0.14 +
