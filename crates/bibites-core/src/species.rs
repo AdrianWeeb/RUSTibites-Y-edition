@@ -1956,30 +1956,35 @@ impl SpeciesRegistry {
         // of this log (the registry's own `stats.energy` is never kept up by the world, so summing it left `maxEnergy` at 0 in every
         // saved world - and the game's lineage mesh divides by it: its shapes came out as NaN).
         let active: std::collections::HashSet<SpeciesId> = self.active.iter().copied().collect();
+        // The first sample of each species, as the linear search used to find it.
+        let mut sample_of: std::collections::HashMap<SpeciesId, &SpeciesDataPoint> =
+            std::collections::HashMap::with_capacity(samples.len());
+        for (id, point) in samples {
+            sample_of.entry(*id).or_insert(point);
+        }
         let total_energy: f32 = self
             .records
             .iter()
             .filter(|record| active.contains(&record.id))
             .map(|record| {
-                samples
-                    .iter()
-                    .find(|(id, _)| *id == record.id)
-                    .map_or(record.stats.energy, |(_, point)| point.energy)
+                sample_of
+                    .get(&record.id)
+                    .map_or(record.stats.energy, |point| point.energy)
             })
             .sum();
         self.max_count = self.max_count.max(total_count as f32);
         self.max_energy = self.max_energy.max(total_energy);
         for record in &mut self.records {
-            let point = samples.iter().find(|(id, _)| *id == record.id).map_or_else(
+            let point = sample_of.get(&record.id).map_or_else(
                 || SpeciesDataPoint::from_counts(record.stats.count, record.stats.energy),
-                |(_, point)| *point,
+                |point| **point,
             );
             record.stats.log.push(point);
         }
         // `LogSpeciesInfo` order: tree cleanup first (extinct species are still
         // in `activeSpecies`), then drop the empty ones.
         self.species_tree_cleanup();
-        let empty: Vec<SpeciesId> = self
+        let empty: std::collections::HashSet<SpeciesId> = self
             .active
             .iter()
             .copied()
@@ -1996,8 +2001,9 @@ impl SpeciesRegistry {
         let limit = self.prune_point_limit.max(1) as u32;
         let mut to_prune: Vec<SpeciesId> = Vec::new();
         let mut kept: Vec<SpeciesId> = Vec::new();
+        let active: std::collections::HashSet<SpeciesId> = self.active.iter().copied().collect();
         for record in &self.records {
-            if self.active.contains(&record.id) || record.stats.n_points_present() > limit {
+            if active.contains(&record.id) || record.stats.n_points_present() > limit {
                 continue;
             }
             if record.absolute_keep() {
@@ -4105,6 +4111,33 @@ mod long_run {
         assert!(worst_visits <= 64, "worst recount visited {worst_visits}");
         let a: Vec<u32> = registry.records().iter().map(|r| r.stats.count).collect();
         assert_eq!(a.iter().filter(|c| **c > 0).count(), 20.min(a.len()));
+    }
+
+    #[test]
+    fn the_log_uses_the_first_sample_of_a_species_among_thousands() {
+        let (genome, brain) = pair();
+        let mut registry = SpeciesRegistry::new();
+        let ids: Vec<SpeciesId> = (0..2_000)
+            .map(|n| {
+                registry.add_template_species(&format!("Zz{n} zzspecies"), "", &genome, &brain)
+            })
+            .collect();
+        let sample = |count: u16, energy: f32| SpeciesDataPoint {
+            count,
+            energy,
+            ..SpeciesDataPoint::default()
+        };
+        // Species 5 appears twice: the first sample wins, as the linear search found it. The others log from their counts.
+        let samples = vec![
+            (ids[5], sample(3, 30.0)),
+            (ids[9], sample(1, 10.0)),
+            (ids[5], sample(8, 80.0)),
+        ];
+        registry.log_stats_with(&samples);
+        let newest = |id: SpeciesId| registry.get(id).expect("species").stats.log.point(0, 0);
+        assert_eq!((newest(ids[5]).count, newest(ids[5]).energy), (3, 30.0));
+        assert_eq!(newest(ids[9]).count, 1);
+        assert_eq!(newest(ids[100]), SpeciesDataPoint::default());
     }
 
     #[test]
