@@ -2076,6 +2076,54 @@ mod trigger_completeness_tests {
         }
     }
 
+    /// SPEC-048 D3: the stages that split `solve` (setup, islands, merge) are timed when the islands run, and they add up to at most the
+    /// whole stage.
+    #[test]
+    fn the_solve_stage_is_split_into_setup_islands_and_merge() {
+        use crate::sim::Stage;
+        for (threads, fine_steps) in [(1, 1), (1, 10), (4, 10)] {
+            let mut bodies = build_world(600, 1200, 220.0);
+            let config = PhysicsConfig {
+                fine_steps,
+                ..PhysicsConfig::default()
+            };
+            let mut scratch = PhysicsScratch::new();
+            scratch.threads = threads;
+            scratch.min_island_bodies = 1;
+            scratch.min_island_constraints = 1;
+            for _ in 0..4 {
+                // (A weld puts the one-step solver in island mode too.)
+                scratch.add_weld(WeldDef {
+                    holder: 0,
+                    held: 1,
+                    anchor: bodies[1].pos - bodies[0].pos,
+                    angle: 0.0,
+                    break_force: 0.0,
+                });
+                step(&mut bodies, &config, 1.0 / 30.0, &mut scratch);
+            }
+            let nanos = scratch.clock.nanos;
+            let parts = [
+                Stage::PhysSolveSetup,
+                Stage::PhysSolveIslands,
+                Stage::PhysSolveMerge,
+            ];
+            let mut total = 0u64;
+            for part in parts {
+                assert!(
+                    nanos[part as usize] > 0,
+                    "threads {threads}, fine steps {fine_steps}: {} was not timed",
+                    part.name()
+                );
+                total += nanos[part as usize];
+            }
+            assert!(
+                total <= nanos[Stage::PhysSolve as usize],
+                "threads {threads}, fine steps {fine_steps}: the parts of solve add up to more than it"
+            );
+        }
+    }
+
     #[test]
     fn dense_cluster_pair_count_is_bounded() {
         for (bibites, pellets, bound) in [(2000usize, 4000usize, 40_000usize), (4000, 8000, 60_000)]

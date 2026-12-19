@@ -1230,7 +1230,7 @@ fn print_phase_table(world: &World) {
             .filter(|stage| stage.phase() == phase)
         {
             println!(
-                "  {:<16} {:>10.3} {:>7.1}%  of {}",
+                "  {:<18} {:>10.3} {:>7.1}%  of {}",
                 stage.name(),
                 timings.mean_stage_nanos(stage) / 1e6,
                 timings.stage_nanos[stage as usize] as f64 / phase_nanos * 100.0,

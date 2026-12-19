@@ -313,6 +313,14 @@ task's scope is only `tools/profiling/` + this document.
 
 ## Current hotspots (as of the last audit)
 
+- **Physics bridge and islands (SPEC-048, Murfus save, 1 thread, ms/tick):**
+  `solve` 0.85 = `solve/setup` 0.16 + `solve/islands` 0.49 + `solve/merge` 0.06
+  (+0.11 before `fine_steps`); `build-eggs+held` 0.25 = `held/promote` 0.14 +
+  `held/welds` 0.09; `bridge-after` 0.19 = `after/bibites` 0.15 + the rest. Islands
+  cost ~1 µs each (453 per pass, largest 5 bodies): forcing the pool
+  (`RUSTIBITES_GATES=fixed`) makes `solve/islands` 0.65 instead of 0.49, so the
+  remaining cost is not spread by finer splitting. The nested stages are
+  parts of their parent (never add them to it); `Stage::parent` tells which.
 - **physics + body = ~85–90%** of the tick at every measured population; within
   them the known candidates are the per-record organ loop (body) and the
   broadphase/narrowphase (physics). Phase tables cannot split inside a section —

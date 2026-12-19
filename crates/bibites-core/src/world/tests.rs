@@ -5189,6 +5189,89 @@ mod tests {
         assert_eq!(world.load_stats(), crate::sim::LoadStats::default());
     }
 
+    const PINNED_BRIDGE_FINGERPRINT: u64 = 17_432_946_795_432_055_399;
+
+    /// SPEC-048 D3: the stages that split `build-eggs+held`, `solve` and `bridge-after` are timed, and what they add up to is at most the
+    /// stage they split (they are laps of the same run, started inside it).
+    #[test]
+    fn nested_physics_stages_are_timed_and_add_up_to_at_most_their_parent() {
+        use crate::sim::Stage;
+        let mut world = packed_world(400, 90.0);
+        world.run(30);
+        let timings = world.phase_timings();
+        for stage in [
+            Stage::PhysPromote,
+            Stage::PhysWelds,
+            Stage::PhysAfterBibites,
+            Stage::PhysAfterPellets,
+            Stage::PhysAfterContacts,
+        ] {
+            assert!(
+                timings.stage_nanos[stage as usize] > 0,
+                "{} was not timed: {:?}",
+                stage.name(),
+                timings.stage_nanos
+            );
+        }
+        for parent in Stage::ALL {
+            let parts: u64 = Stage::ALL
+                .into_iter()
+                .filter(|stage| stage.parent() == Some(parent))
+                .map(|stage| timings.stage_nanos[stage as usize])
+                .sum();
+            assert!(
+                parts <= timings.stage_nanos[parent as usize],
+                "the parts of {} add up to more than it",
+                parent.name()
+            );
+        }
+        for stage in Stage::ALL {
+            if let Some(parent) = stage.parent() {
+                assert_eq!(parent.phase(), stage.phase(), "{}", stage.name());
+                assert!(parent.parent().is_none(), "{}", stage.name());
+            }
+        }
+    }
+
+    /// SPEC-048 D1: a world with eggs, bibites that hold things and sleeping corpses ends every tick in the same state serial and on the pool,
+    /// and in the state the bridge made before SPEC-048 touched it (the fingerprint was fixed from the code of `develop`).
+    #[test]
+    fn bridge_world_with_eggs_corpses_and_grabs_keeps_its_fingerprint_serial_and_pooled() {
+        let build = |threads: usize| {
+            let mut settings = default_settings();
+            settings.brain_tps = 1_000_000;
+            settings.independents.limit_bibite_birth = false;
+            let mut world = packed_world_with(240, 300.0, settings);
+            world.set_parallel_gates(crate::sim::ParallelGates::EAGER);
+            world.set_threads(threads);
+            world.run(2);
+            let ids: Vec<BibiteId> = world.bibites.ids().collect();
+            for (index, id) in ids.into_iter().enumerate() {
+                if index % 3 != 0 {
+                    continue;
+                }
+                if index % 9 == 0 {
+                    let record = world.bibites.get_mut(id).expect("record");
+                    record.egg_layer.is_mature = true;
+                    record.egg_layer.capacity = record.egg_layer.capacity.max(2);
+                    record.egg_layer.progress = record.egg_layer.progress.max(2.0);
+                }
+                assert!(world.kill_bibite(id));
+            }
+            world.run(40);
+            world
+        };
+        let serial = crate::sim::state_fingerprint(&build(1));
+        for threads in [4, 8] {
+            assert_eq!(
+                serial,
+                crate::sim::state_fingerprint(&build(threads)),
+                "{threads} threads"
+            );
+        }
+        assert_eq!(serial, PINNED_BRIDGE_FINGERPRINT);
+    }
+
     /// Bodies whose boxes start at exactly the same x (a line of upright bibites) have an x order that is all ties: the
     /// sort and the sweep are cut differently in parallel, yet the contacts, the order of the solver and everything
     /// after it must come out the same.

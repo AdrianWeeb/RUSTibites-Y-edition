@@ -17,6 +17,7 @@ pub(super) fn fine_steps(
     welds: &[WeldDef],
     grabs: &[GrabPair],
 ) {
+    let mut sub = Instant::now();
     let min_island_bodies = scratch.min_island_bodies.max(1);
     // One step per tick (the game at 1x) with the Box2D 2.4 solver: the same islands, one step, the rigid solver and rigid joints.
     let one_step = config.fine_steps <= 1;
@@ -507,6 +508,7 @@ pub(super) fn fine_steps(
         place[body as usize] = u32::MAX;
     }
     scratch.island_place = place;
+    scratch.clock.lap(Stage::PhysSolveSetup, &mut sub);
     let carried_global = std::mem::take(&mut scratch.carried);
     let outputs: Vec<IslandOutput> = {
         let mut pieces: Vec<IslandPiece<'_>> = Vec::with_capacity(island_count);
@@ -618,6 +620,7 @@ pub(super) fn fine_steps(
             vec![out]
         }
     };
+    scratch.clock.lap(Stage::PhysSolveIslands, &mut sub);
     for p in 0..held.len() {
         global[held[p] as usize] = local[new_place[p] as usize];
     }
@@ -690,6 +693,7 @@ pub(super) fn fine_steps(
     for out in &outputs {
         scratch.contacts.extend_from_slice(&out.events);
     }
+    scratch.clock.lap(Stage::PhysSolveMerge, &mut sub);
 }
 
 /// Cuts islands (their weights, in order) into runs of consecutive islands for the pool: about `shares` runs of an even share of the total weight
