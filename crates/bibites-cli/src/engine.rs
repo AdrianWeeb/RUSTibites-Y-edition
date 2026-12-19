@@ -201,11 +201,12 @@ pub fn bench(args: &BenchArgs) -> Result<(), String> {
         // measuring: what a level costs on this machine), `always` (every stage on the pool from one item, whatever the work: the
         // reference for what that costs a small world, = `pooled:3`), `eager` (also the resting-pellet layer from one pellet),
         // `nosleep` (`scaled` with resting pellets kept in the physics step: the reference the sleeping layer is checked against).
+        // Any of them takes sizes by stage after a comma (`scaled,sensing=2000`, `fixed,sorts=max`; `max` = never on the pool) (SPEC-050).
         if let Ok(mode) = std::env::var("RUSTIBITES_GATES") {
             match bibites_core::sim::ParallelGates::from_mode(&mode) {
                 Some(gates) => world.set_parallel_gates(gates),
                 None => eprintln!(
-                    "warning: RUSTIBITES_GATES={mode} is not scaled, scaled:<percent>, fixed, pooled:<level>, always, eager, nosleep, exact or sleep:<pellets>: ignored"
+                    "warning: RUSTIBITES_GATES={mode} is not scaled, scaled:<percent>, fixed, pooled:<level>, always, eager, nosleep, exact or sleep:<pellets>, optionally followed by ,<stage>=<size|max> sizes: ignored"
                 ),
             }
         }
