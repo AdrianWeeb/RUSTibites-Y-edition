@@ -2483,7 +2483,10 @@ mod tests {
             crate::sim::state_fingerprint(&world)
         }
 
-        let plain = rayon::ThreadPoolBuilder::new().num_threads(4).build().unwrap();
+        let plain = rayon::ThreadPoolBuilder::new()
+            .num_threads(4)
+            .build()
+            .unwrap();
         let hooked = rayon::ThreadPoolBuilder::new()
             .num_threads(4)
             .start_handler(|_| {

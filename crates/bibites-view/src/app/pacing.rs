@@ -35,9 +35,9 @@ impl FrameClock {
 
     /// [`FrameClock::lap`] at the instant `now` (tests).
     pub fn lap_at(&mut self, now: std::time::Instant) -> f64 {
-        let dt = self
-            .last
-            .map_or(1.0 / 60.0, |last| now.saturating_duration_since(last).as_secs_f64());
+        let dt = self.last.map_or(1.0 / 60.0, |last| {
+            now.saturating_duration_since(last).as_secs_f64()
+        });
         self.last = Some(now);
         dt
     }
