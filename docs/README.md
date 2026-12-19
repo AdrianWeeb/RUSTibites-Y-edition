@@ -15,7 +15,7 @@ Single live index for active project documentation. Historical audits, supersede
 
 | Document | Purpose |
 |---|---|
-| [`ARCHITECTURE.md`](ARCHITECTURE.md) | Engineering contract: 6-crate workspace graph, module ownership, SoA layout, determinism, and performance baseline. |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | Engineering contract: 7-crate workspace graph, module ownership, SoA layout, determinism, and performance baseline. |
 | [`INTERFACES.md`](INTERFACES.md) | Cross-module contracts (genome, senses, body/world bridge, settings). |
 | [`design/`](design/) | Focused design notes (`CHECKPOINT_STATE.md`, `FEEDING_METRICS.md`, `SOA_STORE.md`, `UI_ASSET_MAP.md`, `UI_LAYOUT.md`, `UI_PARITY.md`, `ZONE_COLOUR.md`). |
 
@@ -23,7 +23,7 @@ Single live index for active project documentation. Historical audits, supersede
 
 | Document | Purpose |
 |---|---|
-| [`specs/README.md`](specs/README.md) | Active spec-driven workflow (`SPEC-001`–`SPEC-033`), status index, and current focus. |
+| [`specs/README.md`](specs/README.md) | Active spec-driven workflow (`SPEC-001`–`SPEC-052`), status index, and current focus. |
 | [`PARITY_REMAINING.md`](PARITY_REMAINING.md) | Consolidated parity tracking board and remaining low-priority residuals. |
 | [`DEVIATIONS.md`](DEVIATIONS.md) | Accepted divergences (e.g., custom 2D solver vs. Box2D) and reproduced game quirks. |
 | [`PARITY.md`](PARITY.md) | Ground-truth capture protocol, schema, and comparison profiles against the installed game. |

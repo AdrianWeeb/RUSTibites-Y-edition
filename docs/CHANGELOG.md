@@ -2,6 +2,25 @@
 
 Una sección por hito, con sus specs y hashes. Método: `AGENTS.md`.
 
+## Versión 0.3.0 (2026-12-19)
+
+Resume `SPEC-040` a `SPEC-052` (detalle y hashes por spec, más abajo). Simulación Faithful bit a bit igual que en 0.2.3 en los mundos de referencia (`state_fingerprint` 10830611088511835643 en `bench --bibites 2000 --pellets 10000 --preset rich --ticks 300`); la única spec del bloque que cambió el fingerprint fue `SPEC-041` etapa 6 (cadáveres sin sensor de boca).
+
+**Ganancias medidas:**
+- **SPEC-047:** el hilo de ticks pide núcleo rápido al SO. En 6 arranques cae siempre en núcleo P (~700 µs/tick) frente a 5 de 6 en núcleo E sin la petición (~1.050 µs/tick): ~33 % menos coste por tick cuando antes caía en núcleo E. Es la causa de «misma sim, distintos tps».
+- **SPEC-049:** el orden en x de la búsqueda de pares se arrastra entre ticks. `x-order` −48 a −52 % en serie y −24 a −29 % en el pool con el barrido; con 16 hilos en automático los mundos de referencia usan la rejilla y no hay cambio.
+
+**Correcciones no medidas en una partida real (causa por código, sin cifra de tps):**
+- **SPEC-051:** pico de tps al llegar una notificación de Windows; el pool de rayon pide núcleos rápidos en cada hilo y el cuadro de la ventana usa reloj monótono.
+- **SPEC-052:** caída de tps en partidas largas (20/50 h de mundo); el recuento de especies ya no recorre las extintas.
+- También sin medir ganancia: `SPEC-042` etapa 4b y `SPEC-044` (ritmo estable tras un cuadro trabado). Correcciones de interfaz: `SPEC-043` (carpeta de partidas, miniatura de «Save Scenario», escala 0,5) y `SPEC-045` (UI Scale en el HUD en reposo), `SPEC-047` (botón de refrescar el preview).
+
+**Sin ganancia (instrumentos):** `SPEC-048` (temporizadores anidados del traspaso e islas; ningún candidato pasa D2) y `SPEC-050` (anulación por etapa `RUSTIBITES_GATES=<modo>,<etapa>=<tamaño|max>`; la calibración por etapa no se escribe, techo ≤ 4 %). `SPEC-046`: diagnóstico del coste por tick (`RUSTIBITES_LOG_FRAMES=1`, `scripts\tick_cost_runs.ps1`, `--follow-first`, crate `bibites-sysprobe`), sin defecto de código atribuible.
+
+**Pendiente sin spec:** seguir un bibite cuesta ~14 % de tps (UI del inspector).
+
+**Release:** `RUSTibites-0.3.0-windows-x64.zip`, SHA-256 `b9c8e59d792e0029dee0e30be464a4e9b7891d73a702ba984c9b1c314ef9aa3f` (5,91 MB). El zip va **sin** nada extraído del juego (`assets/game`, `tools/ui`): el visor usa su renderizador procedural; se construye con `tools\release\package.ps1 -ExcludeGameAssets`. Gates: `scripts\check.ps1` exit 0, `cargo build --locked --release` ok, `bench` rich 2000 bibites + 10000 pellets, 300 ticks: `state_fingerprint` 10830611088511835643.
+
 ## Interfaz
 
 - **SPEC-045 UiScaleNotApplying (cerrada):** el ajuste «UI Scale» (y «Screen Resolution») ya reescala el HUD de la partida al instante: la clave de la caché del HUD en reposo no incluía `ui_scale_settings()`. Con escala 1.0 el cuadro es idéntico. Commit `e7669bd`; integrada en `develop` con el merge `fa23b9b`.
