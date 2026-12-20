@@ -111,7 +111,7 @@ impl Sim {
         self.owed += wall;
         let mut steps = 0;
         while self.owed >= STEP && steps < 5 {
-            self.step(info.acid);
+            self.step(info.acid, &info.items);
             self.owed -= STEP;
             steps += 1;
         }
@@ -207,7 +207,7 @@ impl Sim {
     }
 
     /// One fixed step.
-    fn step(&mut self, acid: f32) {
+    fn step(&mut self, acid: f32, items: &[internals::StomachItem]) {
         let (cx, r, _, _) = self.shape.pixels();
         let d = 5.0 * (self.shape.w - 2.0 * self.shape.r);
         let half_d = d / 2.0;
@@ -216,7 +216,12 @@ impl Sim {
             // The height inside the stomach, from the bottom (`InverseLerp(-r, r, y)` with y up).
             let from_bottom = (MIDDLE + r - body.pos[1]) / (2.0 * r).max(1e-6);
             let force = if from_bottom <= acid {
-                400.0 * (body.material.params().mass_density / 0.02 - 1.0)
+                // `c.material.MassDensity`: the live density (`BiologyPanel.cs:376`).
+                let mass_density = items
+                    .iter()
+                    .find(|item| item.material == body.material)
+                    .map_or(0.02, |item| item.mass_density);
+                400.0 * (mass_density / 0.02 - 1.0)
             } else {
                 400.0
             };
@@ -361,6 +366,14 @@ mod tests {
                     average_chunk: 0.0,
                     digestion_rate: 0.5,
                     efficiency: 0.5,
+                    energy_density: match material {
+                        StomachMaterial::Plant => 5.0,
+                        StomachMaterial::Meat => 10.0,
+                    },
+                    mass_density: match material {
+                        StomachMaterial::Plant => 0.015,
+                        StomachMaterial::Meat => 0.025,
+                    },
                 });
             }
         }
@@ -394,7 +407,7 @@ mod tests {
         let before: f32 =
             sim.bodies.iter().map(|b| b.pos[1]).sum::<f32>() / sim.bodies.len() as f32;
         for _ in 0..400 {
-            sim.step(0.0);
+            sim.step(0.0, &stomach.items);
         }
         let after: f32 = sim.bodies.iter().map(|b| b.pos[1]).sum::<f32>() / sim.bodies.len() as f32;
         assert!(
@@ -423,7 +436,7 @@ mod tests {
         let stomach = info(20.0, 10.0);
         let mut sim = Sim::new(5, &stomach, &shape());
         for _ in 0..300 {
-            sim.step(0.0);
+            sim.step(0.0, &stomach.items);
         }
         assert!(
             sim.bodies
@@ -443,7 +456,7 @@ mod tests {
         let stomach = info(15.0, 15.0);
         let mut sim = Sim::new(9, &stomach, &shape());
         for _ in 0..1500 {
-            sim.step(1.0);
+            sim.step(1.0, &stomach.items);
         }
         let mean = |material: StomachMaterial| {
             let all: Vec<f32> = sim

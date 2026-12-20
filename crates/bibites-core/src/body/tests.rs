@@ -1153,6 +1153,51 @@ mod b2b2_tests {
     }
 
     #[test]
+    fn stomach_mass_and_energy_rate_use_the_live_meat_material() {
+        // SPEC-056 C/D (`StomachContent.cs:17,41`): `mass = amount * material.MassDensity` and
+        // `energyGainRate = digestionRate * material.EnergyDensity * lastConversionEfficiency`, both live.
+        let (mut store, defaults, genome, brain) = fixture();
+        let id = spawn_adult(&mut store, &genome, &brain, Vec2::ZERO);
+        let plant = organ_material(&defaults.materials.plant);
+        let meat = organ_material(&defaults.materials.meat);
+        {
+            let record = store.get_mut(id).unwrap();
+            record
+                .stomach
+                .add_matter(StomachMaterial::Meat, 8.0, &plant, &meat);
+            let _ = record.stomach.update(1.0 / 30.0, 0.5, 1.0, &plant, &meat);
+            record.recompute_derived(&defaults);
+        }
+        let base_mass = store.get(id).unwrap().derived.mass;
+        let base_flow = store.get(id).unwrap().energy_flow_rate(&defaults);
+        let mut changed = defaults.clone();
+        changed.materials.meat.mass_density *= 4.0;
+        changed.materials.meat.energy_density *= 2.0;
+        let live_meat = organ_material(&changed.materials.meat);
+        let record = store.get_mut(id).unwrap();
+        let content = record.stomach.content(0).unwrap();
+        assert_eq!(
+            record.stomach.mass(&plant, &live_meat).to_bits(),
+            (content.amount * live_meat.mass_density * record.stomach.stomach_content_contribution)
+                .to_bits()
+        );
+        let gain = record.stomach.energy_gain_rate(&plant, &live_meat);
+        assert!(gain > 0.0);
+        assert_eq!(
+            gain.to_bits(),
+            (content.digestion_rate
+                * live_meat.energy_density
+                * content.last_conversion_efficiency)
+                .to_bits()
+        );
+        assert!(record.energy_flow_rate(&changed) > base_flow);
+        record.recompute_derived(&changed);
+        assert!(record.derived.mass > base_mass);
+        record.recompute_derived(&defaults);
+        assert_eq!(record.derived.mass.to_bits(), base_mass.to_bits());
+    }
+
+    #[test]
     fn bibite_grab_adds_held_target() {
         let (mut store, settings, genome, brain) = fixture();
         let predator = spawn_adult(&mut store, &genome, &brain, Vec2::ZERO);
@@ -3503,7 +3548,10 @@ mod b2a_tests {
         close(record.derived.d2_size, record.body.geometry.d2_size);
         close(record.derived.body_length, record.body.geometry.body_length);
         let organ_masses = OrganMasses {
-            stomach: record.stomach.mass(),
+            stomach: record.stomach.mass(
+                &organ_material(&settings.materials.plant),
+                &organ_material(&settings.materials.meat),
+            ),
             egg_layer: settings.scenario.bibite_mass_density
                 * record.egg_layer.egg_size
                 * record.egg_layer.progress,

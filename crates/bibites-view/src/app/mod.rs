@@ -834,13 +834,13 @@ impl SelectionPanel {
             // With the world's clock: the picture digests by the simulated time that passed, as the game's does.
             stomach_info: Some(crate::internals::StomachInfo {
                 sim_time: world.clock.time_secs(),
-                ..crate::internals::stomach_info_of(record)
+                ..crate::internals::stomach_info_of(record, &world.settings)
             }),
             organs: Some(crate::biology_popups::organ_info_of(
                 record,
                 &world.settings,
             )),
-            energy_flow: record.energy_flow_rate(),
+            energy_flow: record.energy_flow_rate(&world.settings),
             dead: record.body.dead,
             maturity: record.growth.maturity(&record.growth_genes),
             age_hours: record.clock.time_alive / 3600.0,

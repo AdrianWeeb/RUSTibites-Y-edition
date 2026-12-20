@@ -900,7 +900,10 @@ impl BibiteRecord {
         ];
         self.eye_offset = genome.gene(Gene::EyeOffset);
         let organ_masses = OrganMasses {
-            stomach: self.stomach.mass(),
+            stomach: self.stomach.mass(
+                &organ_material(&settings.materials.plant),
+                &organ_material(&settings.materials.meat),
+            ),
             egg_layer: settings.scenario.bibite_mass_density
                 * self.egg_layer.egg_size
                 * self.egg_layer.progress,
@@ -930,7 +933,10 @@ impl BibiteRecord {
         let bs = BodySettings::from_sim_settings(settings);
         let area = self.body.geometry.base_body_area;
         let organ_masses = OrganMasses {
-            stomach: self.stomach.mass(),
+            stomach: self.stomach.mass(
+                &organ_material(&settings.materials.plant),
+                &organ_material(&settings.materials.meat),
+            ),
             egg_layer: settings.scenario.bibite_mass_density
                 * self.egg_layer.egg_size
                 * self.egg_layer.progress,
@@ -971,7 +977,10 @@ impl BibiteRecord {
         armor: &MaterialParams,
     ) -> RigidBodyProperties {
         let organ_masses = OrganMasses {
-            stomach: self.stomach.mass(),
+            stomach: self.stomach.mass(
+                &organ_material(&settings.materials.plant),
+                &organ_material(&settings.materials.meat),
+            ),
             egg_layer: settings.scenario.bibite_mass_density
                 * self.egg_layer.egg_size
                 * self.egg_layer.progress,
@@ -1104,7 +1113,10 @@ impl BibiteRecord {
     pub(super) fn current_mass(&self, settings: &SimSettings) -> f32 {
         let bs = BodySettings::from_sim_settings(settings);
         let organ_masses = OrganMasses {
-            stomach: self.stomach.mass(),
+            stomach: self.stomach.mass(
+                &organ_material(&settings.materials.plant),
+                &organ_material(&settings.materials.meat),
+            ),
             egg_layer: settings.scenario.bibite_mass_density
                 * self.egg_layer.egg_size
                 * self.egg_layer.progress,
@@ -1162,12 +1174,15 @@ impl BibiteRecord {
     /// the fat's upkeep, growth, healing, metabolism, movement, the brain and the egg being made (all through the metabolic efficiency); a corpse only pays the fat
     /// upkeep and its metabolism.
     #[must_use]
-    pub fn energy_flow_rate(&self) -> f32 {
+    pub fn energy_flow_rate(&self, settings: &SimSettings) -> f32 {
         let efficiency = self.body.params.metabolic_efficiency;
         if self.body.dead {
             return -(self.fat.last_energy_sustain_rate + self.body.metabolism) / efficiency;
         }
-        self.stomach.energy_gain_rate() + self.fat.last_energy_gain_rate
+        self.stomach.energy_gain_rate(
+            &organ_material(&settings.materials.plant),
+            &organ_material(&settings.materials.meat),
+        ) + self.fat.last_energy_gain_rate
             - (self.fat.last_energy_sustain_rate
                 + self.growth.growth_cost_rate
                 + self.body.healing_rate_energy_cost
