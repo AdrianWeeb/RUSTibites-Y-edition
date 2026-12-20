@@ -107,3 +107,7 @@ The other 81 animatable settings pass. 39,972 ≈ 20 evaluations × 1,998 sleepe
 - Windows: about 1,976 pellets put to sleep per tick (`slept` column), `woken` 0.1 per tick.
 
 The old output would have read `best: ... 954 ticks/s` and a mean of 1.05 ms, with no hint of the two modes.
+
+### Gate run (2026-12-19, commit `f26fce9`, SPEC-053 not merged)
+
+`scripts\check.ps1`: fmt ok, clippy `-D warnings` ok, **tests exit 101**: `bibites-core` has 802 passed, 1 failed (`animating_any_setting_leaves_a_resting_world_resting`, `dragCoefficient` only: the case SPEC-053 fixes). `cargo test --locked --workspace --no-fail-fast` shows everything else: `bibites-cli` 72 + 4, `bibites-io` all green, and 4 failures in `bibites-view` (`saver_form_*` x3, `host::ui_only_session_render_...`) that need `assets/game/` (extracted game files, gitignored and absent from this fresh worktree: `could not read font .../assets/game/fonts/Roboto-Regular.ttf`); they are not touched by this branch (no diff under `crates/bibites-view`). Reference world fingerprint unchanged (10830611088511835643).
