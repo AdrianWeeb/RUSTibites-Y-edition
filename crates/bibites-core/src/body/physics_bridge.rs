@@ -589,12 +589,18 @@ pub(super) fn build_egg_physics_body(
     body
 }
 
-/// What the resting-pellet grid is laid out for (world size and pellet physics toggles).
+/// Whether a pellet has any speed at all, down to the subnormals: what the drag acts on.
+fn has_speed(pose: &PelletPose) -> bool {
+    pose.velocity != Vec2::ZERO || pose.angular_velocity != 0.0
+}
+
+/// What the resting-pellet layer is set up for (world size, pellet physics toggles, time step and drag).
 pub(super) fn pellet_sleep_stamp(settings: &SimSettings) -> [u32; STAMP_LEN] {
     // `pelletRotation` is not here: it acts through each pellet's own frozen flag, which marks the pellets it changes.
     let flags = (u32::from(settings.scenario.pellet_collision) << 1)
         | (u32::from(settings.scenario.pellet_merge) << 2);
-    // The time step and the drag are the inputs of a coaster's motion (see `pellet_sleep`): a change of either starts the layer afresh.
+    // The time step and the drag are the inputs of a coaster's motion (see `pellet_sleep`): a new time step starts the layer afresh, a new
+    // drag concerns the pellets with a residual speed only (SPEC-053: an animated drag used to wake every pellet, tick after tick).
     [
         settings.independents.simulation_size.to_bits(),
         flags,
@@ -2043,7 +2049,13 @@ impl BibiteStore {
                             && before.rotation.to_bits() == pose.rotation.to_bits()
                     });
                 let _ = pellets.set_pose_from_physics(*id, pose);
-                sleep.settle(id.handle().slot() as usize, unchanged, coasts, body.aabb());
+                sleep.settle(
+                    id.handle().slot() as usize,
+                    unchanged,
+                    coasts,
+                    has_speed(&pose),
+                    body.aabb(),
+                );
             } else {
                 let _ = pellets.set_pose_from_physics(*id, pose);
             }
@@ -2094,12 +2106,8 @@ impl BibiteStore {
                 let rests = before.velocity.x.to_bits() == pose.velocity.x.to_bits()
                     && before.velocity.y.to_bits() == pose.velocity.y.to_bits()
                     && before.angular_velocity.to_bits() == pose.angular_velocity.to_bits();
-                debug_assert!(
-                    !moved,
-                    "a coasting pellet moved: its pose changes only when the step's inputs do"
-                );
                 let _ = pellets.set_pose_from_physics(id, pose);
-                sleep.coasted(slot, rests, moved);
+                sleep.coasted(slot, rests, has_speed(&pose), moved);
             }
             scratch.coast_due = due;
         }

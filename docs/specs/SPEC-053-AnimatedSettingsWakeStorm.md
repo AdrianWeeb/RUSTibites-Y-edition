@@ -12,7 +12,7 @@ The cost of a tick must not depend on whether a scenario animator is moving a se
 
 The resting-pellet layer (`pellet_sleep.rs`) keeps pellets at rest out of the physics step. `PelletSleep::begin_tick` forgets every sleeper when its stamp changes, and the stamp (`pellet_sleep_stamp`, `body/physics_bridge.rs`) holds the exact bits of `drag_coefficient`.
 
-The scenario "3 micro-lands" has a `Season Cycle` animator on `dragCoefficient` (1000 h period, `EaseInOut`, power 10). When the `f32` value of the drag changes by one bit, about 6,000 resting pellets wake up, go through the whole physics step, and fall asleep again at its end. The curve is almost flat at first, so the bits rarely change. They change more and more often towards the middle of the segment (125 h), where it happens every tick or nearly so. Hence a slow decline that looks like ageing.
+The scenario "3 micro-lands" has a `Season Cycle` animator on `dragCoefficient` (1000 h period, `EaseInOut`, power 10). When the `f32` value of the drag changes by one bit, about 6,000 resting pellets wake up, go through the whole physics step, and fall asleep again at its end. The curve is almost flat at first, so the bits rarely change. They change more and more often towards the middle of the segment (125 h), where it happens at every evaluation of the animators (every 0.1 s of simulated time, so every second tick at 20 TPS). Hence a slow decline that looks like ageing.
 
 The stamp entered with `fee2d0c` (SPEC-041 stage 4, coasting pellets). SPEC-052 fixed a different cost (extinct species) and was closed without measuring a real long run, so this one stayed.
 
@@ -43,7 +43,7 @@ Binary 0.3.0, `bench`, the last autosave (115.5 h, 15 living bibites, 21 corpses
 
 ### Affected scenarios
 
-Any world with an animator on `dragCoefficient`: among the local ones, "3 micro-lands", "Drifting Scenario" and "The Blood Ocean". `simulationSize` is in the same stamp, so animating it would do the same.
+Any world with an animator on `dragCoefficient`: among the local ones, "3 micro-lands", "Drifting Scenario" and "The Blood Ocean". (`simulationSize` is in the same stamp, but the game does not let an animator move it.)
 
 **Out of scope:** the reliability of the test suite and of the benchmarks in general, the `bench` preset with animated settings and the guard over every animatable setting (`SPEC-054`, its own worktree); changing the animator curves or quantising the drag (it would change the simulation); pool tuner changes; the ~14% cost of following a bibite.
 
@@ -54,8 +54,7 @@ Any world with an animator on `dragCoefficient`: among the local ones, "3 micro-
 - **D3:** A coaster stays a coaster. `coast_free` already reads the current drag every tick, and with a drag that is finite and not negative the displacement can only shrink, so its pose cannot start to move.
 - **D4:** A plain sleeper with a non-zero residual speed does depend on the drag. On a drag change it becomes a coaster if it overlaps no other sleeper, and wakes otherwise. These pellets must be found without walking every sleeper.
 - **D5:** A negative or non-finite drag, or a change of time step or collision flags, still resets the layer.
-- **D6:** A change of `simulationSize` must not reset the layer while the existing grid still serves (out-of-range boxes are already clamped to the border cells).
-- **D7:** Audit of every setting an animator can move: list which caches each one invalidates per tick. Known candidates: `BibiteStore::set_settings` (drag and metabolism invalidate every bibite) and the resting corpses, whose key includes the damping. They cost little with 36 bodies; with thousands they must be measured. Fix here only what the measurement shows; anything stuck goes to its own spec.
+- **D6:** Audit of every setting an animator can move: list which caches each one invalidates per tick. Known candidates: `BibiteStore::set_settings` (drag and metabolism invalidate every bibite) and the resting corpses, whose key includes the damping. They cost little with 36 bodies; with thousands they must be measured. Fix here only what the measurement shows; anything stuck goes to its own spec.
 
 ## 3. Tests
 
@@ -64,7 +63,6 @@ Synthetic, no `testdata/`. Work is asserted with counters, not with wall time.
 - **T1 (fails today):** resting pellets and an animator that changes the drag every tick. Pellets that fall asleep or wake per tick stay bounded by the pellets that bodies touch, not by the total.
 - **T2:** T1 with the drag animated, against `nosleep`: same state on 1 and several threads, with resting, coasting and piled-up pellets.
 - **T3:** edge cases of D4 and D5: residual subnormal speed, overlapping sleepers, drag to zero, negative drag.
-- **T4:** animated `simulationSize`: same state as `nosleep`, and no mass wake-up.
 - The general guard over every animatable setting and the `seasons` bench preset moved to `SPEC-054`.
 
 Performance criterion: `PhaseTimings` before and after on a synthetic animated world and, as a local check, on the autosave. At 115 h the save must run within 10% of the same save with the drag animator removed, and at no less than 90% of its own speed at 15 h. No regression in `default` and `rich`.
@@ -75,9 +73,8 @@ Performance criterion: `PhaseTimings` before and after on a synthetic animated w
 |---|---|---|
 | 1 | T1 (red) | — |
 | 2 | D2-D5: drag out of the stamp, sleepers with residual speed handled (T1-T3) | — |
-| 3 | D6: `simulationSize` (T4) | — |
-| 4 | D7: audit with figures and the fixes it justifies | — |
-| 5 | "After" figures, the save in the real window, `check.ps1`, changelog, index | — |
+| 3 | D6: audit with figures and the fixes it justifies | — |
+| 4 | "After" figures, the save in the real window, `check.ps1`, changelog, index | — |
 
 ## 5. Closing criteria
 
