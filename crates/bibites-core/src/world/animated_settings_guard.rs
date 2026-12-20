@@ -20,8 +20,8 @@ use crate::math::Vec2;
 use crate::pellet::MaterialKind;
 use crate::pellet_sleep::SleepStats;
 use crate::settings::{
-    IndependentSettings, ScenarioSettings, SettingBase, SettingValue, SettingsChanger, SimSettings,
-    SplinePoint,
+    IndependentSettings, ScenarioSettings, SettingBase, SettingKind, SettingMeta, SettingValue,
+    SettingsChanger, SimSettings, SplinePoint,
 };
 use crate::sim::ParallelGates;
 
@@ -106,14 +106,33 @@ impl Work {
 
 /// A resting world: a few bibites (some dead), thousands of pellets lying still, the layer in use, one thread. With `zones` the
 /// default zone group grows pellets as in a game (the zone fields need a zone to animate).
-fn resting_world(zones: bool) -> World {
+///
+/// `constant` holds one setting at the base the animator will multiply, so the plain world the comparison is made against has the same
+/// value as the animated one starts from (a setting whose default is 0 would otherwise be animated from a value the plain world lacks).
+fn resting_world(zones: bool, constant: Option<&Case>) -> World {
     let scenario = if zones {
         ScenarioData::with_default_zone_group()
     } else {
         ScenarioData::default()
     };
-    let mut world = World::new(SimSettings::game_defaults(), scenario, 54).expect("world");
+    let mut settings = SimSettings::game_defaults();
+    if let Some(case) = constant.filter(|case| !case.is_zone_field()) {
+        let value = match case.kind {
+            SettingKind::Float => SettingValue::Float(case.base),
+            SettingKind::Int => SettingValue::Int(case.base as i32),
+            SettingKind::Bool => SettingValue::Bool(case.base != 0.0),
+        };
+        if ScenarioSettings::meta(&case.key).is_some() {
+            settings.scenario.set_raw(&case.key, value);
+        } else {
+            settings.independents.set_raw(&case.key, value);
+        }
+    }
+    let mut world = World::new(settings, scenario, 54).expect("world");
     world.seed_scenario_world();
+    if let Some(case) = constant.filter(|case| case.is_zone_field()) {
+        world.apply_animated_setting(&case.key, case.base);
+    }
     world.set_parallel_gates(ParallelGates::FIXED);
     world.set_threads(1);
     let min = world.bounds.min();
@@ -151,30 +170,116 @@ fn resting_world(zones: bool) -> World {
     world
 }
 
-/// The animator of the guard: `key` × a ramp from 1 to 1.01 over 1,000 simulated seconds. The factor moves about 1e-6 at every
-/// 0.1 s evaluation, so a stored `f32` setting of any size takes a new value at every one.
-fn ramp_animator(key: &str, base: f32) -> SettingsChanger {
+/// One thing to animate: a setting or a zone field, the base the animator multiplies and what the plain world holds.
+#[derive(Clone, Debug)]
+struct Case {
+    /// The animator's key (`dragCoefficient`, `Zone(0).fertility`).
+    key: String,
+    kind: SettingKind,
+    /// The value the world has by default (0 for several).
+    default: f32,
+    /// The value the animator multiplies and the plain world holds: the default unless that is 0.
+    base: f32,
+}
+
+impl Case {
+    fn is_zone_field(&self) -> bool {
+        self.key.starts_with("Zone(")
+    }
+
+    /// Whether the plain world has to hold a base other than the default.
+    fn has_own_base(&self) -> bool {
+        self.base.to_bits() != self.default.to_bits()
+    }
+}
+
+/// A non-zero base for a setting whose default is 0: its table minimum when that is above 0, else half its maximum, else 1. The
+/// animator multiplies by up to 1.01 (twice for integers), so a base of 0 would never move.
+fn base_for(meta: &SettingMeta, default: f32) -> f32 {
+    if default != 0.0 {
+        return default;
+    }
+    match (meta.min, meta.max) {
+        (Some(min), _) if min > 0.0 => min as f32,
+        (_, Some(max)) if max > 0.0 => (max / 2.0) as f32,
+        _ => 1.0,
+    }
+}
+
+/// A non-zero base for a zone field that is 0 (the table of settings does not cover zones).
+fn zone_base(field: &str, current: f32) -> f32 {
+    if current != 0.0 {
+        current
+    } else if field.ends_with("Absolute") {
+        100.0
+    } else {
+        0.1
+    }
+}
+
+/// The animator of the guard: `key` × a ramp. Floats and zone fields go from 1 to 1.01 over 1,000 simulated seconds: the factor moves
+/// about 1e-6 at every 0.1 s evaluation, so the stored `f32` takes a new value at every one. An integer is truncated, so it goes from
+/// 1 to 2 over 6 seconds (a new integer about every evaluation).
+fn ramp_animator(case: &Case) -> SettingsChanger {
+    let (seconds, rise) = match case.kind {
+        SettingKind::Int => (6.0, 1.0),
+        _ => (RAMP_SECONDS, RAMP_RISE),
+    };
     SettingsChanger {
-        name: format!("guard {key}"),
+        name: format!("guard {}", case.key),
         settings_bases: vec![SettingBase {
-            key: key.to_owned(),
-            base,
+            key: case.key.clone(),
+            base: case.base,
         }],
         points: vec![
             SplinePoint::new(0.0, 1.0),
-            SplinePoint::new(RAMP_SECONDS, 1.0 + RAMP_RISE),
+            SplinePoint::new(seconds, 1.0 + rise),
         ],
         repeat: true,
         start: 0.0,
     }
 }
 
-/// Runs `world` through the warm-up and the measured window and returns what the layer did in the window.
-fn measure(mut world: World) -> Work {
+/// The stored value of the animated key, as bits: what a setting really holds (a zone field in its zone's config).
+fn stored_bits(world: &World, key: &str) -> u32 {
+    if let Some((id, field)) = super::parse_zone_setting_key(key) {
+        let zone = world
+            .zones
+            .zones
+            .iter()
+            .find(|zone| zone.config.runtime_zone_id() == id)
+            .expect("the zone of the key");
+        return zone_field(&zone.config, field).to_bits();
+    }
+    let value = world
+        .settings
+        .scenario
+        .get_by_key(key)
+        .or_else(|| world.settings.independents.get_by_key(key))
+        .expect("a known setting");
+    match value {
+        SettingValue::Float(value) => value.to_bits(),
+        SettingValue::Int(value) => value as u32,
+        SettingValue::Bool(value) => u32::from(value),
+    }
+}
+
+/// What a measured window gave: the work, and whether the stored value of the animated key took another value during it.
+struct Measured {
+    work: Work,
+    moved: bool,
+}
+
+/// Runs `world` through the warm-up and the measured window and returns what the layer did in the window, and whether `key` moved.
+fn measure(mut world: World, key: &str) -> Measured {
     world.run(WARM_UP_TICKS);
     let before = world.pellet_sleep_stats();
+    let bits = stored_bits(&world, key);
     world.run(MEASURED_TICKS);
-    Work::between(before, world.pellet_sleep_stats(), world.pellets.len())
+    Measured {
+        work: Work::between(before, world.pellet_sleep_stats(), world.pellets.len()),
+        moved: stored_bits(&world, key) != bits,
+    }
 }
 
 /// `world` with the animator added.
@@ -192,23 +297,32 @@ fn base_of(value: SettingValue) -> f32 {
     }
 }
 
-/// Every key an animator may move among the settings of the world (scenario, then independent), with the value it has now.
-fn animatable_settings() -> Vec<(&'static str, f32)> {
+/// Every setting an animator may move (scenario, then independent), from the tables, each with a non-zero base.
+fn animatable_cases() -> Vec<Case> {
     let settings = SimSettings::game_defaults();
     let scenario = ScenarioSettings::SETTINGS
         .iter()
-        .filter(|meta| meta.animatable)
-        .filter_map(|meta| Some((meta.key, base_of(settings.scenario.get_by_key(meta.key)?))));
+        .map(|meta| (meta, settings.scenario.get_by_key(meta.key)));
     let independent = IndependentSettings::SETTINGS
         .iter()
-        .filter(|meta| meta.animatable)
-        .filter_map(|meta| {
-            Some((
-                meta.key,
-                base_of(settings.independents.get_by_key(meta.key)?),
-            ))
-        });
-    scenario.chain(independent).collect()
+        .map(|meta| (meta, settings.independents.get_by_key(meta.key)));
+    scenario
+        .chain(independent)
+        .filter(|(meta, _)| meta.animatable)
+        .filter_map(|(meta, value)| {
+            let default = base_of(value?);
+            Some(Case {
+                key: meta.key.to_owned(),
+                kind: meta.kind,
+                default,
+                base: if meta.kind == SettingKind::Bool {
+                    default
+                } else {
+                    base_for(meta, default)
+                },
+            })
+        })
+        .collect()
 }
 
 /// The fields of a zone that an animator can write (`apply_zone_setting`), with the value the zone has now. There is no table of
@@ -253,7 +367,7 @@ fn zone_field(config: &crate::zone::ZoneConfig, field: &str) -> f32 {
 #[test]
 fn the_plain_resting_world_rests() {
     for zones in [false, true] {
-        let plain = measure(resting_world(zones));
+        let plain = measure(resting_world(zones, None), "dragCoefficient").work;
         assert!(
             plain.asleep * 10 >= plain.pellets * 9,
             "zones {zones}: only {} of {} pellets asleep: {plain:?}",
@@ -318,7 +432,7 @@ fn the_bound_lets_noise_through_and_flags_a_storm() {
 /// The tables are read, not copied: the setting the bug is about is among them, and so is every animatable one.
 #[test]
 fn the_guard_enumerates_the_settings_tables() {
-    let settings = animatable_settings();
+    let settings = animatable_cases();
     let animatable = ScenarioSettings::SETTINGS
         .iter()
         .chain(IndependentSettings::SETTINGS.iter())
@@ -329,9 +443,27 @@ fn the_guard_enumerates_the_settings_tables() {
     assert!(
         settings
             .iter()
-            .any(|(key, base)| *key == "dragCoefficient" && *base == 5.0)
+            .any(|case| case.key == "dragCoefficient" && case.base == 5.0)
     );
-    assert!(settings.iter().any(|(key, _)| *key == "biomassDensity"));
+    assert!(settings.iter().any(|case| case.key == "biomassDensity"));
+    // Settings that are 0 by default get a base that is not 0 and lies inside their table range (the plain world holds it too).
+    for key in ["redDeathFill", "fatSustain"] {
+        let case = settings.iter().find(|case| case.key == key).expect(key);
+        let meta = ScenarioSettings::meta(key).unwrap();
+        assert_eq!(case.default, 0.0, "{key}");
+        assert!(case.has_own_base() && case.base != 0.0, "{key}: {case:?}");
+        let (min, max) = (meta.min.unwrap(), meta.max.unwrap());
+        assert!(
+            (min..=max).contains(&f64::from(case.base * 1.01)),
+            "{key}: {case:?}"
+        );
+    }
+    // Floats and integers all have a base that moves; only booleans keep their value (a boolean has no factor to multiply).
+    assert!(
+        settings
+            .iter()
+            .all(|case| case.kind == SettingKind::Bool || case.base != 0.0)
+    );
 }
 
 /// Every field that `apply_zone_setting` accepts is in [`ZONE_FIELDS`], and a name it does not accept is refused: a field added to
@@ -367,54 +499,107 @@ fn every_zone_field_the_world_writes_is_in_the_guard() {
     }
 }
 
-/// The guard over the settings tables: no animated setting makes the resting world do more than the plain one by more than the bound.
+/// The guard over the settings tables: no animated setting makes the resting world do more than the plain one by more than the bound, and
+/// every float and integer setting really takes other values while it is animated (a guard that animates nothing passes anything).
+///
+/// Booleans are run too (the animator marks the settings dirty and the world propagates them at every evaluation) but cannot be moved:
+/// the animator writes a float and `set_raw` refuses a float for a boolean. They are listed in the output as propagated only.
 ///
 /// SPEC-053 is the fix for `dragCoefficient`, which fails here until it lands (the resting-pellet layer wakes every sleeper when the
 /// bits of the drag change). The test lists every setting that fails, not just the first.
 #[test]
 fn animating_any_setting_leaves_a_resting_world_resting() {
-    let plain = measure(resting_world(false));
-    assert!(plain.asleep * 10 >= plain.pellets * 9, "{plain:?}");
-    let mut failures = Vec::new();
-    for (key, base) in animatable_settings() {
-        let work = measure(animated(resting_world(false), ramp_animator(key, base)));
-        if let Some(complaint) = work.excess_over(plain) {
-            failures.push(format!("  {key}: {complaint}"));
+    let plain_default = measure(resting_world(false, None), "dragCoefficient").work;
+    assert!(
+        plain_default.asleep * 10 >= plain_default.pellets * 9,
+        "{plain_default:?}"
+    );
+    let cases = animatable_cases();
+    let (mut failures, mut moved, mut propagated_only) = (Vec::new(), Vec::new(), Vec::new());
+    for case in &cases {
+        // A setting animated from a base other than its default is compared with a world that holds that base.
+        let plain = if case.has_own_base() {
+            measure(resting_world(false, Some(case)), &case.key).work
+        } else {
+            plain_default
+        };
+        let result = measure(
+            animated(resting_world(false, Some(case)), ramp_animator(case)),
+            &case.key,
+        );
+        if let Some(complaint) = result.work.excess_over(plain) {
+            failures.push(format!("  {}: {complaint}", case.key));
+        }
+        match (result.moved, case.kind) {
+            (true, _) => moved.push(case.key.as_str()),
+            (false, SettingKind::Bool) => propagated_only.push(case.key.as_str()),
+            (false, _) => failures.push(format!(
+                "  {}: the animator moved nothing (base {}, a {:?} setting): the guard did not test it",
+                case.key, case.base, case.kind
+            )),
         }
     }
+    eprintln!(
+        "settings animated: {} moved a stored value ({}); {} only propagated, booleans an animator cannot move: {}",
+        moved.len(),
+        moved.join(", "),
+        propagated_only.len(),
+        propagated_only.join(", ")
+    );
     assert!(
         failures.is_empty(),
-        "animating these settings made the resting world do work ({} of {}):\n{}",
+        "animating these settings made the resting world do work or was not tested ({} problems in {} settings):\n{}",
         failures.len(),
-        animatable_settings().len(),
+        cases.len(),
         failures.join("\n")
     );
 }
 
-/// The same for the fields of a zone, in a world whose zones grow pellets.
+/// The same for the fields of a zone, in a world whose zones grow pellets, each from a base that is not 0.
 #[test]
 fn animating_any_zone_field_leaves_a_resting_world_resting() {
-    let template = resting_world(true);
+    let template = resting_world(true, None);
     let zone = template.zones.zones.first().expect("a zone");
     let id = zone.config.runtime_zone_id();
-    let bases: Vec<(&str, f32)> = ZONE_FIELDS
+    let cases: Vec<Case> = ZONE_FIELDS
         .iter()
-        .map(|field| (*field, zone_field(&zone.config, field)))
+        .map(|field| {
+            let current = zone_field(&zone.config, field);
+            Case {
+                key: format!("Zone({id}).{field}"),
+                kind: SettingKind::Float,
+                default: current,
+                base: zone_base(field, current),
+            }
+        })
         .collect();
-    let plain = measure(template);
+    let plain_default = measure(template, &cases[0].key).work;
     let mut failures = Vec::new();
-    for (field, base) in bases {
-        let key = format!("Zone({id}).{field}");
-        let work = measure(animated(resting_world(true), ramp_animator(&key, base)));
-        if let Some(complaint) = work.excess_over(plain) {
-            failures.push(format!("  {key}: {complaint}"));
+    for case in &cases {
+        let plain = if case.has_own_base() {
+            measure(resting_world(true, Some(case)), &case.key).work
+        } else {
+            plain_default
+        };
+        let result = measure(
+            animated(resting_world(true, Some(case)), ramp_animator(case)),
+            &case.key,
+        );
+        if let Some(complaint) = result.work.excess_over(plain) {
+            failures.push(format!("  {}: {complaint}", case.key));
+        }
+        if !result.moved {
+            failures.push(format!(
+                "  {}: the animator moved nothing (base {}): the guard did not test it",
+                case.key, case.base
+            ));
         }
     }
     assert!(
         failures.is_empty(),
-        "animating these zone fields made the resting world do work ({} of {}):\n{}",
+        "animating these zone fields made the resting world do work or was not tested ({} problems in {} fields):\n{}",
         failures.len(),
-        ZONE_FIELDS.len(),
+        cases.len(),
         failures.join("\n")
     );
 }
