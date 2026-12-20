@@ -40,14 +40,25 @@
 //! (it would have had a pair with it), in either mode: it only falls asleep where no sleeper's box overlaps its own, and no pellet falls
 //! asleep over it. When its velocity stops changing it is a plain sleeper. Its position and rotation cannot start changing again while the
 //! inputs of its motion stay the same (the speed only shrinks, and a smaller step rounds to no motion as the bigger one did); the time step
-//! and the drag are in the grid's stamp, so a change of either wakes everything. Should a coast still move one, it is woken with the
-//! step's result.
+//! is in the grid's stamp, so a change of it wakes everything. Should a coast still move one, it is woken with the step's result.
+//!
+//! **A drag that changes** (SPEC-053: a scenario may animate it, and then it has new bits ten times per simulated second for hours): it acts
+//! on speed only, so a sleeper with no speed at all stays asleep, and so does a coaster, whose motion is made with the drag of the tick.
+//! What depends on it is a sleeper with a *residual* speed that its drag could not shrink any more: it goes on as a coaster, or wakes if
+//! it overlaps other sleepers (its speed comes from their contacts). While the drag is moving ([`DRAG_SETTLE_TICKS`]) such a pellet of a
+//! pile is not put back to sleep: each time it left the step its contacts would lose the impulses they carry from tick to tick.
 
 use crate::pellet::PelletStore;
 use crate::physics::Aabb;
 
-/// How many `u32` words identify what the grid was laid out for (world size, pellet physics toggles, time step and drag).
+/// How many `u32` words identify what the layer was set up for: world size, pellet physics toggles, time step and, last
+/// ([`DRAG_WORD`]), the drag, whose changes do not start the layer afresh.
 pub(crate) const STAMP_LEN: usize = 4;
+/// The place of the drag's bits in the stamp.
+const DRAG_WORD: usize = STAMP_LEN - 1;
+/// The drag counts as moving for this many ticks after a change (the animators are evaluated ten times per simulated second, which is
+/// every tenth tick at most).
+const DRAG_SETTLE_TICKS: u64 = 32;
 
 /// Largest side of the grid in cells.
 const MAX_GRID_SIDE: f32 = 512.0;
@@ -133,6 +144,12 @@ pub(crate) struct PelletSleep {
     coasters: Vec<u32>,
     coaster_listed: Vec<bool>,
     coaster_count: usize,
+    /// Slots that fell asleep (or were left) with a residual speed, each once (`residual_listed`): the sleepers a change of the drag
+    /// concerns. A slot that woke meanwhile stays listed until the next change, which drops it.
+    residual: Vec<u32>,
+    residual_listed: Vec<bool>,
+    /// The tick of the last change of the drag.
+    drag_changed: Option<u64>,
     /// Tests: no pellet coasts (the layer as it was before coasting, to compare the worlds with).
     #[cfg(test)]
     no_coasting: bool,
@@ -195,6 +212,7 @@ impl PelletSleep {
             self.coasting.resize(slot + 1, false);
             self.coaster_listed.resize(slot + 1, false);
             self.settled_tick.resize(slot + 1, 0);
+            self.residual_listed.resize(slot + 1, false);
         }
     }
 
@@ -208,7 +226,12 @@ impl PelletSleep {
         half_extent: f32,
     ) {
         self.stats.ticks += 1;
-        let stale = !self.enabled || self.epoch != pellets.epoch() || self.stamp != stamp;
+        let drag_of = |stamp: &[u32; STAMP_LEN]| f32::from_bits(stamp[DRAG_WORD]);
+        let drag_changed = self.stamp[DRAG_WORD] != stamp[DRAG_WORD];
+        let stale = !self.enabled
+            || self.epoch != pellets.epoch()
+            || self.stamp[..DRAG_WORD] != stamp[..DRAG_WORD]
+            || (drag_changed && !(drag_of(&self.stamp).is_finite() && drag_of(&stamp).is_finite()));
         if stale {
             let (stats, relaxed) = (self.stats, self.relaxed);
             #[cfg(test)]
@@ -242,6 +265,10 @@ impl PelletSleep {
                 self.awake_listed[slot as usize] = true;
             }
         } else {
+            if drag_changed {
+                self.stamp = stamp;
+                self.change_drag();
+            }
             let mut dirty = std::mem::take(&mut self.dirty);
             pellets.take_phys_dirty(&mut dirty);
             for &slot in &dirty {
@@ -270,6 +297,44 @@ impl PelletSleep {
             }
         }
         self.awake.truncate(kept);
+    }
+
+    /// The drag has a new value: the sleepers with a residual speed coast from now on, or wake if they overlap others (see the module
+    /// docs). The ones with no speed, and the coasters, are not looked at.
+    fn change_drag(&mut self) {
+        self.drag_changed = Some(self.stats.ticks);
+        let mut residual = std::mem::take(&mut self.residual);
+        for &slot in &residual {
+            let slot = slot as usize;
+            self.residual_listed[slot] = false;
+            if self.sleepers[slot].is_none() || self.coasting[slot] {
+                continue;
+            }
+            #[cfg(test)]
+            let coasts = !self.no_coasting;
+            #[cfg(not(test))]
+            let coasts = true;
+            if coasts && self.degree[slot] == 0 {
+                self.start_coasting(slot);
+            } else {
+                self.wake(slot);
+            }
+        }
+        residual.clear();
+        self.residual = residual;
+    }
+
+    /// Whether the drag changed a moment ago ([`DRAG_SETTLE_TICKS`]).
+    fn drag_moves(&self) -> bool {
+        self.drag_changed
+            .is_some_and(|tick| self.stats.ticks - tick < DRAG_SETTLE_TICKS)
+    }
+
+    fn list_residual(&mut self, slot: usize) {
+        if !self.residual_listed[slot] {
+            self.residual_listed[slot] = true;
+            self.residual.push(slot as u32);
+        }
     }
 
     /// The live pellets that are not asleep (valid after [`Self::begin_tick`]).
@@ -393,12 +458,13 @@ impl PelletSleep {
 
     /// Decides at the end of a step, for a pellet that was in it, whether it rests: `unchanged` says its pose did not change
     /// (bit for bit) and it is not held; `coasts` that its position and rotation did not change (bit for bit), only its speed, and it
-    /// is not held (see the module docs); `aabb` is its box.
+    /// is not held (see the module docs); `residual` that it has a speed, however small; `aabb` is its box.
     pub(crate) fn settle(
         &mut self,
         slot: usize,
         unchanged: bool,
         coasts: bool,
+        residual: bool,
         aabb: Option<Aabb>,
     ) {
         self.ensure_slot(slot);
@@ -412,6 +478,9 @@ impl PelletSleep {
                     // Its speed stopped changing: a plain sleeper (it overlaps nothing).
                     self.stop_coasting(slot);
                     self.degree[slot] = 0;
+                }
+                if residual {
+                    self.list_residual(slot);
                 }
                 self.settled_tick[slot] = self.stats.ticks;
             } else if coasts && (self.coasting[slot] || self.degree[slot] == 0) {
@@ -450,7 +519,7 @@ impl PelletSleep {
                 }
                 for &(other, other_aabb) in &self.cells[cell] {
                     if overlaps(&other_aabb, &aabb) {
-                        if !self.relaxed || coasts {
+                        if !self.relaxed || coasts || (residual && self.drag_moves()) {
                             return;
                         }
                         // (A sleeper over several cells is met in each of them.)
@@ -495,6 +564,8 @@ impl PelletSleep {
         self.settled_tick[slot] = self.stats.ticks;
         if coasts {
             self.start_coasting(slot);
+        } else if residual {
+            self.list_residual(slot);
         }
     }
 
@@ -555,15 +626,18 @@ impl PelletSleep {
         self.coasters.truncate(kept);
     }
 
-    /// What a coast did to the coaster in `slot`: `rests` that its velocity did not change (it is a plain sleeper from now on), `moved`
-    /// that its position or rotation did (it wakes; see the module docs).
-    pub(crate) fn coasted(&mut self, slot: usize, rests: bool, moved: bool) {
+    /// What a coast did to the coaster in `slot`: `rests` that its velocity did not change (it is a plain sleeper from now on), `residual`
+    /// that it has a speed left, `moved` that its position or rotation did change (it wakes; see the module docs).
+    pub(crate) fn coasted(&mut self, slot: usize, rests: bool, residual: bool, moved: bool) {
         self.stats.coasted += 1;
         if moved {
             self.wake(slot);
         } else if rests {
             self.stop_coasting(slot);
             self.degree[slot] = 0;
+            if residual {
+                self.list_residual(slot);
+            }
         }
     }
 
@@ -667,9 +741,9 @@ mod tests {
         let mut sleep = PelletSleep::default();
         sleep.begin_tick(&mut store, [1000.0f32.to_bits(), 0, 0, 0], 1000.0);
         assert_eq!(sleep.awake_slots().len(), 3);
-        sleep.settle(0, true, false, Some(boxed(0.0, 0.0, 2.5)));
-        sleep.settle(1, false, false, Some(boxed(100.0, 0.0, 2.5)));
-        sleep.settle(2, true, false, None);
+        sleep.settle(0, true, false, false, Some(boxed(0.0, 0.0, 2.5)));
+        sleep.settle(1, false, false, false, Some(boxed(100.0, 0.0, 2.5)));
+        sleep.settle(2, true, false, false, None);
         sleep.begin_tick(&mut store, [1000.0f32.to_bits(), 0, 0, 0], 1000.0);
         assert_eq!(sleep.awake_slots(), &[1, 2]);
         assert_eq!(sleep.stats().asleep, 1);
@@ -680,9 +754,9 @@ mod tests {
         let mut store = store_with(2);
         let mut sleep = PelletSleep::default();
         sleep.begin_tick(&mut store, [1000.0f32.to_bits(), 0, 0, 0], 1000.0);
-        sleep.settle(0, true, false, Some(boxed(0.0, 0.0, 2.5)));
+        sleep.settle(0, true, false, false, Some(boxed(0.0, 0.0, 2.5)));
         // Overlaps the first sleeper's box (touching counts): stays awake.
-        sleep.settle(1, true, false, Some(boxed(4.0, 0.0, 2.5)));
+        sleep.settle(1, true, false, false, Some(boxed(4.0, 0.0, 2.5)));
         assert_eq!(sleep.stats().asleep, 1);
         sleep.begin_tick(&mut store, [1000.0f32.to_bits(), 0, 0, 0], 1000.0);
         assert_eq!(sleep.awake_slots(), &[1]);
@@ -697,6 +771,7 @@ mod tests {
             sleep.settle(
                 slot,
                 true,
+                false,
                 false,
                 Some(boxed(slot as f32 * 100.0, 0.0, 2.5)),
             );
@@ -764,7 +839,7 @@ mod tests {
         let mut rng = Rng::from_seed(5);
         for slot in 0..400 {
             let (x, y) = (rng.f32_range(-900.0, 900.0), rng.f32_range(-900.0, 900.0));
-            sleep.settle(slot, true, false, Some(boxed(x, y, 2.5)));
+            sleep.settle(slot, true, false, false, Some(boxed(x, y, 2.5)));
         }
         assert!(sleep.stats().asleep > 300, "most of them sleep");
         assert!(occupancy_is_consistent(&sleep));
@@ -805,7 +880,7 @@ mod tests {
         let mut rng = Rng::from_seed(11);
         for slot in 0..400 {
             let (x, y) = (rng.f32_range(-900.0, 900.0), rng.f32_range(-900.0, 900.0));
-            sleep.settle(slot, true, false, Some(boxed(x, y, 2.5)));
+            sleep.settle(slot, true, false, false, Some(boxed(x, y, 2.5)));
         }
         let boxes: Vec<Aabb> = (0..600)
             .map(|index| {
@@ -856,10 +931,10 @@ mod tests {
         sleep.set_relaxed(true);
         sleep.begin_tick(&mut store, [1000.0f32.to_bits(), 0, 0, 0], 1000.0);
         // A chain: 0 overlaps 1 and 1 overlaps 2 (boxes 5 wide, 4 apart); 3 is far away.
-        sleep.settle(0, true, false, Some(boxed(0.0, 0.0, 2.5)));
-        sleep.settle(1, true, false, Some(boxed(4.0, 0.0, 2.5)));
-        sleep.settle(2, true, false, Some(boxed(8.0, 0.0, 2.5)));
-        sleep.settle(3, true, false, Some(boxed(300.0, 0.0, 2.5)));
+        sleep.settle(0, true, false, false, Some(boxed(0.0, 0.0, 2.5)));
+        sleep.settle(1, true, false, false, Some(boxed(4.0, 0.0, 2.5)));
+        sleep.settle(2, true, false, false, Some(boxed(8.0, 0.0, 2.5)));
+        sleep.settle(3, true, false, false, Some(boxed(300.0, 0.0, 2.5)));
         let stats = sleep.stats();
         assert_eq!((stats.asleep, stats.overlapped), (4, 2));
         // A box over the first only: the chain comes with it, the far one does not.
@@ -873,8 +948,8 @@ mod tests {
         // The exact layer lets no sleeper overlap another and closes nothing.
         let mut exact = PelletSleep::default();
         exact.begin_tick(&mut store, [1000.0f32.to_bits(), 0, 0, 0], 1000.0);
-        exact.settle(0, true, false, Some(boxed(0.0, 0.0, 2.5)));
-        exact.settle(1, true, false, Some(boxed(4.0, 0.0, 2.5)));
+        exact.settle(0, true, false, false, Some(boxed(0.0, 0.0, 2.5)));
+        exact.settle(1, true, false, false, Some(boxed(4.0, 0.0, 2.5)));
         assert_eq!(exact.stats().asleep, 1);
         exact.promote_overlapping(&boxed(-3.0, 0.0, 1.0));
         exact.close_promoted();
@@ -890,7 +965,13 @@ mod tests {
         sleep.begin_tick(&mut store, [1000.0f32.to_bits(), 0, 0, 0], 1000.0);
         // Boxes that all overlap each other: the last would overlap one sleeper more than a sleeper may.
         for slot in 0..crowd {
-            sleep.settle(slot, true, false, Some(boxed(slot as f32 * 0.5, 0.0, 2.5)));
+            sleep.settle(
+                slot,
+                true,
+                false,
+                false,
+                Some(boxed(slot as f32 * 0.5, 0.0, 2.5)),
+            );
         }
         assert_eq!(
             sleep.stats().asleep,
@@ -902,7 +983,7 @@ mod tests {
         store.set_velocity(id, Vec2::new(1.0, 0.0));
         sleep.begin_tick(&mut store, [1000.0f32.to_bits(), 0, 0, 0], 1000.0);
         assert_eq!(sleep.stats().asleep, crowd - 2);
-        sleep.settle(crowd - 1, true, false, Some(boxed(2.0, 0.0, 2.5)));
+        sleep.settle(crowd - 1, true, false, false, Some(boxed(2.0, 0.0, 2.5)));
         assert_eq!(sleep.stats().asleep, crowd - 1);
         // A change of mode forgets the sleepers (the exact layer would not hold overlapping ones).
         sleep.set_relaxed(false);
@@ -917,8 +998,8 @@ mod tests {
         sleep.set_relaxed(true);
         sleep.begin_tick(&mut store, [1000.0f32.to_bits(), 0, 0, 0], 1000.0);
         // (The grid's cells are 64 wide from -1256: there is a cell edge at x = 24.) Both boxes straddle it, so each sleeper is in two cells.
-        sleep.settle(0, true, false, Some(boxed(24.0, 0.0, 2.5)));
-        sleep.settle(1, true, false, Some(boxed(26.0, 0.0, 2.5)));
+        sleep.settle(0, true, false, false, Some(boxed(24.0, 0.0, 2.5)));
+        sleep.settle(1, true, false, false, Some(boxed(26.0, 0.0, 2.5)));
         let (first, second) = (
             sleep.sleepers[0].expect("asleep"),
             sleep.sleepers[1].expect("asleep"),
@@ -943,10 +1024,76 @@ mod tests {
         let mut store = store_with(2);
         let mut sleep = PelletSleep::default();
         sleep.begin_tick(&mut store, [1000.0f32.to_bits(), 0, 0, 0], 1000.0);
-        sleep.settle(0, true, false, Some(boxed(0.0, 0.0, 2.5)));
-        sleep.settle(1, true, false, Some(boxed(100.0, 0.0, 2.5)));
+        sleep.settle(0, true, false, false, Some(boxed(0.0, 0.0, 2.5)));
+        sleep.settle(1, true, false, false, Some(boxed(100.0, 0.0, 2.5)));
         sleep.begin_tick(&mut store, [2000.0f32.to_bits(), 0, 0, 0], 2000.0);
         assert_eq!(sleep.awake_slots().len(), 2);
         assert_eq!(sleep.stats().asleep, 0);
+    }
+
+    /// The stamp with a drag.
+    fn dragged(drag: f32) -> [u32; STAMP_LEN] {
+        [1000.0f32.to_bits(), 0, 0, drag.to_bits()]
+    }
+
+    /// SPEC-053: what a change of the drag does to each kind of sleeper.
+    #[test]
+    fn a_new_drag_concerns_only_the_sleepers_with_a_residual_speed() {
+        let mut store = store_with(5);
+        let mut sleep = PelletSleep::default();
+        sleep.set_relaxed(true);
+        sleep.begin_tick(&mut store, dragged(5.0), 1000.0);
+        sleep.settle(0, true, false, false, Some(boxed(0.0, 0.0, 2.5)));
+        sleep.settle(1, true, false, true, Some(boxed(100.0, 0.0, 2.5)));
+        sleep.settle(2, false, true, true, Some(boxed(200.0, 0.0, 2.5)));
+        // A pile of two: one with no speed, one with a residual one.
+        sleep.settle(3, true, false, false, Some(boxed(300.0, 0.0, 2.5)));
+        sleep.settle(4, true, false, true, Some(boxed(304.0, 0.0, 2.5)));
+        assert_eq!((sleep.stats().asleep, sleep.stats().coasting), (5, 1));
+
+        sleep.begin_tick(&mut store, dragged(5.1), 1000.0);
+        assert_eq!(
+            sleep.awake_slots(),
+            &[4],
+            "only the pile's residual one wakes"
+        );
+        assert_eq!(
+            (sleep.stats().asleep, sleep.stats().coasting),
+            (4, 2),
+            "the lone residual one coasts"
+        );
+        // While the drag moves, a pellet of a pile with a residual speed is kept in the step; one with no speed is not.
+        sleep.settle(4, true, false, true, Some(boxed(304.0, 0.0, 2.5)));
+        assert!(!sleep.is_asleep(4));
+        sleep.settle(4, true, false, false, Some(boxed(304.0, 0.0, 2.5)));
+        assert!(sleep.is_asleep(4));
+        // A coast that ends with a residual speed is concerned by the next change again.
+        sleep.coasted(1, true, true, false);
+        assert_eq!(sleep.stats().coasting, 1);
+        sleep.begin_tick(&mut store, dragged(0.0), 1000.0);
+        assert_eq!(sleep.stats().coasting, 2);
+        assert!(sleep.awake_slots().is_empty());
+    }
+
+    /// Once the drag holds still the piles rest again; a drag that is not a number starts the layer afresh, as a new time step does.
+    #[test]
+    fn piles_rest_again_when_the_drag_holds_and_a_drag_that_is_no_number_wakes_everything() {
+        let mut store = store_with(2);
+        let mut sleep = PelletSleep::default();
+        sleep.set_relaxed(true);
+        sleep.begin_tick(&mut store, dragged(5.0), 1000.0);
+        sleep.begin_tick(&mut store, dragged(6.0), 1000.0);
+        sleep.settle(0, true, false, false, Some(boxed(0.0, 0.0, 2.5)));
+        for _ in 0..DRAG_SETTLE_TICKS - 1 {
+            sleep.settle(1, true, false, true, Some(boxed(4.0, 0.0, 2.5)));
+            assert!(!sleep.is_asleep(1));
+            sleep.begin_tick(&mut store, dragged(6.0), 1000.0);
+        }
+        sleep.begin_tick(&mut store, dragged(6.0), 1000.0);
+        sleep.settle(1, true, false, true, Some(boxed(4.0, 0.0, 2.5)));
+        assert!(sleep.is_asleep(1));
+        sleep.begin_tick(&mut store, dragged(f32::NAN), 1000.0);
+        assert_eq!(sleep.stats().asleep, 0);
+        assert_eq!(sleep.awake_slots().len(), 2);
     }
 }
