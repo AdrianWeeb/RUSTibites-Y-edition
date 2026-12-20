@@ -1,6 +1,6 @@
 # SPEC-054 — ReliableTestsAndBenchmarks
 
-- **Status:** in progress (the user asked for it to be written and developed in one go, 2026-12-19)
+- **Status:** cerrada (2026-12-20; the user asked for it to be written and developed in one go, 2026-12-19)
 - **Branch:** `claude/spec-054-reliable-tests-benchmarks-bbaad3` (cut from `fix/spec-053-animated-settings-wake` at `37ecf42`, not from `develop`)
 - **Item:** — (user report: SPEC-052 was closed as the fix for a TPS collapse without timing a real long game; the collapse was still there. [SPEC-053](SPEC-053-AnimatedSettingsWakeStorm.md) found the cause; this spec makes the tests and benchmarks able to see that kind of defect)
 
@@ -77,16 +77,16 @@ Verified as correct (no change): nearest-rank percentiles (`TickTimes::from_nano
 | 3 | `seasons` preset and `--start-time` (D7) | `d53c3b1` |
 | 4 | Guard over animatable settings (D8), red for drag until SPEC-053 | `a8ef8d3` (also carries the `PROFILING.md` and `TESTING_POLICY.md` edits of stage 5) |
 | 5 | `PROFILING.md`, `TESTING_POLICY.md` (D9), changelog | `a8ef8d3` + this commit (changelog) |
-| 6 | Gate run and report; after SPEC-053 lands: before/after on `seasons` | see the log |
-| 7 | SPEC-053 merged; guard counts resting corpses (D10); gate; close | — |
+| 6 | Gate run and report; before/after on `seasons` | `b32d828`, `22f855e`, `63197ca` (guard corrected after review) |
+| 7 | SPEC-053 merged (`8b1efee`); guard counts resting corpses (D10); gate; close | scope `10bd954`, guard `d08c5eb`, close: the commit that sets this status |
 
 ## 6. Closing criteria
 
-- [ ] Tests of section 4 green, except the `dragCoefficient` case of the guard while SPEC-053 is not in
-- [ ] `scripts\check.ps1` exit 0 (needs SPEC-053 for the guard)
-- [ ] `state_fingerprint` of the reference worlds unchanged
-- [ ] Before/after of `bench --preset seasons` recorded (needs SPEC-053)
-- [ ] `docs/CHANGELOG.md` and `docs/specs/README.md` updated; status `cerrada` there
+- [x] Tests of section 4 green (guard red on `8b2a5ee` for the corpses and on the engine before SPEC-053 for the pellets, green on the merged tip)
+- [x] `scripts\check.ps1` exit 0 on the merged tip (the 4 `bibites-view` tests that read `assets/game/` PNGs and fonts needed those local, git-ignored files copied from the main checkout into this worktree; nothing from `assets/game` is committed)
+- [x] `state_fingerprint` of the reference worlds unchanged (10830611088511835643)
+- [x] Before/after of `bench --preset seasons` recorded: 951 → 31,194 ticks/s (below)
+- [x] `docs/CHANGELOG.md` and `docs/specs/README.md` updated; status `cerrada` there
 
 ## 7. Log
 
@@ -132,3 +132,10 @@ The corrected guard against `45d77ba` (throwaway detached worktree, nothing merg
 
 - On `8b2a5ee` (SPEC-053 with the pellet fix and not the corpse fix; guard copied into a throwaway detached worktree): `animating_any_setting_leaves_a_resting_world_resting` **fails**, `dragCoefficient` only: `3720 resting corpses put to sleep again (plain 0, bound plain + 20), 3720 resting corpses woken by a change (plain 0, bound plain + 20)`, with the pellets within their bound (1,997 of 2,000 asleep, as plain). 3,720 = 20 evaluations × 186 of the 200 corpses. The pellet-only guard of stage 4 could not have seen it.
 - On the merged tip: 6 passed, 0 failed (65 settings moved and bounded, 17 booleans only propagated, 13 of 13 zone fields moved and bounded; corpses included).
+
+### Close (2026-12-20, merged tip with SPEC-053 `0943aa7`)
+
+- `scripts\check.ps1`: **exit 0** (fmt, clippy `-D warnings`, `cargo test --locked --workspace`; `bibites-core` 809 passed).
+- `bench --preset seasons --ticks 300 --repeat 3 --threads 1 --window 100` (perf profile, 15 living, 5 corpses, 6,000 pellets, 115 h, 150 warm-up ticks, nothing else timing): **before 951.4 ticks/s** (min 951.4, max 954.2, `steady`, two modes 67 % at 0.10 ms / 33 % at 2.95 ms) → **after 31,194.1 ticks/s** (min 31,146.2, max 31,474.9, 0.57 %, `steady`, no two modes): about 33×.
+- Reference world fingerprint `bench --bibites 2000 --pellets 10000 --preset rich --ticks 300`: 10830611088511835643, unchanged.
+- Open, not blocking: the 17 boolean settings are only propagated (the animator cannot write them); zone fields have no table (`ZONE_FIELDS` is kept by hand and checked against `apply_zone_setting`); SPEC-053 stays open on its own branch (the focus of the index stays there).

@@ -2,13 +2,15 @@
 
 Una sección por hito, con sus specs y hashes. Método: `AGENTS.md`.
 
-## SPEC-054 ReliableTestsAndBenchmarks (in progress, 2026-12-19)
+## SPEC-054 ReliableTestsAndBenchmarks (closed, 2026-12-20)
 
 Tests and benchmarks that see what a long game sees. Audit of 17 defects in `docs/specs/SPEC-054-ReliableTestsAndBenchmarks.md`.
 - `bench` prints honest figures: living bibites and corpses apart, `--warmup`, the clock is the sum of the ticks, repetitions share a seed, the headline is the median with a `steady`/`NOISY` verdict instead of `best:`, and two-mode tick times are reported (`c94df9b`).
 - `bench --preset seasons` and `--start-time <hours>`: 15 living bibites, 5 corpses, 6,000 resting pellets, animated `dragCoefficient`, 115 h; 951 ticks/s on one thread before SPEC-053 (`d53c3b1`).
 - Guard `animating_any_setting_leaves_a_resting_world_resting` (+ zone fields) in `bibites-core`: red for `dragCoefficient` until SPEC-053 is merged (`a8ef8d3`). Corrected after review: bases are non-zero, the test fails if a float, integer or zone field does not move, and the 17 booleans are listed as only propagated. Of 82 settings, 65 are moved and bounded; the 13 zone fields are all moved and bounded.
 - `docs/PROFILING.md` (how to reproduce a user's TPS report) and `docs/TESTING_POLICY.md` rules 7-10 (work counters with upper bounds; a performance spec closes with before/after figures on the reported case).
+- Guard also counts the resting corpses woken by a settings change (200 corpses; `d08c5eb`): it fails on `8b2a5ee` (3,720 corpses woken by the animated drag) and passes with SPEC-053's corpse fix. SPEC-053 merged into this branch (`8b1efee`).
+- Close: `scripts\check.ps1` exit 0; `bench --preset seasons` 951 -> 31,194 ticks/s (median, steady, 1 thread). Stage hashes: `89e9182`, `c94df9b`, `d53c3b1`, `a8ef8d3`, `f26fce9`, `63197ca`, `10bd954`, `d08c5eb`.
 - `state_fingerprint` of the reference world (`bench --bibites 2000 --pellets 10000 --preset rich --ticks 300`) unchanged: 10830611088511835643.
 
 ## Unreleased
