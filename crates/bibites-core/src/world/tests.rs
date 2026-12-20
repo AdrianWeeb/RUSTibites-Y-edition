@@ -3611,6 +3611,48 @@ mod tests {
         );
     }
 
+    /// SPEC-058 stage 2: a checkpoint written by a build that left ghosts (a save's `.bb8state` sidecar) restores
+    /// without them, so a world saved while affected does not stay blind.
+    #[test]
+    fn a_hash_checkpoint_with_a_ghost_restores_without_it() {
+        let min = Vec2::splat(-100.0);
+        let max = Vec2::splat(100.0);
+        let mut hash = SpatialHash::new(min, max, 10.0);
+        let old = crate::arena::Handle::new(3, 0);
+        let new = crate::arena::Handle::new(3, 1);
+        let other = crate::arena::Handle::new(4, 0);
+        hash.insert(old, SpatialClass::Bibite, Vec2::new(1.0, 1.0), 2.0);
+        hash.insert(other, SpatialClass::Bibite, Vec2::new(1.5, 1.5), 2.0);
+        // What the old `insert` did: the slot map forgot the older generation and the entry stayed in its cell.
+        hash.slot_maps[SpatialClass::Bibite.index()][3] = u32::MAX;
+        hash.insert(new, SpatialClass::Bibite, Vec2::new(50.0, 50.0), 2.0);
+        assert_eq!(hash.len(), 3);
+        let bytes = hash.capture_checkpoint_bytes();
+
+        let mut restored = SpatialHash::new(min, max, 10.0);
+        restored.restore_checkpoint_bytes(&bytes).expect("restore");
+        assert_eq!(restored.len(), 2);
+        assert!(restored.contains(new, SpatialClass::Bibite));
+        assert!(restored.contains(other, SpatialClass::Bibite));
+        let mut scratch = QueryScratch::new();
+        let near = restored.query_circle(Vec2::new(1.0, 1.0), 5.0, ClassMask::ALL, &mut scratch);
+        assert_eq!(
+            near.hits.len(),
+            1,
+            "only the live neighbour is left near the ghost's place"
+        );
+        assert_eq!(near.hits[0].handle, other);
+        // The pruned layout stays consistent: removing and re-adding entries works and a clean checkpoint round-trips.
+        assert!(restored.remove(other, SpatialClass::Bibite));
+        assert!(restored.insert(other, SpatialClass::Bibite, Vec2::new(2.0, 2.0), 2.0));
+        let clean = restored.capture_checkpoint_bytes();
+        let mut again = SpatialHash::new(min, max, 10.0);
+        again
+            .restore_checkpoint_bytes(&clean)
+            .expect("restore clean");
+        assert_eq!(again.capture_checkpoint_bytes(), clean);
+    }
+
     /// SPEC-058 (tester report: "some bibites can't see anything within their field of view", 8000 bibites, Vision
     /// Lookup Factor 5X): a bibite that dies in the body phase frees its slot, an egg that hatches in the same tick
     /// takes it, and the dead bibite's hash entry was left behind as a ghost. Ghosts pile up where bibites die and fill

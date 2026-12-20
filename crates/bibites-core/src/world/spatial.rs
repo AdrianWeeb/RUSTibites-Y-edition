@@ -1167,7 +1167,42 @@ impl SpatialHash {
                 map.push(reader.u32()?);
             }
         }
+        self.drop_unreachable_entries();
         Ok(())
+    }
+
+    /// SPEC-058: drops the entries no slot map points at (ghosts an earlier build left when a slot was reused before the
+    /// end-of-tick sync), cell by cell in grid order. A hash without ghosts is left untouched.
+    pub(super) fn drop_unreachable_entries(&mut self) {
+        let reachable = |hash: &Self, index: u32| {
+            let entry = &hash.entries[index as usize];
+            hash.slot_maps[entry.class.index()]
+                .get(entry.handle.slot() as usize)
+                .is_some_and(|&mapped| mapped == index)
+        };
+        for cell in 0..self.cells.len() {
+            let mut slot = 0;
+            let mut removed = false;
+            while slot < self.cells[cell].len() {
+                let index = self.cells[cell][slot].entry_index;
+                if reachable(self, index) {
+                    slot += 1;
+                    continue;
+                }
+                let last = self.cells[cell].len() - 1;
+                self.cells[cell].swap_remove(slot);
+                if slot < last {
+                    let moved = self.cells[cell][slot].entry_index;
+                    self.entries[moved as usize].cell_slot = slot as u32;
+                }
+                self.free_entries.push(index);
+                self.len -= 1;
+                removed = true;
+            }
+            if removed {
+                self.recompute_cell_mask(cell);
+            }
+        }
     }
 }
 
