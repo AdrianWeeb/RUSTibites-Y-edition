@@ -1,6 +1,6 @@
 # SPEC-055 — SaveStampsPresentVersion
 
-- **Status:** en curso (approved by the user on 2026-12-20)
+- **Status:** cerrada (approved by the user on 2026-12-20)
 - **Branch:** `fix/spec-055-save-stamps-present-version`
 - **Item:** — (found on 2026-12-20 while measuring long-run TPS for SPEC-053; independent of it)
 
@@ -35,16 +35,16 @@ All callers of `save_bundle_from_contents` / `save_world_contents`: `bibites-cli
 
 | Stage | Description | Commit |
 |---|---|---|
-| 1 | Failing test, then the fix in `scene_to_json`; drop the redundant line in `importer.rs` | — |
+| 1 | Failing test, then the fix in `save_bundle_from_contents`; drop the redundant line in `importer.rs` | `22b07b3` |
 
 ## 5. Closing criteria
 
-- [ ] Synthetic tests of section 3 green
-- [ ] `scripts\check.ps1` exit 0
-- [ ] `AGENTS.md` invariants audited
-- [ ] `docs/CHANGELOG.md` updated
-- [ ] Status `cerrada` and focus rotated in `docs/specs/README.md`
+- [x] Synthetic tests of section 3 green
+- [x] `scripts\check.ps1` exit 0
+- [x] `AGENTS.md` invariants audited
+- [x] `docs/CHANGELOG.md` updated
+- [x] Status `cerrada` and focus rotated in `docs/specs/README.md`
 
 ## 6. Log
 
-Hashes and audit notes go here.
+Stage 1: `22b07b3`. `check.ps1` exit 0. No simulation code touched.

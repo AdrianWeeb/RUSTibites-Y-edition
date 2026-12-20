@@ -4,7 +4,7 @@ Una sección por hito, con sus specs y hashes. Método: `AGENTS.md`.
 
 ## Unreleased
 
-- **SPEC-055** (`HASH`): `save_world_contents` always writes the present game version (`0.6.3.1`) in `scene.bb8scene`. Before, `rustibites run <save>.zip --save out.zip` kept the version of the source world (e.g. `0.6` from the Default scenario) next to current-layout brains, so reloading without the `.bb8state` sidecar migrated them twice and the bibites spun in place. No simulation change. Saves already written with the old version are not repaired: re-save them.
+- **SPEC-055** (`22b07b3`): `save_world_contents` always writes the present game version (`0.6.3.1`) in `scene.bb8scene`. Before, `rustibites run <save>.zip --save out.zip` kept the version of the source world (e.g. `0.6` from the Default scenario) next to current-layout brains, so reloading without the `.bb8state` sidecar migrated them twice and the bibites spun in place. No simulation change. Saves already written with the old version are not repaired: re-save them.
 
 ## Versión 0.3.0 (2026-12-19)
 
