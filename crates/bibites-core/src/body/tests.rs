@@ -1116,13 +1116,50 @@ mod b2b2_tests {
     }
 
     #[test]
+    fn swallow_space_check_uses_the_live_fat_and_meat_energy_density() {
+        // SPEC-056 B (`BibiteMouth.cs:479`): the swallow-whole space check reads
+        // `Meat.AmountOfEnergy(totalEnergy)`, whose fat term is `amount * Fat.EnergyDensity`; both live.
+        // The check must match the meat `resolve_swallow` actually adds, bit for bit.
+        let (mut store, defaults, genome, brain) = fixture();
+        let prey = spawn_adult(&mut store, &genome, &brain, Vec2::new(1.0, 0.0));
+        store.get_mut(prey).unwrap().fat.amount = 2.0;
+        let pellets = PelletStore::default();
+        let meat_added = |settings: &SimSettings| {
+            let r = store.get(prey).unwrap();
+            r.body.corpse_meat_energy(
+                r.egg_layer.progress * r.egg_layer.egg_energy
+                    + r.fat.amount * settings.materials.fat.energy_density,
+            ) / settings.materials.meat.energy_density
+        };
+        let check = |settings: &SimSettings| {
+            store
+                .snapshot_target(bibite_tag(prey), &pellets, settings)
+                .unwrap()
+                .meat_amount
+        };
+        assert_eq!(check(&defaults).to_bits(), meat_added(&defaults).to_bits());
+        let mut changed = defaults.clone();
+        changed.materials.meat.energy_density *= 2.0;
+        changed.materials.fat.energy_density *= 3.0;
+        assert_eq!(check(&changed).to_bits(), meat_added(&changed).to_bits());
+        assert_ne!(check(&changed).to_bits(), check(&defaults).to_bits());
+        // A stomach that holds the denser meat but not the default one now swallows.
+        let mut dense = defaults.clone();
+        dense.materials.meat.energy_density *= 2.0;
+        let space = (check(&dense) + check(&defaults)) / 2.0;
+        let swallow = |meat: f32| try_swallow_bibite(1.0, meat, 0.0, space, 10.0, 1.0, 0.5);
+        assert_eq!(swallow(check(&defaults)), BibiteSwallow::NoSpace);
+        assert_eq!(swallow(check(&dense)), BibiteSwallow::Swallow);
+    }
+
+    #[test]
     fn bibite_grab_adds_held_target() {
         let (mut store, settings, genome, brain) = fixture();
         let predator = spawn_adult(&mut store, &genome, &brain, Vec2::ZERO);
         let prey = spawn_adult(&mut store, &genome, &brain, Vec2::new(1.0, 0.0));
         let mut services = Services::new();
         let snapshot = store
-            .snapshot_target(bibite_tag(prey), &services.pellets)
+            .snapshot_target(bibite_tag(prey), &services.pellets, &settings)
             .unwrap();
         let record = store.get_mut(predator).unwrap();
         record.mouth.desire_grab = 1.0;
@@ -1299,10 +1336,10 @@ mod b2b2_tests {
         ));
         let targets = [
             store
-                .snapshot_target(pellet_tag(first), &services.pellets)
+                .snapshot_target(pellet_tag(first), &services.pellets, &settings)
                 .unwrap(),
             store
-                .snapshot_target(pellet_tag(second), &services.pellets)
+                .snapshot_target(pellet_tag(second), &services.pellets, &settings)
                 .unwrap(),
         ];
         let record = store.get_mut(holder).unwrap();
@@ -1340,7 +1377,7 @@ mod b2b2_tests {
         let prey = spawn_adult(&mut store, &genome, &brain, Vec2::new(10.0, 0.0));
         let prey_tag = bibite_tag(prey);
         let target = store
-            .snapshot_target(prey_tag, &PelletStore::default())
+            .snapshot_target(prey_tag, &PelletStore::default(), &settings)
             .unwrap();
         let mut services = Services::new();
         let b = store.get_mut(biter).unwrap();
@@ -1395,7 +1432,7 @@ mod b2b2_tests {
                 p.vel = Vec2::ZERO;
             }
             let target = store
-                .snapshot_target(prey_tag, &PelletStore::default())
+                .snapshot_target(prey_tag, &PelletStore::default(), &settings)
                 .unwrap();
             let mut services = Services::new();
             let mut eggs = EggStore::default();

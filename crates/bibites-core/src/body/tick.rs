@@ -453,7 +453,14 @@ impl BibiteRecord {
 }
 
 /// What a bibite showing its mouth targets sees of another bibite `r`, whose tag is `tag`.
-pub(super) fn bibite_snapshot(tag: u64, r: &BibiteRecord) -> TargetSnapshot {
+///
+/// `meat_amount` is `Meat.AmountOfEnergy(totalEnergy)` with the live fat and meat energy densities (`BibiteMouth.cs:479`), the same
+/// expression `resolve_swallow` adds to the predator's stomach.
+pub(super) fn bibite_snapshot(
+    tag: u64,
+    r: &BibiteRecord,
+    settings: &SimSettings,
+) -> TargetSnapshot {
     TargetSnapshot {
         tag,
         pos: r.pos,
@@ -465,8 +472,9 @@ pub(super) fn bibite_snapshot(tag: u64, r: &BibiteRecord) -> TargetSnapshot {
         armor_strength: r.armor.effective_strength(),
         body_length: r.body.geometry.body_length,
         meat_amount: r.body.corpse_meat_energy(
-            r.egg_layer.progress * r.egg_layer.egg_energy + r.fat.amount * 30.0,
-        ) / 10.0,
+            r.egg_layer.progress * r.egg_layer.egg_energy
+                + r.fat.amount * settings.materials.fat.energy_density,
+        ) / settings.materials.meat.energy_density,
         stomach_amount: r.stomach.total_amount(),
         ..TargetSnapshot::default()
     }
@@ -477,10 +485,11 @@ impl BibiteStore {
         &self,
         tag: u64,
         pellets: &PelletStore,
+        settings: &SimSettings,
     ) -> Option<TargetSnapshot> {
         if let Some(id) = bibite_id_from_tag(tag) {
             let r = self.get(id)?;
-            return Some(bibite_snapshot(tag, r));
+            return Some(bibite_snapshot(tag, r, settings));
         }
         if let Some(id) = pellet_id_from_tag(tag) {
             let view = pellets.get(id)?;
@@ -876,7 +885,7 @@ impl BibiteStore {
                                 let tag = bibite_tag(record.id);
                                 if wanted_tags.binary_search(&tag).is_ok() {
                                     part.snapshots
-                                        .push((tag, Some(bibite_snapshot(tag, record))));
+                                        .push((tag, Some(bibite_snapshot(tag, record, settings))));
                                 }
                             }
                             if record.body.dead {
@@ -1599,13 +1608,13 @@ impl BibiteStore {
                         Ok(index) => ctx.scratch.pre_snapshots[index].1,
                         Err(_) => {
                             lane_violation("a target nobody took a first snapshot of");
-                            self.snapshot_target(tag, ctx.pellets)
+                            self.snapshot_target(tag, ctx.pellets, ctx.settings)
                         }
                     };
                 }
             }
         }
-        self.snapshot_target(tag, ctx.pellets)
+        self.snapshot_target(tag, ctx.pellets, ctx.settings)
     }
 
     /// `BibiteBody.ExplodeToMeat` (cs:847-863): bursts a body into a meat
