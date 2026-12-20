@@ -2,6 +2,15 @@
 
 Una sección por hito, con sus specs y hashes. Método: `AGENTS.md`.
 
+## SPEC-054 ReliableTestsAndBenchmarks (in progress, 2026-12-19)
+
+Tests and benchmarks that see what a long game sees. Audit of 17 defects in `docs/specs/SPEC-054-ReliableTestsAndBenchmarks.md`.
+- `bench` prints honest figures: living bibites and corpses apart, `--warmup`, the clock is the sum of the ticks, repetitions share a seed, the headline is the median with a `steady`/`NOISY` verdict instead of `best:`, and two-mode tick times are reported (`c94df9b`).
+- `bench --preset seasons` and `--start-time <hours>`: 15 living bibites, 5 corpses, 6,000 resting pellets, animated `dragCoefficient`, 115 h; 951 ticks/s on one thread before SPEC-053 (`d53c3b1`).
+- Guard `animating_any_setting_leaves_a_resting_world_resting` (+ zone fields) in `bibites-core`: red for `dragCoefficient` until SPEC-053 is merged (`a8ef8d3`).
+- `docs/PROFILING.md` (how to reproduce a user's TPS report) and `docs/TESTING_POLICY.md` rules 7-10 (work counters with upper bounds; a performance spec closes with before/after figures on the reported case).
+- `state_fingerprint` of the reference world (`bench --bibites 2000 --pellets 10000 --preset rich --ticks 300`) unchanged: 10830611088511835643.
+
 ## Versión 0.3.0 (2026-12-19)
 
 Resume `SPEC-040` a `SPEC-052` (detalle y hashes por spec, más abajo). Simulación Faithful bit a bit igual que en 0.2.3 en los mundos de referencia (`state_fingerprint` 10830611088511835643 en `bench --bibites 2000 --pellets 10000 --preset rich --ticks 300`); la única spec del bloque que cambió el fingerprint fue `SPEC-041` etapa 6 (cadáveres sin sensor de boca).

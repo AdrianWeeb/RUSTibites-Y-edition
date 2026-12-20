@@ -73,8 +73,8 @@ Verified as correct (no change): nearest-rank percentiles (`TickTimes::from_nano
 | 1 | Spec with the audit; index row | `89e9182` |
 | 2 | Reporting fixes (D1-D6) with tests | `c94df9b` |
 | 3 | `seasons` preset and `--start-time` (D7) | `d53c3b1` |
-| 4 | Guard over animatable settings (D8), red for drag until SPEC-053 | see the log |
-| 5 | `PROFILING.md`, `TESTING_POLICY.md` (D9), changelog | see the log |
+| 4 | Guard over animatable settings (D8), red for drag until SPEC-053 | `a8ef8d3` (also carries the `PROFILING.md` and `TESTING_POLICY.md` edits of stage 5) |
+| 5 | `PROFILING.md`, `TESTING_POLICY.md` (D9), changelog | `a8ef8d3` + this commit (changelog) |
 | 6 | Gate run and report; after SPEC-053 lands: before/after on `seasons` | — |
 
 ## 6. Closing criteria
