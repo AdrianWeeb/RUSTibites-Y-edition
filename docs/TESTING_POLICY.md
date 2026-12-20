@@ -31,6 +31,11 @@ when it is absent (CI).
 6. **CI**: tests depending on `testdata/` must skip with a clear message when it is absent
    (CI has no game data).
 
+7. **Tests of performance count work, never time.** A test that guards a cost asserts counters (pellets that woke or fell asleep, bodies in the step, species visited, bodies in an island) with an **upper** bound against the same world doing the ordinary thing, not only a floor ("the layer did something") and not only that results are equal. A result that is right with too much work behind it is the defect that cost a month of long games (SPEC-053). Wall-clock figures belong to `bench`, not to tests.
+8. **A performance spec closes with before/after figures on the reported case.** The case is a copy of the user's save (measured locally, never committed) or a synthetic world that reproduces it and is named (`bench --preset seasons`); the figures are the `bench` output (median of at least three repetitions, `steady`, with the warm-up and the thread count) before and after, pasted in the spec's log. A spec closed on an argument, on a world that does not have the reported feature or on a test of results only is not closed: it is reopened by the report that it did not fix. How to reproduce a TPS report: `docs/PROFILING.md`, "Reproducing a user's TPS report".
+9. **Benchmark figures say what they were measured on.** Quote the world (`Default.zip`, a preset, the save's name), living bibites and corpses (not "bodies"), pellets, threads, warm-up ticks and the spread verdict (`steady` or `NOISY`). Never quote the fastest repetition or a `NOISY` run as the result.
+10. **Animated settings are part of the long-game world.** Any new world-level or zone setting that a scenario animator may move is covered by `animating_any_setting_leaves_a_resting_world_resting` through the `SETTINGS` tables (zone fields: add the field to `ZONE_FIELDS` in the same file when `apply_zone_setting` learns it).
+
 ## Reference (as of 2026-10-30)
 
 `rustibites info testdata/real/Default.zip` → scenario `Default`, version 0.6,

@@ -1095,6 +1095,8 @@ impl World {
     }
 }
 
+#[cfg(test)]
+mod animated_settings_guard;
 mod fov;
 mod io_surface;
 mod pool_init;

@@ -2,6 +2,17 @@
 
 Una sección por hito, con sus specs y hashes. Método: `AGENTS.md`.
 
+## SPEC-054 ReliableTestsAndBenchmarks (closed, 2026-12-20)
+
+Tests and benchmarks that see what a long game sees. Audit of 17 defects in `docs/specs/SPEC-054-ReliableTestsAndBenchmarks.md`.
+- `bench` prints honest figures: living bibites and corpses apart, `--warmup`, the clock is the sum of the ticks, repetitions share a seed, the headline is the median with a `steady`/`NOISY` verdict instead of `best:`, and two-mode tick times are reported (`c94df9b`).
+- `bench --preset seasons` and `--start-time <hours>`: 15 living bibites, 5 corpses, 6,000 resting pellets, animated `dragCoefficient`, 115 h; 951 ticks/s on one thread before SPEC-053 (`d53c3b1`).
+- Guard `animating_any_setting_leaves_a_resting_world_resting` (+ zone fields) in `bibites-core`: red for `dragCoefficient` until SPEC-053 is merged (`a8ef8d3`). Corrected after review: bases are non-zero, the test fails if a float, integer or zone field does not move, and the 17 booleans are listed as only propagated. Of 82 settings, 65 are moved and bounded; the 13 zone fields are all moved and bounded.
+- `docs/PROFILING.md` (how to reproduce a user's TPS report) and `docs/TESTING_POLICY.md` rules 7-10 (work counters with upper bounds; a performance spec closes with before/after figures on the reported case).
+- Guard also counts the resting corpses woken by a settings change (200 corpses; `d08c5eb`): it fails on `8b2a5ee` (3,720 corpses woken by the animated drag) and passes with SPEC-053's corpse fix. SPEC-053 merged into this branch (`8b1efee`).
+- Close: `scripts\check.ps1` exit 0; `bench --preset seasons` 951 -> 31,194 ticks/s (median, steady, 1 thread). Stage hashes: `89e9182`, `c94df9b`, `d53c3b1`, `a8ef8d3`, `f26fce9`, `63197ca`, `10bd954`, `d08c5eb`.
+- `state_fingerprint` of the reference world (`bench --bibites 2000 --pellets 10000 --preset rich --ticks 300`) unchanged: 10830611088511835643.
+
 ## Unreleased
 
 - **SPEC-053** (`45d77ba`): the TPS collapse in long games. A scenario that animates the drag ("3 micro-lands", "Drifting Scenario", "The Blood Ocean") woke every resting pellet each time the value changed. The reported save (115 h, 15 bibites, 6,059 pellets) goes from about 373 to 2,000 ticks/s in the window at x100, and from 439 to about 5,000 headless, with the same `state_fingerprint`. Version 0.3.0 has the bug. The resting corpses had the same storm (`2f7b92a`): a change of the drag woke about 1,080 of the 1,401 corpses of a 406 h "Drifting Scenario" save, and that tick cost 3.7 ms against 1.9; now 2.8, none wakes, and the save runs about 11% faster on one thread.

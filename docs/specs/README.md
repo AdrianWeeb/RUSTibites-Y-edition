@@ -61,6 +61,7 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-051](SPEC-051-NotificationTpsSpike.md) | NotificationTpsSpike | cerrada | — (reporte del usuario: una notificación de Windows dispara los tps; los fps no cambian) |
 | [SPEC-052](SPEC-052-LongRunTpsDecay.md) | LongRunTpsDecay | cerrada | — (reporte del usuario: los tps caen sin parar pasadas las 20/50 horas, con pocos bibites y pellets) |
 | [SPEC-053](SPEC-053-AnimatedSettingsWakeStorm.md) | AnimatedSettingsWakeStorm | en curso | — (user report: TPS collapse as simulated time goes by; an animated drag wakes every resting pellet) |
+| [SPEC-054](SPEC-054-ReliableTestsAndBenchmarks.md) | ReliableTestsAndBenchmarks | cerrada | — (user request: tests and benchmarks that catch the TPS collapse of long games and print accurate figures; after SPEC-053) |
 
 UI-P1-4 (informes de testers sin reproducir) sigue sin spec propia: SPEC-022 no encontró datos de reproducción; se abre cuando los haya.
 
