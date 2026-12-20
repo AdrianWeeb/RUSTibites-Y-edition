@@ -421,6 +421,13 @@ impl SpatialHash {
         if self.contains(handle, class) {
             return false;
         }
+        // SPEC-058: a slot holds one entry. An older generation of this slot still hashed (its entity was removed and the
+        // slot reused before the end-of-tick sync) would otherwise stay in its cell, unreachable, for ever.
+        if let Some(&stale) = self.slot_maps[class.index()].get(handle.slot() as usize)
+            && stale != u32::MAX
+        {
+            self.remove_entry(stale);
+        }
         let cell = self.cell_of(pos);
         let entry_index = if let Some(index) = self.free_entries.pop() {
             index
