@@ -1,7 +1,7 @@
 # RUSTibites
 
 Reimplementación en Rust de *The Bibites* 0.6.3.1 (`.bb8`/`.bb8template`/`.zip`), determinista bit a bit en modo Faithful.
-Idioma: respuestas, specs y changelog en español; código, identificadores, tests, doc-comments y nombres de archivo en inglés.
+Idioma: respuestas al usuario en español. Todo lo que se escribe en el repo o se publica va en inglés: código, identificadores, tests, doc-comments, nombres de archivo, specs, changelog, documentación, commits y PR (al fork `origin` y al `upstream` de Storm). Lo ya escrito en español se traduce solo si se pide.
 `Here/` = C# decompilado de referencia (solo lectura, ignorado por git).
 
 ## Regla central: nada sin spec aprobada
