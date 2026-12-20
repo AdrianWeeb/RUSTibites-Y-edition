@@ -11,6 +11,10 @@ Tests and benchmarks that see what a long game sees. Audit of 17 defects in `doc
 - `docs/PROFILING.md` (how to reproduce a user's TPS report) and `docs/TESTING_POLICY.md` rules 7-10 (work counters with upper bounds; a performance spec closes with before/after figures on the reported case).
 - `state_fingerprint` of the reference world (`bench --bibites 2000 --pellets 10000 --preset rich --ticks 300`) unchanged: 10830611088511835643.
 
+## Unreleased
+
+- **SPEC-053** (`45d77ba`): the TPS collapse in long games. A scenario that animates the drag ("3 micro-lands", "Drifting Scenario", "The Blood Ocean") woke every resting pellet each time the value changed. The reported save (115 h, 15 bibites, 6,059 pellets) goes from about 373 to 2,000 ticks/s in the window at x100, and from 439 to about 5,000 headless, with the same `state_fingerprint`. Version 0.3.0 has the bug. The resting corpses had the same storm (`2f7b92a`): a change of the drag woke about 1,080 of the 1,401 corpses of a 406 h "Drifting Scenario" save, and that tick cost 3.7 ms against 1.9; now 2.8, none wakes, and the save runs about 11% faster on one thread.
+
 ## Versión 0.3.0 (2026-12-19)
 
 Resume `SPEC-040` a `SPEC-052` (detalle y hashes por spec, más abajo). Simulación Faithful bit a bit igual que en 0.2.3 en los mundos de referencia (`state_fingerprint` 10830611088511835643 en `bench --bibites 2000 --pellets 10000 --preset rich --ticks 300`); la única spec del bloque que cambió el fingerprint fue `SPEC-041` etapa 6 (cadáveres sin sensor de boca).

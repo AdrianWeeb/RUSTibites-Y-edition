@@ -6176,6 +6176,264 @@ mod tests {
         }
     }
 
+    /// An animator that gives the drag a new value at every evaluation: up, down to nothing, and up again.
+    fn drag_changer() -> SettingsChanger {
+        use crate::settings::{SettingBase, SplinePoint};
+        SettingsChanger {
+            name: "Season Cycle".to_owned(),
+            settings_bases: vec![SettingBase {
+                key: "dragCoefficient".to_owned(),
+                base: 5.0,
+            }],
+            points: vec![
+                SplinePoint::new(0.0, 1.0),
+                SplinePoint::new(2.0, 3.0),
+                SplinePoint::new(4.0, 0.0),
+                SplinePoint::new(5.0, 1.0),
+            ],
+            repeat: true,
+            start: 0.0,
+        }
+    }
+
+    /// A world of 160 bibites, half of them corpses that lie still, with the drag animated.
+    fn corpses_under_an_animated_drag(threads: usize, layer: bool) -> World {
+        let mut settings = default_settings();
+        settings.scenario.corpses_enabled = true;
+        let mut world = audit_world_with(160, settings);
+        world.set_parallel_gates(crate::sim::ParallelGates::EAGER);
+        world.set_threads(threads);
+        world.set_corpse_sleep(layer);
+        world
+            .add_settings_changer(drag_changer())
+            .expect("a valid animator");
+        let ids: Vec<BibiteId> = world.bibites.ids().collect();
+        for id in ids.into_iter().step_by(2) {
+            assert!(world.kill_bibite(id));
+        }
+        world.step_death_resolution();
+        let ids: Vec<BibiteId> = world.bibites.ids().collect();
+        for id in ids {
+            if let Some(record) = world.bibites.get_mut(id)
+                && record.is_corpse
+            {
+                record.vel = Vec2::ZERO;
+                record.ang_vel = 0.0;
+            }
+        }
+        world
+    }
+
+    /// SPEC-053 D7: an animated drag leaves the corpses at rest asleep. Their damping is made of the drag, and every change of its bits
+    /// used to wake nearly all of them for a step that handed back the same pose.
+    #[test]
+    fn an_animated_drag_does_not_wake_the_resting_corpses() {
+        for threads in [1, 8] {
+            let mut world = corpses_under_an_animated_drag(threads, true);
+            world.run(30);
+            let (before, drag) = (
+                world.corpse_sleep_stats(),
+                world.settings.scenario.drag_coefficient,
+            );
+            world.run(100);
+            let after = world.corpse_sleep_stats();
+            assert_ne!(
+                drag.to_bits(),
+                world.settings.scenario.drag_coefficient.to_bits(),
+                "the animator does not move the drag"
+            );
+            assert!(after.asleep > 30, "hardly any corpse rests: {after:?}");
+            let changed = after.changed - before.changed;
+            assert!(
+                changed < after.asleep as u64,
+                "{threads} threads: {changed} wake-ups by a change in 100 ticks, {} corpses asleep: the drag wakes them",
+                after.asleep
+            );
+        }
+    }
+
+    /// SPEC-053 D7: with the drag animated (down to nothing and back), the world comes out byte for byte as without the resting-corpse
+    /// layer, serial and on the pool, with corpses that are pushed, moved, spun and left with a speed too small to move them.
+    #[test]
+    fn resting_corpses_under_an_animated_drag_leave_the_world_as_it_would_be_without_the_layer() {
+        let worlds = run_same_checkpoints(
+            vec![
+                (
+                    "without the layer".to_owned(),
+                    corpses_under_an_animated_drag(1, false),
+                ),
+                ("layer".to_owned(), corpses_under_an_animated_drag(1, true)),
+                (
+                    "layer, 8 threads".to_owned(),
+                    corpses_under_an_animated_drag(8, true),
+                ),
+            ],
+            12,
+            20,
+            |world, round| {
+                let ids: Vec<BibiteId> = world.bibites.ids().collect();
+                let mut corpse_number = 0usize;
+                for id in ids {
+                    let Some(record) = world.bibites.get_mut(id) else {
+                        continue;
+                    };
+                    if !record.is_corpse {
+                        continue;
+                    }
+                    corpse_number += 1;
+                    match (corpse_number + round) % 11 {
+                        0 if round % 2 == 1 => record.vel = Vec2::new(6.0, -4.0),
+                        2 => record.vel = Vec2::new(f32::from_bits(3), -f32::from_bits(40)),
+                        4 if round % 3 == 2 => record.pos += Vec2::new(1.5, 0.0),
+                        6 => record.ang_vel = 1e-30,
+                        7 if round % 4 == 3 => record.ang_vel = 0.8,
+                        _ => {}
+                    }
+                }
+            },
+        );
+        for (name, world) in &worlds[1..] {
+            let stats = world.corpse_sleep_stats();
+            assert!(
+                stats.skipped > 3_000 && stats.slept > 30 && stats.changed > 0,
+                "{name}: the layer hardly did anything: {stats:?}"
+            );
+        }
+    }
+
+    /// SPEC-053: an animated drag leaves the pellets at rest asleep. Every change of its bits used to wake them all, and a long game with a
+    /// season cycle on the drag spent its ticks on thousands of pellets that did not move.
+    #[test]
+    fn an_animated_drag_does_not_wake_the_resting_pellets() {
+        let mut settings = default_settings();
+        settings.independents.biomass_density *= 10.0;
+        let mut world = audit_world_with(10, settings);
+        world.set_threads(1);
+        world.set_parallel_gates(crate::sim::ParallelGates::FIXED);
+        world
+            .add_settings_changer(drag_changer())
+            .expect("a valid animator");
+        world.run(300);
+        let (before, drag) = (
+            world.pellet_sleep_stats(),
+            world.settings.scenario.drag_coefficient,
+        );
+        world.run(200);
+        let after = world.pellet_sleep_stats();
+        assert_ne!(
+            drag.to_bits(),
+            world.settings.scenario.drag_coefficient.to_bits(),
+            "the animator does not move the drag"
+        );
+        let pellets = world.pellets.len() as u64;
+        assert!(pellets > 300, "{pellets} pellets");
+        let slept = (after.slept - before.slept) as f64 / 200.0;
+        assert!(
+            slept < pellets as f64 * 0.02,
+            "{slept:.1} of {pellets} pellets fell asleep per tick: the drag wakes them"
+        );
+        assert!(
+            after.asleep as u64 * 10 > pellets * 8,
+            "only {} of {pellets} pellets rest",
+            after.asleep
+        );
+    }
+
+    /// SPEC-053: with the drag animated, the world comes out as it would without the resting-pellet layer (but for the rotation of the
+    /// pellets, which the relaxed layer lets be: put back to zero every round), serial and on the pool: kicked pellets coast while the
+    /// drag changes, piles rest, and the drag goes down to nothing and back.
+    #[test]
+    fn an_animated_drag_leaves_the_world_as_it_would_be_without_the_sleeping_layer() {
+        for relaxed in [false, true] {
+            let build = |threads: usize, sleeping: bool| {
+                let mut settings = default_settings();
+                settings.independents.biomass_density *= 10.0;
+                let mut world = audit_world_with(60, settings);
+                let gates = crate::sim::ParallelGates {
+                    settle_rotation: relaxed,
+                    ..crate::sim::ParallelGates::EAGER
+                };
+                world.set_parallel_gates(if sleeping {
+                    gates
+                } else {
+                    gates.without_sleep()
+                });
+                world.set_threads(threads);
+                world
+                    .add_settings_changer(drag_changer())
+                    .expect("a valid animator");
+                let ids: Vec<PelletId> = world.pellets.ids().collect();
+                for (index, id) in ids.into_iter().enumerate() {
+                    if index % 5 == 0
+                        && let Some(pos) = world.pellets.pos(id)
+                    {
+                        for offset in [Vec2::new(3.0, 0.5), Vec2::new(0.5, 3.0)] {
+                            world.pellets.spawn(crate::pellet::PelletSpawn::new(
+                                crate::pellet::MaterialKind::Plant,
+                                20.0,
+                                pos + offset,
+                            ));
+                        }
+                    }
+                }
+                world
+            };
+            let mut worlds = vec![
+                ("no sleeping".to_owned(), build(1, false)),
+                ("sleeping".to_owned(), build(1, true)),
+                ("sleeping, 8 threads".to_owned(), build(8, true)),
+            ];
+            let encode = |world: &World| {
+                world
+                    .capture_checkpoint_state()
+                    .expect("checkpoint")
+                    .encode()
+                    .expect("encoded checkpoint")
+            };
+            for round in 1..=10 {
+                for (_, world) in &mut worlds {
+                    let ids: Vec<PelletId> = world.pellets.ids().collect();
+                    if round % 3 == 1 {
+                        for (index, id) in ids.into_iter().enumerate() {
+                            match index % 23 {
+                                0 => {
+                                    world.pellets.set_velocity(id, Vec2::new(12.0, -7.0));
+                                }
+                                5 => {
+                                    world.pellets.set_angular_velocity(id, 1.5);
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                    world.run(60);
+                    if relaxed {
+                        let ids: Vec<PelletId> = world.pellets.ids().collect();
+                        for id in ids {
+                            world.pellets.set_rotation(id, 0.0);
+                        }
+                    }
+                }
+                let expected = encode(&worlds[0].1);
+                for (name, world) in &worlds[1..] {
+                    let actual = encode(world);
+                    assert!(
+                        actual == expected,
+                        "{name} (relaxed {relaxed}) differs after round {round}: {}",
+                        first_difference(&expected, &actual)
+                    );
+                }
+            }
+            for (name, world) in &worlds[1..] {
+                let stats = world.pellet_sleep_stats();
+                assert!(
+                    stats.asleep > 300 && stats.coasted > 100 && stats.promoted > 0,
+                    "{name} (relaxed {relaxed}): the layer hardly did anything: {stats:?}"
+                );
+            }
+        }
+    }
+
     /// A world of a hundred pellets or so and a few bibites rests its pellets with the default gates (the layer starts at 64 pellets; it was 2,048 until
     /// 2026-11-23, and the scenarios with a few hundred to two thousand pellets spent most of a tick on pellets that did not move) and comes out as it
     /// would without the layer, but for the rotation of the pellets (the default layer is the relaxed one: they are put back to zero every round).
