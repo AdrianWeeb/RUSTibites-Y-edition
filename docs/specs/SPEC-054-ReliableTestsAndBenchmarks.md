@@ -1,0 +1,90 @@
+# SPEC-054 — ReliableTestsAndBenchmarks
+
+- **Status:** in progress (the user asked for it to be written and developed in one go, 2026-12-19)
+- **Branch:** `claude/spec-054-reliable-tests-benchmarks-bbaad3` (from `develop`)
+- **Item:** — (user report: SPEC-052 was closed as the fix for a TPS collapse without timing a real long game; the collapse was still there. [SPEC-053](SPEC-053-AnimatedSettingsWakeStorm.md) found the cause; this spec makes the tests and benchmarks able to see that kind of defect)
+
+## 1. Goal and scope
+
+The tests and benchmarks of RUSTibites must catch the performance regressions users see in long games, and every figure they print must be accurate and say what it was measured on.
+
+Why: a save at 115 h with 15 living bibites and 6,059 pellets ran at about 200-600 ticks/s; with the drag constant it ran at about 5,500 on one thread. The resting-pellet layer resets all its sleepers when the bits of `dragCoefficient` change, and a scenario animator changes them every 0.1 s. Nothing caught it: every synthetic `bench` world has constant settings, the layer's tests compare results (which are correct) and not work done, and the SPEC-052 test counts species visits only.
+
+**In scope**
+1. An audit of `bench`/`run`, their report and the tests that claim to guard performance (section 2), with the defects found.
+2. A `bench --preset seasons` world (few living bibites, some corpses, thousands of resting pellets, a settings animator that changes `dragCoefficient` at every evaluation) and `--start-time` to begin it at a given simulated time.
+3. A guard test over every animatable setting (and the zone fields) that bounds the work of a resting world with an animator, with counters and never with wall time.
+4. Fixes of the reporting defects, each calculation with a test; `--json` consumers keep working (fields are only added, with the two exceptions in D2).
+5. `docs/PROFILING.md` and `docs/TESTING_POLICY.md`: how to reproduce a user's TPS report from a copy of their autosave, and the rule that a performance spec closes only with before/after figures on the reported case.
+
+**Out of scope:** the engine fix (SPEC-053, other branch: `pellet_sleep.rs`, `body/`, `physics/`, `world/step.rs`, `world/tests.rs` are not touched here); any change of simulation results (`state_fingerprint` of the reference worlds must not change).
+
+## 2. Audit (checked in the code, 2026-12-19)
+
+Each entry: what it claims, what it really measures, what it would miss. File and line are those at the start of this spec.
+
+| # | Where | Claim | What it really does | Would miss |
+|---|---|---|---|---|
+| A1 | `engine.rs:277-283` | `best:` line ends `bench` | Picks the repetition with the least wall time and prints it as the result | Any noisy run looks fast; with 3 repetitions at 5,500 / 3,000 / 2,800 ticks/s the headline is 5,500 |
+| A2 | `engine.rs:112,244` + `report.rs:229-232` | `bibite-updates/s` | `ticks/s × prepared.spawned`: the bodies at the start, **corpses included** (synthetic: `count`, killed ones too; save: `contents.bibites.len()`), not the living, not the population over the run | A world of 15 living bibites and 500 corpses reports 515 bibites; a `run` of the Default scenario (1 → 10 living) reports the 1 |
+| A3 | `engine.rs:113,247` | `bibites_end` | Living only (`stats.counts.bibites`) | Start counts bodies, end counts living: the two figures cannot be compared |
+| A4 | `engine.rs:213-231` | mean/tps of the run | No warm-up: the first ticks (cold caches, the pool tuner probing inline against pool, resting pellets settling) are in the mean and in the tps | A world that is slow only while it settles, or fast only after |
+| A5 | `engine.rs:220-231` | `wall_secs` = time of the ticks | The clock spans the whole loop, which with `--window` includes `TickSampler::after_tick` (`windows.rs:75-110`, four counter snapshots per tick) | tps with `--window` is lower than without it |
+| A6 | `engine.rs:179` | repetitions repeat a measurement | Each repetition has its **own seed** (`0x5255_5354_0000_0000 ^ rep`): different worlds | The spread between repetitions mixes timing noise with world differences; the state fingerprints differ and cannot be compared |
+| A7 | `report.rs:115-175` | spread of the repetitions | Mean and deviation of tps only | No min/max/median, no verdict: nothing says "this result is too noisy to compare" |
+| A8 | `report.rs:50-98`, `engine.rs:257` | tick spread | Mean, p50, p95, p99, max | A distribution with two modes (mean 4.97 ms, p50 7.5 ms was a real case: a minority of fast ticks pulls the mean under the median) prints as five numbers that look like one skewed mode |
+| A9 | `engine.rs:249`, `peak_bytes` | peak memory per repetition | Process peak, which keeps the largest of all earlier repetitions and of the world building | Repetition 2 reports repetition 1's peak |
+| A10 | `engine.rs:103-105` | `run` tps | `wall_secs` includes the capture when `--capture` is given | tps of a capture run |
+| A11 | `world/tests.rs:5862-5873,5922-5926,6026-6030,6073,6171,6231-6234` | resting-pellet layer tests | Assert `slept`, `promoted`, `woken` are **above** a floor ("the layer did something") and that results equal the world without the layer | A layer that does too much work with correct results: `woken` has no upper bound, no test has an animator |
+| A12 | `world/tests.rs:2745-2756` (SPEC-052) | long-run decay is fixed | Counts species visits of one recount | The cost of everything else that grows or resets with simulated time (it did not see the wake storm) |
+| A13 | `world/tests.rs:1553-1640` | animators | Tests of what an animator writes, with a handful of bodies | No test runs an animator over a world with resting pellets and looks at work done |
+| A14 | `examples/pellet_awake_probe.rs:60-100` | probe of a save | Prints counters after N ticks | Not a test and not a gate; the only tool that reads a save's sleep counters |
+| A15 | `scripts/tick_cost_analysis.ps1` | flags a "high level" start | Flags a run only when it is 1.4 × the median of the **other** runs; with one run nothing is flagged; seconds with no ticks are dropped silently | A collapse present in every run (it was) is the median |
+| A16 | `bench` presets (`args.rs:236-242`) | the reference worlds | Settings are constant in every preset | Any cost that depends on settings changing, on corpses at rest, or on the simulated time |
+| A17 | `scripts/check.ps1` | the gate | fmt, clippy, tests: none of them measures work or time | A regression in work done passes the gate unless a test counts it |
+
+Verified as correct (no change): nearest-rank percentiles (`TickTimes::from_nanos`, tested), sample deviation, `ticks_per_second` / `realtime_factor` arithmetic.
+
+## 3. Contracts and decisions
+
+- **D1 — one clock.** `wall_secs` of `bench` is the sum of the tick durations (A5). Reading counters between ticks costs nothing in the figure.
+- **D2 — figures say what they count.** `RunReport` keeps `bibites_start`/`bibites_end` but both are **living** bibites now (A2, A3), and `corpses_start`/`corpses_end` are added. `bibite_updates_per_second` = ticks/s × mean of living at start and end, and the summary says `(mean of living at start and end)`. These two fields change meaning; they are the only JSON fields that do. Everything else is appended after the old fields (JSON) or after the last column (CSV).
+- **D3 — warm-up.** `bench --warmup <ticks>` (default 0, so the fingerprint of every existing command is unchanged) ticks the world before the clock and the phase timings start; the report prints and records `warmup_ticks`, and says when it is 0 that the first ticks are in the figures.
+- **D4 — same seed.** Repetitions use the same seed by default (identical work, so the spread is timing noise and the fingerprints must be equal; a difference is printed as a determinism failure). `--vary-seed` restores the old behaviour.
+- **D5 — no `best:`.** The headline of a `--repeat` run is the **median** repetition, next to min, max and the deviation; a run is marked `NOISY` when the coefficient of variation exceeds 5 % or max/min exceeds 1.15, and the line says not to compare it. The fastest repetition is never a headline.
+- **D6 — modes.** `TickModes::detect` splits the tick durations at the threshold that maximises the between-class variance (Otsu) and reports two modes when both hold at least 10 % of the ticks, their means differ by at least 1.5× and the split explains at least 80 % of the variance. Printed (`two modes: ...`) and in JSON (`tick_modes`). A tail of a few slow ticks is not two modes.
+- **D7 — `seasons` preset.** 15 living bibites, 5 corpses with slow decay, 6,000 resting plant pellets, no zones that grow pellets, and one animator on `dragCoefficient` whose curve is a ramp of 1 % over 1,000 s, so the `f32` value changes at every 0.1 s evaluation. `--start-time <hours>` sets the simulated time (the animator and the clock continue from there). It is an extension of the `rich`-style synthetic builder; the existing presets do not change.
+- **D8 — guard over the tables.** For each `SETTINGS` entry with `animatable` of `ScenarioSettings` and `IndependentSettings`, and for each field `apply_zone_setting` accepts, a resting world with an animator on that setting is compared with the same world without it, over the same ticks. The animator multiplies the current value by a ramp of 1 → 1.01 over 1,000 s, so the world stays equivalent and only the bits move. Bounds, from counters only: pellets woken in the animated world ≤ woken in the plain one + 10 % of the pellets, and bodies in the step (promoted) ≤ 2 × plain + 10 % of the pellets. A setting added to the tables is covered with no edit; a setting that cannot be exercised says so in the test output instead of passing silently.
+- **D9 — rule for performance specs.** A spec that claims a performance fix closes with before/after figures taken on the reported case (a copy of the user's save or a synthetic world that reproduces it, named), with the repetitions and the verdict of D5 pasted in. Written in `docs/TESTING_POLICY.md`.
+
+## 4. Tests
+
+- `report.rs`: median, min/max, CV and the noise verdict; living-based updates/s; modes detector (a bimodal sample, a heavy-tail sample, a unimodal sample, too few ticks); JSON and CSV keep the old fields in order and add the new.
+- `engine.rs`: warm-up leaves the fingerprint of `warmup + ticks` ticks equal to `World::run`; `--window` does not change `wall_secs` accounting; same seed gives equal fingerprints across repetitions; `seasons` is deterministic and its drag changes at every evaluation; `--start-time` sets the simulated time.
+- `args.rs`: parsing of `--warmup`, `--vary-seed`, `--preset seasons`, `--start-time`.
+- `crates/bibites-core/src/world/animated_settings_guard.rs` (new): the guard of D8 plus a test that the settings tables are enumerated (not a hard-coded list) and a control test: the guard would catch a setting that wakes everything (checked by asserting the `dragCoefficient` figures below).
+
+**Expected state until SPEC-053 is in:** the guard is red for `dragCoefficient` (it is the bug), and only for it. The output of that failure is recorded in the log below. The threshold is not weakened and the engine is not touched here.
+
+## 5. Stages
+
+| Stage | Description | Commit |
+|---|---|---|
+| 1 | Spec with the audit; index row | — |
+| 2 | Reporting fixes (D1-D6) with tests | — |
+| 3 | `seasons` preset and `--start-time` (D7) | — |
+| 4 | Guard over animatable settings (D8), red for drag until SPEC-053 | — |
+| 5 | `PROFILING.md`, `TESTING_POLICY.md` (D9), changelog | — |
+| 6 | Gate run and report; after SPEC-053 lands: before/after on `seasons` | — |
+
+## 6. Closing criteria
+
+- [ ] Tests of section 4 green, except the `dragCoefficient` case of the guard while SPEC-053 is not in
+- [ ] `scripts\check.ps1` exit 0 (needs SPEC-053 for the guard)
+- [ ] `state_fingerprint` of the reference worlds unchanged
+- [ ] Before/after of `bench --preset seasons` recorded (needs SPEC-053)
+- [ ] `docs/CHANGELOG.md` and `docs/specs/README.md` updated; status `cerrada` there
+
+## 7. Log
+
+(stage hashes, guard output and measurements are added here)
