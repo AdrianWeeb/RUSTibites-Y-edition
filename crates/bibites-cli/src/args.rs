@@ -46,6 +46,8 @@ BENCH OPTIONS:
     --preset <NAME>     Synthetic world: default | rich (richer zones that keep pellets) (default: default)
     --corpses <N|P%>    Of the --bibites total, how many start as corpses (a count, or a percentage like 25%); killed through the normal death path (SPEC-041) (default: 0)
     --corpse-decay <F>  Corpse decay factor of the synthetic world, e.g. 0.01 to keep corpses alive while measuring (default: the game's 1)
+    --warmup <N>        Ticks run before the clock and the phase timings start; the figures do not include them (default: 0, the first ticks are in the figures)
+    --vary-seed         Give every repetition its own seed (default: every repetition uses the same seed, so the spread is timing noise and the fingerprints must match)
     --json              Emit a machine-readable report (one line per repetition, then the spread)
     --window <N>        Log every N ticks: tps, tick ms (mean/p95/max), phases, resting pellets and pool tuner decisions (default: off)
     --window-csv <PATH> With --window: also write every window of every repetition as CSV rows to PATH
@@ -173,6 +175,10 @@ pub struct BenchArgs {
     pub threads: usize,
     /// Number of repetitions.
     pub repeat: u32,
+    /// Ticks run before the clock starts (SPEC-054 D3).
+    pub warmup: u64,
+    /// Every repetition has its own seed (SPEC-054 D4); by default they share one.
+    pub vary_seed: bool,
     /// Emit JSON instead of human-readable output.
     pub json: bool,
     /// Opt-in fast `f32` math for brain activations and vision.
@@ -430,6 +436,8 @@ where
         ticks: 600,
         threads: 0,
         repeat: 3,
+        warmup: 0,
+        vary_seed: false,
         json: false,
         fast_math: false,
         preset: BenchPreset::Default,
@@ -473,6 +481,8 @@ where
                 }
                 args.repeat = repeat as u32;
             }
+            "--warmup" => args.warmup = take_u64(it, flag, inline)?,
+            "--vary-seed" => args.vary_seed = true,
             "--json" => args.json = true,
             "--fast-math" => args.fast_math = true,
             other => {
@@ -648,6 +658,16 @@ mod tests {
         };
         assert_eq!(args.preset, BenchPreset::Rich);
         assert!(parse_str(&["bench", "--preset=lush"]).is_err());
+        let Command::Bench(args) = parse_str(&["bench"]).unwrap() else {
+            panic!("expected bench");
+        };
+        assert_eq!((args.warmup, args.vary_seed), (0, false));
+        let Command::Bench(args) = parse_str(&["bench", "--warmup=200", "--vary-seed"]).unwrap()
+        else {
+            panic!("expected bench");
+        };
+        assert_eq!((args.warmup, args.vary_seed), (200, true));
+        assert!(parse_str(&["bench", "--warmup", "soon"]).is_err());
         let Command::Bench(args) =
             parse_str(&["bench", "--window", "50", "--window-csv=w.csv"]).unwrap()
         else {
