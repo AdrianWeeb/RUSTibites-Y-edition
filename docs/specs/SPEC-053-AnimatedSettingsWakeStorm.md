@@ -90,7 +90,7 @@ Performance criterion: `PhaseTimings` before and after on a synthetic animated w
 | 2 | D2-D5: drag out of the stamp, sleepers with residual speed handled (T1-T3) | `45d77ba` |
 | 3 | D6: audit with figures and the fixes it justifies | no code change |
 | 4 | "After" figures, the save in the real window, `check.ps1`, changelog, index | `8b2a5ee` |
-| 5 | D7: resting corpses under an animated drag (T4, T5), figures on the user's autosave | this commit |
+| 5 | D7: resting corpses under an animated drag (T4, T5), figures on the user's autosave | `2f7b92a` |
 
 ## 5. Closing criteria
 

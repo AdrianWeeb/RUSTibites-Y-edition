@@ -4,7 +4,7 @@ Una sección por hito, con sus specs y hashes. Método: `AGENTS.md`.
 
 ## Unreleased
 
-- **SPEC-053** (`45d77ba`): the TPS collapse in long games. A scenario that animates the drag ("3 micro-lands", "Drifting Scenario", "The Blood Ocean") woke every resting pellet each time the value changed. The reported save (115 h, 15 bibites, 6,059 pellets) goes from about 373 to 2,000 ticks/s in the window at x100, and from 439 to about 5,000 headless, with the same `state_fingerprint`. Version 0.3.0 has the bug.
+- **SPEC-053** (`45d77ba`): the TPS collapse in long games. A scenario that animates the drag ("3 micro-lands", "Drifting Scenario", "The Blood Ocean") woke every resting pellet each time the value changed. The reported save (115 h, 15 bibites, 6,059 pellets) goes from about 373 to 2,000 ticks/s in the window at x100, and from 439 to about 5,000 headless, with the same `state_fingerprint`. Version 0.3.0 has the bug. The resting corpses had the same storm (`2f7b92a`): a change of the drag woke about 1,080 of the 1,401 corpses of a 406 h "Drifting Scenario" save, and that tick cost 3.7 ms against 1.9; now 2.8, none wakes, and the save runs about 11% faster on one thread.
 
 ## Versión 0.3.0 (2026-12-19)
 
