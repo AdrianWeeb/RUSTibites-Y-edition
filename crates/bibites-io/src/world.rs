@@ -325,7 +325,7 @@ pub fn save_bundle_from_contents(
         settings: contents.settings.clone(),
         settings_file,
         scene,
-        version: crate::Version::parse(&contents.scene.version)?,
+        version: crate::Version::parse(crate::version::PRESENT)?,
         vars: base.and_then(|bundle| bundle.vars.clone()),
         pellets: Some(pellets),
         pheromones: Some(pheromones),
@@ -950,7 +950,8 @@ fn scene_to_json(contents: &WorldContents, base: Option<&Value>) -> Result<Value
     };
     object.insert(
         "version".to_string(),
-        Value::from(contents.scene.version.clone()),
+        // Always the present version: the brains written below are in the present layout whatever version the world came from.
+        Value::from(crate::version::PRESENT),
     );
     object.insert(
         "nPellets".to_string(),

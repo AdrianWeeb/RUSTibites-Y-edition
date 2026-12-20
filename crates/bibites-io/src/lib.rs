@@ -1447,9 +1447,7 @@ mod write_replacing_tests {
             3,
         )
         .expect("world");
-        let mut contents = world.to_contents();
-        // (A file needs the game version it was made with: the viewer sets it before every save.)
-        contents.scene.version = "0.6.3.1".to_owned();
+        let contents = world.to_contents();
         let bundle = save_bundle_from_contents(&contents, None).expect("bundle");
         write_save_bundle(&bundle, &path).expect("saved over the old file");
         assert!(!beside(&path).exists());

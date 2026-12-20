@@ -2,6 +2,10 @@
 
 Una sección por hito, con sus specs y hashes. Método: `AGENTS.md`.
 
+## Unreleased
+
+- **SPEC-055** (`HASH`): `save_world_contents` always writes the present game version (`0.6.3.1`) in `scene.bb8scene`. Before, `rustibites run <save>.zip --save out.zip` kept the version of the source world (e.g. `0.6` from the Default scenario) next to current-layout brains, so reloading without the `.bb8state` sidecar migrated them twice and the bibites spun in place. No simulation change. Saves already written with the old version are not repaired: re-save them.
+
 ## Versión 0.3.0 (2026-12-19)
 
 Resume `SPEC-040` a `SPEC-052` (detalle y hashes por spec, más abajo). Simulación Faithful bit a bit igual que en 0.2.3 en los mundos de referencia (`state_fingerprint` 10830611088511835643 en `bench --bibites 2000 --pellets 10000 --preset rich --ticks 300`); la única spec del bloque que cambió el fingerprint fue `SPEC-041` etapa 6 (cadáveres sin sensor de boca).
