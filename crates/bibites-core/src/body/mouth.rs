@@ -100,6 +100,7 @@ pub(super) fn tick_mouth(
             target.internals_radius,
             target.effective_radius,
             ongoing,
+            settings.materials.meat.cohesiveness,
         );
         let chunk = bite_chunk_area(&input);
         let damage = resolve_bite_damage(&BiteDamageInput {

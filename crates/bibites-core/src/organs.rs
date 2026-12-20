@@ -1692,6 +1692,7 @@ pub fn pellet_bite_input(
 ///
 /// On a first bite (`!ongoing`) the target's doubled armor strength is
 /// subtracted from the force (floored at zero, [`crate::body::reduced_bite_force`]).
+/// `meat_cohesiveness` is the live `MatterMaterialManager.Meat.Cohesiveness` (`BibiteMouth.cs:547`).
 pub fn bibite_bite_input(
     bite_width: f32,
     bite_strength: f32,
@@ -1699,6 +1700,7 @@ pub fn bibite_bite_input(
     internals_radius: f32,
     effective_radius: f32,
     ongoing: bool,
+    meat_cohesiveness: f32,
 ) -> BiteInput {
     let force = if ongoing {
         bite_strength
@@ -1713,7 +1715,7 @@ pub fn bibite_bite_input(
     BiteInput {
         mouth_opening,
         force,
-        cohesiveness: MaterialParams::MEAT.cohesiveness,
+        cohesiveness: meat_cohesiveness,
         radius: internals_radius,
     }
 }

@@ -1333,6 +1333,53 @@ mod b2b2_tests {
         );
     }
 
+    /// Damage of one first bite by a fixed biter on a fixed prey, under `settings`.
+    fn first_bite_damage(settings: &SimSettings) -> f32 {
+        let (mut store, _, genome, brain) = fixture();
+        let biter = spawn_adult(&mut store, &genome, &brain, Vec2::ZERO);
+        let prey = spawn_adult(&mut store, &genome, &brain, Vec2::new(10.0, 0.0));
+        let prey_tag = bibite_tag(prey);
+        let target = store
+            .snapshot_target(prey_tag, &PelletStore::default())
+            .unwrap();
+        let mut services = Services::new();
+        let b = store.get_mut(biter).unwrap();
+        b.mouth.desire_attack = 1.0;
+        b.mouth.desire_eat = 0.0;
+        b.mouth.desire_grab = 0.0;
+        b.mouth.can_swallow = false;
+        b.mouth.bite_strength = 200.0;
+        b.mouth.bite_opening = 5.0;
+        b.mouth.bite_progress = b.mouth_derived.bite_period + 1.0;
+        b.mouth_targets[0] = prey_tag;
+        b.mouth_target_ages[0] = 0;
+        b.n_mouth_targets = 1;
+        let mut ctx = services.ctx(settings);
+        tick_mouth(b, &mut ctx, &[target]);
+        let bites = std::mem::take(&mut services.scratch.bites);
+        assert_eq!(bites.len(), 1, "expected one bite");
+        bites[0].damage
+    }
+
+    #[test]
+    fn bibite_bites_use_the_live_meat_cohesiveness() {
+        // SPEC-056 A (`BibiteMouth.MaybeAttack`, `BibiteMouth.cs:547`): the bite on a bibite reads
+        // `MatterMaterialManager.Meat.Cohesiveness`, the live setting.
+        let defaults = SimSettings::game_defaults();
+        let base = first_bite_damage(&defaults);
+        assert!(base > 0.0);
+        let mut tough = defaults.clone();
+        tough.materials.meat.cohesiveness *= 10.0;
+        let tough_damage = first_bite_damage(&tough);
+        assert!(
+            tough_damage < base,
+            "a tougher meat must tear a smaller chunk: {tough_damage} vs {base}"
+        );
+        let mut soft = defaults.clone();
+        soft.materials.meat.cohesiveness /= 10.0;
+        assert!(first_bite_damage(&soft) > base);
+    }
+
     #[test]
     fn bite_knockback_skips_held_and_zero_health_prey() {
         // SPEC-025 B (`BibiteMouth.MaybeAttack`): no push if the prey is held by the biter
