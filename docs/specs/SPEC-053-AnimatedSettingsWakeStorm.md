@@ -71,21 +71,62 @@ Performance criterion: `PhaseTimings` before and after on a synthetic animated w
 
 | Stage | Description | Commit |
 |---|---|---|
-| 1 | T1 (red) | — |
-| 2 | D2-D5: drag out of the stamp, sleepers with residual speed handled (T1-T3) | — |
-| 3 | D6: audit with figures and the fixes it justifies | — |
-| 4 | "After" figures, the save in the real window, `check.ps1`, changelog, index | — |
+| 1 | T1 (red) | `45d77ba` |
+| 2 | D2-D5: drag out of the stamp, sleepers with residual speed handled (T1-T3) | `45d77ba` |
+| 3 | D6: audit with figures and the fixes it justifies | no code change |
+| 4 | "After" figures, the save in the real window, `check.ps1`, changelog, index | this commit |
 
 ## 5. Closing criteria
 
-- [ ] Synthetic tests of section 3 green
+- [x] Synthetic tests of section 3 green
 - [ ] Performance criterion of section 3 met, with figures in section 6
-- [ ] Long-run check in the window with the user's save
-- [ ] `scripts\check.ps1` exit 0
-- [ ] Invariants of `AGENTS.md` audited
+- [x] Long-run check in the window with the user's save
+- [x] `scripts\check.ps1` exit 0
+- [x] Invariants of `AGENTS.md` audited
 - [ ] `docs/PARITY_REMAINING.md` and `docs/CHANGELOG.md` up to date; the SPEC-052 note corrected (it was not the cause of this report)
 - [ ] Status `cerrada` and focus rotated in `docs/specs/README.md`
 
 ## 6. Log
 
-Diagnosis only so far; no engine code changed.
+**Stages 1-2 (`45d77ba`).** `PelletSleep` no longer resets on a drag change. Sleepers with no speed and coasters are left alone; sleepers with a residual speed are listed, and on a change they coast or, if they overlap others, wake. While the drag is moving (32 ticks since the last change), a pellet of a pile with a residual speed is kept in the step.
+
+The last rule was not in the draft. The relaxed layer of 0.3.0 already differed from `nosleep` under an animated drag: two touching pellets, about 1e-18 in velocity, probably because their contacts lose the impulses they carry when the pellets leave the step. The new test fails on that in the old code and passes now.
+
+The `debug_assert` that a coaster never moves is gone: its pose may move by a rounding when the drag changes, and the code already handled that case (it wakes with the step's result).
+
+**Before and after** (release build, 1 thread unless noted, 500 ticks, 2 repetitions, machine quiet, ticks/s):
+
+| Save | Before | After | Same `state_fingerprint` |
+|---|---|---|---|
+| 15 h clock | 7,986 / 8,381 | 8,532 / 8,540 | yes |
+| 80 h clock | 2,995 / 2,977 | 5,724 / 5,708 | yes |
+| 115 h (the report) | 439 / 437 | 5,160 / 4,975 | yes |
+| 115 h, 16 threads | 413 / 405 | 4,797 / 4,776 | yes |
+| 125 h clock | 404 / 395 | 4,998 / 4,979 | yes |
+| 115 h, drag not animated | 10,917 / 10,750 | 11,313 / 11,237 | yes |
+
+(The machine was faster here than for the table of section 1; compare within a table only.)
+
+**Criterion not met as written:** 115 h runs about 12 times faster, but at 45% of the still-drag figure (90% was asked) and 60% of the 15 h one (90% was asked). The remaining 0.1 ms per tick is about 36 pellets in touching piles whose residual speed does depend on the drag; leaving them out would break D1. It does not grow with the world: in denser local saves the animated drag adds 2 to 33 promoted pellets per tick and at most 30 awake ones.
+
+**Stage 3, audit of animated settings** (1,723 bibites, 5,840 pellets, 1 thread, 250 ticks, 2 repetitions, one setting animated at a time):
+
+| Animated setting | `animators` phase, ms/tick | Share of a 4.1 ms tick |
+|---|---|---|
+| `pelletGrowth`, zone radius | 0.001 | none |
+| `dragCoefficient` (every bibite's physics cache) | 0.073-0.085 | ~2% |
+| `energyUsageEfficiency` | 0.085-0.090 | ~2% |
+| `baseMetabolismCost` | 0.106-0.155 | 3-4% |
+
+Proportional to the bibites alive, not to simulated time. No fix is justified. `simulationSize`, in the same stamp, cannot be animated.
+
+**Stage 4, the save in the real window** (`scripts/tick_cost_runs.ps1 -Runs 1 -Seconds 20 -Speed 100`, default tick mode, one run each):
+
+| Viewer | Ticks/s at x100 | Real speed | Frames/s | Cost of a tick |
+|---|---|---|---|---|
+| 0.3.0 | 363-379 | x18-19 | 32 | 2.57 ms |
+| This branch | ~2,000 (the x100 target) | x100 | 123-143 | 0.32 ms |
+
+`scripts\check.ps1` exit 0 on the engine code of `45d77ba`. The user's save folder was not written to (listing compared before and after).
+
+**Open before closing:** the user's decision on the part of the performance criterion that is not met.
