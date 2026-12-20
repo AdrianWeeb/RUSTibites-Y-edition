@@ -60,7 +60,15 @@ table; with `--repeat` above 1 it ends with the spread of the ticks per second
 between repetitions (what a change has to beat to count). The JSON output has one
 line per repetition with the same numbers (`tick_ms`, `phase_ms`, `stage_ms` keyed
 `phase/stage`, `pellets_end`, `eggs_end`, `peak_bytes`) and a last line with
-`"kind":"spread"`. `--preset rich` benchmarks a synthetic world whose zones keep
+`"kind":"spread"`.
+
+What the figures are (SPEC-054; read this before quoting one):
+- **Bibites are living bibites.** `bibites_start`/`bibites_end` count the living; `corpses_start`/`corpses_end` count the dead. `bibite-updates/s` is ticks/s × the mean of the living at the start and at the end (the line says so).
+- **The clock is the sum of the ticks**, so `--window` and the counters read between ticks do not change the tps.
+- **`--warmup <N>`** ticks the world before the clock and the phase timings start (`warmup_ticks` in JSON). Without it (the default, so existing commands keep their fingerprint) the first ticks are in the figures, and the summary line says `no warm-up`.
+- **The headline is the median repetition**, never the fastest. The spread line gives median, min, max, mean, deviation and max/min, and says `steady` or `NOISY, do not compare this run with another`: a run is noisy above 5 % variation or a 1.15× range between repetitions. Repeat a noisy run on a quiet machine (nothing compiling, no other timing) before comparing it with anything. JSON: `tps_min`, `tps_median`, `tps_max`, `noisy` in the `spread` line.
+- **Two modes.** When the tick times split into two clusters (each with at least 10 % of the ticks, means 1.5× apart, the split explaining 80 % of the variance) `bench` prints `two modes in the tick times: ...` and the JSON has `tick_modes`. A mean that sits between two modes describes neither; look at `--window` to see whether the modes alternate (an every-N-ticks cost) or come in stretches (a state the world drifts between).
+- **`--start-time <hours>`** starts the world's simulated clock at that time; animators and anything that depends on the age of the world continue from there. `--preset rich` benchmarks a synthetic world whose zones keep
 pellets (the default one is eaten out within a few thousand ticks).
 
 `bench --window <N>` (SPEC-042) logs a line every N ticks (tps; tick mean/p95/max;
@@ -116,7 +124,7 @@ Reading it:
 1. Close the viewer and other heavy applications (an open viewer used about 3 cores and moved results by up to 3x); use the performance power plan.
 2. Build once per side (`cargo build --locked --profile perf -p bibites-cli`) and keep both executables.
 3. Run before and after alternately, 5 times each, at 1 thread, 6 threads and automatic. Report the median and the range, in ticks/s and ms per phase.
-4. Compare `state_fingerprint` (`--json`) between before and after. On synthetic worlds compare the same repetition: each repetition uses another seed.
+4. Compare `state_fingerprint` (`--json`) between before and after. Repetitions of one invocation share a seed (SPEC-054 D4), so their fingerprints must be equal (`bench` prints `DETERMINISM FAILURE` when they are not); `--vary-seed` gives each its own.
 5. A change is kept only with at least 10% gain in the phase it touches and no more than 3% loss in the total of any reference world.
 
 Reference worlds (synthetic, dense):
@@ -134,6 +142,24 @@ target\perf\rustibites.exe bench --bibites 10000 --pellets 20000 --ticks 100 --r
 ```
 
 Local saves are measured with `bench --scenario <save.zip>` and are never committed.
+
+### Reproducing a user's TPS report (SPEC-054)
+
+A report of "the tps collapse in my long game" is reproduced from a **copy of their autosave**, never from a fresh synthetic world: the constant-settings synthetic worlds of the presets above do not have what a long game has (an animator moving a setting, thousands of resting pellets, hours of simulated time). SPEC-052 was closed on a synthetic argument and the collapse stayed; SPEC-053 found its cause in the autosave in minutes.
+
+1. Copy the autosave to a scratch folder (outside the repo). Never commit it and never put its path in the repo.
+2. Look at it: `rustibites info <copy.zip>` (bibites, pellets, settings, animators, simulated time).
+3. Measure it, one thread first, three repetitions, a warm-up, windows to see whether the cost is steady or comes in modes (nothing else compiling or timing):
+
+```powershell
+target\perf\rustibites.exe bench --scenario <copy.zip> --threads 1 --warmup 150 --ticks 600 --repeat 3 --window 100
+```
+
+4. Read the output in this order: `NOISY` or `steady` (if noisy, stop and repeat), `two modes` (an every-N-ticks cost such as an animator evaluation shows up as a fast mode and a slow mode), then the windows' `promoted slept woken` per tick (a world that rests has `woken` near 0; thousands per tick are a wake storm) and the phase table.
+5. To tell the save from the engine, run the same save with the suspected input held constant (for an animated setting: a copy of the save without that animator) and compare the two medians. The difference is the figure to put in the spec.
+6. Reproduce it synthetically so a test can keep it: `bench --preset seasons` is the long-game world (15 living bibites, 5 corpses, 6,000 resting pellets, `dragCoefficient` animated, starting at 115 h; `--start-time`, `--pellets`, `--bibites`, `--warmup` override). The tick-work guard `animating_any_setting_leaves_a_resting_world_resting` (crate `bibites-core`, `world/animated_settings_guard.rs`) covers every animatable setting and zone field with counters.
+
+A performance fix closes only with the before/after figures of step 3 taken on the reported case (see `docs/TESTING_POLICY.md`, rule 8).
 
 In the window: set `RUSTIBITES_LOG_FRAMES=1` and run `rustibites-view <save.zip> --speed 5 --fit world`; once a second it prints fps, ticks/s and the ms per frame of each part (`join` is the wait for the ticks). Point `RUSTIBITES_DATA_DIR` at a scratch folder to fix the settings (`Minimum FPS` is otherwise inherited from the installed game).
 

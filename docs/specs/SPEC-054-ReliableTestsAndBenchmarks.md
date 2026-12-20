@@ -54,7 +54,7 @@ Verified as correct (no change): nearest-rank percentiles (`TickTimes::from_nano
 - **D5 — no `best:`.** The headline of a `--repeat` run is the **median** repetition, next to min, max and the deviation; a run is marked `NOISY` when the coefficient of variation exceeds 5 % or max/min exceeds 1.15, and the line says not to compare it. The fastest repetition is never a headline.
 - **D6 — modes.** `TickModes::detect` splits the tick durations at the threshold that maximises the between-class variance (Otsu) and reports two modes when both hold at least 10 % of the ticks, their means differ by at least 1.5× and the split explains at least 80 % of the variance. Printed (`two modes: ...`) and in JSON (`tick_modes`). A tail of a few slow ticks is not two modes.
 - **D7 — `seasons` preset.** 15 living bibites, 5 corpses with slow decay, 6,000 resting plant pellets, no zones that grow pellets, and one animator on `dragCoefficient` whose curve is a ramp of 1 % over 1,000 s, so the `f32` value changes at every 0.1 s evaluation. `--start-time <hours>` sets the simulated time (the animator and the clock continue from there). It is an extension of the `rich`-style synthetic builder; the existing presets do not change.
-- **D8 — guard over the tables.** For each `SETTINGS` entry with `animatable` of `ScenarioSettings` and `IndependentSettings`, and for each field `apply_zone_setting` accepts, a resting world with an animator on that setting is compared with the same world without it, over the same ticks. The animator multiplies the current value by a ramp of 1 → 1.01 over 1,000 s, so the world stays equivalent and only the bits move. Bounds, from counters only: pellets woken in the animated world ≤ woken in the plain one + 10 % of the pellets, and bodies in the step (promoted) ≤ 2 × plain + 10 % of the pellets. A setting added to the tables is covered with no edit; a setting that cannot be exercised says so in the test output instead of passing silently.
+- **D8 — guard over the tables.** For each `SETTINGS` entry with `animatable` of `ScenarioSettings` and `IndependentSettings` (82 today), and for each field `apply_zone_setting` accepts (13; they have no table, so `ZONE_FIELDS` lists them and a test checks the list against the function), a resting world (15 living bibites, 5 corpses, 2,000 pellets, one thread, fixed gates, the layer on; 60 warm-up ticks and 60 measured) with an animator on that setting is compared with the same world without it. The animator multiplies the current value by a ramp of 1 → 1.01 over 1,000 s, so the world stays equivalent and only the bits move. Bounds, from counters only, over the measured window: pellets that fell asleep and sleepers that woke ≤ the plain world's + 10 % of the pellets, and bodies put into the step (`promoted`) ≤ 2 × plain + 10 %. All three are bounded because the layer's reset of its sleepers shows as `slept`, not as `woken` (see the log). Every failing setting is listed, not only the first. A setting added to the tables is covered with no edit.
 - **D9 — rule for performance specs.** A spec that claims a performance fix closes with before/after figures taken on the reported case (a copy of the user's save or a synthetic world that reproduces it, named), with the repetitions and the verdict of D5 pasted in. Written in `docs/TESTING_POLICY.md`.
 
 ## 4. Tests
@@ -70,11 +70,11 @@ Verified as correct (no change): nearest-rank percentiles (`TickTimes::from_nano
 
 | Stage | Description | Commit |
 |---|---|---|
-| 1 | Spec with the audit; index row | — |
-| 2 | Reporting fixes (D1-D6) with tests | — |
-| 3 | `seasons` preset and `--start-time` (D7) | — |
-| 4 | Guard over animatable settings (D8), red for drag until SPEC-053 | — |
-| 5 | `PROFILING.md`, `TESTING_POLICY.md` (D9), changelog | — |
+| 1 | Spec with the audit; index row | `89e9182` |
+| 2 | Reporting fixes (D1-D6) with tests | `c94df9b` |
+| 3 | `seasons` preset and `--start-time` (D7) | `d53c3b1` |
+| 4 | Guard over animatable settings (D8), red for drag until SPEC-053 | see the log |
+| 5 | `PROFILING.md`, `TESTING_POLICY.md` (D9), changelog | see the log |
 | 6 | Gate run and report; after SPEC-053 lands: before/after on `seasons` | — |
 
 ## 6. Closing criteria
@@ -87,4 +87,23 @@ Verified as correct (no change): nearest-rank percentiles (`TickTimes::from_nano
 
 ## 7. Log
 
-(stage hashes, guard output and measurements are added here)
+### Stage 4 — the guard, red for `dragCoefficient` (2026-12-19, code of SPEC-053 not in this branch)
+
+`cargo test --locked -p bibites-core --lib animated_settings_guard` → 5 passed, 1 failed (`the_plain_resting_world_rests`, `the_bound_...`, the table and zone-field checks and `animating_any_zone_field_leaves_a_resting_world_resting` are green: none of the 13 zone fields wakes anything):
+
+```
+animating these settings made the resting world do work (1 of 82):
+  dragCoefficient: put 39972 pellets to sleep (plain 0) (bound: plain + 200; 1998 of 2000 pellets asleep at the end, plain 1998)
+```
+
+The other 81 animatable settings pass. 39,972 ≈ 20 evaluations × 1,998 sleepers: every evaluation of the animator sends every sleeper back to the step and the layer puts them to sleep again. Note that `woken` stays at 0 in that failure (the layer's reset on a changed stamp is not counted as a wake), which is why the guard bounds `slept` and `promoted` as well: a guard on `woken` alone would have passed. **The failing case is the bug SPEC-053 fixes; the threshold is not weakened and the engine is not touched here. This commit does not claim the gate is green: `scripts\check.ps1` is red on this one test until SPEC-053 is merged into this branch.**
+
+### The `seasons` world reproduces it (perf profile, one thread, nothing else timing; 2026-12-19, before SPEC-053)
+
+`target\perf\rustibites.exe bench --preset seasons --ticks 300 --repeat 3 --threads 1 --window 100`: 15 living bibites, 5 corpses, 6,000 pellets, start 115 h, 150 warm-up ticks.
+
+- median 951.4 ticks/s (min 951.4, max 954.2, deviation 0.17 %): `steady`; the three repetitions have the same fingerprint.
+- `two modes in the tick times: 67% of the ticks near 0.100 ms and 33% near 2.953 ms`: a slow tick every third tick, the 0.1 s evaluation of the animator at 30 ticks/s. Mean 1.05 ms, p50 0.15 ms: the mean describes neither mode.
+- Windows: about 1,976 pellets put to sleep per tick (`slept` column), `woken` 0.1 per tick.
+
+The old output would have read `best: ... 954 ticks/s` and a mean of 1.05 ms, with no hint of the two modes.
