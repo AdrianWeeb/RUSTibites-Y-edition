@@ -13,6 +13,7 @@
 //! the bits of the value move.
 
 use super::{ScenarioData, World};
+use crate::body::CorpseSleepStats;
 use crate::body::{BibiteSpawn, SpawnVitals};
 use crate::brain::Brain;
 use crate::genome::{Genome, GenomeMeta};
@@ -28,7 +29,7 @@ use crate::sim::ParallelGates;
 /// Living bibites of the resting world.
 const BIBITES: usize = 15;
 /// Corpses of the resting world (they count among the bodies of the step).
-const CORPSES: usize = 5;
+const CORPSES: usize = 200;
 /// Resting pellets of the resting world.
 const PELLETS: usize = 2_000;
 /// Ticks before the measurement: the pellets settle and fall asleep (the animator runs during them).
@@ -55,11 +56,29 @@ struct Work {
     asleep: usize,
     /// Pellets in the world at the end of the window.
     pellets: usize,
+    /// Resting corpses that fell asleep again (the resting-corpse layer; SPEC-054 D10).
+    corpses_slept: u64,
+    /// Resting corpses woken by a change of their pose or record (the key of the layer changed).
+    corpses_changed: u64,
+    /// Resting corpses woken by the box of a body of the step or by a joint.
+    corpses_touched: u64,
+    /// Corpses asleep at the end of the window.
+    corpses_asleep: usize,
 }
 
 impl Work {
-    fn between(before: SleepStats, after: SleepStats, pellets: usize) -> Self {
+    fn between(
+        before: SleepStats,
+        after: SleepStats,
+        pellets: usize,
+        corpses: (CorpseSleepStats, CorpseSleepStats),
+    ) -> Self {
+        let (corpses_before, corpses_after) = corpses;
         Self {
+            corpses_slept: corpses_after.slept - corpses_before.slept,
+            corpses_changed: corpses_after.changed - corpses_before.changed,
+            corpses_touched: corpses_after.touched - corpses_before.touched,
+            corpses_asleep: corpses_after.asleep,
             woken: after.woken - before.woken,
             slept: after.slept - before.slept,
             promoted: after.promoted - before.promoted,
@@ -91,6 +110,30 @@ impl Work {
                 "put {} sleepers into the step (plain {})",
                 self.promoted, plain.promoted
             ));
+        }
+        let corpse_slack = (CORPSES as f64 * SLACK_SHARE).ceil() as u64;
+        for (name, mine, theirs) in [
+            (
+                "put to sleep again",
+                self.corpses_slept,
+                plain.corpses_slept,
+            ),
+            (
+                "woken by a change",
+                self.corpses_changed,
+                plain.corpses_changed,
+            ),
+            (
+                "woken by a body",
+                self.corpses_touched,
+                plain.corpses_touched,
+            ),
+        ] {
+            if mine > theirs + corpse_slack {
+                complaints.push(format!(
+                    "{mine} resting corpses {name} (plain {theirs}, bound plain + {corpse_slack})"
+                ));
+            }
         }
         (!complaints.is_empty()).then(|| {
             format!(
@@ -274,10 +317,16 @@ struct Measured {
 fn measure(mut world: World, key: &str) -> Measured {
     world.run(WARM_UP_TICKS);
     let before = world.pellet_sleep_stats();
+    let corpses_before = world.corpse_sleep_stats();
     let bits = stored_bits(&world, key);
     world.run(MEASURED_TICKS);
     Measured {
-        work: Work::between(before, world.pellet_sleep_stats(), world.pellets.len()),
+        work: Work::between(
+            before,
+            world.pellet_sleep_stats(),
+            world.pellets.len(),
+            (corpses_before, world.corpse_sleep_stats()),
+        ),
         moved: stored_bits(&world, key) != bits,
     }
 }
@@ -375,6 +424,12 @@ fn the_plain_resting_world_rests() {
             plain.pellets
         );
         assert!(plain.pellets >= PELLETS, "{plain:?}");
+        // Corpses rest too: a guard over corpses needs corpses that sleep (SPEC-054 D10).
+        assert!(
+            plain.corpses_asleep * 10 >= CORPSES * 9,
+            "zones {zones}: only {} of {CORPSES} corpses asleep: {plain:?}",
+            plain.corpses_asleep
+        );
         // A bibite that walks over a sleeper wakes it now and then; a world that rests wakes a few, not a share of them.
         assert!(
             plain.woken * 50 <= plain.pellets as u64,
@@ -394,6 +449,10 @@ fn the_bound_lets_noise_through_and_flags_a_storm() {
         promoted: 40,
         asleep: 1_990,
         pellets: 2_000,
+        corpses_slept: 2,
+        corpses_changed: 1,
+        corpses_touched: 0,
+        corpses_asleep: 199,
     };
     assert_eq!(plain.excess_over(plain), None);
     // 100 more wakes is noise on 2,000 pellets (the slack is 200); 20 evaluations that wake every sleeper are not.
@@ -415,6 +474,30 @@ fn the_bound_lets_noise_through_and_flags_a_storm() {
     assert!(complaint.contains("woke 40000 sleepers"), "{complaint}");
     assert!(
         complaint.contains("put 40000 pellets to sleep"),
+        "{complaint}"
+    );
+    // Corpses: 20 changes of a key that wake every one of 200 are a storm; a few more than the plain world are noise.
+    let corpse_noise = Work {
+        corpses_changed: 15,
+        corpses_slept: 17,
+        ..plain
+    };
+    assert_eq!(corpse_noise.excess_over(plain), None);
+    let corpse_storm = Work {
+        corpses_changed: 20 * 200,
+        corpses_slept: 20 * 200,
+        corpses_asleep: 0,
+        ..plain
+    };
+    let complaint = corpse_storm
+        .excess_over(plain)
+        .expect("a corpse storm is flagged");
+    assert!(
+        complaint.contains("4000 resting corpses woken by a change"),
+        "{complaint}"
+    );
+    assert!(
+        complaint.contains("4000 resting corpses put to sleep again"),
         "{complaint}"
     );
     // Promotions are bounded too.
