@@ -43,10 +43,11 @@ BENCH OPTIONS:
     --ticks <N>         Ticks per repetition (default: 600)
     --threads <N>       Worker threads; 0 = automatic (default: 0)
     --repeat <N>        Repetitions (default: 3)
-    --preset <NAME>     Synthetic world: default | rich (richer zones that keep pellets) (default: default)
+    --preset <NAME>     Synthetic world: default | rich (richer zones that keep pellets) | seasons (a long game: few bibites, corpses, 6000 resting pellets, animated drag) (default: default)
     --corpses <N|P%>    Of the --bibites total, how many start as corpses (a count, or a percentage like 25%); killed through the normal death path (SPEC-041) (default: 0)
     --corpse-decay <F>  Corpse decay factor of the synthetic world, e.g. 0.01 to keep corpses alive while measuring (default: the game's 1)
     --warmup <N>        Ticks run before the clock and the phase timings start; the figures do not include them (default: 0, the first ticks are in the figures)
+    --start-time <H>    Simulated hours the world starts at (animators and the clock continue from there) (default: the world's own; 115 for --preset seasons)
     --vary-seed         Give every repetition its own seed (default: every repetition uses the same seed, so the spread is timing noise and the fingerprints must match)
     --json              Emit a machine-readable report (one line per repetition, then the spread)
     --window <N>        Log every N ticks: tps, tick ms (mean/p95/max), phases, resting pellets and pool tuner decisions (default: off)
@@ -179,6 +180,8 @@ pub struct BenchArgs {
     pub warmup: u64,
     /// Every repetition has its own seed (SPEC-054 D4); by default they share one.
     pub vary_seed: bool,
+    /// Simulated hours the world starts at (`--start-time`); `None` keeps the world's own time (SPEC-054 D7).
+    pub start_hours: Option<f64>,
     /// Emit JSON instead of human-readable output.
     pub json: bool,
     /// Opt-in fast `f32` math for brain activations and vision.
@@ -245,15 +248,33 @@ pub enum BenchPreset {
     Default,
     /// Richer zones that keep pellets (and with them eggs) in the world while it is measured (SPEC-037 D4).
     Rich,
+    /// A long game: few living bibites, some corpses, thousands of resting pellets and an animator that changes `dragCoefficient` at
+    /// every evaluation (SPEC-054 D7). Its own defaults replace the ones of `--bibites`, `--pellets`, `--corpses`, `--corpse-decay`
+    /// and `--warmup` when they are not given.
+    Seasons,
 }
+
+/// Living plus dead bibites of the `seasons` preset when `--bibites` is not given.
+pub const SEASONS_BIBITES: usize = 20;
+/// Of those, the corpses (`--corpses` not given).
+pub const SEASONS_CORPSES: usize = 5;
+/// Resting pellets of the `seasons` preset when `--pellets` is not given.
+pub const SEASONS_PELLETS: usize = 6000;
+/// Corpse decay factor of the `seasons` preset when `--corpse-decay` is not given (the corpses last the whole run).
+pub const SEASONS_CORPSE_DECAY: f32 = 0.01;
+/// Warm-up ticks of the `seasons` preset when `--warmup` is not given: the pellets rest before the clock starts.
+pub const SEASONS_WARMUP: u64 = 150;
+/// Hours of simulated time the `seasons` preset starts at when `--start-time` is not given (a long game).
+pub const SEASONS_START_HOURS: f64 = 115.0;
 
 impl BenchPreset {
     fn parse(value: &str) -> Result<Self, ParseError> {
         match value {
             "default" => Ok(Self::Default),
             "rich" => Ok(Self::Rich),
+            "seasons" => Ok(Self::Seasons),
             other => Err(ParseError(format!(
-                "invalid --preset value '{other}' (expected default|rich)"
+                "invalid --preset value '{other}' (expected default|rich|seasons)"
             ))),
         }
     }
@@ -438,6 +459,7 @@ where
         repeat: 3,
         warmup: 0,
         vary_seed: false,
+        start_hours: None,
         json: false,
         fast_math: false,
         preset: BenchPreset::Default,
@@ -446,8 +468,11 @@ where
         window: 0,
         window_csv: None,
     };
+    // Which options were typed: the `seasons` preset only fills in the others.
+    let mut given: Vec<String> = Vec::new();
     while let Some(raw) = it.next() {
         let (flag, inline) = split_flag(&raw);
+        given.push(flag.to_owned());
         match flag {
             "--window" => args.window = take_u64(it, flag, inline)?,
             "--window-csv" => {
@@ -483,11 +508,42 @@ where
             }
             "--warmup" => args.warmup = take_u64(it, flag, inline)?,
             "--vary-seed" => args.vary_seed = true,
+            "--start-time" => {
+                let value = take_value(it, flag, inline)?;
+                let hours: f64 = value.parse().map_err(|_| {
+                    ParseError(format!("--start-time expects hours, got '{value}'"))
+                })?;
+                if !hours.is_finite() || hours < 0.0 {
+                    return Err(ParseError("--start-time must be 0 or more hours".into()));
+                }
+                args.start_hours = Some(hours);
+            }
             "--json" => args.json = true,
             "--fast-math" => args.fast_math = true,
             other => {
                 return Err(ParseError(format!("unknown option '{other}' for 'bench'")));
             }
+        }
+    }
+    if args.preset == BenchPreset::Seasons && args.scenario.is_none() {
+        let typed = |flag: &str| given.iter().any(|given| given == flag);
+        if !typed("--bibites") {
+            args.bibites = SEASONS_BIBITES;
+        }
+        if !typed("--pellets") {
+            args.pellets = SEASONS_PELLETS;
+        }
+        if !typed("--corpses") {
+            args.corpses = CorpseShare::Count(SEASONS_CORPSES);
+        }
+        if !typed("--corpse-decay") {
+            args.corpse_decay = Some(SEASONS_CORPSE_DECAY);
+        }
+        if !typed("--warmup") {
+            args.warmup = SEASONS_WARMUP;
+        }
+        if !typed("--start-time") {
+            args.start_hours = Some(SEASONS_START_HOURS);
         }
     }
     if args.scenario.is_some() && (args.corpses != CorpseShare::None || args.corpse_decay.is_some())
@@ -668,6 +724,48 @@ mod tests {
         };
         assert_eq!((args.warmup, args.vary_seed), (200, true));
         assert!(parse_str(&["bench", "--warmup", "soon"]).is_err());
+        assert!(parse_str(&["bench", "--start-time", "-1"]).is_err());
+        assert!(parse_str(&["bench", "--start-time", "later"]).is_err());
+        // `seasons` fills in what is not typed and keeps what is.
+        let Command::Bench(args) = parse_str(&["bench", "--preset", "seasons"]).unwrap() else {
+            panic!("expected bench");
+        };
+        assert_eq!(args.preset, BenchPreset::Seasons);
+        assert_eq!(
+            (args.bibites, args.pellets, args.warmup, args.start_hours),
+            (
+                SEASONS_BIBITES,
+                SEASONS_PELLETS,
+                SEASONS_WARMUP,
+                Some(SEASONS_START_HOURS)
+            )
+        );
+        assert_eq!(args.corpses, CorpseShare::Count(SEASONS_CORPSES));
+        assert_eq!(args.corpse_decay, Some(SEASONS_CORPSE_DECAY));
+        let Command::Bench(args) = parse_str(&[
+            "bench",
+            "--preset=seasons",
+            "--pellets",
+            "100",
+            "--warmup=0",
+            "--start-time",
+            "2.5",
+        ])
+        .unwrap() else {
+            panic!("expected bench");
+        };
+        assert_eq!(
+            (args.pellets, args.warmup, args.start_hours),
+            (100, 0, Some(2.5))
+        );
+        // The default preset is untouched.
+        let Command::Bench(args) = parse_str(&["bench"]).unwrap() else {
+            panic!("expected bench");
+        };
+        assert_eq!(
+            (args.bibites, args.pellets, args.start_hours),
+            (2000, 0, None)
+        );
         let Command::Bench(args) =
             parse_str(&["bench", "--window", "50", "--window-csv=w.csv"]).unwrap()
         else {

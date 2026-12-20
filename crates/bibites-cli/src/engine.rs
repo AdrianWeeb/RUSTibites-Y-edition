@@ -20,6 +20,7 @@ use crate::windows::{
     TickSample, TickSampler, attribute, largest_differences, summarize_windows, tps_variation_pct,
     window_csv_header, window_csv_row,
 };
+use bibites_core::settings::{SettingBase, SettingsChanger, SplinePoint};
 
 /// Runs a world/scenario/genome and prints statistics.
 pub fn run(args: &RunArgs) -> Result<(), String> {
@@ -196,6 +197,10 @@ pub fn bench(args: &BenchArgs) -> Result<(), String> {
             )?,
         };
         let mut world = prepared.world;
+        // `--start-time`: a long game is a world whose clock, and with it every animator, is already hours along (SPEC-054 D7).
+        if let Some(hours) = args.start_hours {
+            world.set_simulated_time(hours * 3600.0);
+        }
         // Propagates the thread count to the sensing pool and brain-tick path.
         world.set_threads(args.threads);
         // `RUSTIBITES_GATES` picks how the tick uses the pool: `scaled` (what a world starts with: it times its own ticks inline
@@ -828,18 +833,31 @@ fn prepare_synthetic_with(spec: SyntheticSpec, seed: u64) -> Result<PreparedWorl
         preset,
     } = spec;
     let mut settings = SimSettings::game_defaults();
-    let scale = (count as f32 / 2_000.0).sqrt();
+    // `seasons` is a game's world: the game's size whatever the few bibites it holds.
+    let scale = if preset == BenchPreset::Seasons {
+        1.0
+    } else {
+        (count as f32 / 2_000.0).sqrt()
+    };
     settings.independents.simulation_size = (2_000.0 * scale).min(20_000.0);
     if let Some(factor) = corpse_decay {
         settings.scenario.corpse_decay_factor = factor;
     }
     let mut scenario = ScenarioData::with_default_zone_group();
-    if preset == BenchPreset::Rich {
-        scenario.zone_groups = vec![rich_zone_group()];
+    match preset {
+        BenchPreset::Rich => scenario.zone_groups = vec![rich_zone_group()],
+        // No zone grows pellets: the thousands that lie there are the ones the long game left, and they rest.
+        BenchPreset::Seasons => scenario = ScenarioData::default(),
+        BenchPreset::Default => {}
     }
     let mut world = World::new(settings, scenario, seed)
         .map_err(|error| format!("could not build world: {error}"))?;
     let _ = world.seed_scenario_world();
+    if preset == BenchPreset::Seasons {
+        world
+            .add_settings_changer(seasons_drag_animator())
+            .map_err(|error| format!("could not add the seasons animator: {error}"))?;
+    }
     let spawned = spawn_synthetic_bibites(&mut world, count)?;
     spawn_synthetic_pellets(&mut world, pellets)?;
     let dead = corpses.of(count);
@@ -849,6 +867,7 @@ fn prepare_synthetic_with(spec: SyntheticSpec, seed: u64) -> Result<PreparedWorl
     let kind = match preset {
         BenchPreset::Default => "synthetic",
         BenchPreset::Rich => "synthetic rich",
+        BenchPreset::Seasons => "synthetic seasons",
     };
     let mut label = format!("{kind} {count} bibites");
     if pellets > 0 {
@@ -862,6 +881,30 @@ fn prepare_synthetic_with(spec: SyntheticSpec, seed: u64) -> Result<PreparedWorl
         spawned,
         label,
     })
+}
+
+/// Seconds of the ramp of [`seasons_drag_animator`].
+const SEASONS_RAMP_SECONDS: f32 = 1000.0;
+/// How much the ramp of [`seasons_drag_animator`] adds to the factor by its end (1 %).
+const SEASONS_RAMP_RISE: f32 = 0.01;
+
+/// The animator of `--preset seasons` (SPEC-054 D7): `dragCoefficient` × a ramp from 1 to 1.01 over 1,000 simulated seconds that
+/// starts over. The factor grows about 1e-6 every 0.1 s evaluation, far above one `f32` step of a drag of 5, so the stored value changes
+/// at every evaluation, at any simulated time: the case that made the resting-pellet layer wake every sleeper (SPEC-053).
+fn seasons_drag_animator() -> SettingsChanger {
+    SettingsChanger {
+        name: "seasons drag ramp".to_owned(),
+        settings_bases: vec![SettingBase {
+            key: "dragCoefficient".to_owned(),
+            base: SimSettings::game_defaults().scenario.drag_coefficient,
+        }],
+        points: vec![
+            SplinePoint::new(0.0, 1.0),
+            SplinePoint::new(SEASONS_RAMP_SECONDS, 1.0 + SEASONS_RAMP_RISE),
+        ],
+        repeat: true,
+        start: 0.0,
+    }
 }
 
 /// Kills the first `count` bibites (by id, so the choice is deterministic) with `World::kill_bibite` and resolves the deaths,
@@ -1777,6 +1820,65 @@ mod tests {
         assert_eq!(
             bibites_core::sim::state_fingerprint(&plain),
             bibites_core::sim::state_fingerprint(&warmed)
+        );
+    }
+
+    /// SPEC-054 D7: the `seasons` world has few living bibites, corpses, thousands of pellets and an animated drag that changes at
+    /// every evaluation, and it is deterministic.
+    #[test]
+    fn seasons_world_is_a_long_game_with_a_drag_that_moves_every_evaluation() {
+        use crate::args::{
+            SEASONS_BIBITES, SEASONS_CORPSE_DECAY, SEASONS_CORPSES, SEASONS_PELLETS,
+        };
+        let build = || {
+            let mut prepared = prepare_synthetic_with(
+                SyntheticSpec {
+                    count: SEASONS_BIBITES,
+                    pellets: SEASONS_PELLETS,
+                    corpses: CorpseShare::Count(SEASONS_CORPSES),
+                    corpse_decay: Some(SEASONS_CORPSE_DECAY),
+                    preset: crate::args::BenchPreset::Seasons,
+                },
+                9,
+            )
+            .expect("world");
+            prepared.world.set_simulated_time(115.0 * 3600.0);
+            prepared.world.set_threads(1);
+            prepared
+        };
+        let mut a = build();
+        assert!(a.label.contains("seasons"), "{}", a.label);
+        assert_eq!(
+            Counts::of(&a.world),
+            Counts {
+                bibites: SEASONS_BIBITES - SEASONS_CORPSES,
+                corpses: SEASONS_CORPSES
+            }
+        );
+        assert_eq!(a.world.pellets.len(), SEASONS_PELLETS);
+        assert!(a.world.zones.zones.is_empty(), "no zone grows pellets");
+        assert_eq!(a.world.settings_changers.len(), 1);
+        // Over 30 ticks (ten evaluations of 0.1 s at 30 ticks/s) the stored drag takes a new value at every evaluation.
+        let mut seen = vec![a.world.settings.scenario.drag_coefficient.to_bits()];
+        for _ in 0..30 {
+            a.world.tick();
+            let bits = a.world.settings.scenario.drag_coefficient.to_bits();
+            if seen.last() != Some(&bits) {
+                seen.push(bits);
+            }
+        }
+        assert!(
+            seen.len() >= 10,
+            "the drag changed {} times in 30 ticks: {seen:?}",
+            seen.len() - 1
+        );
+        assert!(a.world.simulated_time() > 115.0 * 3600.0);
+        // The same seed gives the same world.
+        let mut b = build();
+        b.world.run(30);
+        assert_eq!(
+            bibites_core::sim::state_fingerprint(&a.world),
+            bibites_core::sim::state_fingerprint(&b.world)
         );
     }
 
