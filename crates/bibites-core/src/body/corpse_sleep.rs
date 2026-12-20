@@ -13,7 +13,9 @@
 //!   of the pose, the mass, the inertia, the damping, the centre of mass (the colliders) and of the time step: all of them are in the rest's
 //!   key (the bibite's 64-byte pose and its flags) or in the stamp (the time step and the world), so while the key holds, the step that is
 //!   skipped would have handed back the same pose again.
-//! - **It is woken** before the step when any of that changes: the key (the build compares the pose, which the corpse's turn re-stamps every
+//! - **A change of its damping alone** (SPEC-053 D7: an animated drag has new bits many times a second, and the damping is made of it) asks
+//!   the same question again with the new damping: a corpse whose pose still comes back bit for bit stays asleep under a renewed key.
+//! - **It is woken** before the step when any of the rest changes: the key (the build compares the pose, which the corpse's turn re-stamps every
 //!   tick), the record's physics cache (a record changed outside its turn takes the slow path of the build, which wakes it), the box of any
 //!   body of the step overlaps its own (a pair needs two overlapping boxes), or a joint names it (a holder's weld, a grab let go of).
 //! - **Sleepers never overlap each other** nor a resting pellet (a corpse only falls asleep where no sleeper's box overlaps its own, and a
@@ -28,6 +30,8 @@ use crate::physics::Aabb;
 
 /// How many `u32` words of the 64-byte pose make a rest's key: everything but `d1_size` and the stamp.
 pub(super) const KEY_LEN: usize = 14;
+/// The places of the linear and the angular damping in the key.
+const KEY_DAMPING: std::ops::Range<usize> = 11..13;
 
 /// Largest side of the grid in cells.
 const MAX_GRID_SIDE: f32 = 512.0;
@@ -61,6 +65,8 @@ pub(super) const AWAKE: u8 = 0;
 pub(super) const ASLEEP: u8 = 1;
 /// Was asleep, but its key no longer holds: in the step, and to be forgotten.
 pub(super) const CHANGED: u8 = 2;
+/// Asleep and kept out of this step, under a key that has an old damping: to be renewed ([`CorpseSleep::renew`]).
+pub(super) const RENEWED: u8 = 3;
 
 /// One resting corpse.
 #[derive(Clone, Copy, Debug)]
@@ -85,6 +91,15 @@ impl Rest {
     #[inline]
     pub(super) fn holds(&self, tag: u64, pose: &super::BibitePose, flags: u16) -> bool {
         self.tag == tag && self.flags == flags && self.key == key_of(pose)
+    }
+
+    /// Whether the rest holds but for the damping.
+    pub(super) fn holds_but_damping(&self, tag: u64, pose: &super::BibitePose, flags: u16) -> bool {
+        let key = key_of(pose);
+        self.tag == tag
+            && self.flags == flags
+            && self.key[..KEY_DAMPING.start] == key[..KEY_DAMPING.start]
+            && self.key[KEY_DAMPING.end..] == key[KEY_DAMPING.end..]
     }
 }
 
@@ -247,6 +262,13 @@ impl CorpseSleep {
                     }
                 }
             }
+        }
+    }
+
+    /// Gives the sleeper in `slot` the key of its pose as it is now (its damping changed and the rest still holds).
+    pub(super) fn renew(&mut self, slot: usize, pose: &super::BibitePose) {
+        if let Some(rest) = self.rests.get_mut(slot).and_then(Option::as_mut) {
+            rest.key = key_of(pose);
         }
     }
 

@@ -45,6 +45,17 @@ Binary 0.3.0, `bench`, the last autosave (115.5 h, 15 living bibites, 21 corpses
 
 Any world with an animator on `dragCoefficient`: among the local ones, "3 micro-lands", "Drifting Scenario" and "The Blood Ocean". (`simulationSize` is in the same stamp, but the game does not let an animator move it.)
 
+### The same storm in the resting corpses (extension approved by the user on 2026-12-20)
+
+The resting-corpse layer (`body/corpse_sleep.rs`) keeps a corpse out of the step while a key holds, and the key has the bits of its damping, which is `drag_coefficient * d1_size / mass`. Every change of the drag therefore wakes nearly every resting corpse: each is put in the step, sorted and swept, and falls asleep again at the end of the same tick. Stage 3 listed this as a candidate and dismissed it wrongly: it timed the `animators` phase, not the physics phase where the cost falls.
+
+Measured on a copy of the user's autosave of 2026-12-20 ("Drifting Scenario", 406 h, 464 living, 1,401 corpses, 1 thread, 900 ticks, the game running beside it):
+
+| Tick | Share | Mean cost | Corpses woken by the change |
+|---|---|---|---|
+| The drag did not change | 77% | 2.19 ms | 0 |
+| The drag changed | 23% | 4.34 ms | 1,082 |
+
 **Out of scope:** the reliability of the test suite and of the benchmarks in general, the `bench` preset with animated settings and the guard over every animatable setting (`SPEC-054`, its own worktree); changing the animator curves or quantising the drag (it would change the simulation); pool tuner changes; the ~14% cost of following a bibite.
 
 ## 2. Contracts
@@ -56,6 +67,8 @@ Any world with an animator on `dragCoefficient`: among the local ones, "3 micro-
 - **D5:** A negative or non-finite drag, or a change of time step or collision flags, still resets the layer.
 - **D6:** Audit of every setting an animator can move: list which caches each one invalidates per tick. Known candidates: `BibiteStore::set_settings` (drag and metabolism invalidate every bibite) and the resting corpses, whose key includes the damping. They cost little with 36 bodies; with thousands they must be measured. Fix here only what the measurement shows; anything stuck goes to its own spec.
 
+- **D7:** A resting corpse of which only the damping changed is asked again whether it is a fixed point of the step (`physics::free_motion` with the new damping, the same test that put it to sleep). If its pose comes back bit for bit it stays asleep and its key takes the new damping; otherwise it wakes as before. Nothing is approximated, so D1 holds for any drag, negative and non-finite included. Any other change of the key still wakes it.
+
 ## 3. Tests
 
 Synthetic, no `testdata/`. Work is asserted with counters, not with wall time.
@@ -63,6 +76,8 @@ Synthetic, no `testdata/`. Work is asserted with counters, not with wall time.
 - **T1 (fails today):** resting pellets and an animator that changes the drag every tick. Pellets that fall asleep or wake per tick stay bounded by the pellets that bodies touch, not by the total.
 - **T2:** T1 with the drag animated, against `nosleep`: same state on 1 and several threads, with resting, coasting and piled-up pellets.
 - **T3:** edge cases of D4 and D5: residual subnormal speed, overlapping sleepers, drag to zero, negative drag.
+- **T4 (fails before stage 5):** resting corpses and an animator that changes the drag every tick: hardly any corpse is woken by a change of its own.
+- **T5:** the same world, with corpses pushed and moved and some left with a residual speed, against the layer off: byte for byte the same on 1 and 8 threads.
 - The general guard over every animatable setting and the `seasons` bench preset moved to `SPEC-054`.
 
 Performance criterion: `PhaseTimings` before and after on a synthetic animated world and, as a local check, on the autosave. At 115 h the save must run within 10% of the same save with the drag animator removed, and at no less than 90% of its own speed at 15 h. No regression in `default` and `rich`.
@@ -74,7 +89,8 @@ Performance criterion: `PhaseTimings` before and after on a synthetic animated w
 | 1 | T1 (red) | `45d77ba` |
 | 2 | D2-D5: drag out of the stamp, sleepers with residual speed handled (T1-T3) | `45d77ba` |
 | 3 | D6: audit with figures and the fixes it justifies | no code change |
-| 4 | "After" figures, the save in the real window, `check.ps1`, changelog, index | this commit |
+| 4 | "After" figures, the save in the real window, `check.ps1`, changelog, index | `8b2a5ee` |
+| 5 | D7: resting corpses under an animated drag (T4, T5), figures on the user's autosave | this commit |
 
 ## 5. Closing criteria
 
@@ -118,7 +134,7 @@ The `debug_assert` that a coaster never moves is gone: its pose may move by a ro
 | `energyUsageEfficiency` | 0.085-0.090 | ~2% |
 | `baseMetabolismCost` | 0.106-0.155 | 3-4% |
 
-Proportional to the bibites alive, not to simulated time. No fix is justified. `simulationSize`, in the same stamp, cannot be animated.
+Proportional to the bibites alive, not to simulated time. No fix is justified. (Wrong for `dragCoefficient`: this table times the `animators` phase only, and the resting corpses pay in `physics`. See stage 5.) `simulationSize`, in the same stamp, cannot be animated.
 
 **Stage 4, the save in the real window** (`scripts/tick_cost_runs.ps1 -Runs 1 -Seconds 20 -Speed 100`, default tick mode, one run each):
 
@@ -128,5 +144,26 @@ Proportional to the bibites alive, not to simulated time. No fix is justified. `
 | This branch | ~2,000 (the x100 target) | x100 | 123-143 | 0.32 ms |
 
 `scripts\check.ps1` exit 0 on the engine code of `45d77ba`. The user's save folder was not written to (listing compared before and after).
+
+**Stage 5, resting corpses (2026-12-20).** T4 failed before the fix (2,624 wake-ups by a change in 100 ticks with 79 corpses asleep) and passes now; T5 is byte for byte equal on 1 and 8 threads. Per tick, on a copy of the user's autosave ("Drifting Scenario", 406 h, 464 living, 1,401 corpses), 1 thread, 1,200 ticks after 300 of warm-up, two interleaved runs each:
+
+| | Mean | p50 | p95 | Coefficient of variation | Tick with a drag change | Other ticks | Corpses woken by a change |
+|---|---|---|---|---|---|---|---|
+| Before | 2.34 / 2.32 ms | 1.96 / 1.94 | 3.89 / 3.81 | 0.32 | 3.67 / 3.66 ms | 1.93 / 1.92 ms | 1,083 |
+| After | 2.12 / 2.12 ms | 1.94 / 1.93 | 2.91 / 2.93 | 0.18-0.19 | 2.79 / 2.82 ms | 1.92 / 1.91 ms | 0 |
+
+`bench`, interleaved, three runs each, ticks/s, same `state_fingerprint` in every row:
+
+| World | Before | After |
+|---|---|---|
+| The autosave, 1 thread, 1,500 ticks | 429, 427, 402 | 465, 457, 473 |
+| The autosave, automatic threads (the machine was noisy) | 410, 215, 202 | 441, 312, 256 |
+| "3 micro-lands" at 272 h, 220 living, 338 corpses, 1 thread | 378, 369, 361 | 368, 367, 341 |
+| `default`, 500 bibites, 1 thread | 1190, 1217, 1222 | 1248, 1246, 1286 |
+| `rich`, 500 bibites, 1 thread | 878, 908, 865 | 822, 955, 846 |
+
+A tick with a drag change still costs about 0.9 ms more than the others: about 0.2 ms in `animators` (the physics cache of every body is made again, since the damping is made of the drag), 0.4 ms in `physics` (the question of D7 for each corpse and the pellets of section 6 that depend on the drag) and the rest in `sensing` and `body`.
+
+**Long runs without a window (2026-12-20, stages 1-2 code, 1-2 threads).** The Default scenario ran from 0 to 554 h with no decay (15,554 ticks/s in the first 10 h, 13,817 in the last band). "3 micro-lands", with its clock set to 330 h, ran on to 510 h with no stall. At 371 h, with 9 living bibites and 10,000 pellets, 0.3.0 gives 367-373 ticks/s and this branch 7,045-7,243. A clock that stops altogether was not reproduced.
 
 **Open before closing:** the user's decision on the part of the performance criterion that is not met.

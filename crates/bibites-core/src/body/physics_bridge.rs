@@ -628,6 +628,48 @@ pub(super) fn promotion_box(
     }
 }
 
+/// Whether the motion the step gives a body that nothing holds hands the pose of `body` back bit for bit; `(sin, cos)` is of its rotation.
+fn is_fixed_point(
+    body: &phys::PhysicsBody,
+    com: Vec2,
+    (sin, cos): (f32, f32),
+    config: &phys::PhysicsConfig,
+    dt: f32,
+) -> bool {
+    let same = |a: f32, b: f32| a.to_bits() == b.to_bits();
+    let solved = phys::SolverBody::from_body_with_com_sc(body, com, sin, cos);
+    let moved = phys::free_motion(solved, config, dt);
+    let own = moved.own_position();
+    same(own.x, body.pos.x)
+        && same(own.y, body.pos.y)
+        && same(moved.rot, body.rot)
+        && same(moved.vel.x, body.vel.x)
+        && same(moved.vel.y, body.vel.y)
+        && same(moved.ang_vel, body.ang_vel)
+}
+
+/// What becomes of the corpse that slept under `rest` now that the build made `body` from its `pose` (see `corpse_sleep`): asleep, asleep
+/// under a key to be renewed (only its damping changed, and it is a fixed point of the step all the same), or changed.
+fn rest_state(
+    rest: &corpse_sleep::Rest,
+    body: &phys::PhysicsBody,
+    com: Vec2,
+    pose: &BibitePose,
+    flags: u16,
+    config: &phys::PhysicsConfig,
+    dt: f32,
+) -> u8 {
+    if rest.holds(body.tag, pose, flags) {
+        corpse_sleep::ASLEEP
+    } else if rest.holds_but_damping(body.tag, pose, flags)
+        && is_fixed_point(body, com, (rest.sin, rest.cos), config, dt)
+    {
+        corpse_sleep::RENEWED
+    } else {
+        corpse_sleep::CHANGED
+    }
+}
+
 /// Puts the sleeping corpse at dense position `at` back into the step: its box is the one the build made when it fell asleep.
 fn wake_resting_corpse(
     corpse: &mut corpse_sleep::CorpseSleep,
@@ -1038,23 +1080,19 @@ impl BibiteStore {
                             {
                                 let flags = pose_flags[slot];
                                 update_bibite_physics_body_from_pose(body, pose, flags, dt);
-                                match corpses_ref.rest(slot) {
-                                    Some(rest) if rest.holds(body.tag, pose, flags) => {
-                                        // (Both are made for the step below, where the body is out of it.)
-                                        *boxed = phys::BodyBox::INVALID;
-                                        *solved = phys::SolverBody::default();
-                                        *state = corpse_sleep::ASLEEP;
-                                    }
-                                    other => {
-                                        let (sin, cos) = body.rot.sin_cos();
-                                        *boxed = phys::BodyBox::of_with_sc(body, sin, cos);
-                                        *solved = phys::SolverBody::from_body_with_com_sc(
-                                            body, *com, sin, cos,
-                                        );
-                                        if other.is_some() {
-                                            *state = corpse_sleep::CHANGED;
-                                        }
-                                    }
+                                if let Some(rest) = corpses_ref.rest(slot) {
+                                    *state = rest_state(rest, body, *com, pose, flags, &config, dt);
+                                }
+                                if matches!(*state, corpse_sleep::ASLEEP | corpse_sleep::RENEWED) {
+                                    // (Both are made for the step below, where the body is out of it.)
+                                    *boxed = phys::BodyBox::INVALID;
+                                    *solved = phys::SolverBody::default();
+                                } else {
+                                    let (sin, cos) = body.rot.sin_cos();
+                                    *boxed = phys::BodyBox::of_with_sc(body, sin, cos);
+                                    *solved = phys::SolverBody::from_body_with_com_sc(
+                                        body, *com, sin, cos,
+                                    );
                                 }
                                 *id_out = id;
                                 local_grab |= body.grab_slots > 0;
@@ -1126,22 +1164,22 @@ impl BibiteStore {
                 {
                     let flags = self.pose_flags[slot];
                     update_bibite_physics_body_from_pose(body, pose, flags, dt);
-                    match corpse.rest(slot) {
-                        Some(rest) if rest.holds(body.tag, pose, flags) => {
-                            boxes.push(phys::BodyBox::INVALID);
-                            solver.push(phys::SolverBody::default());
-                            corpse_state[index] = corpse_sleep::ASLEEP;
-                        }
-                        other => {
-                            let (sin, cos) = body.rot.sin_cos();
-                            boxes.push(phys::BodyBox::of_with_sc(body, sin, cos));
-                            solver.push(phys::SolverBody::from_body_with_com_sc(
-                                body, *com, sin, cos,
-                            ));
-                            if other.is_some() {
-                                corpse_state[index] = corpse_sleep::CHANGED;
-                            }
-                        }
+                    if let Some(rest) = corpse.rest(slot) {
+                        corpse_state[index] =
+                            rest_state(rest, body, *com, pose, flags, &config, dt);
+                    }
+                    if matches!(
+                        corpse_state[index],
+                        corpse_sleep::ASLEEP | corpse_sleep::RENEWED
+                    ) {
+                        boxes.push(phys::BodyBox::INVALID);
+                        solver.push(phys::SolverBody::default());
+                    } else {
+                        let (sin, cos) = body.rot.sin_cos();
+                        boxes.push(phys::BodyBox::of_with_sc(body, sin, cos));
+                        solver.push(phys::SolverBody::from_body_with_com_sc(
+                            body, *com, sin, cos,
+                        ));
                     }
                     local_grab |= body.grab_slots > 0;
                     local_corpses += usize::from(flags & POSE_IS_CORPSE != 0);
@@ -1191,12 +1229,17 @@ impl BibiteStore {
                 "the physics body kept for dense position {index} is not the one a fresh build makes"
             );
         }
-        // A rest that no longer holds is forgotten: the corpse is in the step, with the box the build made.
+        // A rest that no longer holds is forgotten: the corpse is in the step, with the box the build made. One whose damping alone changed
+        // takes the new key, and sleeps on.
         if corpse.any() {
             for (index, state) in corpse_state.iter_mut().enumerate() {
+                let slot = self.dense[index] as usize;
                 if *state == corpse_sleep::CHANGED {
-                    corpse.wake(self.dense[index] as usize, false);
+                    corpse.wake(slot, false);
                     *state = corpse_sleep::AWAKE;
+                } else if *state == corpse_sleep::RENEWED {
+                    corpse.renew(slot, &self.poses[slot]);
+                    *state = corpse_sleep::ASLEEP;
                 }
             }
         }
@@ -2336,16 +2379,7 @@ impl BibiteStore {
             let mut next = *body;
             update_bibite_physics_body_from_pose(&mut next, pose, flags, dt);
             let (sin, cos) = next.rot.sin_cos();
-            let solved = phys::SolverBody::from_body_with_com_sc(&next, body_coms[index], sin, cos);
-            let moved = phys::free_motion(solved, config, dt);
-            let own = moved.own_position();
-            if !(same(own.x, next.pos.x)
-                && same(own.y, next.pos.y)
-                && same(moved.rot, next.rot)
-                && same(moved.vel.x, next.vel.x)
-                && same(moved.vel.y, next.vel.y)
-                && same(moved.ang_vel, next.ang_vel))
-            {
+            if !is_fixed_point(&next, body_coms[index], (sin, cos), config, dt) {
                 continue;
             }
             let rest = corpse_sleep::CorpseSleep::new_rest(
