@@ -1,0 +1,2 @@
+# Vendored upstream code (SPEC-057): keep it as upstream wrote it.
+disable_all_formatting = true

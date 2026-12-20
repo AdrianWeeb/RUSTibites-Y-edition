@@ -9,6 +9,8 @@ members = [
     "crates/bibites-cli",
     "crates/bibites-view",
 ]
+# Vendored crates patched below are not members (SPEC-057).
+exclude = ["third_party"]
 
 [workspace.package]
 version = "0.3.0"
@@ -45,3 +47,7 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 2
+
+# SPEC-057: miniquad 0.4.11 with a focus-aware cursor clip on Windows (third_party/miniquad).
+[patch.crates-io]
+miniquad = { path = "third_party/miniquad" }
