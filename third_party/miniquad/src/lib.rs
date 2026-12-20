@@ -203,6 +203,29 @@ pub mod window {
         let mut d = native_display().lock().unwrap();
         d.quit_requested = false;
     }
+    /// What a window does with the global cursor clip (RUSTibites SPEC-057).
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum CursorClipAction {
+        /// No call: the clip belongs to whoever set it.
+        Keep,
+        /// Free the cursor (`ClipCursor(NULL)` on Windows).
+        Release,
+        /// Confine the cursor to this window's client area.
+        Confine,
+    }
+
+    /// The clip rectangle is one resource for the whole desktop: a window writes it only when its own grab
+    /// changes to off (release once) or when it grabs and has focus. Asked every frame with no grab (what
+    /// macroquad does), the answer is `Keep`, so a window in the background never frees another app's clip.
+    pub fn cursor_clip_action(was_grabbed: bool, grab: bool, focused: bool) -> CursorClipAction {
+        match (grab, was_grabbed, focused) {
+            (false, true, _) => CursorClipAction::Release,
+            (false, false, _) => CursorClipAction::Keep,
+            (true, _, true) => CursorClipAction::Confine,
+            (true, _, false) => CursorClipAction::Keep,
+        }
+    }
+
     /// Capture mouse cursor to the current window
     /// On WASM this will automatically hide cursor
     /// On desktop this will bound cursor to windows border

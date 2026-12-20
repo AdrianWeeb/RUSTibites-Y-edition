@@ -122,12 +122,16 @@ pub(crate) struct WindowsDisplay {
 
 impl WindowsDisplay {
     fn set_cursor_grab(&mut self, grab: bool) {
+        // SPEC-057: the clip is global; touch it only on a release or while this window has focus.
+        let was_grabbed = self.cursor_grabbed;
         self.cursor_grabbed = grab;
         unsafe {
-            if grab {
-                update_clip_rect(self.wnd);
-            } else {
-                ClipCursor(NULL as _);
+            match crate::window::cursor_clip_action(was_grabbed, grab, has_focus(self.wnd)) {
+                crate::window::CursorClipAction::Confine => update_clip_rect(self.wnd),
+                crate::window::CursorClipAction::Release => {
+                    ClipCursor(NULL as _);
+                }
+                crate::window::CursorClipAction::Keep => {}
             }
         }
     }
@@ -324,6 +328,11 @@ fn get_win_style(is_fullscreen: bool, is_resizable: bool) -> DWORD {
     }
 }
 
+/// Whether `hwnd` is the foreground window (SPEC-057: only it may write the global cursor clip).
+unsafe fn has_focus(hwnd: HWND) -> bool {
+    GetForegroundWindow() == hwnd
+}
+
 unsafe fn update_clip_rect(hwnd: HWND) {
     // Retrieve the screen coordinates of the client area,
     // and convert them into client coordinates.
@@ -437,7 +446,7 @@ unsafe extern "system" fn win32_wndproc(
             return 1;
         }
         WM_SIZE => {
-            if payload.cursor_grabbed {
+            if payload.cursor_grabbed && has_focus(hwnd) {
                 update_clip_rect(hwnd);
             }
 
@@ -519,7 +528,7 @@ unsafe extern "system" fn win32_wndproc(
             event_handler.mouse_motion_event(mouse_x, mouse_y);
         }
 
-        WM_MOVE if payload.cursor_grabbed => {
+        WM_MOVE if payload.cursor_grabbed && has_focus(hwnd) => {
             update_clip_rect(hwnd);
         }
 
