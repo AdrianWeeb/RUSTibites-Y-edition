@@ -313,3 +313,33 @@ fn save_world_contents_excludes_corpses_from_scene_n_bibites() {
     assert_eq!(reloaded.eggs.len(), 2);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// SPEC-055: a world whose scene version is old but whose brains are current (it came from a scenario or an older file) must
+/// be saved with the present version, or the brains are migrated a second time on reload (outputs shift by one node).
+#[test]
+fn save_world_contents_stamps_present_version_so_brains_reload_unchanged() {
+    let mut contents = load_world_contents(fixtures_dir().join("bundles/save_min.zip"), None)
+        .expect("load save_min.zip");
+    contents.scene.version = "0.6".to_owned();
+    let expected: Vec<_> = contents
+        .bibites
+        .iter()
+        .map(|b| (b.brain.to_node_records(), b.brain.to_synapse_records()))
+        .collect();
+    assert!(!expected.is_empty());
+
+    let dir = scratch_dir("present_version");
+    let out = dir.join("old_version.zip");
+    save_world_contents(&out, &contents).expect("save");
+    let scene = bibites_io::load_save_bundle(&out).expect("bundle").scene;
+    assert_eq!(scene["version"], bibites_io::version::PRESENT);
+
+    let back = load_world_contents(&out, None).expect("reload without sidecar");
+    let actual: Vec<_> = back
+        .bibites
+        .iter()
+        .map(|b| (b.brain.to_node_records(), b.brain.to_synapse_records()))
+        .collect();
+    assert_eq!(actual, expected, "brains must survive the round trip");
+    let _ = std::fs::remove_dir_all(&dir);
+}

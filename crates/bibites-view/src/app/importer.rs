@@ -83,8 +83,7 @@ mod tests {
 
     fn save(path: &Path) {
         let loaded = crate::app::LoadedWorld::load(None, 13, 1, 0).expect("starter world");
-        let mut contents = loaded.world.to_contents();
-        contents.scene.version = bibites_io::version::PRESENT.to_owned();
+        let contents = loaded.world.to_contents();
         bibites_io::save_world_contents(path, &contents).expect("write save");
     }
 

@@ -46,6 +46,7 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-036](SPEC-036-TickCatchupBursts.md) | TickCatchupBursts | cerrada | — (reporte de usuario: picos de tps sin bajada de fps; cerrada sin corrección, no se reprodujo) |
 | [SPEC-037](SPEC-037-TickThroughputBaseline.md) | TickThroughputBaseline | cerrada | — (petición del usuario: máximo tps estable y determinista) |
 | [SPEC-038](SPEC-038-TesterTextAndOrganHover.md) | TesterTextAndOrganHover | cerrada | `916b821` (reportes de tester: iconos de órganos, etiqueta de spawner, edición de texto, animador) |
+| [SPEC-055](SPEC-055-SaveStampsPresentVersion.md) | SaveStampsPresentVersion | cerrada | — (found while measuring SPEC-053: `run --save` kept the old scene version) |
 | [SPEC-039](SPEC-039-CanvasAnchoredPanels.md) | CanvasAnchoredPanels | cerrada | — (reporte del usuario: la GUI falla con otras resoluciones y aspect ratios) |
 | [SPEC-040](SPEC-040-UiEditorAuditPerfAndTextInput.md) | UiEditorAuditPerfAndTextInput | cerrada (etapas 1-4; la 5 no se ejecutó, ver la spec) | — (reporte del usuario: bajón de tps con las UI de edición y entrada de texto sin fluidez) |
 | [SPEC-041](SPEC-041-CorpseTpsAudit.md) | CorpseTpsAudit | cerrada | — (reporte del usuario: los cadáveres se comen los tps) |
