@@ -111,3 +111,9 @@ The old output would have read `best: ... 954 ticks/s` and a mean of 1.05 ms, wi
 ### Gate run (2026-12-19, commit `f26fce9`, SPEC-053 not merged)
 
 `scripts\check.ps1`: fmt ok, clippy `-D warnings` ok, **tests exit 101**: `bibites-core` has 802 passed, 1 failed (`animating_any_setting_leaves_a_resting_world_resting`, `dragCoefficient` only: the case SPEC-053 fixes). `cargo test --locked --workspace --no-fail-fast` shows everything else: `bibites-cli` 72 + 4, `bibites-io` all green, and 4 failures in `bibites-view` (`saver_form_*` x3, `host::ui_only_session_render_...`) that need `assets/game/` (extracted game files, gitignored and absent from this fresh worktree: `could not read font .../assets/game/fonts/Roboto-Regular.ttf`); they are not touched by this branch (no diff under `crates/bibites-view`). Reference world fingerprint unchanged (10830611088511835643).
+
+### Guard and `seasons` against the SPEC-053 fix (2026-12-19; throwaway detached worktree at `45d77ba`, this branch's guard and CLI copied over it; no branches merged)
+
+- `cargo test --locked -p bibites-core --lib animated_settings_guard`: **6 passed, 0 failed** (82 settings and 13 zone fields; `dragCoefficient` no longer fails). On this branch's own engine (no fix) the same test fails with 39,972 pellets put to sleep, recorded above.
+- `bench --preset seasons --ticks 300 --repeat 3 --threads 1 --window 100` (perf profile, same command as before): **median 30,268 ticks/s** (min 29,597, max 30,924, 2.19 %, `steady`) against **951 ticks/s** before: about 32×. No two modes any more (tick mean 0.033 ms, p50 0.028 ms); awake pellets per window 9-16 against about 1,986; fingerprints equal across repetitions.
+- SPEC-053 note: touching piles with a residual speed stay awake for 32 ticks after the last drag change, so the guard's bound (plain + 10 % of the pellets) allows work bounded by such piles; the seasons world has none to speak of.
