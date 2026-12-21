@@ -1,6 +1,6 @@
 # SPEC-058 — BlindVision
 
-- **Status:** en curso (approved by the user on 2026-12-20)
+- **Status:** cerrada (approved by the user on 2026-12-20)
 - **Branch:** `claude/spec-058-blind-vision-7957a2`
 - **Item:** — (tester report, Discord, epsiloncygni, Nov 26 build)
 
@@ -51,17 +51,19 @@ Synthetic, no `testdata/`, in `crates/bibites-core/src/world/tests.rs`; both wri
 
 | Stage | Description | Commit |
 |---|---|---|
-| 1 | Failing tests, then D1 in `SpatialHash::insert` | — |
-| 2 | D2: drop unreachable entries when restoring a hash checkpoint | — |
+| 1 | Failing tests, then D1 in `SpatialHash::insert` | `9e00fb2` |
+| 2 | D2: drop unreachable entries when restoring a hash checkpoint | `d5f5d4e` |
 
 ## 5. Closing criteria
 
-- [ ] Synthetic tests of section 3 green
-- [ ] `scripts\check.ps1` exit 0
-- [ ] `AGENTS.md` invariants audited
-- [ ] `docs/CHANGELOG.md` updated (`PARITY_REMAINING.md`: no item; add a note only if a residual is found)
-- [ ] Status `cerrada` and focus rotated in `docs/specs/README.md`
+- [x] Synthetic tests of section 3 green
+- [x] `scripts\check.ps1` exit 0
+- [x] `AGENTS.md` invariants audited
+- [x] `docs/CHANGELOG.md` updated (`PARITY_REMAINING.md`: no item; add a note only if a residual is found)
+- [x] Status `cerrada` and focus rotated in `docs/specs/README.md`
 
 ## 6. Log
 
-Stage hashes and audit notes.
+- Stages: `9e00fb2` (D1), `d5f5d4e` (D2).
+- Invariants: the change stays in `world/spatial.rs` and its tests; no new files under `src/`; all hash writes stay on the tick thread (serial = multithreaded, checked by the new test with 4 threads). No existing `state_fingerprint` reference moved.
+- `PARITY_REMAINING.md`: no item and no residual.
