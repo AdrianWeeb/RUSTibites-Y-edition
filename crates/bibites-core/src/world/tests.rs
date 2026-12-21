@@ -3513,6 +3513,45 @@ mod tests {
         assert!(composite.set_star_thresholds([1.0, 2.0, 3.0]).is_err());
     }
 
+    /// SPEC-060 T2: an update that moves nothing leaves the hash as it was, the order inside the cell included, also after a
+    /// checkpoint round trip; one that changes a bit of the position or the radius is written.
+    #[test]
+    fn an_update_that_moves_nothing_leaves_the_spatial_hash_as_it_was() {
+        let empty = || SpatialHash::new(Vec2::splat(-100.0), Vec2::splat(100.0), 10.0);
+        let mut hash = empty();
+        let places: Vec<(crate::arena::Handle, Vec2, f32)> = (0..6u32)
+            .map(|slot| {
+                let handle = crate::arena::Handle::new(slot, 0);
+                (handle, Vec2::new(1.0 + slot as f32, 2.0), 3.0 + slot as f32)
+            })
+            .collect();
+        for &(handle, pos, radius) in &places {
+            assert!(hash.insert(handle, SpatialClass::Bibite, pos, radius));
+        }
+        let before = hash.clone();
+        for &(handle, pos, radius) in places.iter().rev() {
+            assert!(hash.update(handle, SpatialClass::Bibite, pos, radius));
+        }
+        assert!(hash.same_as(&before));
+        let (handle, pos, radius) = places[2];
+        let mut restored = empty();
+        restored
+            .restore_checkpoint_bytes(&hash.capture_checkpoint_bytes())
+            .expect("restore hash");
+        assert!(restored.update(handle, SpatialClass::Bibite, pos, radius));
+        assert_eq!(
+            restored.capture_checkpoint_bytes(),
+            before.capture_checkpoint_bytes()
+        );
+        let nudged = Vec2::new(f32::from_bits(pos.x.to_bits() + 1), pos.y);
+        assert!(hash.update(handle, SpatialClass::Bibite, nudged, radius));
+        assert!(!hash.same_as(&before));
+        assert!(hash.update(handle, SpatialClass::Bibite, pos, radius));
+        assert!(hash.same_as(&before));
+        assert!(hash.update(handle, SpatialClass::Bibite, pos, radius * 2.0));
+        assert!(!hash.same_as(&before));
+    }
+
     #[test]
     fn spatial_hash_checkpoint_preserves_class_slot_maps() {
         let mut hash = SpatialHash::new(Vec2::ZERO, Vec2::splat(2000.0), 100.0);
