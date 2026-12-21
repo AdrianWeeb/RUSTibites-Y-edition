@@ -1795,6 +1795,61 @@ mod tests {
         );
     }
 
+    /// SPEC-059 T2: what the bridge walks per tick follows the awake, not the sleeping corpses.
+    #[test]
+    fn sleeping_corpses_are_not_walked_by_the_bridge() {
+        let walked = |corpses: usize| {
+            const LIVING: usize = 4;
+            let mut prepared = prepare_synthetic_with(
+                SyntheticSpec {
+                    count: corpses + LIVING,
+                    pellets: 0,
+                    corpses: CorpseShare::None,
+                    corpse_decay: None,
+                    // (No zone grows pellets in this preset: none lands on a corpse.)
+                    preset: BenchPreset::Seasons,
+                },
+                5,
+            )
+            .expect("world");
+            let world = &mut prepared.world;
+            world.settings.scenario.corpses_enabled = true;
+            world.settings.scenario.corpse_decay_factor = 0.01;
+            let ids: Vec<_> = world.bibites.ids().collect();
+            for &id in &ids[..corpses] {
+                assert!(world.kill_bibite(id));
+            }
+            world.step_death_resolution();
+            for (index, id) in ids.into_iter().enumerate() {
+                let record = world.bibites.get_mut(id).expect("a bibite or its corpse");
+                // The corpses in rows, the living far below them.
+                record.pos = if index < corpses {
+                    Vec2::new(
+                        (index % 8) as f32 * 100.0 - 350.0,
+                        (index / 8) as f32 * 100.0,
+                    )
+                } else {
+                    Vec2::new((index - corpses) as f32 * 200.0 - 300.0, -900.0)
+                };
+                record.vel = Vec2::ZERO;
+                record.ang_vel = 0.0;
+                record.rot = 0.0;
+            }
+            world.run(20);
+            let before = world.corpse_bridge_stats();
+            world.run(50);
+            corpse_sleep_since(world, before)
+        };
+        let (few, many) = (walked(8), walked(40));
+        assert_eq!((few.asleep, many.asleep), (8, 40), "{few:?} {many:?}");
+        assert_eq!(many.positions, few.positions + 32 * 50);
+        assert_eq!(
+            (many.build_visits, many.after_visits),
+            (few.build_visits, few.after_visits),
+            "{few:?} {many:?}"
+        );
+    }
+
     #[test]
     fn synthetic_corpses_come_from_the_death_path_and_keep_the_population() {
         let build = |corpses| {

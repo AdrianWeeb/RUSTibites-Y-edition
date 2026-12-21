@@ -37,12 +37,42 @@ Goal: a sleeping corpse costs (close to) nothing in `physics` while it sleeps, w
 - **D4 (Faithful):** `state_fingerprint` identical before and after, serial and multithreaded (1 and 8 threads), on every world of section 3. No `--fast-math`.
 - **D5 (gain):** the change is kept only if `physics` on the reference world drops by at least 10 % of the stages it touches (the SPEC-048/049 rule), measured interleaved, median `steady`. Otherwise the code is discarded and the spec closes with the figures.
 
+### D2 design (stage 2)
+
+What a sleeper is after the build does not change from one tick to the next: its kept body, its invalid box and its static solver copy are by dense position and survive the step (`integrate_free` and the write-back leave a static body alone). So the build **parks** it: a per-position tag in `CorpseSleep` says the position already holds that sleeper's three entries. A tick then costs a parked sleeper only the check D3 requires:
+
+- **Parked and its rest holds** (same slot, pose stamped this tick, same colliders generation, same key and flags): nothing else is written. The pose itself must still be compared: the writers of poses (`body/tick.rs`, `body/store.rs`) give no change notice, and waking rules may not change.
+- **Only its damping changed** (animated drag, SPEC-053 D7): the same `is_fixed_point` question as before, after putting the new damping into the parked body and solver copy. It stays parked.
+- **Anything else** (other key, other position, other body, touched by a box or a joint): the position is unparked and takes the full build, as today.
+- A parked body stays `active = false` between steps; the full build and the waking set it back to `true`. The two per-tick loops that switched sleepers off and on again, and rebuilt their solver copy, run for newly parked ones only.
+- The write-back after the step looks at the dense rank before it touches the record (pooled path) and at the sleep state before it looks the slot up (serial path).
+
+**Not changed: `x-order`.** Its passes over the invalid boxes are in `physics/broadphase.rs` and cost a few nanoseconds per sleeper; most of what the corpses add there is the awake ones.
+
+**Visit counters:** a position counts as a build visit when the build writes its body, box or solver copy (a parked sleeper does not, renewed or not).
+
 ## 3. Tests
 
 - **T1 (counter):** a synthetic world with N resting corpses reports N asleep in the new `bench` counters after warm-up, and 0 when corpses are disabled.
 - **T2 (work):** a synthetic world with many resting corpses and a few living bibites: the number of dense positions the build and the write-back visit per tick (a counter added in stage 1) does not grow with the sleeping corpses after the change. Fails today.
 - **T3 (bit-exact):** the existing corpse-sleep tests, T4/T5 of SPEC-053 and the SPEC-054 guard stay green; a world with corpses that fall asleep, are touched, bitten, renewed and burst gives the same `state_fingerprint` with the layer as without it, on 1 and 8 threads.
 - **Measurement:** `bench --scenario <copy of the autosave> --ticks 4000 --warmup 500 --repeat 3`, 1 thread and automatic threads, `PhaseTimings` of `build-bibites`, `x-order`, `solve`, `after` and ticks/s, before and after, interleaved, on a quiet machine. Plus a synthetic crowded world (`bench --corpses`) so the figure does not depend on a user save.
+
+### "Before" figures (stage 1, `develop` `d530610`, `perf` build, 1 thread unless noted, 2026-12-21)
+
+`bench --ticks 4000 --repeat 3`; all runs `steady`. Synthetic world: `--bibites 1860 --corpses 1400 --corpse-decay 0.01 --warmup 1500`.
+
+| | autosave (`--warmup 500`) | autosave, auto threads | synthetic |
+|---|---|---|---|
+| ticks/s (median) | 462 | 458 | 627 |
+| `physics` ms/tick | 0.885 | 0.945 | 1.080 |
+| `build-bibites` | 0.150 | 0.162 | 0.137 |
+| `x-order` | 0.055 | 0.058 | 0.029 |
+| `solve` | 0.194 | 0.208 | 0.309 |
+| `after/bibites` | 0.063 | 0.070 | 0.102 |
+| dense positions / asleep | 1,891 / 1,336 of 1,396 corpses | same | 1,855 / 872 of 1,400 |
+| per tick: skipped, slept, woken by change, by touch | 1,308 / 3.14 / 0.01 / 3.10 | same | 762 / 16.3 / 0.06 / 16.2 |
+| per tick: build visits, write-back visits | 1,891 / 583 | same | 1,855 / 1,093 |
 
 ## 4. Stages
 
