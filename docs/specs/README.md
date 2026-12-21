@@ -2,7 +2,9 @@
 
 Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`template/SPEC-000-Template.md`](template/SPEC-000-Template.md).
 
-**Current focus:** `SPEC-053` (in progress): TPS collapse in long runs. Absolute priority; no PR to the fork or upstream before it is closed.
+**Current focus:** none in progress; `SPEC-061` (draft, performance options on the Simulation page) awaits approval.
+
+**Previous focus (2026-12-19 to 2026-12-21):** `SPEC-053` to `SPEC-060`: the long-run TPS collapse (an animated drag woke resting pellets and corpses), reliable benchmarks, save version stamps, tester reports and the cost of resting corpses in crowded worlds; all closed and integrated in `develop`.
 
 **Foco anterior:** release `0.3.0` (2026-12-19), con `SPEC-001`–`SPEC-052` cerradas e integradas en `develop`. Ganancias medidas del bloque de rendimiento: `SPEC-047` (el hilo de ticks pide núcleo rápido) y `SPEC-049` (orden en x arrastrado entre ticks); `SPEC-051` y `SPEC-052` son correcciones sin medir en una partida real; `SPEC-048` y `SPEC-050` no dieron ganancia (instrumentos y anulación por etapa de `RUSTIBITES_GATES`). Sin specs en curso; pendiente sin spec: seguir un bibite cuesta ~14 % de tps. Siguiente: bloque 5 (features, lista por dar del usuario) o un reporte nuevo. Detalle por spec en `docs/CHANGELOG.md`. Una etapa o spec por chat.
 
@@ -61,7 +63,7 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-050](SPEC-050-PerStagePoolGates.md) | PerStagePoolGates | cerrada | — (petición del usuario: cada etapa usa el pool solo donde gana en esta máquina; tras SPEC-048 y 049) |
 | [SPEC-051](SPEC-051-NotificationTpsSpike.md) | NotificationTpsSpike | cerrada | — (reporte del usuario: una notificación de Windows dispara los tps; los fps no cambian) |
 | [SPEC-052](SPEC-052-LongRunTpsDecay.md) | LongRunTpsDecay | cerrada | — (reporte del usuario: los tps caen sin parar pasadas las 20/50 horas, con pocos bibites y pellets) |
-| [SPEC-053](SPEC-053-AnimatedSettingsWakeStorm.md) | AnimatedSettingsWakeStorm | en curso | — (user report: TPS collapse as simulated time goes by; an animated drag wakes every resting pellet) |
+| [SPEC-053](SPEC-053-AnimatedSettingsWakeStorm.md) | AnimatedSettingsWakeStorm | cerrada | — (user report: TPS collapse as simulated time goes by; an animated drag wakes every resting pellet) |
 | [SPEC-054](SPEC-054-ReliableTestsAndBenchmarks.md) | ReliableTestsAndBenchmarks | cerrada | — (user request: tests and benchmarks that catch the TPS collapse of long games and print accurate figures; after SPEC-053) |
 | [SPEC-056](SPEC-056-LiveMaterialSettings.md) | LiveMaterialSettings | cerrada | — (tester report, issue #4: hardcoded material constants ignore the live material settings) |
 | [SPEC-057](SPEC-057-ForeignCursorClip.md) | ForeignCursorClip | cerrada | — (tester report, issue #5: other windowed games cannot confine the cursor while RUSTibites is open) |

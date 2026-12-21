@@ -10,6 +10,8 @@ Single prioritized tracking board for remaining simulation, format, and viewer/U
 > Closed since the last revision (2026-12-17): corpses no longer keep a mouth sensor, as in the game (`SPEC-041` etapa 6, `79989ac`: the death paths turn the mouth off; this changed the state fingerprint). The rest of `SPEC-041` and all of `SPEC-043` change no simulation result.
 
 > [!NOTE]
+> `SPEC-053` (closed 2026-12-21) changes no parity item and no `state_fingerprint`.
+
 > Version `0.3.0` (2026-12-19): `SPEC-044` to `SPEC-052` change no parity item and no `state_fingerprint` (`10830611088511835643` in `bench` `rich` 2000 bibites + 10000 pellets, 300 ticks). The board below is unchanged.
 
 > [!NOTE]

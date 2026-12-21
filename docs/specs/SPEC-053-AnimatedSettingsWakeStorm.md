@@ -1,6 +1,6 @@
 # SPEC-053 — AnimatedSettingsWakeStorm
 
-- **Status:** en curso (approved by the user on 2026-12-19)
+- **Status:** cerrada (approved by the user on 2026-12-19; closed on 2026-12-21 with the user's acceptance of the unmet part of the performance criterion)
 - **Branch:** `fix/spec-053-animated-settings-wake`
 - **Item:** — (user report: ticks per second collapse as simulated time goes by, with fewer than 20 bibites; blocks the next PR to the fork and to upstream)
 
@@ -95,12 +95,12 @@ Performance criterion: `PhaseTimings` before and after on a synthetic animated w
 ## 5. Closing criteria
 
 - [x] Synthetic tests of section 3 green
-- [ ] Performance criterion of section 3 met, with figures in section 6
+- [x] Performance criterion of section 3: the collapse is fixed; the 90 % targets are not met as written, accepted by the user on 2026-12-21 (figures in section 6)
 - [x] Long-run check in the window with the user's save
 - [x] `scripts\check.ps1` exit 0
 - [x] Invariants of `AGENTS.md` audited
-- [ ] `docs/PARITY_REMAINING.md` and `docs/CHANGELOG.md` up to date; the SPEC-052 note corrected (it was not the cause of this report)
-- [ ] Status `cerrada` and focus rotated in `docs/specs/README.md`
+- [x] `docs/PARITY_REMAINING.md` and `docs/CHANGELOG.md` up to date; the SPEC-052 note corrected (it was not the cause of this report)
+- [x] Status `cerrada` and focus rotated in `docs/specs/README.md`
 
 ## 6. Log
 
@@ -166,4 +166,4 @@ A tick with a drag change still costs about 0.9 ms more than the others: about 0
 
 **Long runs without a window (2026-12-20, stages 1-2 code, 1-2 threads).** The Default scenario ran from 0 to 554 h with no decay (15,554 ticks/s in the first 10 h, 13,817 in the last band). "3 micro-lands", with its clock set to 330 h, ran on to 510 h with no stall. At 371 h, with 9 living bibites and 10,000 pellets, 0.3.0 gives 367-373 ticks/s and this branch 7,045-7,243. A clock that stops altogether was not reproduced.
 
-**Open before closing:** the user's decision on the part of the performance criterion that is not met.
+**Closed on 2026-12-21.** The user accepted closing with the performance criterion not met as written: the collapse is gone (the reported 115 h save runs about 12 times faster, resting pellets and corpses no longer wake on a drag change), while an animated drag still costs more than a still one (45 % of the still-drag figure at 115 h; about 0.9 ms more on a tick with a drag change, part of it required for bit-exactness). Left for future work: the physics cache rebuilt for every body on each drag change (`animators`, ~0.2 ms) and the drag-dependent piles of section 6.
