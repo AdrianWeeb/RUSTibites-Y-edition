@@ -527,6 +527,27 @@ impl SpatialHash {
         let Some(entry_index) = self.entry_index(handle, class) else {
             return self.insert(handle, class, pos, radius);
         };
+        // An entry that already holds this position and radius has nothing to be written: whoever wrote it left it in
+        // `cell_of(pos)`, mirrored there, with the largest radius at least as large (most bodies of a crowded world are
+        // corpses that lie still).
+        let held = &self.entries[entry_index as usize];
+        if held.pos.x.to_bits() == pos.x.to_bits()
+            && held.pos.y.to_bits() == pos.y.to_bits()
+            && held.radius.to_bits() == radius.to_bits()
+        {
+            #[cfg(test)]
+            {
+                let mirror = &self.cells[held.cell as usize][held.cell_slot as usize];
+                assert_eq!(held.cell, self.cell_of(pos));
+                assert_eq!(
+                    [mirror.pos.x, mirror.pos.y, mirror.radius].map(f32::to_bits),
+                    [pos.x, pos.y, radius].map(f32::to_bits)
+                );
+                assert!(self.max_radius >= radius);
+                assert!(self.max_radius_by_class[class.index()] >= radius);
+            }
+            return true;
+        }
         self.max_radius = self.max_radius.max(radius);
         self.max_radius_by_class[class.index()] =
             self.max_radius_by_class[class.index()].max(radius);

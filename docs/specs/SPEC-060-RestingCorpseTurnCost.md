@@ -1,6 +1,6 @@
 # SPEC-060 — RestingCorpseTurnCost
 
-- **Status:** aprobada (approved by the user on 2026-12-21; drafted the same day from the crowded-worlds measurements)
+- **Status:** cerrada (gate green 2026-12-21; approved by the user on 2026-12-21; drafted the same day from the crowded-worlds measurements)
 - **Branch:** `perf/spec-060-resting-corpse-turn-cost` (from `develop`)
 - **Item:** — (user report: TPS are low and uneven in crowded worlds; after SPEC-053)
 
@@ -32,10 +32,40 @@ Three candidates, each kept or discarded on its own measured gain:
 - **D3 (Faithful):** `state_fingerprint` identical before and after, serial and multithreaded (1 and 8 threads). The spatial hash after the change is identical to the one before, down to the order inside every cell (the existing test that compares `sync_bibite_hash` with the full pass is the model). The pose a corpse hands the physics is the same bits as today.
 - **D4 (gain):** a candidate is kept only if the phase it touches drops by at least 10 % of that phase (the SPEC-048/049 rule), measured interleaved, median `steady`, on a quiet machine. Otherwise its code is discarded and the figures stay in the log.
 
+### Stage 1 figures
+
+`develop` `d16ee17` (SPEC-059 included), `perf` build, one thread, `bench --ticks 4000 --warmup 500 --repeat 3`, three interleaved rounds under the shared measuring lock; median of the nine runs, ms per tick.
+
+| | autosave as is | without corpses | synthetic (`--bibites 2000 --corpses 1500 --corpse-decay 0.01`) |
+|---|---|---|---|
+| ticks/s | 495.9 | 753.4 | 570.1 |
+| `body` | 0.566 | 0.354 | 0.419 |
+| `body/pass-a` | 0.065 | 0.017 | 0.051 |
+| `body/pass-b` | 0.288 | 0.160 | 0.305 |
+| `sensing` | 0.408 | 0.302 | 0.033 |
+| `sensing/hash-refresh` | 0.061 | 0.018 | 0.006 |
+| `rad` | 0.060 | 0.013 | 0.032 |
+| `physics` | 0.825 | 0.546 | 1.236 |
+
+All three candidates still cost. A temporary probe (not committed) located candidate 2: walking the bibites without touching the hash takes ~5 µs per tick, the pass with `update` ~57 µs. The cost is in `update`.
+
+### Design of candidate 2 (written before its code, D2)
+
+`SpatialHash::update` returns early when the entry already holds the given position and radius, compared bit by bit: every writer of an entry leaves it in `cell_of(pos)`, mirrored in its cell, with `max_radius` at least its radius, so the writes it would do are the values already there. No entry is moved, so the order inside every cell is untouched. The read of the entry stays; what is saved is the cell computation and the write into the cell. The gain of D4 is judged on `sensing/hash-refresh`.
+
+### Design of candidates 1 and 3 (written before their code, D2)
+
+Stage 1 found that the body tick has two corpse turns, not one. A world on the pool runs the turn described in section 1 (the sweep of `fused_body_tick`). A world on one thread runs `tick_brain_pre` and `tick_brain_post`, which take every corpse, every tick, through `get_mut` in both passes. `get_mut` clears the physics stamps of the record and the pose, and marks the slot's summary for a rebuild; pass B then recomputes the whole rigid-body cache and copies the pose. The figures above are at one thread, so they are mostly this serial path, and candidate 3's cost (`rad`) is its by-product: the summary of every corpse is rebuilt each tick because the serial turn marks it.
+
+Design, in two parts that are measured apart:
+
+- **Candidate 3 (summaries), by the serial turn.** Pass A returns at once for a dead record (it does nothing to one), and pass B takes a corpse that does not burst and does not lay eggs without `get_mut`: `corpse_tick`, `refresh_physics_cache`, `sync_pose_slot`, the same writes as today. A corpse that bursts takes `get_mut` first, as before. Nothing the summaries or the HUD read changes in a corpse's turn (dead, ready, rad, species, the brain's pheromone sensing, `is_corpse`, generation and age), and whatever changed it from outside a turn marked it already. The gain of D4 is judged on `rad`.
+- **Candidate 1 (the turn itself), as drafted:** a corpse with a current cache only re-stamps, and a pose that was in step with its record only gets the new stamp, instead of `sync_pose_from_record`. It was built and checked in test builds against the full write, and measured apart (stage 2). It is judged on `body/pass-b`.
+
 ## 3. Tests
 
-- **T1 (turn):** a synthetic world with resting corpses: after the change, a corpse turn that does not burst leaves its `BibitePose` bit-identical to what `sync_pose_from_record` would write, and the resting-corpse key holds (no corpse woken by its own turn). Includes a corpse bitten, renewed by a drag change (SPEC-053 D7) and one that bursts.
-- **T2 (hash):** after many ticks with resting, moving, dying and hatching corpses, the bibite hash equals a hash refreshed the old way, cell order included, on 1 and 8 threads.
+- **T1 (turn):** a synthetic world with resting corpses, serial and on 8 threads: after the change the worlds stay byte for byte the same, the resting-corpse layer still has corpses asleep (no corpse woken by its own turn), and both turns ran many times. Includes a corpse bitten, pushed, renewed by a drag change (SPEC-053 D7) and one that bursts.
+- **T2 (hash):** after many ticks with resting, moving, dying and hatching corpses, the bibite hash equals a hash refreshed the old way, cell order included, on 1 and 8 threads. Done as the check inside `update` (an entry left alone must hold exactly what a write would put there, run by every test that ticks a world), a unit test of an update that moves nothing (order, checkpoint round trip, one bit of position or radius), and the serial/pool checkpoint comparisons, which carry the hash.
 - **T3 (summaries):** HUD counts (population, corpses, generation, age) and `rad_live` equal the full recount every tick of a run where corpses appear, decay and burst.
 - **T4 (bit-exact):** the corpse-sleep tests, SPEC-053 T4/T5 and the SPEC-054 guard stay green; `state_fingerprint` unchanged on the reference worlds.
 - **Measurement:** `bench --scenario <copy of the autosave> --ticks 4000 --warmup 500 --repeat 3`, 1 thread and automatic threads, `PhaseTimings` of `body` (pass-a, pass-b), `sensing` (hash-refresh), `rad` and ticks/s, before and after, interleaved.
@@ -44,19 +74,35 @@ Three candidates, each kept or discarded on its own measured gain:
 
 | Stage | Description | Commit |
 |---|---|---|
-| 1 | Measurement on the current `develop`; candidate 2's cost located; candidates that no longer cost dropped | — |
-| 2 | Candidate 1: the corpse turn | — |
-| 3 | Candidate 2: the hash refresh (only if stage 1 keeps it) | — |
-| 4 | Candidate 3: the summaries | — |
+| 1 | Measurement on the current `develop` (`d16ee17`); candidate 2's cost located in `update`; all three candidates still cost | — (figures above) |
+| 2 | Candidate 1: the corpse turn keeps the pose and the cache | discarded (D4), see the log |
+| 3 | Candidate 2: the hash refresh leaves an unmoved entry alone | `b5fffc1` |
+| 4 | Candidate 3: the serial turn takes corpses without `get_mut` (the summaries stop being rebuilt) | `15f4361` |
 
 ## 5. Closing criteria
 
-- [ ] Section 3 tests green
-- [ ] `scripts\check.ps1` exit 0
-- [ ] `AGENTS.md` invariants audited
-- [ ] `docs/CHANGELOG.md` updated
-- [ ] Status `cerrada` and focus rotated in `docs/specs/README.md`
+- [x] Section 3 tests green (T1, T2, T3 new; T4: the corpse-sleep, SPEC-053 and SPEC-054 tests stay green, `state_fingerprint` equal to `develop` on the autosave at 1 and 8 threads and on the synthetic world)
+- [x] `scripts\check.ps1` exit 0
+- [x] `AGENTS.md` invariants audited (no new files; `body/tick.rs` and `world/spatial.rs` stay under the size limit; Faithful bit for bit; every kept stage has measured before/after figures)
+- [x] `docs/CHANGELOG.md` updated
+- [x] Status `cerrada` in `docs/specs/README.md` (the focus stays on SPEC-053, still in progress)
 
 ## 6. Log
 
 - 2026-12-21: drafted from the crowded-worlds phase 1-2 measurements (develop `4884758`, `perf` build, copy of `autosave_20261220113313.zip`). Files: `body/tick.rs`, `body/store.rs`, `world/step.rs`, possibly `world/spatial.rs`; SPEC-059 owns `physics_bridge.rs` and `corpse_sleep.rs`. If both run at once, neither touches the other's files.
+- 2026-12-21: stage 1 on `develop` `d16ee17`, see the figures above. The first runs of the stage were discarded: another session's builds and tests, and later the user's open game, halved the ticks/s, and the runs spread from 170 to 460 ticks/s. The measuring script waits for a quiet machine and shares a lock with the other session.
+- 2026-12-21, **stage 2 (candidate 1) discarded.** Built with its oracle (test builds compared every skipped pose write and every skipped cache recompute with the full ones, and 819 tests passed). On the user's save with the animated drag the cache is renewed every other tick, so a pose is kept half the ticks; `body/pass-b` did not move (0.286 against 0.286 ms at one thread on the first quiet run). On the synthetic world (no animator), `body/pass-b` in three rounds: base 0.757/0.753/0.715, without the pose skip and the recompute skip 0.774/0.792/0.791, with them 0.799/0.711/0.722 ms: a change of +3 % to -10 % from round to round, under the 10 % of D4. Skipping the cache recompute in the serial turn gains nothing either (0.79 against 0.75 without it). The code is gone; the serial turn keeps `refresh_physics_cache` and `sync_pose_slot`.
+- 2026-12-21, **stage 3 (candidate 2) kept.** `SpatialHash::update` returns early for an entry that holds the bits it is given. `sensing/hash-refresh`, the same save at one thread, three interleaved rounds before/after: -28 %, -28 %, -30 % (0.129 to 0.092, 0.143 to 0.103, 0.128 to 0.090 ms); with automatic threads -18 %, -22 %, -29 %.
+- 2026-12-21, **stage 4 (candidate 3) kept.** The serial turn takes corpses without `get_mut`. Final code against the base `d16ee17`, interleaved, median of the runs (the machine ran at about half the speed of stage 1 throughout, so the absolute ms are higher; the ratios are what the runs compare; `state_fingerprint` equal to the base in all three):
+
+| ms per tick | save, 1 thread: base | final | change | synthetic, 1 thread: base | final | change | save, automatic threads: base | final | change |
+|---|---|---|---|---|---|---|---|---|---|
+| `rad` | 0.137 | 0.048 | -65 % | 0.080 | 0.028 | -65 % | 0.122 | 0.045 | -63 % |
+| `body/pass-a` | 0.132 | 0.095 | -28 % | 0.122 | 0.060 | -51 % | 0.115 | 0.086 | -25 % |
+| `body/pass-b` | 0.622 | 0.612 | -2 % | 0.707 | 0.695 | -2 % | 0.556 | 0.569 | +2 % |
+| `sensing/hash-refresh` | 0.133 | 0.098 | -27 % | 0.017 | 0.014 | -19 % | 0.129 | 0.099 | -23 % |
+| `body` | 1.237 | 1.165 | -6 % | 0.982 | 0.912 | -7 % | 1.157 | 1.122 | -3 % |
+| ticks/s | 234 | 248 | +6 % | 256 | 267 | +4 % | 242 | 243 | 0 % |
+
+  The ticks/s gain is small because the cost the corpses add outside the physics was spread over four phases, and the biggest piece (the turn in pass B, 0.12-0.13 ms) is not reachable without changing what the turn computes. The animated drag of the user's save renews every corpse's cache every second tick (SPEC-053), which is what keeps pass B flat.
+- 2026-12-21, found while writing T3 and **not fixed here:** on the pool (`--threads` above 1 in the bodies sweep) the mean age of the HUD (`hud_population_stats`) does not follow the living: the sweep does not mark their summaries, and the age is summed only when a slot is refreshed. At one thread every living bibite goes through `get_mut` and the figure is right. Independent of the corpses; left as a follow-up.

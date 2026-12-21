@@ -238,6 +238,9 @@ pub struct BibiteScratch {
     /// tick must show exactly what the serial tick shows.
     #[cfg(test)]
     pub(crate) snapshot_log: Vec<(u64, u64, String)>,
+    /// Tests: corpse turns the serial pass B took without `get_mut` (the pool counts its own in [`PassBLanes`]).
+    #[cfg(test)]
+    pub(crate) serial_corpse_turns: u64,
 }
 
 /// How the bibites' pass-B turns were shared between the worker pool and the calling thread over a run (observational).
@@ -1217,6 +1220,10 @@ impl BibiteStore {
     /// collection. No organ/movement/energy-side cross-record effects.
     #[inline]
     pub(super) fn tick_brain_pre(&mut self, id: BibiteId, ctx: &mut BibiteTickCtx<'_>) {
+        // Pass A does nothing to a corpse, and `get_mut` would mark its summary for a rebuild.
+        if self.get(id).is_some_and(|record| record.body.dead) {
+            return;
+        }
         let Some(record) = self.get_mut(id) else {
             return;
         };
@@ -1401,6 +1408,29 @@ impl BibiteStore {
         let Some(slot) = self.slot_of(id) else {
             return;
         };
+        // A corpse decays without being taken through `get_mut`, which would mark its summary for a rebuild: its turn
+        // changes nothing the summaries or the HUD read, and whatever changed it from outside a turn has marked it already.
+        // The cache and the pose are renewed as `get_mut` would have forced. A corpse that lays the eggs of its womb as it
+        // dies takes the whole turn below.
+        if let Some(record) = self.records[slot].as_mut()
+            && record.body.dead
+            && !(record.body.dying && record.born && record.egg_layer.n_eggs() > 0)
+        {
+            #[cfg(test)]
+            {
+                ctx.scratch.serial_corpse_turns += 1;
+            }
+            if record.body.corpse_tick(dt, bs).exploded {
+                // The burst takes the record as every other change from outside a turn does.
+                if self.get_mut(id).is_some() {
+                    self.burst_corpse(id, ctx);
+                }
+            } else {
+                record.refresh_physics_cache(env);
+                self.sync_pose_slot(slot);
+            }
+            return;
+        }
         {
             let Some(record) = self.get_mut(id) else {
                 return;

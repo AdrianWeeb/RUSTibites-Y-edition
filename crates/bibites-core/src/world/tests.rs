@@ -3513,6 +3513,45 @@ mod tests {
         assert!(composite.set_star_thresholds([1.0, 2.0, 3.0]).is_err());
     }
 
+    /// SPEC-060 T2: an update that moves nothing leaves the hash as it was, the order inside the cell included, also after a
+    /// checkpoint round trip; one that changes a bit of the position or the radius is written.
+    #[test]
+    fn an_update_that_moves_nothing_leaves_the_spatial_hash_as_it_was() {
+        let empty = || SpatialHash::new(Vec2::splat(-100.0), Vec2::splat(100.0), 10.0);
+        let mut hash = empty();
+        let places: Vec<(crate::arena::Handle, Vec2, f32)> = (0..6u32)
+            .map(|slot| {
+                let handle = crate::arena::Handle::new(slot, 0);
+                (handle, Vec2::new(1.0 + slot as f32, 2.0), 3.0 + slot as f32)
+            })
+            .collect();
+        for &(handle, pos, radius) in &places {
+            assert!(hash.insert(handle, SpatialClass::Bibite, pos, radius));
+        }
+        let before = hash.clone();
+        for &(handle, pos, radius) in places.iter().rev() {
+            assert!(hash.update(handle, SpatialClass::Bibite, pos, radius));
+        }
+        assert!(hash.same_as(&before));
+        let (handle, pos, radius) = places[2];
+        let mut restored = empty();
+        restored
+            .restore_checkpoint_bytes(&hash.capture_checkpoint_bytes())
+            .expect("restore hash");
+        assert!(restored.update(handle, SpatialClass::Bibite, pos, radius));
+        assert_eq!(
+            restored.capture_checkpoint_bytes(),
+            before.capture_checkpoint_bytes()
+        );
+        let nudged = Vec2::new(f32::from_bits(pos.x.to_bits() + 1), pos.y);
+        assert!(hash.update(handle, SpatialClass::Bibite, nudged, radius));
+        assert!(!hash.same_as(&before));
+        assert!(hash.update(handle, SpatialClass::Bibite, pos, radius));
+        assert!(hash.same_as(&before));
+        assert!(hash.update(handle, SpatialClass::Bibite, pos, radius * 2.0));
+        assert!(!hash.same_as(&before));
+    }
+
     #[test]
     fn spatial_hash_checkpoint_preserves_class_slot_maps() {
         let mut hash = SpatialHash::new(Vec2::ZERO, Vec2::splat(2000.0), 100.0);
@@ -6398,6 +6437,143 @@ mod tests {
             }
         }
         world
+    }
+
+    /// SPEC-060 T1: the corpse turns leave the world the same serial and on the pool, with corpses at rest, bitten, pushed,
+    /// renewed by the animated drag and burst.
+    #[test]
+    fn corpse_turns_leave_the_world_the_same_serial_and_on_the_pool() {
+        for animated in [false, true] {
+            let build = |threads: usize| {
+                let mut world = corpses_under_an_animated_drag(threads, true);
+                if !animated {
+                    world.clear_settings_changers();
+                }
+                world
+            };
+            let worlds = run_same_checkpoints(
+                vec![
+                    ("serial".to_owned(), build(1)),
+                    ("8 threads".to_owned(), build(8)),
+                ],
+                8,
+                20,
+                |world, round| {
+                    let ids: Vec<BibiteId> = world.bibites.ids().collect();
+                    let mut corpse_number = 0usize;
+                    for id in ids {
+                        if !world.bibites.get(id).is_some_and(|record| record.is_corpse) {
+                            continue;
+                        }
+                        corpse_number += 1;
+                        let choice = (corpse_number + round) % 13;
+                        if choice > 2 {
+                            continue;
+                        }
+                        let record = world.bibites.get_mut(id).expect("record");
+                        match choice {
+                            // A bite: health only.
+                            0 => record.body.health.amount *= 0.8,
+                            // A push.
+                            1 => record.vel = Vec2::new(5.0, -3.0),
+                            // Too little left: the next decay bursts it.
+                            _ if round % 3 == 0 => {
+                                record.body.health.amount = -0.01 * record.body.health.max_amount;
+                            }
+                            _ => {}
+                        }
+                    }
+                },
+            );
+            let serial = worlds[0].1.bibite_scratch.serial_corpse_turns;
+            let pooled = worlds[1].1.pass_b_lanes().corpses_in_sweep;
+            assert!(
+                serial > 2_000 && pooled > 2_000,
+                "hardly any corpse turn ran: serial {serial}, pool {pooled}"
+            );
+            for (name, world) in &worlds {
+                let stats = world.corpse_sleep_stats();
+                assert!(
+                    stats.asleep > 30,
+                    "{name}: hardly any corpse rests: {stats:?}"
+                );
+            }
+            let corpses = worlds[0]
+                .1
+                .bibites
+                .iter()
+                .filter(|(_, record)| record.is_corpse)
+                .count();
+            assert!(corpses < 80, "no corpse burst: {corpses}");
+        }
+    }
+
+    /// SPEC-060 T3: the HUD's counts and the rad count equal a full recount on every tick of a run where corpses appear, decay
+    /// and burst.
+    #[test]
+    fn the_hud_counts_equal_a_recount_while_corpses_decay_and_burst() {
+        for threads in [1, 8] {
+            let mut world = corpses_under_an_animated_drag(threads, true);
+            let mut corpses_seen = std::collections::BTreeSet::new();
+            for tick in 0..120 {
+                if tick % 20 == 10 {
+                    let ids: Vec<BibiteId> = world.bibites.ids().collect();
+                    let living: Vec<BibiteId> = ids
+                        .iter()
+                        .copied()
+                        .filter(|id| world.bibites.get(*id).is_some_and(|r| !r.is_corpse))
+                        .take(4)
+                        .collect();
+                    for id in living {
+                        assert!(world.kill_bibite(id));
+                    }
+                    let burst = ids
+                        .iter()
+                        .copied()
+                        .filter(|id| world.bibites.get(*id).is_some_and(|r| r.is_corpse))
+                        .take(3)
+                        .collect::<Vec<_>>();
+                    for id in burst {
+                        let record = world.bibites.get_mut(id).expect("record");
+                        record.body.health.amount = -0.01 * record.body.health.max_amount;
+                    }
+                }
+                world.run(1);
+                let (population, corpses, generation, age_hours) = world.hud_population_stats();
+                let (mut living, mut dead, mut generations, mut ages, mut rad) =
+                    (0u32, 0u32, 0u64, 0.0f64, 0usize);
+                for (_, record) in world.bibites.iter() {
+                    rad +=
+                        usize::from(!record.body.dead && !record.is_corpse && record.meta.is_rad);
+                    if record.is_corpse {
+                        dead += 1;
+                        continue;
+                    }
+                    living += 1;
+                    generations += u64::from(record.meta.generation);
+                    ages += f64::from(record.clock.time_alive);
+                }
+                corpses_seen.insert(dead);
+                assert_eq!(
+                    (population, corpses),
+                    (living, dead),
+                    "{threads} threads, tick {tick}"
+                );
+                assert_eq!(world.bibites.rad_bibites(), rad, "tick {tick}");
+                let count = f64::from(living.max(1));
+                assert!(
+                    (f64::from(generation) - generations as f64 / count).abs() < 1e-3,
+                    "{threads} threads, tick {tick}: generation {generation}"
+                );
+                // On the pool the sweep does not mark the summaries of the living, so their mean age lags there (independent of
+                // the corpses): the age is checked where it is kept current.
+                assert!(
+                    threads > 1 || (f64::from(age_hours) - ages / count / 3600.0).abs() < 1e-7,
+                    "{threads} threads, tick {tick}: age {age_hours}"
+                );
+            }
+            assert!(corpses_seen.len() > 3, "{corpses_seen:?}");
+        }
     }
 
     /// SPEC-053 D7: an animated drag leaves the corpses at rest asleep. Their damping is made of the drag, and every change of its bits
