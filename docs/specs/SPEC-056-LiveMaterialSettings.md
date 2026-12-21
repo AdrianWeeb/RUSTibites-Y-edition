@@ -1,6 +1,6 @@
 # SPEC-056 — LiveMaterialSettings
 
-- **Status:** en curso (approved by the user on 2026-12-20)
+- **Status:** cerrada (approved by the user on 2026-12-20)
 - **Branch:** `claude/spec-056-live-material-settings-8479ee`
 - **Item:** — (tester report, GitHub issue #4 "Hardcoded values in the code")
 
@@ -44,18 +44,18 @@ All synthetic, no `testdata/`, each written first and failing before its fix:
 
 | Stage | Description | Commit |
 |---|---|---|
-| 1 | A: live meat cohesiveness in bibite bites (`bibite_bite_input` + caller) | — |
-| 2 | B: live fat/meat energy density in the swallow-whole snapshot | — |
-| 3 | C/D/E: remove `StomachMaterial::params()`; stomach mass and energy gain rate take live params (core + Biology panel) | — |
+| 1 | A: live meat cohesiveness in bibite bites (`bibite_bite_input` + caller) | `8f2451a` |
+| 2 | B: live fat/meat energy density in the swallow-whole snapshot | `36ffd79`, `55796c4` (test) |
+| 3 | C/D/E: remove `StomachMaterial::params()`; stomach mass and energy gain rate take live params (core + Biology panel) | `a4a703d` |
 
 ## 5. Closing criteria
 
-- [ ] Synthetic tests of section 3 green
-- [ ] `scripts\check.ps1` exit 0
-- [ ] `AGENTS.md` invariants audited
-- [ ] `docs/PARITY_REMAINING.md` (if it applies) and `docs/CHANGELOG.md` updated
-- [ ] Status `cerrada` in `docs/specs/README.md`
+- [x] Synthetic tests of section 3 green
+- [x] `scripts\check.ps1` exit 0
+- [x] `AGENTS.md` invariants audited
+- [x] `docs/PARITY_REMAINING.md` (if it applies) and `docs/CHANGELOG.md` updated
+- [x] Status `cerrada` in `docs/specs/README.md`
 
 ## 6. Log
 
-Stage hashes and audit notes.
+Stages: 1 `8f2451a`, 2 `36ffd79` + `55796c4`, 3 `a4a703d`. `check.ps1` exit 0, including the golden fingerprint tests unchanged (D4). `docs/PARITY_REMAINING.md` has no item for this. No new files in `src/` roots.

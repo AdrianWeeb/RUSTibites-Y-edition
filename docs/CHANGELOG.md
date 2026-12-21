@@ -2,6 +2,14 @@
 
 Una sección por hito, con sus specs y hashes. Método: `AGENTS.md`.
 
+## SPEC-056 LiveMaterialSettings (closed, 2026-12-20)
+
+Tester report (issue #4): some material values ignored the live material settings. The game reads `MatterMaterialManager` instances that the settings rewrite; RUSTibites now does too. With default settings nothing changes, bit for bit. Audit in `docs/specs/SPEC-056-LiveMaterialSettings.md`.
+- Bites on bibites and corpses use the live meat cohesiveness (`8f2451a`).
+- The swallow-whole space check uses the live fat and meat energy densities (`36ffd79`, test in `55796c4`); the meat actually added to the stomach already did.
+- Stomach mass (part of the body mass and physics) and the stomach energy rate and Biology panel use the live plant and meat densities (`a4a703d`). `StomachMaterial::params()`, which returned the defaults, is gone.
+- Close: `scripts\check.ps1` exit 0.
+
 ## SPEC-054 ReliableTestsAndBenchmarks (closed, 2026-12-20)
 
 Tests and benchmarks that see what a long game sees. Audit of 17 defects in `docs/specs/SPEC-054-ReliableTestsAndBenchmarks.md`.
