@@ -65,6 +65,7 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-054](SPEC-054-ReliableTestsAndBenchmarks.md) | ReliableTestsAndBenchmarks | cerrada | — (user request: tests and benchmarks that catch the TPS collapse of long games and print accurate figures; after SPEC-053) |
 | [SPEC-056](SPEC-056-LiveMaterialSettings.md) | LiveMaterialSettings | cerrada | — (tester report, issue #4: hardcoded material constants ignore the live material settings) |
 | [SPEC-057](SPEC-057-ForeignCursorClip.md) | ForeignCursorClip | cerrada | — (tester report, issue #5: other windowed games cannot confine the cursor while RUSTibites is open) |
+| [SPEC-058](SPEC-058-BlindVision.md) | BlindVision | cerrada | — (tester report: some bibites see nothing in their field of view; ghost spatial-hash entries fill the 128-slot vision buffer) |
 
 UI-P1-4 (informes de testers sin reproducir) sigue sin spec propia: SPEC-022 no encontró datos de reproducción; se abre cuando los haya.
 

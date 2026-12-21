@@ -3582,6 +3582,182 @@ mod tests {
         assert!(record.senses.plant_closeness > 0.0);
     }
 
+    /// SPEC-058: a handle slot holds one entry. When a newer generation of the slot is inserted while the older
+    /// generation's entry is still in the hash (a bibite died and an egg hatched into its slot before the end-of-tick
+    /// sync), the older entry has to go: otherwise it stays in its cell, unreachable through the slot map, for ever.
+    #[test]
+    fn a_new_generation_in_a_hash_slot_drops_the_old_entry() {
+        let mut hash = SpatialHash::new(Vec2::splat(-100.0), Vec2::splat(100.0), 10.0);
+        let old = crate::arena::Handle::new(3, 0);
+        let new = crate::arena::Handle::new(3, 1);
+        assert!(hash.insert(old, SpatialClass::Bibite, Vec2::new(1.0, 1.0), 2.0));
+        assert!(hash.insert(new, SpatialClass::Bibite, Vec2::new(50.0, 50.0), 2.0));
+        assert_eq!(hash.len(), 1);
+        assert!(!hash.contains(old, SpatialClass::Bibite));
+        let mut scratch = QueryScratch::new();
+        let hits = hash.query_circle(Vec2::new(1.0, 1.0), 5.0, ClassMask::ALL, &mut scratch);
+        assert!(
+            hits.hits.is_empty(),
+            "the dead generation is still in its cell"
+        );
+        // `update` inserts when the handle is absent: same rule.
+        let newer = crate::arena::Handle::new(3, 2);
+        assert!(hash.update(newer, SpatialClass::Bibite, Vec2::new(-50.0, -50.0), 2.0));
+        assert_eq!(hash.len(), 1);
+        let hits = hash.query_circle(Vec2::new(50.0, 50.0), 5.0, ClassMask::ALL, &mut scratch);
+        assert!(
+            hits.hits.is_empty(),
+            "the older generation is still in its cell"
+        );
+    }
+
+    /// SPEC-058 stage 2: a checkpoint written by a build that left ghosts (a save's `.bb8state` sidecar) restores
+    /// without them, so a world saved while affected does not stay blind.
+    #[test]
+    fn a_hash_checkpoint_with_a_ghost_restores_without_it() {
+        let min = Vec2::splat(-100.0);
+        let max = Vec2::splat(100.0);
+        let mut hash = SpatialHash::new(min, max, 10.0);
+        let old = crate::arena::Handle::new(3, 0);
+        let new = crate::arena::Handle::new(3, 1);
+        let other = crate::arena::Handle::new(4, 0);
+        hash.insert(old, SpatialClass::Bibite, Vec2::new(1.0, 1.0), 2.0);
+        hash.insert(other, SpatialClass::Bibite, Vec2::new(1.5, 1.5), 2.0);
+        // What the old `insert` did: the slot map forgot the older generation and the entry stayed in its cell.
+        hash.slot_maps[SpatialClass::Bibite.index()][3] = u32::MAX;
+        hash.insert(new, SpatialClass::Bibite, Vec2::new(50.0, 50.0), 2.0);
+        assert_eq!(hash.len(), 3);
+        let bytes = hash.capture_checkpoint_bytes();
+
+        let mut restored = SpatialHash::new(min, max, 10.0);
+        restored.restore_checkpoint_bytes(&bytes).expect("restore");
+        assert_eq!(restored.len(), 2);
+        assert!(restored.contains(new, SpatialClass::Bibite));
+        assert!(restored.contains(other, SpatialClass::Bibite));
+        let mut scratch = QueryScratch::new();
+        let near = restored.query_circle(Vec2::new(1.0, 1.0), 5.0, ClassMask::ALL, &mut scratch);
+        assert_eq!(
+            near.hits.len(),
+            1,
+            "only the live neighbour is left near the ghost's place"
+        );
+        assert_eq!(near.hits[0].handle, other);
+        // The pruned layout stays consistent: removing and re-adding entries works and a clean checkpoint round-trips.
+        assert!(restored.remove(other, SpatialClass::Bibite));
+        assert!(restored.insert(other, SpatialClass::Bibite, Vec2::new(2.0, 2.0), 2.0));
+        let clean = restored.capture_checkpoint_bytes();
+        let mut again = SpatialHash::new(min, max, 10.0);
+        again
+            .restore_checkpoint_bytes(&clean)
+            .expect("restore clean");
+        assert_eq!(again.capture_checkpoint_bytes(), clean);
+    }
+
+    /// SPEC-058 (tester report: "some bibites can't see anything within their field of view", 8000 bibites, Vision
+    /// Lookup Factor 5X): a bibite that dies in the body phase frees its slot, an egg that hatches in the same tick
+    /// takes it, and the dead bibite's hash entry was left behind as a ghost. Ghosts pile up where bibites die and fill
+    /// the 128-slot overlap buffer of `FindSeenEntities`, so a bibite looking at a ghost pile sees nothing. Every
+    /// bibite with a plant in its cone has to see it within one lookup period, serial and multithreaded.
+    #[test]
+    fn a_slot_reused_in_the_tick_it_was_freed_leaves_no_ghost_that_blinds_vision() {
+        use crate::brain::Brain;
+        use crate::genome::{Genome, GenomeMeta};
+        use crate::pellet::MaterialKind;
+
+        fn run(threads: usize) -> (Vec<u32>, u64) {
+            let mut world =
+                World::new(default_settings(), ScenarioData::default(), 63).expect("world");
+            world.set_threads(threads);
+            world.settings.vision_lookup_updates = 5;
+            // An omnivore's brain: the starter's, plus a bibite input wired, so bibites and pellets share the buffer.
+            let mut brain = Brain::starter();
+            brain
+                .add_synapse_connection(
+                    crate::brain::Input::BibiteCloseness.index(),
+                    crate::brain::FIRST_OUTPUT + crate::brain::Output::Rotate.index(),
+                    0.5,
+                    true,
+                )
+                .expect("synapse");
+            let adult = |pos: Vec2, rot: f32| {
+                let mut spawn =
+                    BibiteSpawn::new(Genome::starter(), GenomeMeta::default(), brain.clone());
+                spawn.vitals = SpawnVitals::Adult;
+                spawn.pos = pos;
+                spawn.rot = rot;
+                spawn
+            };
+            // Viewers in a row, each looking up (+y) at a plant 6 units ahead.
+            let mut viewers = Vec::new();
+            for i in 0..8 {
+                let pos = Vec2::new(-280.0 + 80.0 * i as f32, 0.0);
+                let id = world.bibites.spawn(adult(pos, 0.0)).expect("viewer");
+                world.register_bibite(id);
+                viewers.push(id);
+            }
+            assert!(
+                crate::senses::FovMask::from_brain(&world.bibites.get(viewers[0]).unwrap().brain)
+                    .bibite,
+                "the starter brain looks at bibites, so bibite entries share the overlap buffer"
+            );
+            // Death and birth churn in front of every viewer: a bibite dies there, a newborn far away takes its slot
+            // before the hashes are synced (body phase, then egg phase, then the end-of-tick sync).
+            for &viewer in &viewers {
+                let at = world.bibites.get(viewer).unwrap().pos;
+                for k in 0..200 {
+                    let spot = at + Vec2::new(-1.0 + 0.01 * k as f32, 3.0);
+                    let doomed = world.bibites.spawn(adult(spot, 0.0)).expect("doomed");
+                    world.register_bibite(doomed);
+                    world.bibites.remove(doomed);
+                    let far = Vec2::new(at.x, -300.0 - 0.5 * k as f32);
+                    let newborn = world.bibites.spawn(adult(far, 0.0)).expect("newborn");
+                    world.register_bibite(newborn);
+                }
+            }
+            world.sync_all_hashes();
+            let mut plants = Vec::new();
+            for &viewer in &viewers {
+                let at = world.bibites.get(viewer).unwrap().pos;
+                let plant = world
+                    .pellets
+                    .spawn_with_energy(MaterialKind::Plant, 200.0, at + Vec2::Y * 6.0)
+                    .expect("plant");
+                plants.push(plant);
+            }
+            world.sync_pellet_hash();
+            // One lookup period: each viewer's lookup comes due once, at a different brain tick.
+            for t in 0..5_u32 {
+                for (n, &viewer) in viewers.iter().enumerate() {
+                    let record = world.bibites.get_mut(viewer).expect("viewer");
+                    record.throttle.brain_counter = world.settings.brain_tps - 1;
+                    record.throttle.lookup_counter = (t + n as u32) % 5;
+                    record.throttle.sense_counter = world.settings.vision_sense_updates - 1;
+                }
+                world.step_sensing();
+            }
+            let mut closeness = Vec::new();
+            for (&viewer, plant) in viewers.iter().zip(&plants) {
+                let record = world.bibites.get(viewer).expect("viewer");
+                assert!(
+                    record.fov_seen.pellets.contains(plant),
+                    "the viewer's lookup missed the plant in front of it"
+                );
+                assert!(record.senses.plant_closeness > 0.0, "the viewer is blind");
+                closeness.push(record.senses.plant_closeness.to_bits());
+            }
+            assert_eq!(
+                world.hash.len(),
+                world.bibites.len() + world.pellets.len(),
+                "the hash holds one entry per live bibite and pellet"
+            );
+            (closeness, crate::sim::state_fingerprint(&world))
+        }
+
+        let serial = run(1);
+        let parallel = run(4);
+        assert_eq!(serial, parallel);
+    }
+
     #[test]
     fn fov_targets_are_what_the_sensor_sees_with_the_weights_it_computes() {
         use crate::brain::Brain;
