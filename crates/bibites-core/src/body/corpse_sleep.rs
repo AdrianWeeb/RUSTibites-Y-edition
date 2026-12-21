@@ -57,6 +57,12 @@ pub struct CorpseSleepStats {
     pub touched: u64,
     /// Corpses asleep now.
     pub asleep: usize,
+    /// Bibites and corpses of the steps (dense positions), summed over them: what the two walks below would visit with no sleeper left out.
+    pub positions: u64,
+    /// Dense positions the build made a body, a box and a solver copy for, summed over the steps (SPEC-059).
+    pub build_visits: u64,
+    /// Records the write-back after the step worked on, summed over the steps (SPEC-059).
+    pub after_visits: u64,
 }
 
 /// The state of a dense position in the build (see [`CorpseSleep`]).
@@ -155,7 +161,6 @@ pub(crate) struct CorpseSleep {
 }
 
 impl CorpseSleep {
-    #[cfg(test)]
     pub(crate) fn stats(&self) -> CorpseSleepStats {
         CorpseSleepStats {
             asleep: self.listed.len(),
@@ -305,6 +310,13 @@ impl CorpseSleep {
         if let Some(position) = self.listed.iter().position(|&s| s as usize == slot) {
             self.listed.swap_remove(position);
         }
+    }
+
+    /// Counts what the bridge walked in this step (see [`CorpseSleepStats`]).
+    pub(super) fn count_walk(&mut self, positions: usize, build: usize, after: usize) {
+        self.stats.positions += positions as u64;
+        self.stats.build_visits += build as u64;
+        self.stats.after_visits += after as u64;
     }
 
     /// Counts the sleepers left out of this step.

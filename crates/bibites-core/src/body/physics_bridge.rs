@@ -890,6 +890,17 @@ pub(super) fn update_bibite_physics_body_from_pose(
     };
 }
 
+/// What one stretch of records leaves from the sweep after the step: the holders, the slots with something in the mouth, the dense
+/// positions whose pose was lost, and how many records it worked on.
+type SweptStretch = (Vec<u32>, Vec<u32>, Vec<u32>, usize);
+
+impl BibiteScratch {
+    /// What the resting-corpse layer did and what the bridge walked (SPEC-059 D1; observational only).
+    pub(crate) fn corpse_walk_stats(&self) -> corpse_sleep::CorpseSleepStats {
+        self.corpse_sleep.stats()
+    }
+}
+
 // ---------------------------------------------------------------------------
 // B2b physics bridge
 // ---------------------------------------------------------------------------
@@ -1005,6 +1016,8 @@ impl BibiteStore {
         let any_grab: bool;
         // The corpses among the bodies (the resting-pellet layer's rule counts the living only, SPEC-041 etapa 6).
         let corpses: usize;
+        // The dense positions the build worked on (SPEC-059).
+        let build_visits: usize;
         let count = self.dense.len();
         bodies.truncate(count);
         bodies.resize(count, phys::PhysicsBody::new_static(0, phys::LAYER_BIBITE));
@@ -1035,7 +1048,7 @@ impl BibiteStore {
             } else {
                 bibite_ids.truncate(count);
             }
-            let held_parts: Vec<(Vec<u32>, bool, usize)> = bodies
+            let held_parts: Vec<(Vec<u32>, bool, usize, usize)> = bodies
                 .par_chunks_mut(min_len)
                 .zip(body_gens.par_chunks_mut(min_len))
                 .zip(body_coms.par_chunks_mut(min_len))
@@ -1053,6 +1066,7 @@ impl BibiteStore {
                         let mut held = Vec::new();
                         let mut local_grab = false;
                         let mut local_corpses = 0usize;
+                        let mut local_visits = 0usize;
                         for (
                             offset,
                             (
@@ -1074,6 +1088,7 @@ impl BibiteStore {
                             let id =
                                 BibiteId::from_handle(Handle::new(slot_u32, generations[slot]));
                             let pose = &poses[slot];
+                            local_visits += 1;
                             if pose.phys_stamp == epoch
                                 && body.tag == bibite_tag(id)
                                 && *generation == pose.colliders_gen
@@ -1127,14 +1142,15 @@ impl BibiteStore {
                                 }
                             }
                         }
-                        (held, local_grab, local_corpses)
+                        (held, local_grab, local_corpses, local_visits)
                     },
                 )
                 .collect();
-            any_grab = held_parts.iter().any(|(_, grab, _)| *grab);
-            corpses = held_parts.iter().map(|(_, _, dead)| dead).sum();
+            any_grab = held_parts.iter().any(|(_, grab, _, _)| *grab);
+            corpses = held_parts.iter().map(|(_, _, dead, _)| dead).sum();
+            build_visits = held_parts.iter().map(|(_, _, _, visits)| visits).sum();
             let mut held_all = Vec::new();
-            for (part, _, _) in held_parts {
+            for (part, _, _, _) in held_parts {
                 held_all.extend(part);
             }
             held_dense = Some(held_all);
@@ -1148,6 +1164,7 @@ impl BibiteStore {
             let mut held = Vec::new();
             let mut local_grab = false;
             let mut local_corpses = 0usize;
+            let mut local_visits = 0usize;
             for (index, (((body, generation), com), &slot_u32)) in bodies
                 .iter_mut()
                 .zip(body_gens.iter_mut())
@@ -1158,6 +1175,7 @@ impl BibiteStore {
                 let slot = slot_u32 as usize;
                 let id = self.id_at_slot(slot);
                 let pose = &self.poses[slot];
+                local_visits += 1;
                 if pose.phys_stamp == epoch
                     && body.tag == bibite_tag(id)
                     && *generation == pose.colliders_gen
@@ -1215,6 +1233,7 @@ impl BibiteStore {
             }
             any_grab = local_grab;
             corpses = local_corpses;
+            build_visits = local_visits;
             held_dense = Some(held);
         }
         #[cfg(test)]
@@ -1894,6 +1913,8 @@ impl BibiteStore {
         );
         let mut holders: Vec<u32> = Vec::new();
         let mut lost_poses: Vec<u32> = Vec::new();
+        // The records the write-back worked on (SPEC-059).
+        let mut after_visits = 0usize;
         let bridge_workers =
             crate::sim::ParallelGates::workers_for(self.records.len(), self.gates.bodies, threads);
         if parallel && bridge_workers > 1 {
@@ -1917,7 +1938,7 @@ impl BibiteStore {
                 bridge_workers,
                 SWEEP_CHUNKS_PER_THREAD,
             );
-            let parts: Vec<(Vec<u32>, Vec<u32>, Vec<u32>)> = self
+            let parts: Vec<SweptStretch> = self
                 .records
                 .par_chunks_mut(chunk_len)
                 .zip(self.poses.par_chunks_mut(chunk_len))
@@ -1927,6 +1948,7 @@ impl BibiteStore {
                     let mut held = Vec::new();
                     let mut mouthed = Vec::new();
                     let mut lost = Vec::new();
+                    let mut visits = 0usize;
                     for (((entry, pose), flags), throttle) in chunk
                         .iter_mut()
                         .zip(pose_chunk.iter_mut())
@@ -1944,6 +1966,7 @@ impl BibiteStore {
                         if after.asleep.get(index as usize) == Some(&corpse_sleep::ASLEEP) {
                             continue;
                         }
+                        visits += 1;
                         if after_step(record, index as usize, &after) {
                             lost.push(index);
                         }
@@ -1980,11 +2003,12 @@ impl BibiteStore {
                             mouthed.push(slot);
                         }
                     }
-                    (held, mouthed, lost)
+                    (held, mouthed, lost, visits)
                 })
                 .collect();
             self.mouth_candidates.clear();
-            for (held, mouthed, lost) in parts {
+            for (held, mouthed, lost, visits) in parts {
+                after_visits += visits;
                 holders.extend(held);
                 self.mouth_candidates.extend(mouthed);
                 lost_poses.extend(lost);
@@ -2015,6 +2039,7 @@ impl BibiteStore {
                     continue;
                 }
                 if let Some(record) = self.get_mut(*id) {
+                    after_visits += 1;
                     if after_step(record, index, &after) {
                         lost_poses.push(index as u32);
                     }
@@ -2292,6 +2317,7 @@ impl BibiteStore {
             settings,
             dt,
         );
+        corpse.count_walk(bibite_count, build_visits, after_visits);
         scratch.corpse_sleep = corpse;
         scratch.corpse_state = corpse_state;
         scratch.bibite_ids = bibite_ids;
