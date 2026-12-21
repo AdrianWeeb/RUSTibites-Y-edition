@@ -437,7 +437,8 @@ coast (a free motion the step would give them bit for bit) stay out of the step 
 at rest get a layer of their own (`body/corpse_sleep.rs`, SPEC-041 etapa 5): a corpse whose pose came out of the step as it
 went in, with no contact, mouth target, hold, joint or wrap, and whose free motion is the identity, is left out of the
 step (inactive, static solver mirror) until a body's box overlaps it, something holds it, or anything in its key (pose,
-velocities, pending force and torque, mass, inertia, damping, collider generation) changes. Corpses have no mouth
+velocities, pending force and torque, mass, inertia, damping, collider generation) changes. A sleeper is parked (SPEC-059): its
+inactive body, invalid box and static solver copy stay at its dense position, so a tick only compares its key. Corpses have no mouth
 sensor (vanilla turns the mouth off on death, `mouth_off_on_death`). The broadphase repairs the x-order it carries from
 the last tick only when the set of valid boxes is the same (`PhysicsScratch.order_valid`); otherwise it sorts from
 scratch. The pellet spatial-hash sync visits only the pellets the store marked since the last sync. See [archive/BENCHMARKS.md](archive/BENCHMARKS.md#parallel-tick-and-resting-pellets-2026-11-05).

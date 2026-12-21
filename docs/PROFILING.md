@@ -64,6 +64,7 @@ line per repetition with the same numbers (`tick_ms`, `phase_ms`, `stage_ms` key
 
 What the figures are (SPEC-054; read this before quoting one):
 - **Bibites are living bibites.** `bibites_start`/`bibites_end` count the living; `corpses_start`/`corpses_end` count the dead. `bibite-updates/s` is ticks/s × the mean of the living at the start and at the end (the line says so).
+- **Resting corpses** (SPEC-059): when the world has them, `bench` prints how many sleep, per tick how many the step skipped, how many fell asleep or were woken (by a change, by a touch), and the dense positions the bridge's build and write-back worked on, out of all bibites and corpses. These are for the measured ticks only.
 - **The clock is the sum of the ticks**, so `--window` and the counters read between ticks do not change the tps.
 - **`--warmup <N>`** ticks the world before the clock and the phase timings start (`warmup_ticks` in JSON). Without it (the default, so existing commands keep their fingerprint) the first ticks are in the figures, and the summary line says `no warm-up`.
 - **The headline is the median repetition**, never the fastest. The spread line gives median, min, max, mean, deviation and max/min, and says `steady` or `NOISY, do not compare this run with another`: a run is noisy above 5 % variation or a 1.15× range between repetitions. Repeat a noisy run on a quiet machine (nothing compiling, no other timing) before comparing it with anything. JSON: `tps_min`, `tps_median`, `tps_max`, `noisy` in the `spread` line.
