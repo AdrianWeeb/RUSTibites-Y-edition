@@ -6,7 +6,7 @@
 
 use std::time::Instant;
 
-use bibites_core::body::{BibiteSpawn, SpawnVitals};
+use bibites_core::body::{BibiteSpawn, CorpseSleepStats, SpawnVitals};
 use bibites_core::brain::Brain;
 use bibites_core::genome::{Genome, GenomeMeta};
 use bibites_core::math::Vec2;
@@ -225,6 +225,7 @@ pub fn bench(args: &BenchArgs) -> Result<(), String> {
         }
         let start_counts = Counts::of(&world);
         world.reset_phase_timings();
+        let corpses_before = world.corpse_bridge_stats();
         // The bench times every tick from outside the world (SPEC-037 D2): `World::run` is this same loop.
         let mut tick_nanos =
             Vec::with_capacity(usize::try_from(args.ticks).unwrap_or(0).min(1 << 20));
@@ -273,7 +274,7 @@ pub fn bench(args: &BenchArgs) -> Result<(), String> {
             if let Some(peak) = report.peak_bytes {
                 println!("peak memory of the process: {:.1} MB", peak as f64 / 1e6);
             }
-            print_phase_table(&world);
+            print_phase_table(&world, corpses_before);
         }
         if args.window > 0 {
             report_windows(args, repetition, &samples)?;
@@ -1314,8 +1315,41 @@ fn brains_structurally_equal(
     left.to_synapse_records() == right.to_synapse_records()
 }
 
+/// What the resting-corpse layer did since `before` (SPEC-059 D1): the counters are kept since the world was made, the figures of the
+/// bench are those of the measured ticks only. `asleep` is the number now.
+fn corpse_sleep_since(world: &World, before: CorpseSleepStats) -> CorpseSleepStats {
+    let now = world.corpse_bridge_stats();
+    CorpseSleepStats {
+        ticks: now.ticks - before.ticks,
+        skipped: now.skipped - before.skipped,
+        slept: now.slept - before.slept,
+        changed: now.changed - before.changed,
+        touched: now.touched - before.touched,
+        asleep: now.asleep,
+        positions: now.positions - before.positions,
+        build_visits: now.build_visits - before.build_visits,
+        after_visits: now.after_visits - before.after_visits,
+    }
+}
+
+/// The bench line of the resting-corpse layer, per tick on average.
+fn corpse_sleep_line(stats: &CorpseSleepStats) -> String {
+    let ticks = stats.ticks.max(1) as f64;
+    format!(
+        "resting corpses: {} asleep; per tick {:.1} skipped, {:.2} fell asleep, {:.2} woken by a change, {:.2} by a touch; bridge walk per tick: build {:.1}, write-back {:.1} of {:.1} bodies",
+        stats.asleep,
+        stats.skipped as f64 / ticks,
+        stats.slept as f64 / ticks,
+        stats.changed as f64 / ticks,
+        stats.touched as f64 / ticks,
+        stats.build_visits as f64 / ticks,
+        stats.after_visits as f64 / ticks,
+        stats.positions as f64 / ticks
+    )
+}
+
 /// Prints the per-phase simulation timing breakdown collected by `World`.
-fn print_phase_table(world: &World) {
+fn print_phase_table(world: &World, corpses_before: CorpseSleepStats) {
     let timings = world.phase_timings();
     println!("{:<18} {:>10} {:>8}", "phase", "ms/tick", "share");
     for phase in bibites_core::sim::Phase::ALL {
@@ -1357,6 +1391,10 @@ fn print_phase_table(world: &World) {
             sleep.overlapped as f64 / sleep.ticks as f64,
             sleep.woken as f64 / sleep.ticks as f64
         );
+    }
+    let corpses = corpse_sleep_since(world, corpses_before);
+    if corpses.ticks > 0 && (corpses.asleep > 0 || corpses.slept > 0) {
+        println!("{}", corpse_sleep_line(&corpses));
     }
     let load = world.load_stats();
     let ticks = timings.ticks.max(1) as f64;
@@ -1700,6 +1738,118 @@ mod tests {
 
     /// SPEC-041: `--corpses` leaves the asked share of the population dead through the normal death path, keeps the total, is
     /// deterministic, and `0` corpses is the world it was.
+    /// SPEC-059 T1: the bench counters report the corpses at rest as asleep after the warm-up, and none when corpses are off.
+    #[test]
+    fn resting_corpses_show_in_the_bench_counters() {
+        let resting = |corpses_enabled: bool| {
+            let mut prepared = prepare_synthetic_with(
+                SyntheticSpec {
+                    count: 40,
+                    pellets: 0,
+                    corpses: CorpseShare::None,
+                    corpse_decay: None,
+                    // (No zone grows pellets in this preset: none lands on a corpse.)
+                    preset: BenchPreset::Seasons,
+                },
+                5,
+            )
+            .expect("world");
+            let world = &mut prepared.world;
+            world.settings.scenario.corpses_enabled = corpses_enabled;
+            world.settings.scenario.corpse_decay_factor = 0.01;
+            let ids: Vec<_> = world.bibites.ids().collect();
+            for id in ids {
+                assert!(world.kill_bibite(id));
+            }
+            world.step_death_resolution();
+            // Apart from each other and still: boxes that overlap never sleep both, and a sliding corpse takes long to come to rest.
+            let ids: Vec<_> = world.bibites.ids().collect();
+            for (index, id) in ids.into_iter().enumerate() {
+                let record = world.bibites.get_mut(id).expect("a corpse");
+                record.pos = Vec2::new(
+                    (index % 8) as f32 * 100.0 - 350.0,
+                    (index / 8) as f32 * 100.0 - 200.0,
+                );
+                record.vel = Vec2::ZERO;
+                record.ang_vel = 0.0;
+                record.rot = 0.0;
+            }
+            world.run(20);
+            let before = world.corpse_bridge_stats();
+            world.run(50);
+            (corpse_sleep_since(world, before), prepared)
+        };
+        let (on, _) = resting(true);
+        assert_eq!(on.asleep, 40, "{on:?}");
+        assert_eq!(on.ticks, 50);
+        assert_eq!(on.skipped, 40 * 50);
+        assert_eq!(on.positions, 40 * 50);
+        assert!(
+            corpse_sleep_line(&on).starts_with("resting corpses: 40 asleep; per tick 40.0 skipped")
+        );
+        let (off, _) = resting(false);
+        assert_eq!(
+            (off.asleep, off.skipped, off.positions),
+            (0, 0, 0),
+            "{off:?}"
+        );
+    }
+
+    /// SPEC-059 T2: what the bridge walks per tick follows the awake, not the sleeping corpses.
+    #[test]
+    fn sleeping_corpses_are_not_walked_by_the_bridge() {
+        let walked = |corpses: usize| {
+            const LIVING: usize = 4;
+            let mut prepared = prepare_synthetic_with(
+                SyntheticSpec {
+                    count: corpses + LIVING,
+                    pellets: 0,
+                    corpses: CorpseShare::None,
+                    corpse_decay: None,
+                    // (No zone grows pellets in this preset: none lands on a corpse.)
+                    preset: BenchPreset::Seasons,
+                },
+                5,
+            )
+            .expect("world");
+            let world = &mut prepared.world;
+            world.settings.scenario.corpses_enabled = true;
+            world.settings.scenario.corpse_decay_factor = 0.01;
+            let ids: Vec<_> = world.bibites.ids().collect();
+            for &id in &ids[..corpses] {
+                assert!(world.kill_bibite(id));
+            }
+            world.step_death_resolution();
+            for (index, id) in ids.into_iter().enumerate() {
+                let record = world.bibites.get_mut(id).expect("a bibite or its corpse");
+                // The corpses in rows, the living far below them.
+                record.pos = if index < corpses {
+                    Vec2::new(
+                        (index % 8) as f32 * 100.0 - 350.0,
+                        (index / 8) as f32 * 100.0,
+                    )
+                } else {
+                    Vec2::new((index - corpses) as f32 * 200.0 - 300.0, -900.0)
+                };
+                record.vel = Vec2::ZERO;
+                record.ang_vel = 0.0;
+                record.rot = 0.0;
+            }
+            world.run(20);
+            let before = world.corpse_bridge_stats();
+            world.run(50);
+            corpse_sleep_since(world, before)
+        };
+        let (few, many) = (walked(8), walked(40));
+        assert_eq!((few.asleep, many.asleep), (8, 40), "{few:?} {many:?}");
+        assert_eq!(many.positions, few.positions + 32 * 50);
+        assert_eq!(
+            (many.build_visits, many.after_visits),
+            (few.build_visits, few.after_visits),
+            "{few:?} {many:?}"
+        );
+    }
+
     #[test]
     fn synthetic_corpses_come_from_the_death_path_and_keep_the_population() {
         let build = |corpses| {

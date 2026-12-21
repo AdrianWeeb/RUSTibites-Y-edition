@@ -66,7 +66,7 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-056](SPEC-056-LiveMaterialSettings.md) | LiveMaterialSettings | cerrada | — (tester report, issue #4: hardcoded material constants ignore the live material settings) |
 | [SPEC-057](SPEC-057-ForeignCursorClip.md) | ForeignCursorClip | cerrada | — (tester report, issue #5: other windowed games cannot confine the cursor while RUSTibites is open) |
 | [SPEC-058](SPEC-058-BlindVision.md) | BlindVision | cerrada | — (tester report: some bibites see nothing in their field of view; ghost spatial-hash entries fill the 128-slot vision buffer) |
-| [SPEC-059](SPEC-059-SleepingCorpseBridgeWalk.md) | SleepingCorpseBridgeWalk | aprobada | — (user report: low TPS in crowded worlds; sleeping corpses still walk the physics bridge arrays) |
+| [SPEC-059](SPEC-059-SleepingCorpseBridgeWalk.md) | SleepingCorpseBridgeWalk | cerrada | — (user report: low TPS in crowded worlds; sleeping corpses still walk the physics bridge arrays) |
 | [SPEC-060](SPEC-060-RestingCorpseTurnCost.md) | RestingCorpseTurnCost | aprobada | — (user report: low TPS in crowded worlds; per-corpse turn, hash refresh and summaries of resting corpses) |
 
 UI-P1-4 (informes de testers sin reproducir) sigue sin spec propia: SPEC-022 no encontró datos de reproducción; se abre cuando los haya.

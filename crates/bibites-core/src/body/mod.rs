@@ -66,8 +66,7 @@ mod store;
 mod tests;
 mod tick;
 
-#[cfg(test)]
-pub(crate) use corpse_sleep::CorpseSleepStats;
+pub use corpse_sleep::CorpseSleepStats;
 use mouth::*;
 pub use params::*;
 use physics_bridge::*;

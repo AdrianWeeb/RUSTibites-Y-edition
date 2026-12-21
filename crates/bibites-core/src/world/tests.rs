@@ -6477,6 +6477,67 @@ mod tests {
         }
     }
 
+    /// SPEC-059 T3: parked sleepers (their bodies, boxes and solver copies left where the last step put them) leave the world byte for
+    /// byte as without the layer, serial and on the pool, while corpses are bitten, burst (which shifts the dense positions of the
+    /// others) and killed anew, under a still and an animated drag.
+    #[test]
+    fn parked_corpses_leave_the_world_as_it_would_be_without_the_layer() {
+        for animated in [false, true] {
+            let build = |threads: usize, layer: bool| {
+                let mut world = corpses_under_an_animated_drag(threads, layer);
+                if !animated {
+                    world.clear_settings_changers();
+                }
+                world
+            };
+            let before = build(1, true).bibites.len();
+            let worlds = run_same_checkpoints(
+                vec![
+                    ("without the layer".to_owned(), build(1, false)),
+                    ("layer".to_owned(), build(1, true)),
+                    ("layer, 8 threads".to_owned(), build(8, true)),
+                ],
+                12,
+                15,
+                |world, round| {
+                    let ids: Vec<BibiteId> = world.bibites.ids().collect();
+                    let mut number = 0usize;
+                    for id in ids {
+                        let Some(record) = world.bibites.get_mut(id) else {
+                            continue;
+                        };
+                        if !record.is_corpse {
+                            if round == 5 && number.is_multiple_of(7) {
+                                record.body.health.amount = -1.0;
+                            }
+                            continue;
+                        }
+                        number += 1;
+                        match (number + 3 * round) % 23 {
+                            // Burst: gone from the store, so every later dense position moves.
+                            0 => record.body.health.amount = -1.0,
+                            // Bitten.
+                            5 => record.body.health.amount *= 0.6,
+                            9 => record.pos += Vec2::new(1.5, 0.0),
+                            _ => {}
+                        }
+                    }
+                },
+            );
+            assert!(
+                worlds[0].1.bibites.len() < before,
+                "animated {animated}: no corpse burst"
+            );
+            for (name, world) in &worlds[1..] {
+                let stats = world.corpse_sleep_stats();
+                assert!(
+                    stats.skipped > 2_000 && stats.slept > 30 && stats.changed > 0,
+                    "animated {animated}, {name}: the layer hardly did anything: {stats:?}"
+                );
+            }
+        }
+    }
+
     /// SPEC-053: an animated drag leaves the pellets at rest asleep. Every change of its bits used to wake them all, and a long game with a
     /// season cycle on the drag spent its ticks on thousands of pellets that did not move.
     #[test]

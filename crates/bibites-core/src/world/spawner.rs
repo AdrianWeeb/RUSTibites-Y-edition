@@ -1156,6 +1156,12 @@ impl World {
         self.bibite_scratch.pellet_sleep_stats()
     }
 
+    /// What the resting-corpse layer of the physics bridge did (SPEC-041 etapa 5) and what the bridge walked (SPEC-059).
+    #[must_use]
+    pub fn corpse_bridge_stats(&self) -> crate::body::CorpseSleepStats {
+        self.bibite_scratch.corpse_walk_stats()
+    }
+
     /// Tests: what the resting-corpse layer of the physics bridge did (SPEC-041 etapa 5).
     #[cfg(test)]
     pub(crate) fn corpse_sleep_stats(&self) -> crate::body::CorpseSleepStats {
