@@ -1,6 +1,6 @@
 # SPEC-059 — SleepingCorpseBridgeWalk
 
-- **Status:** borrador (drafted 2026-12-21 from the crowded-worlds measurements; not approved)
+- **Status:** aprobada (approved by the user on 2026-12-21; drafted the same day from the crowded-worlds measurements)
 - **Branch:** `perf/spec-059-sleeping-corpse-bridge-walk` (from `develop`)
 - **Item:** — (user report: TPS are low and uneven in crowded worlds; after SPEC-053)
 
