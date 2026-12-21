@@ -158,6 +158,7 @@ pub fn organ_info_of(
     let fat_material = organ_material(&settings.materials.fat);
     let armor_material = organ_material(&settings.materials.armor);
     let meat_material = organ_material(&settings.materials.meat);
+    let plant_material = organ_material(&settings.materials.plant);
     let base_area = record.derived.base_body_area;
     let want_eat = record.brain.output_value(Output::Want2Eat);
     let want_attack = record.brain.output_value(Output::Want2Attack);
@@ -189,7 +190,11 @@ pub fn organ_info_of(
     // `body.dead ? 0f : x`; the rates are written `(0f - x) / efficiency`, which is never negative zero.
     let live = |value: f32| if dead { 0.0 } else { value };
     let energy_flows = [
-        live(record.stomach.energy_gain_rate()),
+        live(
+            record
+                .stomach
+                .energy_gain_rate(&plant_material, &meat_material),
+        ),
         live((0.0 - record.body.movement_cost) / efficiency),
         live((0.0 - record.growth.growth_cost_rate) / efficiency),
         (0.0 - record.body.metabolism) / efficiency,
@@ -294,7 +299,7 @@ pub fn organ_info_of(
         mass: record.derived.mass,
         base_mass: record.body.geometry.base_mass,
         armor_mass: record.armor.mass(armor_area, &armor_material),
-        stomach_mass: record.stomach.mass(),
+        stomach_mass: record.stomach.mass(&plant_material, &meat_material),
         move_area: base_area * genome.organ_area_portion(Gene::MoveMusclesWAG),
         move_portion: genome.organ_area_portion(Gene::MoveMusclesWAG),
         move_strength: record.propulsion_derived.muscle_move_strength,

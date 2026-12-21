@@ -1447,6 +1447,7 @@ fn the_biology_panel_has_its_stomach_pop_up_and_a_flow_that_adds_up() {
     assert!(!popup_shows(&app, on_stomach));
     // The flow is `EnergyFlowRate`: what the stomach and the fat give, less what the body spends, through the metabolic efficiency.
     let id = app.selected.expect("selected");
+    let settings = app.world.settings.clone();
     let record = app.world.bibites.get_mut(id).expect("the bibite");
     record.body.movement_cost = 2.5;
     record.body.metabolism = 0.4;
@@ -1454,7 +1455,10 @@ fn the_biology_panel_has_its_stomach_pop_up_and_a_flow_that_adds_up() {
     record.fat.last_energy_sustain_rate = 0.25;
     record.body.dead = false;
     let efficiency = record.body.params.metabolic_efficiency;
-    let expected = record.stomach.energy_gain_rate() + 1.5
+    let expected = record.stomach.energy_gain_rate(
+        &bibites_core::body::organ_material(&settings.materials.plant),
+        &bibites_core::body::organ_material(&settings.materials.meat),
+    ) + 1.5
         - (0.25
             + record.growth.growth_cost_rate
             + record.body.healing_rate_energy_cost
@@ -1463,10 +1467,10 @@ fn the_biology_panel_has_its_stomach_pop_up_and_a_flow_that_adds_up() {
             + record.derived.brain_upkeep
             + record.egg_layer.energy_consumption)
             / efficiency;
-    assert!((record.energy_flow_rate() - expected).abs() < 1e-5);
+    assert!((record.energy_flow_rate(&settings) - expected).abs() < 1e-5);
     // A corpse only pays the fat upkeep and its metabolism.
     record.body.dead = true;
-    assert!((record.energy_flow_rate() - (-(0.25 + 0.4) / efficiency)).abs() < 1e-5);
+    assert!((record.energy_flow_rate(&settings) - (-(0.25 + 0.4) / efficiency)).abs() < 1e-5);
 }
 
 #[test]
@@ -1487,13 +1491,52 @@ fn the_stomach_picture_is_told_when_the_selected_bibite_is_dead() {
     let mut app = App::new(synthetic(66, 6), Vec2::new(1920.0, 1080.0), None);
     assert!(app.select_first());
     let id = app.selected.expect("selected");
+    let settings = app.world.settings.clone();
     let record = app.world.bibites.get_mut(id).expect("the bibite");
     record.body.dead = false;
-    assert!(!crate::internals::stomach_info_of(record).dead);
+    assert!(!crate::internals::stomach_info_of(record, &settings).dead);
     record.body.dead = true;
-    assert!(crate::internals::stomach_info_of(record).dead);
+    assert!(crate::internals::stomach_info_of(record, &settings).dead);
     let panel = crate::app::SelectionPanel::collect(&app.world, id).expect("the selection panel");
     assert!(panel.dead && panel.stomach_info.as_ref().is_some_and(|info| info.dead));
+}
+
+#[test]
+fn the_stomach_picture_reads_the_live_material_densities() {
+    // SPEC-056 E (`StomachContent.energyGainRate`, `BiologyPanel.cs:376`): the panel reads the live material.
+    let mut app = App::new(synthetic(68, 6), Vec2::new(1920.0, 1080.0), None);
+    assert!(app.select_first());
+    let id = app.selected.expect("selected");
+    let mut settings = app.world.settings.clone();
+    let plant = bibites_core::body::organ_material(&settings.materials.plant);
+    let meat = bibites_core::body::organ_material(&settings.materials.meat);
+    let record = app.world.bibites.get_mut(id).expect("the bibite");
+    record.body.dead = false;
+    record.stomach.add_matter(
+        bibites_core::organs::StomachMaterial::Meat,
+        6.0,
+        &plant,
+        &meat,
+    );
+    let _ = record.stomach.update(1.0 / 30.0, 0.5, 1.0, &plant, &meat);
+    let meat_item = |settings: &bibites_core::settings::SimSettings| {
+        crate::internals::stomach_info_of(record, settings)
+            .items
+            .into_iter()
+            .find(|item| item.material == bibites_core::organs::StomachMaterial::Meat)
+            .expect("meat in the stomach")
+    };
+    let base = meat_item(&settings);
+    assert!(base.energy_gain() > 0.0);
+    settings.materials.meat.energy_density *= 2.0;
+    settings.materials.meat.mass_density *= 3.0;
+    let changed = meat_item(&settings);
+    assert_eq!(
+        changed.energy_density,
+        settings.materials.meat.energy_density
+    );
+    assert_eq!(changed.mass_density, settings.materials.meat.mass_density);
+    assert!(changed.energy_gain() > base.energy_gain());
 }
 
 #[test]
@@ -1555,9 +1598,9 @@ fn the_flow_details_pop_up_lists_the_ten_rates_the_panel_feeds_its_sliders() {
     let total: f32 = info.energy_flows.iter().sum();
     let pheromones = info.energy_flows[4];
     assert!(
-        (total - pheromones - record.energy_flow_rate()).abs() < 1e-4,
+        (total - pheromones - record.energy_flow_rate(&app.world.settings)).abs() < 1e-4,
         "{total} {pheromones} {}",
-        record.energy_flow_rate()
+        record.energy_flow_rate(&app.world.settings)
     );
     // A corpse shows only the metabolism and the fat upkeep.
     {

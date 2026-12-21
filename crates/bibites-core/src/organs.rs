@@ -133,11 +133,16 @@ pub enum StomachMaterial {
 }
 
 impl StomachMaterial {
-    /// Material constants for this stomach material.
-    pub fn params(self) -> MaterialParams {
+    /// The live parameters of this material, picked from the live plant and meat materials
+    /// (`MatterMaterialManager.Plant/Meat`, rewritten by the material settings).
+    pub fn pick<'a>(
+        self,
+        plant: &'a MaterialParams,
+        meat: &'a MaterialParams,
+    ) -> &'a MaterialParams {
         match self {
-            Self::Plant => MaterialParams::PLANT,
-            Self::Meat => MaterialParams::MEAT,
+            Self::Plant => plant,
+            Self::Meat => meat,
         }
     }
 }
@@ -196,10 +201,10 @@ impl StomachContent {
     }
 
     /// `digestionRate * energyDensity * lastConversionEfficiency`
-    /// (`StomachContent.cs:35`).
-    pub fn energy_gain_rate(&self) -> f32 {
+    /// (`StomachContent.cs:35-43`), with the live material.
+    pub fn energy_gain_rate(&self, plant: &MaterialParams, meat: &MaterialParams) -> f32 {
         self.digestion_rate
-            * self.material.params().energy_density
+            * self.material.pick(plant, meat).energy_density
             * self.last_conversion_efficiency
     }
 }
@@ -374,20 +379,20 @@ impl Stomach {
     }
 
     /// `mass = Σ amount·material.MassDensity·stomachContentContribution`
-    /// (`BibiteStomach.cs:64-75`).
-    pub fn mass(&self) -> f32 {
+    /// (`BibiteStomach.cs:64-75`), with the live materials (`StomachContent.cs:17`).
+    pub fn mass(&self, plant: &MaterialParams, meat: &MaterialParams) -> f32 {
         self.contents[..self.n_content]
             .iter()
-            .map(|c| c.amount * c.material.params().mass_density)
+            .map(|c| c.amount * c.material.pick(plant, meat).mass_density)
             .sum::<f32>()
             * self.stomach_content_contribution
     }
 
-    /// Total energy gain rate of all contents (E/s).
-    pub fn energy_gain_rate(&self) -> f32 {
+    /// Total energy gain rate of all contents (E/s), with the live materials.
+    pub fn energy_gain_rate(&self, plant: &MaterialParams, meat: &MaterialParams) -> f32 {
         self.contents[..self.n_content]
             .iter()
-            .map(|c| c.energy_gain_rate())
+            .map(|c| c.energy_gain_rate(plant, meat))
             .sum()
     }
 
@@ -1692,6 +1697,7 @@ pub fn pellet_bite_input(
 ///
 /// On a first bite (`!ongoing`) the target's doubled armor strength is
 /// subtracted from the force (floored at zero, [`crate::body::reduced_bite_force`]).
+/// `meat_cohesiveness` is the live `MatterMaterialManager.Meat.Cohesiveness` (`BibiteMouth.cs:547`).
 pub fn bibite_bite_input(
     bite_width: f32,
     bite_strength: f32,
@@ -1699,6 +1705,7 @@ pub fn bibite_bite_input(
     internals_radius: f32,
     effective_radius: f32,
     ongoing: bool,
+    meat_cohesiveness: f32,
 ) -> BiteInput {
     let force = if ongoing {
         bite_strength
@@ -1713,7 +1720,7 @@ pub fn bibite_bite_input(
     BiteInput {
         mouth_opening,
         force,
-        cohesiveness: MaterialParams::MEAT.cohesiveness,
+        cohesiveness: meat_cohesiveness,
         radius: internals_radius,
     }
 }
@@ -2277,7 +2284,10 @@ mod tests {
             &MaterialParams::MEAT,
         );
         assert_eq!(stomach.n_content(), 2);
-        assert_close(stomach.mass(), 5.0 * 0.015 + 5.0 * 0.025);
+        assert_close(
+            stomach.mass(&MaterialParams::PLANT, &MaterialParams::MEAT),
+            5.0 * 0.015 + 5.0 * 0.025,
+        );
         assert_close(stomach.remove_matter(StomachMaterial::Plant, 2.0), 2.0);
         assert_close(stomach.total_amount(), 8.0);
     }

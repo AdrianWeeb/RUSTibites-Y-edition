@@ -1116,13 +1116,110 @@ mod b2b2_tests {
     }
 
     #[test]
+    fn swallow_space_check_uses_the_live_fat_and_meat_energy_density() {
+        // SPEC-056 B (`BibiteMouth.cs:479`): the swallow-whole space check reads
+        // `Meat.AmountOfEnergy(totalEnergy)`, whose fat term is `amount * Fat.EnergyDensity`; both live.
+        // The check must match the meat `resolve_swallow` actually adds, bit for bit.
+        let (mut store, defaults, genome, brain) = fixture();
+        let prey = spawn_adult(&mut store, &genome, &brain, Vec2::new(1.0, 0.0));
+        store.get_mut(prey).unwrap().fat.amount = 2.0;
+        let pellets = PelletStore::default();
+        let meat_added = |settings: &SimSettings| {
+            let r = store.get(prey).unwrap();
+            r.body.corpse_meat_energy(
+                r.egg_layer.progress * r.egg_layer.egg_energy
+                    + r.fat.amount * settings.materials.fat.energy_density,
+            ) / settings.materials.meat.energy_density
+        };
+        let check = |settings: &SimSettings| {
+            store
+                .snapshot_target(bibite_tag(prey), &pellets, settings)
+                .unwrap()
+                .meat_amount
+        };
+        assert_eq!(check(&defaults).to_bits(), meat_added(&defaults).to_bits());
+        let mut changed = defaults.clone();
+        changed.materials.meat.energy_density *= 2.0;
+        changed.materials.fat.energy_density *= 3.0;
+        assert_eq!(check(&changed).to_bits(), meat_added(&changed).to_bits());
+        assert_ne!(check(&changed).to_bits(), check(&defaults).to_bits());
+        // A stomach that holds the denser meat but not the default one now swallows.
+        let mut dense = defaults.clone();
+        dense.materials.meat.energy_density *= 2.0;
+        let space = (check(&dense) + check(&defaults)) / 2.0;
+        let swallow = |meat: f32| try_swallow_bibite(1.0, meat, 0.0, space, 10.0, 1.0, 0.5);
+        assert_eq!(swallow(check(&defaults)), BibiteSwallow::NoSpace);
+        assert_eq!(swallow(check(&dense)), BibiteSwallow::Swallow);
+        // And it is exactly what the real swallow puts in an empty, roomy stomach.
+        let expected = check(&changed);
+        let predator = spawn_adult(&mut store, &genome, &brain, Vec2::ZERO);
+        store.get_mut(predator).unwrap().stomach.area = 1.0e6;
+        let mut services = Services::new();
+        let mut ctx = services.ctx(&changed);
+        store.resolve_swallow(PendingSwallow { predator, prey }, &mut ctx);
+        let meat = store
+            .get(predator)
+            .unwrap()
+            .stomach
+            .contents()
+            .find(|content| content.material == StomachMaterial::Meat)
+            .expect("meat swallowed");
+        assert_eq!(meat.amount.to_bits(), expected.to_bits());
+    }
+
+    #[test]
+    fn stomach_mass_and_energy_rate_use_the_live_meat_material() {
+        // SPEC-056 C/D (`StomachContent.cs:17,41`): `mass = amount * material.MassDensity` and
+        // `energyGainRate = digestionRate * material.EnergyDensity * lastConversionEfficiency`, both live.
+        let (mut store, defaults, genome, brain) = fixture();
+        let id = spawn_adult(&mut store, &genome, &brain, Vec2::ZERO);
+        let plant = organ_material(&defaults.materials.plant);
+        let meat = organ_material(&defaults.materials.meat);
+        {
+            let record = store.get_mut(id).unwrap();
+            record
+                .stomach
+                .add_matter(StomachMaterial::Meat, 8.0, &plant, &meat);
+            let _ = record.stomach.update(1.0 / 30.0, 0.5, 1.0, &plant, &meat);
+            record.recompute_derived(&defaults);
+        }
+        let base_mass = store.get(id).unwrap().derived.mass;
+        let base_flow = store.get(id).unwrap().energy_flow_rate(&defaults);
+        let mut changed = defaults.clone();
+        changed.materials.meat.mass_density *= 4.0;
+        changed.materials.meat.energy_density *= 2.0;
+        let live_meat = organ_material(&changed.materials.meat);
+        let record = store.get_mut(id).unwrap();
+        let content = record.stomach.content(0).unwrap();
+        assert_eq!(
+            record.stomach.mass(&plant, &live_meat).to_bits(),
+            (content.amount * live_meat.mass_density * record.stomach.stomach_content_contribution)
+                .to_bits()
+        );
+        let gain = record.stomach.energy_gain_rate(&plant, &live_meat);
+        assert!(gain > 0.0);
+        assert_eq!(
+            gain.to_bits(),
+            (content.digestion_rate
+                * live_meat.energy_density
+                * content.last_conversion_efficiency)
+                .to_bits()
+        );
+        assert!(record.energy_flow_rate(&changed) > base_flow);
+        record.recompute_derived(&changed);
+        assert!(record.derived.mass > base_mass);
+        record.recompute_derived(&defaults);
+        assert_eq!(record.derived.mass.to_bits(), base_mass.to_bits());
+    }
+
+    #[test]
     fn bibite_grab_adds_held_target() {
         let (mut store, settings, genome, brain) = fixture();
         let predator = spawn_adult(&mut store, &genome, &brain, Vec2::ZERO);
         let prey = spawn_adult(&mut store, &genome, &brain, Vec2::new(1.0, 0.0));
         let mut services = Services::new();
         let snapshot = store
-            .snapshot_target(bibite_tag(prey), &services.pellets)
+            .snapshot_target(bibite_tag(prey), &services.pellets, &settings)
             .unwrap();
         let record = store.get_mut(predator).unwrap();
         record.mouth.desire_grab = 1.0;
@@ -1299,10 +1396,10 @@ mod b2b2_tests {
         ));
         let targets = [
             store
-                .snapshot_target(pellet_tag(first), &services.pellets)
+                .snapshot_target(pellet_tag(first), &services.pellets, &settings)
                 .unwrap(),
             store
-                .snapshot_target(pellet_tag(second), &services.pellets)
+                .snapshot_target(pellet_tag(second), &services.pellets, &settings)
                 .unwrap(),
         ];
         let record = store.get_mut(holder).unwrap();
@@ -1333,6 +1430,53 @@ mod b2b2_tests {
         );
     }
 
+    /// Damage of one first bite by a fixed biter on a fixed prey, under `settings`.
+    fn first_bite_damage(settings: &SimSettings) -> f32 {
+        let (mut store, _, genome, brain) = fixture();
+        let biter = spawn_adult(&mut store, &genome, &brain, Vec2::ZERO);
+        let prey = spawn_adult(&mut store, &genome, &brain, Vec2::new(10.0, 0.0));
+        let prey_tag = bibite_tag(prey);
+        let target = store
+            .snapshot_target(prey_tag, &PelletStore::default(), settings)
+            .unwrap();
+        let mut services = Services::new();
+        let b = store.get_mut(biter).unwrap();
+        b.mouth.desire_attack = 1.0;
+        b.mouth.desire_eat = 0.0;
+        b.mouth.desire_grab = 0.0;
+        b.mouth.can_swallow = false;
+        b.mouth.bite_strength = 200.0;
+        b.mouth.bite_opening = 5.0;
+        b.mouth.bite_progress = b.mouth_derived.bite_period + 1.0;
+        b.mouth_targets[0] = prey_tag;
+        b.mouth_target_ages[0] = 0;
+        b.n_mouth_targets = 1;
+        let mut ctx = services.ctx(settings);
+        tick_mouth(b, &mut ctx, &[target]);
+        let bites = std::mem::take(&mut services.scratch.bites);
+        assert_eq!(bites.len(), 1, "expected one bite");
+        bites[0].damage
+    }
+
+    #[test]
+    fn bibite_bites_use_the_live_meat_cohesiveness() {
+        // SPEC-056 A (`BibiteMouth.MaybeAttack`, `BibiteMouth.cs:547`): the bite on a bibite reads
+        // `MatterMaterialManager.Meat.Cohesiveness`, the live setting.
+        let defaults = SimSettings::game_defaults();
+        let base = first_bite_damage(&defaults);
+        assert!(base > 0.0);
+        let mut tough = defaults.clone();
+        tough.materials.meat.cohesiveness *= 10.0;
+        let tough_damage = first_bite_damage(&tough);
+        assert!(
+            tough_damage < base,
+            "a tougher meat must tear a smaller chunk: {tough_damage} vs {base}"
+        );
+        let mut soft = defaults.clone();
+        soft.materials.meat.cohesiveness /= 10.0;
+        assert!(first_bite_damage(&soft) > base);
+    }
+
     #[test]
     fn bite_knockback_skips_held_and_zero_health_prey() {
         // SPEC-025 B (`BibiteMouth.MaybeAttack`): no push if the prey is held by the biter
@@ -1348,7 +1492,7 @@ mod b2b2_tests {
                 p.vel = Vec2::ZERO;
             }
             let target = store
-                .snapshot_target(prey_tag, &PelletStore::default())
+                .snapshot_target(prey_tag, &PelletStore::default(), &settings)
                 .unwrap();
             let mut services = Services::new();
             let mut eggs = EggStore::default();
@@ -3419,7 +3563,10 @@ mod b2a_tests {
         close(record.derived.d2_size, record.body.geometry.d2_size);
         close(record.derived.body_length, record.body.geometry.body_length);
         let organ_masses = OrganMasses {
-            stomach: record.stomach.mass(),
+            stomach: record.stomach.mass(
+                &organ_material(&settings.materials.plant),
+                &organ_material(&settings.materials.meat),
+            ),
             egg_layer: settings.scenario.bibite_mass_density
                 * record.egg_layer.egg_size
                 * record.egg_layer.progress,

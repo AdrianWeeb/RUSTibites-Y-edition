@@ -215,9 +215,14 @@ pub fn sections_cached(p: &Params) -> std::sync::Arc<Vec<u8>> {
 }
 
 /// What `BiologyPanel` reads of a bibite's stomach.
-pub fn stomach_info_of(record: &bibites_core::body::BibiteRecord) -> StomachInfo {
+pub fn stomach_info_of(
+    record: &bibites_core::body::BibiteRecord,
+    settings: &bibites_core::settings::SimSettings,
+) -> StomachInfo {
     use bibites_core::genome::Gene;
     let stomach = &record.stomach;
+    let plant = bibites_core::body::organ_material(&settings.materials.plant);
+    let meat = bibites_core::body::organ_material(&settings.materials.meat);
     StomachInfo {
         area: stomach.area,
         total: stomach.total_amount(),
@@ -236,6 +241,8 @@ pub fn stomach_info_of(record: &bibites_core::body::BibiteRecord) -> StomachInfo
                 average_chunk: content.average_chunk_amount,
                 digestion_rate: content.digestion_rate,
                 efficiency: content.last_conversion_efficiency,
+                energy_density: content.material.pick(&plant, &meat).energy_density,
+                mass_density: content.material.pick(&plant, &meat).mass_density,
             })
             .collect(),
         dead: record.body.dead,
@@ -370,6 +377,10 @@ pub struct StomachItem {
     pub digestion_rate: f32,
     /// `lastConversionEfficiency`.
     pub efficiency: f32,
+    /// The live `Material.EnergyDensity` (E/u²).
+    pub energy_density: f32,
+    /// The live `Material.MassDensity` (g/u²).
+    pub mass_density: f32,
 }
 
 impl StomachItem {
@@ -383,7 +394,7 @@ impl StomachItem {
 
     /// `digestionRate * efficiency * Material.EnergyDensity` (the energy the slot gives per second).
     pub fn energy_gain(&self) -> f32 {
-        self.digestion_rate * self.efficiency * self.material.params().energy_density
+        self.digestion_rate * self.efficiency * self.energy_density
     }
 }
 
@@ -1138,6 +1149,8 @@ mod tests {
                 average_chunk: 0.0,
                 digestion_rate: 1.0,
                 efficiency: 0.4,
+                energy_density: 5.0,
+                mass_density: 0.015,
             }],
             dead: false,
             sim_time: 0.0,
