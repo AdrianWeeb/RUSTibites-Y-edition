@@ -1150,6 +1150,21 @@ mod b2b2_tests {
         let swallow = |meat: f32| try_swallow_bibite(1.0, meat, 0.0, space, 10.0, 1.0, 0.5);
         assert_eq!(swallow(check(&defaults)), BibiteSwallow::NoSpace);
         assert_eq!(swallow(check(&dense)), BibiteSwallow::Swallow);
+        // And it is exactly what the real swallow puts in an empty, roomy stomach.
+        let expected = check(&changed);
+        let predator = spawn_adult(&mut store, &genome, &brain, Vec2::ZERO);
+        store.get_mut(predator).unwrap().stomach.area = 1.0e6;
+        let mut services = Services::new();
+        let mut ctx = services.ctx(&changed);
+        store.resolve_swallow(PendingSwallow { predator, prey }, &mut ctx);
+        let meat = store
+            .get(predator)
+            .unwrap()
+            .stomach
+            .contents()
+            .find(|content| content.material == StomachMaterial::Meat)
+            .expect("meat swallowed");
+        assert_eq!(meat.amount.to_bits(), expected.to_bits());
     }
 
     #[test]
@@ -1422,7 +1437,7 @@ mod b2b2_tests {
         let prey = spawn_adult(&mut store, &genome, &brain, Vec2::new(10.0, 0.0));
         let prey_tag = bibite_tag(prey);
         let target = store
-            .snapshot_target(prey_tag, &PelletStore::default(), &settings)
+            .snapshot_target(prey_tag, &PelletStore::default(), settings)
             .unwrap();
         let mut services = Services::new();
         let b = store.get_mut(biter).unwrap();
