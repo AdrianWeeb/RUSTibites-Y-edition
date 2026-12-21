@@ -22,6 +22,10 @@
 //!   pellet that rests over a sleeping corpse was in the step, with a box that woke it): so the bodies a woken corpse could pair with are all
 //!   in the step already, and one round of waking finds every pair there is.
 //!
+//! **A sleeper is parked** (SPEC-059): its kept body (inactive), its invalid box and its static solver copy are by dense position and the
+//! step leaves them alone, so the next build writes nothing for it while its rest holds: [`CorpseSleep::take_parked`] says which positions
+//! hold those three entries already. The pose is still compared every tick (nobody says when a pose was written).
+//!
 //! The world is the same, bit for bit, as without the layer: the test `resting_corpses_leave_the_world_as_it_would_be_without_the_layer`.
 
 use crate::math::Vec2;
@@ -155,6 +159,8 @@ pub(crate) struct CorpseSleep {
     cells: Vec<Vec<(u32, Aabb)>>,
     occupied: Vec<u64>,
     stats: CorpseSleepStats,
+    /// Per dense position of the last build: the tag of the sleeper whose entries the position holds, or 0.
+    parked: Vec<u64>,
     /// Tests: the layer never puts anybody to sleep.
     #[cfg(test)]
     pub(super) off: bool,
@@ -310,6 +316,20 @@ impl CorpseSleep {
         if let Some(position) = self.listed.iter().position(|&s| s as usize == slot) {
             self.listed.swap_remove(position);
         }
+    }
+
+    /// Takes the parked tags for a build of `count` positions, of which only the first `valid` still hold what the last one wrote.
+    /// Given back with [`Self::put_parked`].
+    pub(super) fn take_parked(&mut self, valid: usize, count: usize) -> Vec<u64> {
+        let mut parked = std::mem::take(&mut self.parked);
+        parked.truncate(valid.min(count));
+        parked.resize(count, 0);
+        parked
+    }
+
+    /// Gives back the parked tags, as the step left them.
+    pub(super) fn put_parked(&mut self, parked: Vec<u64>) {
+        self.parked = parked;
     }
 
     /// Counts what the bridge walked in this step (see [`CorpseSleepStats`]).

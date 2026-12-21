@@ -670,12 +670,48 @@ fn rest_state(
     }
 }
 
+/// What becomes of a sleeper parked at this position (see `corpse_sleep`): `ASLEEP` with nothing written, `RENEWED` with the new damping
+/// put into its parked body and solver copy, or `None` when it has to be built in full.
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn parked_state(
+    rest: &corpse_sleep::Rest,
+    tag: u64,
+    pose: &BibitePose,
+    flags: u16,
+    body: &mut phys::PhysicsBody,
+    solved: &mut phys::SolverBody,
+    com: Vec2,
+    config: &phys::PhysicsConfig,
+    dt: f32,
+) -> Option<u8> {
+    if rest.holds(tag, pose, flags) {
+        return Some(corpse_sleep::ASLEEP);
+    }
+    if !rest.holds_but_damping(tag, pose, flags) {
+        return None;
+    }
+    body.linear_damping = pose.linear_damping;
+    body.angular_damping = pose.angular_damping;
+    // (The question is about the motion of an active body.)
+    body.active = true;
+    let fixed = is_fixed_point(body, com, (rest.sin, rest.cos), config, dt);
+    body.active = false;
+    if !fixed {
+        return None;
+    }
+    *solved = phys::SolverBody::from_body_with_com_sc(body, com, rest.sin, rest.cos);
+    Some(corpse_sleep::RENEWED)
+}
+
 /// Puts the sleeping corpse at dense position `at` back into the step: its box is the one the build made when it fell asleep.
+#[allow(clippy::too_many_arguments)]
 fn wake_resting_corpse(
     corpse: &mut corpse_sleep::CorpseSleep,
     state: &mut [u8],
+    parked: &mut [u64],
     (boxes, solver): (&mut Vec<phys::BodyBox>, &mut Vec<phys::SolverBody>),
-    bodies: &[phys::PhysicsBody],
+    bodies: &mut [phys::PhysicsBody],
     coms: &[Vec2],
     dense: &[u32],
     at: usize,
@@ -685,6 +721,8 @@ fn wake_resting_corpse(
     }
     let slot = dense[at] as usize;
     if let Some(rest) = corpse.rest(slot) {
+        bodies[at].active = true;
+        parked[at] = 0;
         boxes[at] = rest.boxed;
         solver[at] =
             phys::SolverBody::from_body_with_com_sc(&bodies[at], coms[at], rest.sin, rest.cos);
@@ -986,7 +1024,6 @@ impl BibiteStore {
         bodies.truncate(kept);
         bodies.reserve(self.len() + pellets.len() + eggs.len());
         let mut bibite_ids = std::mem::take(&mut scratch.bibite_ids);
-        bibite_ids.clear();
         // Corpses at rest are kept out of the step in place (see `corpse_sleep`): their dense positions stay, with an invalid box.
         let mut corpse = std::mem::take(&mut scratch.corpse_sleep);
         let mut corpse_state = std::mem::take(&mut scratch.corpse_state);
@@ -1025,6 +1062,15 @@ impl BibiteStore {
         body_gens.resize(count, 0);
         body_coms.truncate(count);
         body_coms.resize(count, Vec2::ZERO);
+        // What the last step left by position (boxes, solver copies, ids) stays where it is: a parked sleeper's is not written again.
+        let parked_valid = kept
+            .min(boxes.len())
+            .min(solver.len())
+            .min(bibite_ids.len());
+        let mut parked = corpse.take_parked(parked_valid, count);
+        boxes.resize(count, phys::BodyBox::INVALID);
+        solver.resize(count, phys::SolverBody::default());
+        bibite_ids.resize(count, BibiteId::from_handle(Handle::new(0, 0)));
         if parallel {
             let records = &self.records;
             let poses = &self.poses;
@@ -1033,21 +1079,6 @@ impl BibiteStore {
             let corpses_ref: &corpse_sleep::CorpseSleep = &corpse;
             let min_len =
                 crate::sim::ParallelGates::chunk_len(count, self.gates.records, record_workers, 4);
-            if boxes.len() < count {
-                boxes.resize(count, phys::BodyBox::INVALID);
-            } else {
-                boxes.truncate(count);
-            }
-            if solver.len() < count {
-                solver.resize(count, phys::SolverBody::default());
-            } else {
-                solver.truncate(count);
-            }
-            if bibite_ids.len() < count {
-                bibite_ids.resize(count, BibiteId::from_handle(Handle::new(0, 0)));
-            } else {
-                bibite_ids.truncate(count);
-            }
             let held_parts: Vec<(Vec<u32>, bool, usize, usize)> = bodies
                 .par_chunks_mut(min_len)
                 .zip(body_gens.par_chunks_mut(min_len))
@@ -1057,11 +1088,15 @@ impl BibiteStore {
                 .zip(bibite_ids.par_chunks_mut(min_len))
                 .zip(self.dense.par_chunks(min_len))
                 .zip(corpse_state.par_chunks_mut(min_len))
+                .zip(parked.par_chunks_mut(min_len))
                 .enumerate()
                 .map(
                     |(
                         chunk,
-                        (((((((bodies, gens), coms), boxes), solveds), ids), slots), states),
+                        (
+                            (((((((bodies, gens), coms), boxes), solveds), ids), slots), states),
+                            parks,
+                        ),
                     )| {
                         let mut held = Vec::new();
                         let mut local_grab = false;
@@ -1070,8 +1105,14 @@ impl BibiteStore {
                         for (
                             offset,
                             (
-                                ((((((body, generation), com), boxed), solved), id_out), &slot_u32),
-                                state,
+                                (
+                                    (
+                                        (((((body, generation), com), boxed), solved), id_out),
+                                        &slot_u32,
+                                    ),
+                                    state,
+                                ),
+                                park,
                             ),
                         ) in bodies
                             .iter_mut()
@@ -1082,12 +1123,35 @@ impl BibiteStore {
                             .zip(ids)
                             .zip(slots)
                             .zip(states)
+                            .zip(parks)
                             .enumerate()
                         {
                             let slot = slot_u32 as usize;
                             let id =
                                 BibiteId::from_handle(Handle::new(slot_u32, generations[slot]));
                             let pose = &poses[slot];
+                            if *park == bibite_tag(id)
+                                && pose.phys_stamp == epoch
+                                && *generation == pose.colliders_gen
+                                && let Some(rest) = corpses_ref.rest(slot)
+                                && let Some(still) = parked_state(
+                                    rest,
+                                    *park,
+                                    pose,
+                                    pose_flags[slot],
+                                    body,
+                                    solved,
+                                    *com,
+                                    &config,
+                                    dt,
+                                )
+                            {
+                                *state = still;
+                                local_corpses += 1;
+                                continue;
+                            }
+                            *park = 0;
+                            body.active = true;
                             local_visits += 1;
                             if pose.phys_stamp == epoch
                                 && body.tag == bibite_tag(id)
@@ -1155,12 +1219,6 @@ impl BibiteStore {
             }
             held_dense = Some(held_all);
         } else {
-            boxes.clear();
-            boxes.reserve(count);
-            solver.clear();
-            solver.reserve(count);
-            bibite_ids.clear();
-            bibite_ids.reserve(count);
             let mut held = Vec::new();
             let mut local_grab = false;
             let mut local_corpses = 0usize;
@@ -1175,6 +1233,28 @@ impl BibiteStore {
                 let slot = slot_u32 as usize;
                 let id = self.id_at_slot(slot);
                 let pose = &self.poses[slot];
+                if parked[index] == bibite_tag(id)
+                    && pose.phys_stamp == epoch
+                    && *generation == pose.colliders_gen
+                    && let Some(rest) = corpse.rest(slot)
+                    && let Some(still) = parked_state(
+                        rest,
+                        parked[index],
+                        pose,
+                        self.pose_flags[slot],
+                        body,
+                        &mut solver[index],
+                        *com,
+                        &config,
+                        dt,
+                    )
+                {
+                    corpse_state[index] = still;
+                    local_corpses += 1;
+                    continue;
+                }
+                parked[index] = 0;
+                body.active = true;
                 local_visits += 1;
                 if pose.phys_stamp == epoch
                     && body.tag == bibite_tag(id)
@@ -1190,21 +1270,20 @@ impl BibiteStore {
                         corpse_state[index],
                         corpse_sleep::ASLEEP | corpse_sleep::RENEWED
                     ) {
-                        boxes.push(phys::BodyBox::INVALID);
-                        solver.push(phys::SolverBody::default());
+                        boxes[index] = phys::BodyBox::INVALID;
+                        solver[index] = phys::SolverBody::default();
                     } else {
                         let (sin, cos) = body.rot.sin_cos();
-                        boxes.push(phys::BodyBox::of_with_sc(body, sin, cos));
-                        solver.push(phys::SolverBody::from_body_with_com_sc(
-                            body, *com, sin, cos,
-                        ));
+                        boxes[index] = phys::BodyBox::of_with_sc(body, sin, cos);
+                        solver[index] =
+                            phys::SolverBody::from_body_with_com_sc(body, *com, sin, cos);
                     }
                     local_grab |= body.grab_slots > 0;
                     local_corpses += usize::from(flags & POSE_IS_CORPSE != 0);
                     if flags & POSE_HELD_MASK != 0 {
                         held.push(index as u32);
                     }
-                    bibite_ids.push(id);
+                    bibite_ids[index] = id;
                 } else {
                     let record = self.records[slot]
                         .as_ref()
@@ -1216,10 +1295,8 @@ impl BibiteStore {
                         *com = phys::centre_of_mass(body);
                     }
                     let (sin, cos) = body.rot.sin_cos();
-                    boxes.push(phys::BodyBox::of_with_sc(body, sin, cos));
-                    solver.push(phys::SolverBody::from_body_with_com_sc(
-                        body, *com, sin, cos,
-                    ));
+                    boxes[index] = phys::BodyBox::of_with_sc(body, sin, cos);
+                    solver[index] = phys::SolverBody::from_body_with_com_sc(body, *com, sin, cos);
                     local_grab |= body.grab_slots > 0;
                     local_corpses += usize::from(record.is_corpse);
                     if corpse.rest(slot).is_some() {
@@ -1228,7 +1305,7 @@ impl BibiteStore {
                     if record.n_held_targets > 0 {
                         held.push(index as u32);
                     }
-                    bibite_ids.push(record.id);
+                    bibite_ids[index] = record.id;
                 }
             }
             any_grab = local_grab;
@@ -1242,8 +1319,10 @@ impl BibiteStore {
                 .as_ref()
                 .expect("every dense slot holds a record");
             let fresh = build_bibite_physics_body(record, settings, &bs, dt, epoch);
+            let mut kept_body = bodies[index];
+            kept_body.active |= parked[index] != 0;
             assert_eq!(
-                format!("{:?}", bodies[index]),
+                format!("{kept_body:?}"),
                 format!("{fresh:?}"),
                 "the physics body kept for dense position {index} is not the one a fresh build makes"
             );
@@ -1565,8 +1644,9 @@ impl BibiteStore {
                 wake_resting_corpse(
                     &mut corpse,
                     &mut corpse_state,
+                    &mut parked,
                     scratch.physics.boxes_and_solver_for_next_step(),
-                    &bodies,
+                    &mut bodies,
                     &body_coms,
                     &self.dense,
                     at as usize,
@@ -1764,18 +1844,23 @@ impl BibiteStore {
                 wake_resting_corpse(
                     &mut corpse,
                     &mut corpse_state,
+                    &mut parked,
                     scratch.physics.boxes_and_solver_for_next_step(),
-                    &bodies,
+                    &mut bodies,
                     &body_coms,
                     &self.dense,
                     at as usize,
                 );
             }
-            // The sleepers are out of the step: inactive (no box, no motion, no write-back) for the step only.
+            // The sleepers are out of the step: inactive (no box, no motion, no write-back). The newly fallen are parked here.
             let mut skipped = 0;
             let solver = scratch.physics.boxes_and_solver_for_next_step().1;
             for (at, state) in corpse_state.iter().enumerate() {
                 if *state == corpse_sleep::ASLEEP {
+                    skipped += 1;
+                    if parked[at] != 0 {
+                        continue;
+                    }
                     bodies[at].active = false;
                     let (sin, cos) = corpse
                         .rest(self.dense[at] as usize)
@@ -1786,7 +1871,7 @@ impl BibiteStore {
                         sin,
                         cos,
                     );
-                    skipped += 1;
+                    parked[at] = bodies[at].tag;
                 }
             }
             corpse.count_skipped(skipped);
@@ -1811,13 +1896,6 @@ impl BibiteStore {
             }
         }
         phys::step(&mut bodies, &config, dt, &mut scratch.physics);
-        if corpse.any() {
-            for (at, state) in corpse_state.iter().enumerate() {
-                if *state == corpse_sleep::ASLEEP {
-                    bodies[at].active = true;
-                }
-            }
-        }
         // The joints that gave way (`OnLinkBroke`): the holder lets go.
         for &(held_at, holder_tag) in scratch.physics.broken_welds() {
             // (A body can be held by several holders: the weld that gave way is the one of the holder the step names, not the first of the held body's.)
@@ -1944,67 +2022,72 @@ impl BibiteStore {
                 .zip(self.poses.par_chunks_mut(chunk_len))
                 .zip(self.pose_flags.par_chunks_mut(chunk_len))
                 .zip(self.throttles.par_chunks_mut(chunk_len))
-                .map(|(((chunk, pose_chunk), flag_chunk), throttle_chunk)| {
-                    let mut held = Vec::new();
-                    let mut mouthed = Vec::new();
-                    let mut lost = Vec::new();
-                    let mut visits = 0usize;
-                    for (((entry, pose), flags), throttle) in chunk
-                        .iter_mut()
-                        .zip(pose_chunk.iter_mut())
-                        .zip(flag_chunk.iter_mut())
-                        .zip(throttle_chunk.iter_mut())
-                    {
-                        let Some(record) = entry.as_mut() else {
-                            continue;
-                        };
-                        let slot = record.id.handle().slot();
-                        let index = rank[slot as usize];
-                        if index == u32::MAX {
-                            continue;
-                        }
-                        if after.asleep.get(index as usize) == Some(&corpse_sleep::ASLEEP) {
-                            continue;
-                        }
-                        visits += 1;
-                        if after_step(record, index as usize, &after) {
-                            lost.push(index);
-                        }
-                        if pose.phys_stamp == epoch {
-                            // Fast pose-only update: `after_step` only wrote kinematics + cleared pending force/torque,
-                            // leaving rigid-body cache, `pose_flags`, and `throttles` unchanged.
-                            pose.pos = record.pos;
-                            pose.vel = record.vel;
-                            pose.rot = record.rot;
-                            pose.ang_vel = record.ang_vel;
-                            pose.pending_force = Vec2::ZERO;
-                            pose.pending_torque = 0.0;
-                            #[cfg(test)]
+                .enumerate()
+                .map(
+                    |(stretch, (((chunk, pose_chunk), flag_chunk), throttle_chunk))| {
+                        let mut held = Vec::new();
+                        let mut mouthed = Vec::new();
+                        let mut lost = Vec::new();
+                        let mut visits = 0usize;
+                        for (offset, (((entry, pose), flags), throttle)) in chunk
+                            .iter_mut()
+                            .zip(pose_chunk.iter_mut())
+                            .zip(flag_chunk.iter_mut())
+                            .zip(throttle_chunk.iter_mut())
+                            .enumerate()
+                        {
+                            // The rank and the sleep state first: a sleeper's record is not even read.
+                            let slot = (stretch * chunk_len + offset) as u32;
+                            let index = rank.get(slot as usize).copied().unwrap_or(u32::MAX);
+                            if index == u32::MAX
+                                || after.asleep.get(index as usize) == Some(&corpse_sleep::ASLEEP)
                             {
-                                let (mut exp_pose, mut exp_flags, mut exp_throttle) =
-                                    (BibitePose::default(), 0u16, SenseThrottle::default());
-                                sync_pose_from_record(
-                                    &mut exp_pose,
-                                    &mut exp_flags,
-                                    &mut exp_throttle,
-                                    record,
-                                );
-                                assert_eq!(format!("{pose:?}"), format!("{exp_pose:?}"));
-                                assert_eq!(*flags, exp_flags);
-                                assert_eq!(*throttle, exp_throttle);
+                                continue;
                             }
-                        } else {
-                            sync_pose_from_record(pose, flags, throttle, record);
+                            let Some(record) = entry.as_mut() else {
+                                continue;
+                            };
+                            debug_assert_eq!(record.id.handle().slot(), slot);
+                            visits += 1;
+                            if after_step(record, index as usize, &after) {
+                                lost.push(index);
+                            }
+                            if pose.phys_stamp == epoch {
+                                // Fast pose-only update: `after_step` only wrote kinematics + cleared pending force/torque,
+                                // leaving rigid-body cache, `pose_flags`, and `throttles` unchanged.
+                                pose.pos = record.pos;
+                                pose.vel = record.vel;
+                                pose.rot = record.rot;
+                                pose.ang_vel = record.ang_vel;
+                                pose.pending_force = Vec2::ZERO;
+                                pose.pending_torque = 0.0;
+                                #[cfg(test)]
+                                {
+                                    let (mut exp_pose, mut exp_flags, mut exp_throttle) =
+                                        (BibitePose::default(), 0u16, SenseThrottle::default());
+                                    sync_pose_from_record(
+                                        &mut exp_pose,
+                                        &mut exp_flags,
+                                        &mut exp_throttle,
+                                        record,
+                                    );
+                                    assert_eq!(format!("{pose:?}"), format!("{exp_pose:?}"));
+                                    assert_eq!(*flags, exp_flags);
+                                    assert_eq!(*throttle, exp_throttle);
+                                }
+                            } else {
+                                sync_pose_from_record(pose, flags, throttle, record);
+                            }
+                            if record.n_held_targets > 0 {
+                                held.push(index);
+                            }
+                            if record.n_mouth_targets > 0 {
+                                mouthed.push(slot);
+                            }
                         }
-                        if record.n_held_targets > 0 {
-                            held.push(index);
-                        }
-                        if record.n_mouth_targets > 0 {
-                            mouthed.push(slot);
-                        }
-                    }
-                    (held, mouthed, lost, visits)
-                })
+                        (held, mouthed, lost, visits)
+                    },
+                )
                 .collect();
             self.mouth_candidates.clear();
             for (held, mouthed, lost, visits) in parts {
@@ -2032,12 +2115,12 @@ impl BibiteStore {
             };
             self.mouth_candidates_valid = false;
             for (index, id) in bibite_ids.iter().enumerate() {
-                let Some(slot) = self.slot_of(*id) else {
-                    continue;
-                };
                 if corpse_state.get(index) == Some(&corpse_sleep::ASLEEP) {
                     continue;
                 }
+                let Some(slot) = self.slot_of(*id) else {
+                    continue;
+                };
                 if let Some(record) = self.get_mut(*id) {
                     after_visits += 1;
                     if after_step(record, index, &after) {
@@ -2317,6 +2400,7 @@ impl BibiteStore {
             settings,
             dt,
         );
+        corpse.put_parked(parked);
         corpse.count_walk(bibite_count, build_visits, after_visits);
         scratch.corpse_sleep = corpse;
         scratch.corpse_state = corpse_state;
