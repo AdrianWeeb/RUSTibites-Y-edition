@@ -1,6 +1,6 @@
 # SPEC-057 — ForeignCursorClip
 
-- **Status:** en curso (approved by the user on 2026-12-20)
+- **Status:** cerrada (approved by the user on 2026-12-20)
 - **Branch:** `claude/spec-057-foreign-cursor-clip-af81c2`
 - **Item:** — (tester report, GitHub issue #5 "Windowed applications cannot capture mouse while RUSTibites is open")
 
@@ -49,16 +49,21 @@ So the cause is in macroquad's per-frame `update`, which is the `set_cursor_grab
 
 | Stage | Description | Commit |
 |---|---|---|
-| 1 | Vendor miniquad 0.4.11 verbatim + `[patch]` (commit a); test of D2, then `cursor_clip_action` and its use in `set_cursor_grab` / `WM_SIZE` / `WM_MOVE`, plus `scripts/cursor_clip_watch.ps1` (commit b) | — |
+| 1 | Vendor miniquad 0.4.11 verbatim + `[patch]` (commit a); test of D2, then `cursor_clip_action` and its use in `set_cursor_grab` / `WM_SIZE` / `WM_MOVE`, plus `scripts/cursor_clip_watch.ps1` (commit b) | `2d5e210`, `69deb5f`, `a298094` |
 
 ## 5. Closing criteria
 
-- [ ] Tests of section 3 green
-- [ ] `scripts\check.ps1` exit 0
-- [ ] `AGENTS.md` invariants audited
-- [ ] `docs/CHANGELOG.md` updated (`PARITY_REMAINING.md` does not apply: viewer windowing)
-- [ ] Status `cerrada` in this spec and in `docs/specs/README.md`
+- [x] Tests of section 3 green
+- [x] `scripts\check.ps1` exit 0
+- [x] `AGENTS.md` invariants audited
+- [x] `docs/CHANGELOG.md` updated (`PARITY_REMAINING.md` does not apply: viewer windowing)
+- [x] Status `cerrada` in this spec and in `docs/specs/README.md`
 
 ## 6. Log
 
-Stage hashes and audit notes.
+- Stage 1a `2d5e210`: miniquad 0.4.11 vendored verbatim (vcs sha1 `4f13d4a`) into `third_party/miniquad`, minus the generated `Cargo.lock`/`.cargo-ok`, plus `rustfmt.toml`; workspace `exclude = ["third_party"]` and `[patch.crates-io]`. `Cargo.lock` only loses the registry `source`/`checksum` of `miniquad`.
+- Stage 1b `69deb5f`: `cursor_clip_action` + `CursorClipAction` in `miniquad::window`; `set_cursor_grab`, `WM_SIZE` and `WM_MOVE` follow it (`has_focus` = `GetForegroundWindow() == wnd`). Test `crates/bibites-view/tests/cursor_clip.rs` failed to compile before the patch (unresolved import) and passes after (3 tests, 8 cases).
+- Live check (watcher of section 3, 6-8 s, Notepad in front where it says background): minimal macroquad app with the patched miniquad 0 resets in front and 0 behind (251 unpatched); `rustibites-view` (perf build of `69deb5f`) 2 behind Notepad and 0 in front, against about 240 for the unpatched release build. The isolated resets left come from other programs on the desktop: a Unity game the user had open sets its own clip and fights the watcher (177 and 90 resets with no RUSTibites running at all). The live check was stopped there so as not to disturb that game; it is not a closing requirement.
+- Invariants: no new file under `crates/*/src/`; the only production change is in the vendored crate (viewer windowing, no simulation code), so Faithful and `state_fingerprint` are untouched. `PARITY_REMAINING.md` does not apply.
+- Gate: `scripts\check.ps1` exit 0 on `a298094` (the worktree needed the git-ignored UI assets linked or copied from the main checkout; without them three `saver_form` tests fail).
+- Follow-up (not done): report the per-frame `set_cursor_grab` / unconditional `ClipCursor(NULL)` upstream to macroquad and miniquad; when a release fixes it, the vendored copy can go.
