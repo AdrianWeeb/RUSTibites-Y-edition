@@ -4,6 +4,23 @@ RUSTibites is distributed as a **portable zip**: there is no installer, no
 service and no registry changes. Download the release zip, unzip it anywhere
 writable (for example `%USERPROFILE%\RUSTibites`), and run the executable.
 
+## Release method in this fork (decided 2026-12-21)
+
+From now on, releases of this fork are built the way upstream builds its tester package, with
+[`tools/release/build_alpha.ps1`](../tools/release/build_alpha.ps1), and are shared through Discord.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\release\build_alpha.ps1
+```
+
+- Output: a zip and its `.sha256` under `target\alpha-package\`. Players unzip it and run `Play.bat`.
+- The zip carries no game art: the first run extracts it from the player's own copy of The Bibites.
+- Building it needs Python; the first build installs UnityPy, Pillow and PyInstaller into `target\venv`.
+
+First package: `RUSTibites-alpha-2026-12-21-feea3ae.zip` (built 2026-12-21, 50 MB, about 5 minutes on the first run), shared through Discord; not yet tried on a clean machine. `package.ps1` and the
+`v*` tag workflow (`.github/workflows/release.yml`) still exist and produce the older portable zip; the
+sections below describe that zip.
+
 ## Release status: 0.3.0 released (2026-12-19)
 
 | field | value |
