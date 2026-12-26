@@ -142,6 +142,8 @@ pub(super) struct FrameContext<'a> {
     pub(super) depth: u32,
     /// The rectangles the captured nodes have in a canvas that is not the capture's (`ui_layout`); none in the capture's own.
     pub(super) relaid: Option<&'a crate::ui_layout::Relaid>,
+    /// What the boxes that follow their live text differ from the captured ones by, by the address of the node (`live_boxes`).
+    pub(super) live_boxes: std::collections::HashMap<usize, super::live_boxes::LiveBox>,
 }
 
 pub(super) fn count_nodes(node: &Node, stats: &mut RuntimeStats) {
@@ -653,6 +655,16 @@ pub(super) fn emit_node_inner(
         } else {
             composed
         };
+    // The boxes that follow the text they show (the time panel, the lines of the Load card).
+    super::live_boxes::follow_texts(context, node);
+    let composed = match super::live_boxes::of(context, node) {
+        Some(live) => ComposedRect {
+            pos: Vec2::new(composed.pos.x + live.dx, composed.pos.y),
+            size: Vec2::new(composed.size.x + live.dw, composed.size.y),
+            ..composed
+        },
+        None => composed,
+    };
     // The fills of the Biology panel's Flow bar grow from the centre of its track (the centre is 245, the track 24 high at 211.5 from the top).
     let composed = match (
         crate::biology_view::flow_part(&node.path),
@@ -1752,7 +1764,8 @@ pub(super) fn emit_texts(context: &mut FrameContext<'_>, node: &Node, composed: 
         } else {
             tmp_bold_name
         };
-        let px = (text.font_size.max(1.0) * context.scale * context.local_scale).max(6.0);
+        let shrunk = super::live_boxes::of(context, node).map_or(1.0, |live| live.font);
+        let px = (text.font_size.max(1.0) * context.scale * context.local_scale * shrunk).max(6.0);
         // The game draws the time block dark on the light time panel even
         // though the captured TMP colour is white (its outline material).
         let color = if node.name == "colorvalue"
@@ -1787,13 +1800,7 @@ pub(super) fn emit_texts(context: &mut FrameContext<'_>, node: &Node, composed: 
         let top = (composed.pos.y + margin[1]) * context.scale;
         let width = ((composed.size.x - margin[0] - margin[2]) * context.scale).max(0.0);
         let height = ((composed.size.y - margin[1] - margin[3]) * context.scale).max(0.0);
-        // The load panel's size value box is auto-sized in the game; keep it left
-        // aligned so long values do not run over the "Sim Size:" title.
-        let alignment = if context.menu.is_some() && node.path.ends_with("/Size/FloatInfoText") {
-            "left".to_owned()
-        } else {
-            text.alignment.to_ascii_lowercase()
-        };
+        let alignment = text.alignment.to_ascii_lowercase();
         let line_height = context.metrics.map_or(px * 1.25, |metrics| {
             metrics.line_height_named(
                 tmp_bold_name

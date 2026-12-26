@@ -1508,6 +1508,19 @@ pub enum FieldRef {
     TimeSpeed,
 }
 
+/// The tab panel of the capture, which every tab of the in-world settings panel is made from.
+const CAPTURED_TAB_PANEL: &str = "/DynamicSettingsPanel/SimulationSettings";
+/// What it is called on the Animation tab (the border's table is keyed by the path).
+const ANIMATOR_TAB_PANEL: &str = "/DynamicSettingsPanel/AnimationsPanel";
+
+/// The path the capture has the node at `path` under: the Animation tab's panel is the captured one under another name, and is laid out as that one.
+pub(crate) fn captured_path(path: &str) -> std::borrow::Cow<'_, str> {
+    match path.strip_suffix(ANIMATOR_TAB_PANEL) {
+        Some(parent) => format!("{parent}{CAPTURED_TAB_PANEL}").into(),
+        None => path.into(),
+    }
+}
+
 /// The action of a click area of the settings panel moved `dx` reference px to the right: the slider tracks and the graph rectangles an action
 /// carries are in the same reference px as the click area's rectangle (the panel is flush with the right edge of a canvas that is wider or narrower
 /// than 1920 px, see `ui_runtime::dyn_panel_offset`), and a slider is moved by where the pointer is on its track.
@@ -2638,9 +2651,7 @@ pub fn build_with_extras(
         && input.state.tab == 4
         && let Some(panel) = find_mut(&mut root, &|n: &Node| n.name == "SimulationSettings")
     {
-        panel.path = panel
-            .path
-            .replace("/SimulationSettings", "/AnimationsPanel");
+        panel.path = panel.path.replace(CAPTURED_TAB_PANEL, ANIMATOR_TAB_PANEL);
     }
     let (view_top, view_bottom) = (geometry.viewport[1], geometry.viewport[3]);
     let cut = |rect: [f32; 4]| -> Option<[f32; 4]> {

@@ -341,7 +341,7 @@ impl PathRects {
         ) {
             if !generated(node)
                 && node.native_rect.is_some()
-                && let Some(rect) = paths.solved(&node.path)
+                && let Some(rect) = paths.solved(&crate::dyn_panel::captured_path(&node.path))
             {
                 out.rects.insert(node as *const Node as usize, rect);
             }

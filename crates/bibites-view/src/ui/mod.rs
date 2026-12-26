@@ -304,6 +304,18 @@ impl UiAssets {
         Ok(slot)
     }
 
+    /// A blank picture under a runtime sprite name: the tests of where a sprite is drawn run without the extracted art.
+    #[cfg(test)]
+    pub fn add_blank_alias(&mut self, name: &str) {
+        self.textures.push(UiTexture {
+            width: 1,
+            height: 1,
+            rgba: vec![255; 4],
+        });
+        self.texture_by_alias
+            .insert(name.to_owned(), (self.textures.len() - 1) as u16);
+    }
+
     /// Registers a cut of an alias's pixels (`x, y, w, h`) under a new sprite name (sprites that are a part of another one).
     pub fn add_cropped_alias(&mut self, name: &str, source: &str, rect: [u32; 4]) -> bool {
         let Some(slot) = self.texture_of_alias(source) else {

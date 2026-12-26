@@ -2125,11 +2125,15 @@ impl RuntimeUi {
         let scale = UiFrame::scaler(width, height);
         let focus = form.focus;
         // The panel is centred in the canvas of the window, which has more than 1920 x 1080 reference px in a window of another shape: what the replay draws
-        // moves by half of the difference and the click areas move with it.
+        // moves by half of the difference (`centred`) and the click areas move with it.
         let (dx, dy) = (
             (width / scale - REFERENCE_WIDTH) * 0.5,
             (height / scale - REFERENCE_HEIGHT) * 0.5,
         );
+        let centred = |mut layer: UiFrame| {
+            layer.translate_from(0, 0, dx * scale, dy * scale);
+            layer
+        };
         let Some(session) = self.session_by_name("main_menu_scenario_editor") else {
             return;
         };
@@ -2339,10 +2343,11 @@ impl RuntimeUi {
                 metrics,
                 43_150,
             )
+            .map(centred)
         } else {
             None
         };
-        let Some(layer) = self.replay_replacement(
+        let layer = self.replay_replacement(
             "main_menu_scenario_editor",
             &is_saver,
             &root,
@@ -2351,7 +2356,8 @@ impl RuntimeUi {
             height,
             metrics,
             43_100,
-        ) else {
+        );
+        let Some(layer) = layer.map(centred) else {
             return;
         };
         // The picture of the world inside the preview frame (the `Image` is inset by 10).
@@ -2918,6 +2924,7 @@ impl RuntimeUi {
         }
         let mut context = FrameContext {
             relaid: (!relaid.is_empty()).then_some(&relaid),
+            live_boxes: std::collections::HashMap::new(),
             ui,
             app,
             metrics,
@@ -3373,6 +3380,7 @@ impl StreamedNode {
 }
 
 mod compose;
+mod live_boxes;
 mod menu_panels;
 mod sub_settings;
 
