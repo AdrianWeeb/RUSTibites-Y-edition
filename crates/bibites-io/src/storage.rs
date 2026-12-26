@@ -39,36 +39,6 @@ fn local_root(explicit: Option<std::ffi::OsString>, exe: Option<&Path>) -> PathB
         .map_or_else(|| PathBuf::from("userdata"), |dir| dir.join("userdata"))
 }
 
-#[cfg(test)]
-mod local_root_tests {
-    use std::path::{Path, PathBuf};
-
-    use super::local_root;
-
-    /// SPEC-066 E (D6): a packaged build (the `VERSION.txt` of the package beside the executable) keeps `userdata` beside itself; a run from the
-    /// repository keeps the working directory; `RUSTIBITES_DATA_DIR` wins over both.
-    #[test]
-    fn userdata_sits_beside_the_packaged_executable() {
-        let dir = std::env::temp_dir().join(format!("rustibites-spec066-e-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let (package, repo) = (dir.join("package"), dir.join("target"));
-        std::fs::create_dir_all(&package).expect("package");
-        std::fs::create_dir_all(&repo).expect("repo");
-        std::fs::write(package.join("VERSION.txt"), "RUSTibites-alpha").expect("version");
-        let packaged = package.join("RUSTibites.exe");
-        let built = repo.join("rustibites-view.exe");
-        assert_eq!(local_root(None, Some(&packaged)), package.join("userdata"));
-        assert_eq!(local_root(None, Some(&built)), PathBuf::from("userdata"));
-        assert_eq!(local_root(None, None), PathBuf::from("userdata"));
-        let explicit = Some(Path::new("elsewhere").as_os_str().to_owned());
-        assert_eq!(
-            local_root(explicit, Some(&packaged)),
-            PathBuf::from("elsewhere")
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-}
-
 /// Directory layout used by the viewer's save/load/scenario UI.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StoragePaths {
@@ -2015,4 +1985,34 @@ pub fn record_challenge_result_over(
         std::fs::rename(&tmp, &path)?;
     }
     Ok(ChallengeRecordOutcome { previous, improved })
+}
+
+#[cfg(test)]
+mod local_root_tests {
+    use std::path::{Path, PathBuf};
+
+    use super::local_root;
+
+    /// SPEC-066 E (D6): a packaged build (the `VERSION.txt` of the package beside the executable) keeps `userdata` beside itself; a run from the
+    /// repository keeps the working directory; `RUSTIBITES_DATA_DIR` wins over both.
+    #[test]
+    fn userdata_sits_beside_the_packaged_executable() {
+        let dir = std::env::temp_dir().join(format!("rustibites-spec066-e-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (package, repo) = (dir.join("package"), dir.join("target"));
+        std::fs::create_dir_all(&package).expect("package");
+        std::fs::create_dir_all(&repo).expect("repo");
+        std::fs::write(package.join("VERSION.txt"), "RUSTibites-alpha").expect("version");
+        let packaged = package.join("RUSTibites.exe");
+        let built = repo.join("rustibites-view.exe");
+        assert_eq!(local_root(None, Some(&packaged)), package.join("userdata"));
+        assert_eq!(local_root(None, Some(&built)), PathBuf::from("userdata"));
+        assert_eq!(local_root(None, None), PathBuf::from("userdata"));
+        let explicit = Some(Path::new("elsewhere").as_os_str().to_owned());
+        assert_eq!(
+            local_root(explicit, Some(&packaged)),
+            PathBuf::from("elsewhere")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

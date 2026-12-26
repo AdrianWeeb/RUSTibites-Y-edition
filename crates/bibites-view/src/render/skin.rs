@@ -121,6 +121,60 @@ pub fn eye_shader_color(body: [f32; 3], eye_offset: f32, saturation_override: f3
     )
 }
 
+/// What the skin shader draws on top of the plain recolour, per bibite (`_HurtAmount`, `_IsKiller`, `_InfectedRatio` + `_VirusColor`, `_IsRainbow`,
+/// `_IsProducer` and the `_RootPos` / `_Dir` / `_upp` / `_BodyWidth` its patterns are laid out with).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SkinEffects {
+    /// `_HurtAmount` (`damagedFlash`).
+    pub hurt: f32,
+    /// `_IsKiller` (a reaper).
+    pub killer: f32,
+    /// `_InfectedRatio` (1.25 for a radioactive bibite, else 0).
+    pub infected: f32,
+    /// `_VirusColor` (`RadioZone.color`).
+    pub virus: [f32; 3],
+    /// `_IsRainbow`.
+    pub rainbow: bool,
+    /// `_IsProducer`.
+    pub producer: bool,
+    /// `_RootPos` (the bibite's place) and `_Dir` (its up vector).
+    pub root: [f32; 2],
+    /// See `root`.
+    pub dir: [f32; 2],
+    /// `_upp` (`d1Size / ppu`: world units per art pixel).
+    pub upp: f32,
+    /// `_BodyWidth` (the body sprite's height plus two arm sprites').
+    pub body_width: f32,
+}
+
+impl SkinEffects {
+    /// Nothing but the plain recolour.
+    pub const NONE: Self = Self {
+        hurt: 0.0,
+        killer: 0.0,
+        infected: 0.0,
+        virus: [0.0; 3],
+        rainbow: false,
+        producer: false,
+        root: [0.0; 2],
+        dir: [0.0, 1.0],
+        upp: 1.0,
+        body_width: 1.0,
+    };
+
+    /// Whether the patterns that need the whole pixel program (virus, rainbow, producer) are on.
+    #[must_use]
+    pub fn needs_program(&self) -> bool {
+        self.infected != 0.0 || self.rainbow || self.producer
+    }
+}
+
+impl Default for SkinEffects {
+    fn default() -> Self {
+        Self::NONE
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -238,59 +292,5 @@ mod tests {
         assert!((v - value).abs() < 1e-3, "{v}");
         let (expected_hue, _, _) = rgb_to_hsv(hsv_to_rgb(hue - 0.194, 0.01, value));
         assert!((rotten_hue - expected_hue).abs() < 1e-3);
-    }
-}
-
-/// What the skin shader draws on top of the plain recolour, per bibite (`_HurtAmount`, `_IsKiller`, `_InfectedRatio` + `_VirusColor`, `_IsRainbow`,
-/// `_IsProducer` and the `_RootPos` / `_Dir` / `_upp` / `_BodyWidth` its patterns are laid out with).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct SkinEffects {
-    /// `_HurtAmount` (`damagedFlash`).
-    pub hurt: f32,
-    /// `_IsKiller` (a reaper).
-    pub killer: f32,
-    /// `_InfectedRatio` (1.25 for a radioactive bibite, else 0).
-    pub infected: f32,
-    /// `_VirusColor` (`RadioZone.color`).
-    pub virus: [f32; 3],
-    /// `_IsRainbow`.
-    pub rainbow: bool,
-    /// `_IsProducer`.
-    pub producer: bool,
-    /// `_RootPos` (the bibite's place) and `_Dir` (its up vector).
-    pub root: [f32; 2],
-    /// See `root`.
-    pub dir: [f32; 2],
-    /// `_upp` (`d1Size / ppu`: world units per art pixel).
-    pub upp: f32,
-    /// `_BodyWidth` (the body sprite's height plus two arm sprites').
-    pub body_width: f32,
-}
-
-impl SkinEffects {
-    /// Nothing but the plain recolour.
-    pub const NONE: Self = Self {
-        hurt: 0.0,
-        killer: 0.0,
-        infected: 0.0,
-        virus: [0.0; 3],
-        rainbow: false,
-        producer: false,
-        root: [0.0; 2],
-        dir: [0.0, 1.0],
-        upp: 1.0,
-        body_width: 1.0,
-    };
-
-    /// Whether the patterns that need the whole pixel program (virus, rainbow, producer) are on.
-    #[must_use]
-    pub fn needs_program(&self) -> bool {
-        self.infected != 0.0 || self.rainbow || self.producer
-    }
-}
-
-impl Default for SkinEffects {
-    fn default() -> Self {
-        Self::NONE
     }
 }

@@ -593,7 +593,7 @@ impl App {
     pub(crate) fn slider_x(&mut self, cursor_x: f32) -> Option<f32> {
         let (scale, shift) = self.slider_canvas();
         self.slider_moved(cursor_x)
-            .then(|| cursor_x / scale - shift - self.slider_grab)
+            .then_some(cursor_x / scale - shift - self.slider_grab)
     }
 
     /// The scale and the horizontal move (reference px) the sliders' tracks are at: the UI's own, or the Bibite Editor's anchor while it is open (it

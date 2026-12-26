@@ -2684,6 +2684,66 @@ pub fn multiply(a: Rgba, b: Rgba) -> Rgba {
     ]
 }
 
+thread_local! {
+    /// The size in canvas units of the window the UI was last scaled for (`window / totalScale`); `None` before any.
+    static LAST_CANVAS: std::cell::Cell<Option<Vec2>> = const { std::cell::Cell::new(None) };
+    /// `(AutomaticallyDetectScreenResolution, ScreenResolutionFactor, UIScale)` (the UI is built on one thread; a test's thread has its own).
+    static UI_SCALE_SETTINGS: std::cell::Cell<(bool, f32, f32)> = const { std::cell::Cell::new((true, 1.0, 1.0)) };
+}
+
+/// The canvas the UI is laid out in: the window over the UI's scale (1920 x 1080 at the capture's window and scale 1).
+#[must_use]
+pub fn canvas_size() -> Option<Vec2> {
+    LAST_CANVAS.with(std::cell::Cell::get)
+}
+
+/// The user settings that scale the whole UI: `(AutomaticallyDetectScreenResolution, ScreenResolutionFactor, UIScale)`.
+#[must_use]
+pub fn ui_scale_settings() -> (bool, f32, f32) {
+    UI_SCALE_SETTINGS.with(std::cell::Cell::get)
+}
+
+/// Sets them (the start-up read of the player's user settings and a change on the settings screens do).
+pub fn set_ui_scale_settings(automatic: bool, resolution: f32, scale: f32) {
+    UI_SCALE_SETTINGS.with(|cell| {
+        cell.set((
+            automatic,
+            resolution.clamp(0.25, 4.0),
+            scale.clamp(0.25, 3.0),
+        ))
+    });
+}
+
+/// Resolves a repository-relative path (such as `assets/game/...`) regardless of
+/// the process working directory: checks the current directory, up to four
+/// ancestors of the running executable (e.g. `target/release/<exe>`), and
+/// `CARGO_MANIFEST_DIR/../..`.
+#[must_use]
+pub fn resolve_repo_path(relative: &str) -> PathBuf {
+    let direct = Path::new(relative);
+    if direct.is_absolute() || direct.exists() {
+        return direct.to_path_buf();
+    }
+    let mut roots = Vec::with_capacity(5);
+    if let Ok(exe) = std::env::current_exe() {
+        let mut dir = exe.parent();
+        for _ in 0..4 {
+            if let Some(base) = dir {
+                roots.push(base.to_path_buf());
+                dir = base.parent();
+            } else {
+                break;
+            }
+        }
+    }
+    roots.push(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join(".."),
+    );
+    UiAssets::resolve_in_roots(relative, &roots)
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -2876,64 +2936,4 @@ mod tests {
         assert_eq!(found, target);
         let _ = std::fs::remove_dir_all(&dir);
     }
-}
-
-thread_local! {
-    /// The size in canvas units of the window the UI was last scaled for (`window / totalScale`); `None` before any.
-    static LAST_CANVAS: std::cell::Cell<Option<Vec2>> = const { std::cell::Cell::new(None) };
-    /// `(AutomaticallyDetectScreenResolution, ScreenResolutionFactor, UIScale)` (the UI is built on one thread; a test's thread has its own).
-    static UI_SCALE_SETTINGS: std::cell::Cell<(bool, f32, f32)> = const { std::cell::Cell::new((true, 1.0, 1.0)) };
-}
-
-/// The canvas the UI is laid out in: the window over the UI's scale (1920 x 1080 at the capture's window and scale 1).
-#[must_use]
-pub fn canvas_size() -> Option<Vec2> {
-    LAST_CANVAS.with(std::cell::Cell::get)
-}
-
-/// The user settings that scale the whole UI: `(AutomaticallyDetectScreenResolution, ScreenResolutionFactor, UIScale)`.
-#[must_use]
-pub fn ui_scale_settings() -> (bool, f32, f32) {
-    UI_SCALE_SETTINGS.with(std::cell::Cell::get)
-}
-
-/// Sets them (the start-up read of the player's user settings and a change on the settings screens do).
-pub fn set_ui_scale_settings(automatic: bool, resolution: f32, scale: f32) {
-    UI_SCALE_SETTINGS.with(|cell| {
-        cell.set((
-            automatic,
-            resolution.clamp(0.25, 4.0),
-            scale.clamp(0.25, 3.0),
-        ))
-    });
-}
-
-/// Resolves a repository-relative path (such as `assets/game/...`) regardless of
-/// the process working directory: checks the current directory, up to four
-/// ancestors of the running executable (e.g. `target/release/<exe>`), and
-/// `CARGO_MANIFEST_DIR/../..`.
-#[must_use]
-pub fn resolve_repo_path(relative: &str) -> PathBuf {
-    let direct = Path::new(relative);
-    if direct.is_absolute() || direct.exists() {
-        return direct.to_path_buf();
-    }
-    let mut roots = Vec::with_capacity(5);
-    if let Ok(exe) = std::env::current_exe() {
-        let mut dir = exe.parent();
-        for _ in 0..4 {
-            if let Some(base) = dir {
-                roots.push(base.to_path_buf());
-                dir = base.parent();
-            } else {
-                break;
-            }
-        }
-    }
-    roots.push(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join(".."),
-    );
-    UiAssets::resolve_in_roots(relative, &roots)
 }
