@@ -5214,7 +5214,7 @@ fn the_gears_of_show_grid_and_the_experimental_background_open_and_close_their_s
     };
     let (mut menu, dir) = gear_menu(
         "open",
-        r#"{"version":2,"values":{"GridStep1":250,"ShowGrid":true}}"#,
+        r#"{"version":2,"values":{"GridStep1":250,"ShowGrid":true,"ShowTexture":false}}"#,
     );
     let grid = crate::user_settings::index_of("Show Grid").expect("Show Grid") as u16;
     let texture = crate::user_settings::index_of("Show Experimental Background")
