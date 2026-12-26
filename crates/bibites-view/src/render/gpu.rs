@@ -1,3 +1,4 @@
+use super::cell_layers::BACKGROUND_CELLS;
 use super::*;
 
 // ---------------------------------------------------------------------------
@@ -577,8 +578,38 @@ pub(super) fn radio_cells_uncached(
     }
 }
 
-/// The experimental background at a world point: the shader's own program with its grid switched off (`_showGrid` 0, both line alphas 0), cells from
-/// the game's material values. The camera globals are guessed from the program (`cb0[21]` the camera's place, `cb0[25]` the orthographic half sizes).
+/// The material constants of the background program (`UnityPerMaterial` of `Shader Graphs/background`), in the shader's own order, with its grid switched off
+/// (the grid is drawn apart, see [`GRID_FRAGMENT_SHADER`]).
+pub(super) fn background_constants(color: Rgba, cell: Rgba) -> [[f32; 4]; 13] {
+    let unit = |rgba: Rgba| rgba.map(|channel| f32::from(channel) / 255.0);
+    let [s7, s8, s9, s10, s11, s12] = BACKGROUND_CELLS.slots([1.0, 0.0]);
+    [
+        // _Color
+        unit(color),
+        // _LineWidth, _LineWidth2
+        [1.5, 3.0, 0.0, 0.0],
+        // _LineColor, _LineColor2 (clear)
+        [1.0, 1.0, 1.0, 0.0],
+        [1.0, 1.0, 1.0, 0.0],
+        // _LineStep, _LineStep2, _LineFuziness, _showGrid
+        [100.0, 1000.0, 0.1, 0.0],
+        // _LineAlpha, _LineAlpha2
+        [0.0, 0.0, 0.0, 0.0],
+        // _CellColor
+        unit(cell),
+        // the four layers; the last slot ends with _ShowTexture
+        s7,
+        s8,
+        s9,
+        s10,
+        s11,
+        s12,
+    ]
+}
+
+/// The experimental background at a world point: the game's own pixel program with the values of `backgroundMat` ([`background_constants`]). The globals
+/// it reads are, by the shader's names, `_TimeParameters` (`cb0[19]`), `_WorldSpaceCameraPos` (`cb0[21]`) and `unity_OrthoParams` (`cb0[25]`, the half
+/// width and half height of the view in world units).
 pub(super) fn background_cells(
     world: Vec2,
     camera: &Camera,
@@ -586,7 +617,6 @@ pub(super) fn background_cells(
     color: Rgba,
     cell: Rgba,
 ) -> Option<[f32; 4]> {
-    let f = |c: u8| f32::from(c) / 255.0;
     let half = Vec2::new(
         camera.screen.x / camera.zoom * 0.5,
         camera.screen.y / camera.zoom * 0.5,
@@ -599,27 +629,12 @@ pub(super) fn background_cells(
             _ => [0.0; 4],
         })
         .collect();
-    let cb1 = [
-        [f(color[0]), f(color[1]), f(color[2]), f(color[3])],
-        [1.5, 3.0, 0.0, 0.0],
-        [1.0, 1.0, 1.0, 0.0],
-        [1.0, 1.0, 1.0, 0.0],
-        [100.0, 1000.0, 0.1, 0.0],
-        [0.0, 0.0, 0.0, 0.0],
-        [f(cell[0]), f(cell[1]), f(cell[2]), f(cell[3])],
-        [1.49, 1.75, 1.87, 2.0],
-        [0.02, 0.015, 0.01, 0.0075],
-        [0.8, 0.8, 0.8, 0.8],
-        [0.2, 0.2, 0.2, 0.3],
-        [100.0, 200.0, 500.0, 1000.0],
-        [0.1, 0.05, 1.0, 0.0],
-    ];
     crate::internals_shaders::bg_pixel(
         [0.5, 0.5],
         [1.0; 4],
         [world.x, world.y],
         &cb0,
-        &cb1,
+        &background_constants(color, cell),
         &|_| [1.0; 4],
     )
 }
@@ -1251,8 +1266,7 @@ uniform sampler2D hash_b;
 // Camera centre, pixels per world unit, and animated time.
 uniform vec4 bg_cam;
 uniform vec2 bg_size;
-// World bounds and the two material colours.
-uniform vec4 bg_bounds;
+// The two material colours.
 uniform vec4 bg_color;
 uniform vec4 bg_cell;
 
@@ -1284,9 +1298,6 @@ void main() {
     vec2 pixel = uv * bg_size;
     vec2 world = vec2(bg_cam.x + (pixel.x - bg_size.x * 0.5) / bg_cam.z,
                       bg_cam.y - (pixel.y - bg_size.y * 0.5) / bg_cam.z);
-    if (world.x < bg_bounds.x || world.y < bg_bounds.y || world.x >= bg_bounds.z || world.y >= bg_bounds.w) {
-        discard;
-    }
 
     float d0 = cell_distance(world * 0.020, 100.0);
     float d1 = cell_distance(world * 0.015, 200.0);
@@ -1515,7 +1526,6 @@ impl GpuZoneMaterial {
                 uniforms: vec![
                     UniformDesc::new("bg_cam", UniformType::Float4),
                     UniformDesc::new("bg_size", UniformType::Float2),
-                    UniformDesc::new("bg_bounds", UniformType::Float4),
                     UniformDesc::new("bg_color", UniformType::Float4),
                     UniformDesc::new("bg_cell", UniformType::Float4),
                 ],
@@ -1642,14 +1652,7 @@ pub(super) fn draw_zone_disc(camera: &Camera, primitive: Primitive) {
 }
 
 /// Draws the background cells in the window: the program runs at a quarter of the resolution (software) and the picture is stretched.
-pub(super) fn draw_background_cells(
-    camera: &Camera,
-    time: f32,
-    min: Vec2,
-    max: Vec2,
-    color: Rgba,
-    cell: Rgba,
-) {
+pub(super) fn draw_background_cells(camera: &Camera, time: f32, color: Rgba, cell: Rgba) {
     use macroquad::prelude::{DrawTextureParams, FilterMode, Texture2D, WHITE, draw_texture_ex};
     let (w, h) = (
         (camera.screen.x / 4.0).ceil().max(1.0),
@@ -1663,12 +1666,7 @@ pub(super) fn draw_background_cells(
     let mut scene = Scene::new();
     scene.background = [0, 0, 0, 0];
     scene.skin.time = time;
-    scene.push(Primitive::BackgroundCells {
-        min,
-        max,
-        color,
-        cell,
-    });
+    scene.push(Primitive::BackgroundCells { color, cell });
     let image = render_scene(&scene, &mini, w as u32, h as u32, 1, &[]);
     let texture = Texture2D::from_rgba8(w as u16, h as u16, &image.rgba);
     texture.set_filter(FilterMode::Linear);
@@ -1689,8 +1687,6 @@ pub(super) fn draw_background_gpu(
     material: &GpuBackground,
     camera: &Camera,
     time: f32,
-    min: Vec2,
-    max: Vec2,
     color: Rgba,
     cell: Rgba,
 ) {
@@ -1711,9 +1707,6 @@ pub(super) fn draw_background_gpu(
     material
         .material
         .set_uniform("bg_size", [camera.screen.x, camera.screen.y]);
-    material
-        .material
-        .set_uniform("bg_bounds", [min.x, min.y, max.x, max.y]);
     material.material.set_uniform("bg_color", unit(color));
     material.material.set_uniform("bg_cell", unit(cell));
     draw_rectangle(0.0, 0.0, camera.screen.x, camera.screen.y, WHITE);
@@ -2483,16 +2476,11 @@ pub fn draw_scene(
                     draw_zone_disc(camera, *primitive);
                 }
             }
-            Primitive::BackgroundCells {
-                color,
-                cell,
-                min,
-                max,
-            } => {
+            Primitive::BackgroundCells { color, cell } => {
                 if let Some(material) = zone_material.and_then(|gpu| gpu.background.as_ref()) {
-                    draw_background_gpu(material, camera, scene.skin.time, min, max, color, cell);
+                    draw_background_gpu(material, camera, scene.skin.time, color, cell);
                 } else {
-                    draw_background_cells(camera, scene.skin.time, min, max, color, cell);
+                    draw_background_cells(camera, scene.skin.time, color, cell);
                 }
             }
             Primitive::RadioField { center, radius } => {

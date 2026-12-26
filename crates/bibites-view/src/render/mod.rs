@@ -388,13 +388,9 @@ pub enum Primitive {
         /// Fill colour.
         color: Rgba,
     },
-    /// The experimental background's moving cells (`Shader Graphs/background` with `_ShowTexture` on, its own grid off): the game's pixel program over a
-    /// world rectangle, from the background colour toward the texture colour.
+    /// The experimental background's moving cells (`Shader Graphs/background` with `_ShowTexture` on, its own grid off): the game's pixel program over the
+    /// whole view (its sprite is 500000 units wide), from the background colour toward the texture colour.
     BackgroundCells {
-        /// World corners.
-        min: Vec2,
-        /// See `min`.
-        max: Vec2,
         /// `_Color`.
         color: Rgba,
         /// `_CellColor`.
@@ -809,8 +805,6 @@ pub fn build_scene(
         });
         if let Some(cell) = assets.background.texture {
             scene.push(Primitive::BackgroundCells {
-                min: bounds_min,
-                max: bounds_max,
                 color: assets.background.color,
                 cell,
             });
@@ -1848,6 +1842,7 @@ fn capsule_visible(a: Vec2, b: Vec2, radius: f32, view_min: Vec2, view_max: Vec2
     rects_intersect(min, max, view_min, view_max)
 }
 
+mod cell_layers;
 mod gpu;
 mod software;
 
@@ -1860,6 +1855,5 @@ pub use software::*;
 
 #[cfg(test)]
 mod tests;
-
 #[cfg(test)]
 mod zoom_tests;

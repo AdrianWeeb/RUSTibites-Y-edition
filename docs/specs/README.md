@@ -74,6 +74,7 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-063](SPEC-063-SingleMeatPileOnDeath.md) | SingleMeatPileOnDeath | cerrada | — (tester report, issue #9: with corpses off a death leaves 3-5 full meat pellets) |
 | [SPEC-065](SPEC-065-ClicksUnderScreens.md) | ClicksUnderScreens | cerrada | — (user report: a click under an open title-menu screen reaches the title's buttons) |
 | [SPEC-067](SPEC-067-NoCorpsesInSaves.md) | NoCorpsesInSaves | cerrada | — (user report: loading a save brings back hundreds of corpses; the Load card counts them) |
+| [SPEC-068](SPEC-068-ExperimentalBackground.md) | ExperimentalBackground | en curso | — (user report: the experimental background has nothing to do with the original game's; the Red Death bloom had the same fault) |
 
 UI-P1-4 (informes de testers sin reproducir) sigue sin spec propia: SPEC-022 no encontró datos de reproducción; se abre cuando los haya.
 

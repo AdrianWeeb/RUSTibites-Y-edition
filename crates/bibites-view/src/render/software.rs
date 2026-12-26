@@ -540,24 +540,14 @@ impl<'a> Raster<'a> {
                     self.fill_rect_px(x0, y0, x1, y1, paint);
                 });
             }
-            Primitive::BackgroundCells {
-                min,
-                max,
-                color,
-                cell,
-            } => {
-                let (x0, y0, x1, y1) = screen_box(camera, min, max);
-                let (x0, y0) = (x0.max(0), y0.max(0));
-                let (x1, y1) = (
-                    x1.min(i64::from(self.width)),
-                    y1.min(i64::from(self.height)),
-                );
-                // The program is slow and the cells are soft: one evaluation per block of pixels.
-                let block = (self.scale.round() as i64 * 2).max(2);
+            Primitive::BackgroundCells { color, cell } => {
+                let (x1, y1) = (i64::from(self.width), i64::from(self.height));
+                // One evaluation per output pixel, as the bloom below.
+                let block = (self.scale.round() as i64).max(2);
                 let time = self.skin.time;
-                let mut y = y0;
+                let mut y = 0;
                 while y < y1 {
-                    let mut x = x0;
+                    let mut x = 0;
                     while x < x1 {
                         let world = camera.screen_to_world(Vec2::new(
                             x as f32 + block as f32 * 0.5,
