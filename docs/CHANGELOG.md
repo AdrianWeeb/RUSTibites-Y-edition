@@ -2,6 +2,14 @@
 
 Una sección por hito, con sus specs y hashes. Método: `AGENTS.md`.
 
+## SPEC-064 UiScaleAndResolution (closed, 2026-12-26)
+
+User report on the alpha build `feea3ae`: *UI Scale* did nothing in the title menu and distorted the interface in a world, and *Screen Resolution* did nothing. Details in `docs/specs/SPEC-064-UiScaleAndResolution.md`.
+- Both settings apply when they are picked, in the title menu and in a world. Picking a Screen Resolution switches the automatic detection off, so that the pick lasts (`63fecf2`, deviation D35).
+- The pictures of Load Game and New Game stay square and the Save Game panel fills the height of the canvas at any scale (`c041c18`).
+- The Animator tab is as high as the other tabs, the Save Scenario form is centred and answers clicks where it is drawn, and the time panel and the lines of the Load card make room for longer texts (`4334a0e`).
+- Close: `scripts\check.ps1` exit 0.
+
 ## SPEC-068 ExperimentalBackground (closed, 2026-12-26)
 
 User report on the alpha build `feea3ae`: the experimental background had nothing to do with the original game's. Only pixels change. Details in `docs/specs/SPEC-068-ExperimentalBackground.md`.

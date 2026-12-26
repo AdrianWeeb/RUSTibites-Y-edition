@@ -1,6 +1,6 @@
 # SPEC-064 — UiScaleAndResolution
 
-- **Status:** en curso (drafted and approved by the user on 2026-12-26)
+- **Status:** cerrada (drafted and approved by the user on 2026-12-26)
 - **Branch:** `fix/spec-064-ui-scale-and-resolution` (from `develop`)
 - **Item:** — (user report on the alpha build `feea3ae`: UI Scale does nothing in the title menu and distorts the interface in a world; Screen Resolution does nothing)
 
@@ -53,19 +53,26 @@ Synthetic, without `testdata/` or extracted art, written first:
 
 | Stage | Description | Commit |
 |---|---|---|
-| 1 | Settings applied when picked, title menu and Screen Resolution (D1, D2; tests A, B) | — |
-| 2 | Aspect inside layout groups and height of the Save Game panel (D3, D4; tests C, D, H) | — |
-| 3 | Animator tab, Save Scenario and boxes that follow their text (D5, D6, D7; tests E, F, G) | — |
+| 1 | Settings applied when picked, title menu and Screen Resolution (D1, D2; tests A, B) | `63fecf2` |
+| 2 | Aspect inside layout groups and height of the Save Game panel (D3, D4; tests C, D, H) | `c041c18` |
+| 3 | Animator tab, Save Scenario and boxes that follow their text (D5, D6, D7; tests E, F, G) | `4334a0e` |
 
 ## 5. Closing criteria
 
-- [ ] Synthetic tests of section 3 green
-- [ ] `scripts\check.ps1` exit 0
-- [ ] `AGENTS.md` invariants audited
-- [ ] D2 in `docs/DEVIATIONS.md`; `docs/CHANGELOG.md` updated (`docs/PARITY_REMAINING.md` does not apply)
-- [ ] The reported screens looked at in the exported build at UI Scale 0.75
-- [ ] Status `cerrada` and focus rotated in `docs/specs/README.md`
+- [x] Synthetic tests of section 3 green
+- [x] `scripts\check.ps1` exit 0 (on `4334a0e`; only documents changed after it)
+- [x] `AGENTS.md` invariants audited
+- [x] D2 in `docs/DEVIATIONS.md` (D35); `docs/CHANGELOG.md` updated (`docs/PARITY_REMAINING.md` does not apply)
+- [x] The reported screens looked at at UI Scale 0.75 in 1920 x 1057: the title menu's Settings and Load Game and the HUD of a long world in the window of the exported build; Save Game, the Animator tab and Save Scenario in pictures rendered by the same code, not in the window
+- [x] Status `cerrada` in `docs/specs/README.md` (the focus line is left as it was: the user has an uncommitted edit on it)
 
 ## 6. Log
 
 Stage hashes and audit notes.
+
+- 2026-12-26: tests A to G were seen to fail for the stated cause before each change. H is covered by the pinned numbers (`the_layout_is_the_prefabs_at_full_hd`, `nothing_moves_at_the_captures_own_canvas`, `a_time_that_fits_leaves_the_time_panel_where_the_capture_has_it`) and by a comparison of 51 screens, texts and click areas, at 1920 x 1080 and scale 1 before and after: stages 1 and 2 change nothing. That comparison runs without the fonts, whose estimate is wider than the real text, so in stage 3 it moves the time panel; with the real fonts the panel stays where it was.
+- 2026-12-26: `the_gears_of_show_grid_and_...` failed on this machine without any change: it read *Show Texture* from the installed game's own preferences. Its fixture sets the value now (`c735926`).
+- 2026-12-26: a 4K factor in a small window (1920 x 1057, 1366 x 768, 1280 x 720) leaves the interface huge, but the toggle, the list and *Back* can still be reached by scrolling. No limit was added; a test pins it.
+- 2026-12-26: stage 3, D7. A line of the Load card whose texts do not fit takes the room from its flexible label. When there is none left (scale 1.25) the whole line takes a smaller font. The game's texts do the same: the capture holds lines of 25 shrunk to 16.75. The amount was not compared with the game.
+- 2026-12-26: test F runs in a world and in the title's scenario editor, at the three scales and in five more windows. It replaces the test that was skipped without `testdata/`.
+- 2026-12-26: invariants audited: only `crates/bibites-view/src/` changes (one new file, `ui/ui_runtime/live_boxes.rs`, inside its folder), the largest file touched has 3435 lines, and the simulation is untouched.
