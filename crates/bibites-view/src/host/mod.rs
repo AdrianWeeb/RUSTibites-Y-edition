@@ -966,6 +966,8 @@ fn use_game_storage(app: &mut App) {
     // Interactive worlds keep the Save Bibite dialog's two checkboxes in the user settings file.
     app.user_settings_path = Some(user_settings_file());
     app.storage = bibites_io::storage::StoragePaths::default_content();
+    // The lists also show what the other data folder holds (SPEC-066 D3).
+    app.other_data_roots = menu_data_roots().split_off(1);
     // The achievements this port unlocked (the game's own are `GamePrefs`').
     app.achievements = achievements::Achievements::load(&app.storage);
     eprintln!(

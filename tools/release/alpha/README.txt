@@ -13,6 +13,11 @@ START
   Play.bat                      worlds, autosaves and bibites go to the "userdata" folder here (safe, separate from your game;
                                 the Library lists them first, then your game's own bibites).
   Play-with-my-game-saves.bat   uses the original game's own folders so you can load YOUR saves. This is an alpha: copy your saves first.
+  RUSTibites.exe                started directly it saves to the original game's folder, or to "userdata" here when the game has none.
+
+  WHERE YOUR SAVES ARE
+    Load Game and Save Game list the saves of both folders; one that is not in the folder you are saving to says where it is ("in userdata",
+    "in The Bibites"). The Save Game panel shows the folder it writes to, and Load Game's folder button opens the folder of the selected save.
 
 WHAT TO LOOK FOR  (the whole point)
   Run the original game and this one side by side and compare. Anything that looks different or behaves differently is a bug we want:

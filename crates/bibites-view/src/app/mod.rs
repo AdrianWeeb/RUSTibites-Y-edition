@@ -1756,6 +1756,9 @@ pub struct App {
     pub save_as_template: bool,
     /// `UserSettings.FormatBibiteJSON`: the dialog's checkbox starts from it.
     pub format_bibite_json: bool,
+    /// The data folders that are listed but never saved to (SPEC-066 D3): the game's or the port's own, when it is not the one of `storage`. Empty in
+    /// tests and headless runs.
+    pub other_data_roots: Vec<PathBuf>,
     /// Where the dialog writes its two checkboxes back to (the viewer's user settings file); `None`
     /// keeps them in memory (tests, headless runs).
     pub user_settings_path: Option<PathBuf>,

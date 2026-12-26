@@ -104,3 +104,110 @@ fn a_missing_folder_in_use_is_created_and_opened() {
         assert!(menu.status().starts_with("Opened "), "{}", menu.status());
     }
 }
+
+/// An app that saves to `in_use`, with the other folders the window would give it.
+fn app_saving_to(folders: &Folders, in_use: &Path) -> App {
+    let mut app = App::new(
+        LoadedWorld::load(None, 45, 4, 1).expect("fallback world"),
+        Vec2::new(1920.0, 1080.0),
+        None,
+    );
+    app.storage = bibites_io::storage::StoragePaths::new(in_use.to_path_buf());
+    app.user_settings_path = Some(folders.dir.join("settings.json"));
+    app.other_data_roots = data_roots_of(
+        in_use.to_path_buf(),
+        Some(folders.game.clone()).filter(|game| game.is_dir()),
+        folders.local.clone(),
+    )
+    .split_off(1);
+    app
+}
+
+/// The texts the Save Game panel draws at 1920 x 1080.
+fn save_panel_texts(app: &App) -> Vec<String> {
+    let mut frame = ui::UiFrame::new(ui::UiFrame::scaler(1920.0, 1080.0));
+    save_panel::draw(
+        &mut frame,
+        app,
+        &ui::UiAssets::empty(),
+        None,
+        1920.0,
+        1080.0,
+    );
+    frame
+        .draws
+        .into_iter()
+        .filter_map(|draw| match draw {
+            ui::UiDraw::Text { text, .. } => Some(text),
+            _ => None,
+        })
+        .collect()
+}
+
+/// C (D3, D5): Load Game and Save Game hold the same saves, the ones of the other folder say where they are, and the panel says where it saves.
+#[test]
+fn both_lists_hold_the_same_saves_and_say_where_the_others_are() {
+    let folders = Folders::new("c");
+    Folders::fill(&folders.game, "of-the-game.zip");
+    Folders::fill(&folders.local, "of-the-build.zip");
+    for (in_use, own, other, place) in [
+        (&folders.local, "of-the-build", "of-the-game", "in game"),
+        (&folders.game, "of-the-game", "of-the-build", "in userdata"),
+    ] {
+        let mut wanted = vec![
+            (own.to_owned(), None),
+            (other.to_owned(), Some(place.to_owned())),
+        ];
+        wanted.sort();
+        let menu = folders.menu(in_use);
+        let mut load: Vec<_> = (0..menu.save_count())
+            .filter_map(|row| Some((menu.save_row(row)?.0, menu.save_place(row))))
+            .collect();
+        load.sort();
+        assert_eq!(load, wanted);
+        let mut app = app_saving_to(&folders, in_use);
+        app.apply_ui_actions(&[ui::UiAction::Invoke(ui::ControlCommand::OpenSavePanel)]);
+        let mut save: Vec<_> = app
+            .save_panel
+            .as_ref()
+            .expect("the panel")
+            .rows
+            .iter()
+            .map(|row| (row.name.clone(), row.place.clone()))
+            .collect();
+        save.sort();
+        assert_eq!(save, wanted);
+        let texts = save_panel_texts(&app);
+        assert!(texts.iter().any(|text| text == place), "{texts:?}");
+        assert!(
+            texts.iter().any(|text| text.starts_with("Saves to: ")
+                && Path::new(text).ends_with(Path::new("Savefiles"))),
+            "{texts:?}"
+        );
+    }
+}
+
+/// D (D4): saving under the name of a save of the other folder writes to the one in use and leaves the other file's bytes as they were; the delete
+/// button does not reach into the other folder either.
+#[test]
+fn saving_never_writes_to_the_other_folder() {
+    let folders = Folders::new("d");
+    Folders::fill(&folders.game, "same.zip");
+    let other = folders.game.join("Savefiles").join("same.zip");
+    let before = std::fs::read(&other).expect("the other save");
+    let mut app = app_saving_to(&folders, &folders.local);
+    app.apply_ui_actions(&[ui::UiAction::Invoke(ui::ControlCommand::OpenSavePanel)]);
+    app.apply_ui_actions(&[ui::UiAction::SavePanel(save_panel::SaveAction::Row(0))]);
+    let panel = app.save_panel.as_ref().expect("the panel");
+    assert_eq!(panel.name, "same");
+    assert!(
+        !panel.replaces_a_save(),
+        "the folder in use has no such save"
+    );
+    app.apply_ui_actions(&[ui::UiAction::SavePanel(save_panel::SaveAction::Delete)]);
+    assert!(app.confirm_dialog.is_none());
+    assert_eq!(std::fs::read(&other).expect("kept"), before);
+    app.save_named("same");
+    assert!(folders.local.join("Savefiles").join("same.zip").is_file());
+    assert_eq!(std::fs::read(&other).expect("kept"), before);
+}

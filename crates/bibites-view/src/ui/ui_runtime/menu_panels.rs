@@ -491,6 +491,7 @@ pub(super) fn emit_save_list(context: &mut FrameContext<'_>, menu: &crate::menu:
             [x, y, width, row_h],
             name,
             date,
+            menu.save_place(row).as_deref(),
             tint,
         );
         let id = context.next_hit;

@@ -577,6 +577,12 @@ impl MenuState {
         ))
     }
 
+    /// Where row `index` of the Load list is, when it is not in the folder the game saves to (SPEC-066 D3).
+    #[must_use]
+    pub fn save_place(&self, index: usize) -> Option<String> {
+        crate::save_panel::other_folder_place(self.saves.get(index)?, self.data_roots.get(1..)?)
+    }
+
     /// The file of row `index` of the Load list.
     #[must_use]
     pub fn save_path(&self, index: usize) -> Option<PathBuf> {

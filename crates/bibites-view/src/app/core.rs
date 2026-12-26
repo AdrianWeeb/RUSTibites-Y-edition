@@ -105,6 +105,7 @@ impl App {
             scenario_saver: None,
             save_as_template: false,
             format_bibite_json: false,
+            other_data_roots: Vec::new(),
             user_settings_path: None,
             template_names: std::cell::OnceCell::new(),
             reselect: None,

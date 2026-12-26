@@ -10,6 +10,9 @@
 //! the file and selects the row that takes its place (its name goes into the field; with no row left the field keeps its text); the X and Escape
 //! close it.
 //!
+//! Not the game's (SPEC-066, the game has one data folder): the list also holds the saves of the other data folders, each labelled with where it is;
+//! saving only writes to the folder in use and Delete only removes from it; the title's line says which folder that is.
+//!
 //! Geometry, fonts and colours are the prefab's (read with `tools/unity/dump_ui_tree.py`, `dump_ui_components.py`, `dump_fonts.py` and the scratch
 //! `button_colors.py`): a full-screen navy `Background` (5 over the canvas on every side) with a horizontal layout group (padding 50, spacing 50)
 //! of two columns, the list (`gray_panel`, 895 at 1920) and the selected panel (`base_icon`, 885): the widths are the two panels' sprites' minimum sizes
@@ -85,10 +88,13 @@ const FIELD_PX: f32 = 24.0;
 const NAME_PX: f32 = 25.0;
 const DATE_PX: f32 = 20.0;
 const SAVE_PX: f32 = 60.0;
+/// The smallest the destination line gets before its path is cut.
+const PLACE_MIN_PX: f32 = 16.0;
 /// `TMP`'s centre of a line sits this far (in em) under the origin the software text is positioned by.
 const ORIGIN: f32 = 0.585;
 
 const INK: Rgba = [38, 38, 38, 255];
+const PLACE_INK: Rgba = [95, 95, 95, 255];
 const FIELD_INK: Rgba = [50, 50, 50, 255];
 const PLACEHOLDER: Rgba = [50, 50, 50, 128];
 const WHITE: Rgba = [255, 255, 255, 255];
@@ -117,15 +123,26 @@ pub(crate) fn button_tint(enabled: bool, pressed: bool, highlighted: bool) -> Rg
     }
 }
 
+/// The label of a save that is not in the folder the game saves to (SPEC-066 D3): the name of the data folder, among `others`, that holds it.
+#[must_use]
+pub(crate) fn other_folder_place(path: &Path, others: &[PathBuf]) -> Option<String> {
+    others
+        .iter()
+        .find(|root| path.starts_with(root.join("Savefiles")))
+        .and_then(|root| root.file_name())
+        .map(|name| format!("in {}", name.to_string_lossy()))
+}
+
 /// A `SaveItem` row of a list of saves (the Save Game panel's and the Load Game screen's): `base_icon` (multiplier 0.5) in the tint of its button,
 /// the name on the left (Roboto-Bold 25, shrunk to the room the 200 wide date, the paddings of 15 and the spacing of 10 leave) and the date on
-/// the right (Roboto-Bold 20).
+/// the right (Roboto-Bold 20). `place` ([`other_folder_place`]) goes in grey left of the date's 200.
 pub(crate) fn draw_row(
     frame: &mut UiFrame,
     d: &Drawer<'_>,
     rect: [f32; 4],
     name: &str,
     date: &str,
+    place: Option<&str>,
     tint: Rgba,
 ) {
     let s = d.s;
@@ -141,7 +158,22 @@ pub(crate) fn draw_row(
             role: FontRole::Bold,
         });
     };
-    let room = rect[2] - 30.0 - 10.0 - 200.0;
+    let mut room = rect[2] - 30.0 - 10.0 - 200.0;
+    if let Some(place) = place {
+        let place_w = d.measure(place, DATE_PX * s, true) / s;
+        frame.draws.push(UiDraw::Text {
+            font: Some("Roboto-Bold SDF NoOutline".to_owned()),
+            text: place.to_owned(),
+            pos: d.at(
+                rect[0] + rect[2] - 15.0 - 200.0 - place_w,
+                mid - DATE_PX * ORIGIN,
+            ),
+            px: DATE_PX * s,
+            color: PLACE_INK,
+            role: FontRole::Bold,
+        });
+        room -= place_w + 10.0;
+    }
     let size = d.fitted(name, NAME_PX * s, true, room * s) / s;
     text(frame, name, rect[0] + 15.0, size);
     let date_w = d.measure(date, DATE_PX * s, true) / s;
@@ -174,6 +206,8 @@ pub struct SaveRow {
     pub name: String,
     /// `FileInfo.LastWriteTime.ToString("dd/MM/yyyy HH:mm")`.
     pub date: String,
+    /// Where the save is, when it is not in the folder the game saves to (SPEC-066 D3).
+    pub place: Option<String>,
 }
 
 /// The open panel.
@@ -219,12 +253,26 @@ pub struct SavePanel {
     pub preview_png: Option<Vec<u8>>,
     /// `Savefiles/`.
     dir: PathBuf,
+    /// `dir` as an absolute path: the line that says where the panel saves (SPEC-066 D5).
+    destination: String,
 }
 
-/// `Savefiles/` of the app's storage and its rows.
+/// The rows of `Savefiles/` of the app's storage and of the other data folders, newest first (SPEC-066 D3).
 fn read_rows(app: &App) -> Vec<SaveRow> {
-    bibites_io::storage::list_saves(&app.storage, false)
-        .unwrap_or_default()
+    let others = app
+        .other_data_roots
+        .iter()
+        .map(bibites_io::storage::StoragePaths::new);
+    let mut files: Vec<_> = std::iter::once(app.storage.clone())
+        .chain(others)
+        .flat_map(|paths| bibites_io::storage::list_saves(&paths, false).unwrap_or_default())
+        .collect();
+    files.sort_by(|a, b| {
+        b.modified
+            .cmp(&a.modified)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    files
         .into_iter()
         .map(|file| SaveRow {
             name: file
@@ -237,6 +285,7 @@ fn read_rows(app: &App) -> Vec<SaveRow> {
                 .modified
                 .map(crate::menu::format_save_date)
                 .unwrap_or_default(),
+            place: other_folder_place(&file.path, &app.other_data_roots),
             path: file.path,
         })
         .collect()
@@ -293,7 +342,22 @@ impl SavePanel {
                 })
             }),
             dir: app.storage.saves_dir(),
+            destination: {
+                let dir = app.storage.saves_dir();
+                std::path::absolute(&dir)
+                    .unwrap_or(dir)
+                    .display()
+                    .to_string()
+            },
         }
+    }
+
+    /// Whether Delete has a file it may remove: a row of another data folder only gives its name (SPEC-066 D4).
+    #[must_use]
+    pub fn can_delete(&self) -> bool {
+        self.selected
+            .and_then(|row| self.rows.get(row))
+            .is_none_or(|row| row.place.is_none())
     }
 
     /// `containsABadCharacter.IsMatch(saveName.text)`.
@@ -676,7 +740,8 @@ impl App {
     pub(crate) fn open_save_panel(&mut self) {
         let panel = SavePanel::open(self);
         // `SaveGamePanel.FillList`: a save that cannot be read raises the "Corrupted Save" error popup.
-        for row in &panel.rows {
+        // The other folder's saves are only listed here (the Load screen checks them), and reading them all would hold the click.
+        for row in panel.rows.iter().filter(|row| row.place.is_none()) {
             // A save that has not changed since it was last read keeps its verdict (a 700 MB one takes a second to open).
             if let Some(reason) = crate::menu::checked_save_problem(&row.path) {
                 self.error_popups.push((
@@ -750,6 +815,7 @@ impl App {
         let Some(path) = self
             .save_panel
             .as_ref()
+            .filter(|panel| panel.can_delete())
             .and_then(|panel| panel.rows.get(panel.selected?))
             .map(|row| row.path.clone())
         else {
@@ -1085,6 +1151,7 @@ pub fn draw(
             rect,
             &row.name,
             &row.date,
+            row.place.as_deref(),
             state_tint(rect, true, selected),
         );
         // Only the part inside the view takes the pointer.
@@ -1110,7 +1177,7 @@ pub fn draw(
     // --- The selected panel --------------------------------------------------------------------------------------------------------------
     d.slice(frame, "base_icon", 5.0, 4.0, layout.selected, WHITE);
     // The delete button: `base_icon` (multiplier 0.65) with a red `exit_icon`.
-    let delete_enabled = true;
+    let delete_enabled = panel.can_delete();
     d.slice(
         frame,
         "base_icon",
@@ -1147,6 +1214,25 @@ pub fn draw(
         layout.title[1] + line30 / 2.0,
         TITLE_PX,
         INK,
+    );
+    // SPEC-066 D5: where the save goes, right of the title; a long path loses its first folders.
+    let room = layout.title[2] - wide("New Save", TITLE_PX, true) - 30.0;
+    let mut shown = format!("Saves to: {}", panel.destination);
+    let mut rest = panel.destination.as_str();
+    while wide(&shown, PLACE_MIN_PX, true) > room
+        && let Some((_, tail)) = rest.split_once(std::path::MAIN_SEPARATOR)
+    {
+        rest = tail;
+        shown = format!("Saves to: ...{}{rest}", std::path::MAIN_SEPARATOR);
+    }
+    let size = d.fitted(&shown, DATE_PX * s, true, room * s) / s;
+    bold(
+        frame,
+        &shown,
+        layout.title[0] + layout.title[2] - wide(&shown, size, true),
+        layout.title[1] + line30 / 2.0,
+        size,
+        PLACE_INK,
     );
     draw_input(
         frame,
@@ -1437,6 +1523,7 @@ mod tests {
                     path: PathBuf::from(format!("{name}.zip")),
                     name: name.to_owned(),
                     date: "01/01/2026 10:00".to_owned(),
+                    place: None,
                 })
                 .collect(),
             selected: None,
@@ -1452,6 +1539,7 @@ mod tests {
             preview: None,
             preview_png: None,
             dir: PathBuf::from("no-such-folder"),
+            destination: String::new(),
         }
     }
 
@@ -1580,6 +1668,7 @@ mod tests {
                 path: PathBuf::from(format!("{index}.zip")),
                 name: index.to_string(),
                 date: String::new(),
+                place: None,
             })
             .collect();
         panel.scroll = 500.0;
@@ -1640,6 +1729,7 @@ mod tests {
                 path: PathBuf::from(format!("{index}.zip")),
                 name: index.to_string(),
                 date: String::new(),
+                place: None,
             })
             .collect();
         // 40 rows: 15 + 2195 + 50 = 2260 in a view 930 high.
@@ -1698,6 +1788,7 @@ mod tests {
                 path: PathBuf::from(format!("{index}.zip")),
                 name: index.to_string(),
                 date: String::new(),
+                place: None,
             })
             .collect();
         assert_eq!(panel.content_height(), 1160.0);
@@ -1724,6 +1815,7 @@ mod tests {
                 path: PathBuf::from(format!("{index}.zip")),
                 name: index.to_string(),
                 date: String::new(),
+                place: None,
             })
             .collect();
         assert!(panel.has_scrollbar(VIEW_H));
@@ -1985,6 +2077,7 @@ mod tests {
                 path: PathBuf::from(format!("{index}.zip")),
                 name: index.to_string(),
                 date: String::new(),
+                place: None,
             })
             .collect();
         let scale = UiFrame::scaler(1280.0, 720.0);
@@ -2052,6 +2145,7 @@ mod tests {
                     path: PathBuf::from(format!("{index}.zip")),
                     name: index.to_string(),
                     date: String::new(),
+                    place: None,
                 })
                 .collect();
             crate::ui::set_ui_scale_settings(true, 1.0, scale);
