@@ -370,6 +370,9 @@ fn resume_spawner_of_loaded_world(world: &mut World, storage: &bibites_io::stora
 fn load_save(path: &Path, seed: u64) -> Result<LoadedWorld, String> {
     let mut contents =
         bibites_io::load_world_contents(path, None).map_err(|error| error.to_string())?;
+    contents
+        .corpses_to_meat()
+        .map_err(|error| error.to_string())?;
     contents.seed = seed;
     let label = format!("save {} ({})", contents.scene.name, contents.scene.version);
     let spawned = contents.bibites.len();
@@ -2226,6 +2229,8 @@ mod tools_hud;
 // Tests
 // ---------------------------------------------------------------------------
 
+#[cfg(test)]
+mod corpse_save_tests;
 #[cfg(test)]
 pub(crate) mod slider_hold_tests;
 #[cfg(test)]

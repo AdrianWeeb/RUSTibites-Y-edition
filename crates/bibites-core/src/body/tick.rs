@@ -1520,9 +1520,7 @@ impl BibiteStore {
         let Some(record) = self.get_mut(id) else {
             return;
         };
-        let extra = record.egg_layer.progress * record.egg_layer.egg_energy
-            + record.fat.amount * ctx.settings.materials.fat.energy_density;
-        let energy = record.body.corpse_meat_energy(extra);
+        let energy = corpse_burst_energy(record, ctx.settings);
         let pos = record.pos;
         let radius = record.body.geometry.body_length / 2.0;
         let min_size = ctx.settings.scenario.min_pellet_size;
@@ -1660,9 +1658,7 @@ impl BibiteStore {
         let Some(target) = self.get(id) else {
             return false;
         };
-        let extra = target.egg_layer.progress * target.egg_layer.egg_energy
-            + target.fat.amount * settings.materials.fat.energy_density;
-        let energy = target.body.corpse_meat_energy(extra);
+        let energy = corpse_burst_energy(target, settings);
         let radius = target.body.geometry.body_length / 2.0;
         let _ = pellets.spawn_meat_pile_with_radius(
             target.pos,
@@ -1959,6 +1955,28 @@ impl BibiteStore {
             record.mouth.n_in_mouth = 0;
         }
     }
+}
+
+/// Energy of the meat pile a corpse leaves when it bursts: its body, its unlaid egg and its fat.
+fn corpse_burst_energy(record: &BibiteRecord, settings: &SimSettings) -> f32 {
+    let extra = record.egg_layer.progress * record.egg_layer.egg_energy
+        + record.fat.amount * settings.materials.fat.energy_density;
+    record.body.corpse_meat_energy(extra)
+}
+
+/// What a corpse leaves when it bursts (one meat pellet and one stomach spill, see [`BibiteStore::explode_corpse`]), put at its place without
+/// jitter or random numbers. The corpse itself is not touched.
+pub(crate) fn leave_remains(
+    corpse: &BibiteRecord,
+    pellets: &mut PelletStore,
+    settings: &SimSettings,
+) {
+    let _ = pellets.spawn_meat_pile_at(
+        corpse.pos,
+        corpse_burst_energy(corpse, settings),
+        settings.scenario.min_pellet_size,
+    );
+    spill_stomach(corpse, pellets, settings);
 }
 
 /// A body whose size, health bar or energy is not a number (a negative growth with a fractional exponent is a NaN size; the game kills a bibite whose

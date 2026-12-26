@@ -1463,9 +1463,7 @@ impl PelletStore {
         rng: &mut Rng,
         min_pellet_size: f32,
     ) -> Option<PelletId> {
-        if !total_energy.is_finite()
-            || total_energy < self.materials.meat.energy_density * min_pellet_size
-        {
+        if !self.meat_pile_is_big_enough(total_energy, min_pellet_size) {
             return None;
         }
         let jitter = radius * MEAT_PILE_RADIUS_FACTOR;
@@ -1475,6 +1473,24 @@ impl PelletStore {
                 rng.f32_range(-jitter, jitter),
             );
         self.spawn_with_energy(MaterialKind::Meat, total_energy, spawn_pos)
+    }
+
+    /// [`Self::spawn_meat_pile_with_radius`] exactly at `pos`: no jitter and no random numbers.
+    pub fn spawn_meat_pile_at(
+        &mut self,
+        pos: Vec2,
+        total_energy: f32,
+        min_pellet_size: f32,
+    ) -> Option<PelletId> {
+        if !self.meat_pile_is_big_enough(total_energy, min_pellet_size) {
+            return None;
+        }
+        self.spawn_with_energy(MaterialKind::Meat, total_energy, pos)
+    }
+
+    fn meat_pile_is_big_enough(&self, total_energy: f32, min_pellet_size: f32) -> bool {
+        total_energy.is_finite()
+            && total_energy >= self.materials.meat.energy_density * min_pellet_size
     }
 
     /// Registers a pellet with the decay processor, resetting its fresh timer

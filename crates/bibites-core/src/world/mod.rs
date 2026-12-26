@@ -941,13 +941,7 @@ impl World {
             .set_fill(settings.scenario.red_death_fill);
 
         // Material table from settings (spec §7: settings overrides defaults).
-        let mut materials = MaterialTable::default();
-        for kind in settings::MaterialKind::ALL {
-            let runtime_kind = material_kind_from_settings(kind);
-            *materials.get_mut(runtime_kind) =
-                material_properties_from_settings(settings.materials.get(kind));
-        }
-        *world.pellets.materials_mut() = materials;
+        *world.pellets.materials_mut() = material_table_from_settings(&settings);
         world.pellets.recompute_counts();
 
         // Zones: explicit first, then generated groups.

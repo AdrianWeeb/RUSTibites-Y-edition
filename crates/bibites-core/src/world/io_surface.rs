@@ -237,6 +237,98 @@ impl WorldContents {
         }
         all
     }
+
+    /// Whether any of the bibites is a corpse.
+    #[must_use]
+    pub fn has_corpses(&self) -> bool {
+        self.bibites.iter().any(|bibite| bibite.dead)
+    }
+
+    /// Replaces every corpse with the meat it was going to leave: one meat pellet and one spill of its stomach, at its place, under the rules
+    /// of a burst (the minimum pellet size included) and without random numbers. The parent links to a corpse are dropped. The viewer's saves
+    /// and loads go through here (deviation D34); the command line and the checkpoints keep the corpses.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a corpse no world could be built with (an invalid saved size).
+    pub fn corpses_to_meat(&mut self) -> Result<()> {
+        if !self.has_corpses() {
+            return Ok(());
+        }
+        let mut bodies = crate::body::BibiteStore::with_settings(self.settings.clone());
+        let mut remains = PelletStore::new();
+        *remains.materials_mut() = material_table_from_settings(&self.settings);
+        // The place of each bibite in the list without the corpses.
+        let mut slots: Vec<Option<u32>> = Vec::with_capacity(self.bibites.len());
+        let mut living = Vec::new();
+        for mut save in std::mem::take(&mut self.bibites) {
+            if !save.dead {
+                slots.push(Some(living.len() as u32));
+                living.push(save);
+                continue;
+            }
+            slots.push(None);
+            save.genome.cap();
+            let id = bodies.spawn_loaded(save)?;
+            if let Some(corpse) = bodies.get(id) {
+                crate::body::leave_remains(corpse, &mut remains, &self.settings);
+            }
+            bodies.remove(id);
+        }
+        self.bibites = living;
+        self.pellets.extend(
+            remains
+                .ids()
+                .filter_map(|id| pellet_record(&remains, id, None)),
+        );
+
+        // `SaveSystem.LoadWorld`: the second parent is only looked up when the first was found.
+        let moved = |links: &[Option<u32>; 2]| -> [Option<u32>; 2] {
+            let find = |slot: Option<u32>| slot.and_then(|slot| *slots.get(slot as usize)?);
+            let first = find(links[0]);
+            [first, first.and_then(|_| find(links[1]))]
+        };
+        if self.bibite_parents.len() == slots.len() {
+            self.bibite_parents = self
+                .bibite_parents
+                .iter()
+                .zip(&slots)
+                .filter(|(_, slot)| slot.is_some())
+                .map(|(links, _)| moved(links))
+                .collect();
+        }
+        for links in &mut self.egg_parents {
+            *links = moved(links);
+        }
+        Ok(())
+    }
+}
+
+/// The saved state of a pellet; `owner_zone` is the index of its zone in the saved list.
+fn pellet_record(
+    pellets: &PelletStore,
+    id: PelletId,
+    owner_zone: Option<u32>,
+) -> Option<PelletRecord> {
+    let view = pellets.get(id)?;
+    let fresh_time_remaining = if pellets.is_decaying(id) {
+        pellets.fresh_time_remaining(id)
+    } else {
+        None
+    };
+    let pose = pellets.pose(id).unwrap_or_default();
+    Some(PelletRecord {
+        material: view.material,
+        amount: view.amount,
+        pos: view.pos,
+        velocity: pose.velocity,
+        rotation: pose.rotation,
+        angular_velocity: pose.angular_velocity,
+        owner_zone,
+        held: view.held,
+        fresh_time_remaining,
+        rot_amount: pellets.rot_amount(id).unwrap_or(0.0),
+    })
 }
 
 /// Plain-data scenario content handed from `bibites-io` to [`World::new`].
@@ -418,6 +510,16 @@ pub(super) fn material_properties_from_settings(
         fresh_time: material.fresh_time,
         decay_rate: material.decay_rate,
     }
+}
+
+/// The material table of the pellets of a world with these settings.
+pub(super) fn material_table_from_settings(settings: &SimSettings) -> MaterialTable {
+    let mut materials = MaterialTable::default();
+    for kind in settings::MaterialKind::ALL {
+        *materials.get_mut(material_kind_from_settings(kind)) =
+            material_properties_from_settings(settings.materials.get(kind));
+    }
+    materials
 }
 
 /// Converts settings material kinds into runtime pellet material kinds.
@@ -859,24 +961,7 @@ impl World {
                 .zone
                 .and_then(|zone| self.zones.index_of(zone))
                 .map(|index| index as u32);
-            let fresh_time_remaining = if self.pellets.is_decaying(id) {
-                self.pellets.fresh_time_remaining(id)
-            } else {
-                None
-            };
-            let pose = self.pellets.pose(id).unwrap_or_default();
-            pellets.push(PelletRecord {
-                material: view.material,
-                amount: view.amount,
-                pos: view.pos,
-                velocity: pose.velocity,
-                rotation: pose.rotation,
-                angular_velocity: pose.angular_velocity,
-                owner_zone,
-                held: view.held,
-                fresh_time_remaining,
-                rot_amount: self.pellets.rot_amount(id).unwrap_or(0.0),
-            });
+            pellets.extend(pellet_record(&self.pellets, id, owner_zone));
         }
         let mut pheromones = Vec::new();
         for id in self.pheromones.ids() {

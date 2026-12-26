@@ -15,6 +15,7 @@
 //! lists what this port saves; the port's private files (user settings, challenge
 //! progress, thumbnail cache) stay in the separate *state* folder either way.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -557,10 +558,23 @@ pub fn cleanup_autosaves_limited(
     Ok(removed)
 }
 
+/// The contents with each corpse turned into its meat; copied only when there is one.
+fn without_corpses(contents: &WorldContents) -> Result<Cow<'_, WorldContents>> {
+    if !contents.has_corpses() {
+        return Ok(Cow::Borrowed(contents));
+    }
+    let mut contents = contents.clone();
+    contents.corpses_to_meat()?;
+    Ok(Cow::Owned(contents))
+}
+
 /// High-level viewer storage facade: maps UI actions (save-as, load, quick
 /// save/load, list refresh, import/export) to io storage and save APIs. The
 /// caller owns the `World`; pass `world.to_contents()` to save and
 /// `World::from_contents(contents)` after loading.
+///
+/// No save it writes or loads holds a corpse, only the meat each one was going to leave
+/// (`WorldContents::corpses_to_meat`, deviation D34).
 #[derive(Debug, Clone)]
 pub struct SaveBrowser {
     /// Directory layout used by the viewer.
@@ -588,6 +602,7 @@ impl SaveBrowser {
         if destination.exists() && !overwrite {
             return Err(Error::invalid_data("save already exists"));
         }
+        let contents = &*without_corpses(contents)?;
         let mut bundle = crate::world::save_bundle_from_contents(contents, None)?;
         bundle.templates = self.bundled_templates(contents);
         crate::write_save_bundle(&bundle, &destination)?;
@@ -674,7 +689,9 @@ impl SaveBrowser {
 
     /// Load a save by path into world contents (load panel / quick load).
     pub fn load_world(&self, path: impl AsRef<Path>) -> Result<WorldContents> {
-        load_world_contents(path, None)
+        let mut contents = load_world_contents(path, None)?;
+        contents.corpses_to_meat()?;
+        Ok(contents)
     }
 
     /// Quick save to `Savefiles/quick.zip` (always overwrites).
@@ -1079,7 +1096,7 @@ impl SaveBrowser {
         self.paths.ensure_layout()?;
         let name = autosave_file_name(timestamp)?;
         let destination = self.paths.autosaves_dir().join(name);
-        save_world_contents(&destination, contents)?;
+        save_world_contents(&destination, &*without_corpses(contents)?)?;
         if schedule.max_files > 0 {
             cleanup_autosaves_limited(
                 &self.paths,
