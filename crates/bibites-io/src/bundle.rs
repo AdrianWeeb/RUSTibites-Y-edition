@@ -275,7 +275,7 @@ fn read_entry_bytes(
     Ok(None)
 }
 
-fn entry_names(archive: &mut ZipArchive<std::fs::File>) -> Result<Vec<String>> {
+fn entry_names<R: Read + std::io::Seek>(archive: &mut ZipArchive<R>) -> Result<Vec<String>> {
     let mut names = Vec::with_capacity(archive.len());
     for index in 0..archive.len() {
         let entry = archive
@@ -286,7 +286,10 @@ fn entry_names(archive: &mut ZipArchive<std::fs::File>) -> Result<Vec<String>> {
     Ok(names)
 }
 
-fn read_entry(archive: &mut ZipArchive<std::fs::File>, index: usize) -> Result<Vec<u8>> {
+fn read_entry<R: Read + std::io::Seek>(
+    archive: &mut ZipArchive<R>,
+    index: usize,
+) -> Result<Vec<u8>> {
     let mut entry = archive
         .by_index(index)
         .map_err(|error| Error::invalid_data(format!("zip entry error: {error}")))?;
@@ -930,6 +933,77 @@ fn has_a_null_position(bytes: &[u8]) -> bool {
     const NEEDLE: &[u8] = b"\"position\":[null";
     let head = &bytes[..bytes.len().min(256)];
     head.windows(NEEDLE.len()).any(|window| window == NEEDLE)
+}
+
+/// Living bibites plus eggs of a save, counted from its entries as the loader takes them (the entries it leaves out for a null position do not
+/// count). `None` when an entry cannot be read. Only the `dead` flag of each bibite is parsed, on several threads: a crowded save holds thousands
+/// of entries and the Load screen waits for the number.
+pub(crate) fn count_living_and_eggs(path: &Path) -> Option<u64> {
+    /// Entries worth a thread of their own.
+    const ENTRIES_PER_THREAD: usize = 64;
+    const MAX_THREADS: usize = 8;
+
+    let file = std::fs::read(path).ok()?;
+    let mut archive = ZipArchive::new(std::io::Cursor::new(file.as_slice())).ok()?;
+    let entries: Vec<(usize, bool)> = entry_names(&mut archive)
+        .ok()?
+        .iter()
+        .enumerate()
+        .filter_map(|(index, name)| {
+            let name = name.to_ascii_lowercase();
+            let egg = name.starts_with("eggs/");
+            (egg || name.starts_with("bibites/") || name.starts_with("bibytes/"))
+                .then_some((index, egg))
+        })
+        .collect();
+    let threads = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(MAX_THREADS)
+        .min(entries.len().div_ceil(ENTRIES_PER_THREAD))
+        .max(1);
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = entries
+            .chunks(entries.len().div_ceil(threads).max(1))
+            .map(|entries| {
+                let mut archive = archive.clone();
+                scope.spawn(move || {
+                    let mut count = 0;
+                    for (index, egg) in entries {
+                        let bytes = read_entry(&mut archive, *index).ok()?;
+                        count += u64::from(counts_as_living(&bytes, *egg)?);
+                    }
+                    Some(count)
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .map(|worker| worker.join().ok().flatten())
+            .sum()
+    })
+}
+
+/// Whether an entry of a save is an egg or a living bibite the loader takes; `None` when it is not a bibite's JSON.
+fn counts_as_living(bytes: &[u8], egg: bool) -> Option<bool> {
+    #[derive(serde::Deserialize)]
+    struct Entity {
+        #[serde(default)]
+        body: Body,
+    }
+    #[derive(Default, serde::Deserialize)]
+    struct Body {
+        #[serde(default)]
+        dead: bool,
+    }
+    if has_a_null_position(bytes) {
+        return Some(false);
+    }
+    if egg {
+        return Some(true);
+    }
+    let json = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    let entity: Entity = serde_json::from_slice(json).ok()?;
+    Some(!entity.body.dead)
 }
 
 /// Whether the numbers a world needs of a loaded bibite are numbers (see the loader's loop).

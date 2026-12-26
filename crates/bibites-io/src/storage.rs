@@ -896,7 +896,8 @@ pub struct SaveCard {
     pub version: Option<String>,
     /// Simulated seconds.
     pub sim_time: f64,
-    /// `scene.nBibites` (`None` shows `?`).
+    /// Living bibites plus eggs, counted from the save's entries (`None` shows `?`). Not `scene.nBibites`: builds before SPEC-030 stored the
+    /// corpses in it.
     pub n_bibites: Option<u64>,
     /// `scene.nPellets`.
     pub n_pellets: u64,
@@ -982,11 +983,11 @@ pub fn read_save_card(path: &Path) -> SaveCard {
             .get("simulatedTime")
             .and_then(serde_json::Value::as_f64)
             .unwrap_or(0.0);
-        card.n_bibites = scene.get("nBibites").and_then(serde_json::Value::as_u64);
         card.n_pellets = scene
             .get("nPellets")
             .and_then(serde_json::Value::as_u64)
             .unwrap_or(0);
+        card.n_bibites = Some(0);
     }
     if let Some(settings) = read_json("settings.bb8settings") {
         let size = settings.get("SimulationSize").or_else(|| {
@@ -1004,6 +1005,9 @@ pub fn read_save_card(path: &Path) -> SaveCard {
         if std::io::Read::read_to_end(&mut entry, &mut bytes).is_ok() {
             card.preview_png = Some(bytes);
         }
+    }
+    if card.n_bibites.is_some() {
+        card.n_bibites = crate::bundle::count_living_and_eggs(path);
     }
     card
 }

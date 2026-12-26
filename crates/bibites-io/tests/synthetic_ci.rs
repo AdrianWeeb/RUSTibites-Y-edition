@@ -343,3 +343,32 @@ fn save_world_contents_stamps_present_version_so_brains_reload_unchanged() {
     assert_eq!(actual, expected, "brains must survive the round trip");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Test D of SPEC-067 (D4): the Load card counts the living bibites and the eggs of the save's own entries, whatever `nBibites` says (builds
+/// before SPEC-030 stored the corpses in it).
+#[test]
+fn the_load_card_counts_the_living_and_the_eggs_and_not_the_stored_number() {
+    use bibites_io::storage::read_save_card;
+
+    let mut contents = load_world_contents(fixtures_dir().join("bundles/save_min.zip"), None)
+        .expect("load save_min.zip");
+    let bibite = contents.bibites[0].clone();
+    contents.bibites = (0..122)
+        .map(|index| {
+            let mut bibite = bibite.clone();
+            bibite.dead = index % 5 == 0 && index < 115;
+            bibite
+        })
+        .collect();
+    let egg = contents.eggs[0].clone();
+    let dir = scratch_dir("load_card_count");
+    for eggs in [0, 2] {
+        contents.eggs = vec![egg.clone(); eggs];
+        let mut bundle = bibites_io::save_bundle_from_contents(&contents, None).expect("bundle");
+        bundle.scene["nBibites"] = 122.into();
+        let path = dir.join(format!("old_{eggs}.zip"));
+        bibites_io::write_save_bundle(&bundle, &path).expect("write");
+        assert_eq!(read_save_card(&path).n_bibites, Some(99 + eggs as u64));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
