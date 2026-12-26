@@ -1952,8 +1952,9 @@ impl BibiteStore {
                 .sort_unstable_by_key(|frame| (frame.0, frame.1));
         }
         // The step timed its own stages; the bridge's second half starts here.
-        let mut sub = std::time::Instant::now();
+        // The stage's clock starts before its parts' (`sub`), so that they never add up to more than it.
         lap = std::time::Instant::now();
+        let mut sub = lap;
         let pellet_end = bibite_count + pellet_ids.len();
         #[cfg(test)]
         let reference = (self.dense.len() <= 300).then(|| {
