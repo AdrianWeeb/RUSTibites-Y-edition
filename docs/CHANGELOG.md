@@ -2,6 +2,13 @@
 
 Una sección por hito, con sus specs y hashes. Método: `AGENTS.md`.
 
+## SPEC-067 NoCorpsesInSaves (closed, 2026-12-26)
+
+User report on the alpha build `feea3ae`: loading a world of about 100 bibites brought back hundreds of corpses. Details in `docs/specs/SPEC-067-NoCorpsesInSaves.md`.
+- The viewer's saves and loads hold no corpse: each one becomes the meat pellet and the stomach spill it was going to leave (`a5a253e`, deviation D34). A world that is saved and loaded is no longer identical to one that kept running. The running world, the command line and the checkpoints keep their corpses. The three crowded saves of the report shrink to a third when saved again.
+- The Load card counts the living bibites and eggs of the file itself, not the number stored in it (`9fc1bf9`).
+- Close: `scripts\check.ps1` exit 0.
+
 ## SPEC-063 SingleMeatPileOnDeath (closed, 2026-12-26)
 
 Tester report (issue #9): with corpses off, a dead bibite left 3 to 5 full meat pellets. RUSTibites copied a bug of the original game on purpose; it no longer does (deviation D33). Details in `docs/specs/SPEC-063-SingleMeatPileOnDeath.md`.

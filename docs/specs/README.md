@@ -73,6 +73,7 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-061](SPEC-061-SimulationPagePerformanceOptions.md) | SimulationPagePerformanceOptions | borrador | — (user request: performance options on the Simulation page, off by default, applied after a restart) |
 | [SPEC-063](SPEC-063-SingleMeatPileOnDeath.md) | SingleMeatPileOnDeath | cerrada | — (tester report, issue #9: with corpses off a death leaves 3-5 full meat pellets) |
 | [SPEC-065](SPEC-065-ClicksUnderScreens.md) | ClicksUnderScreens | cerrada | — (user report: a click under an open title-menu screen reaches the title's buttons) |
+| [SPEC-067](SPEC-067-NoCorpsesInSaves.md) | NoCorpsesInSaves | cerrada | — (user report: loading a save brings back hundreds of corpses; the Load card counts them) |
 
 UI-P1-4 (informes de testers sin reproducir) sigue sin spec propia: SPEC-022 no encontró datos de reproducción; se abre cuando los haya.
 
