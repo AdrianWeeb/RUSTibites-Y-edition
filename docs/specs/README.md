@@ -70,7 +70,7 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-058](SPEC-058-BlindVision.md) | BlindVision | cerrada | — (tester report: some bibites see nothing in their field of view; ghost spatial-hash entries fill the 128-slot vision buffer) |
 | [SPEC-059](SPEC-059-SleepingCorpseBridgeWalk.md) | SleepingCorpseBridgeWalk | cerrada | — (user report: low TPS in crowded worlds; sleeping corpses still walk the physics bridge arrays) |
 | [SPEC-060](SPEC-060-RestingCorpseTurnCost.md) | RestingCorpseTurnCost | cerrada | — (user report: low TPS in crowded worlds; per-corpse turn, hash refresh and summaries of resting corpses) |
-| [SPEC-061](SPEC-061-SimulationPagePerformanceOptions.md) | SimulationPagePerformanceOptions | borrador | — (user request: performance options on the Simulation page, off by default, applied after a restart) |
+| [SPEC-061](SPEC-061-SimulationPagePerformanceOptions.md) | SimulationPagePerformanceOptions | en curso | — (user request: performance options on the Simulation page, off by default, applied after a restart) |
 | [SPEC-063](SPEC-063-SingleMeatPileOnDeath.md) | SingleMeatPileOnDeath | cerrada | — (tester report, issue #9: with corpses off a death leaves 3-5 full meat pellets) |
 | [SPEC-064](SPEC-064-UiScaleAndResolution.md) | UiScaleAndResolution | cerrada | — (user report: UI Scale and Screen Resolution do nothing in the title menu, and panels lose their proportions at other scales) |
 | [SPEC-065](SPEC-065-ClicksUnderScreens.md) | ClicksUnderScreens | cerrada | — (user report: a click under an open title-menu screen reaches the title's buttons) |

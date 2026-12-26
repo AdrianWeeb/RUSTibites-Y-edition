@@ -1,6 +1,6 @@
 # SPEC-061 — SimulationPagePerformanceOptions
 
-- **Status:** borrador (drafted 2026-12-21 at the user's request; not approved)
+- **Status:** en curso (drafted 2026-12-21, approved by the user 2026-12-26)
 - **Branch:** `feat/spec-061-simulation-page-performance-options` (from `develop`)
 - **Item:** — (user request: options on the Simulation page to get the most out of drawing and ticks per second, off by default, applied when the game restarts)
 
