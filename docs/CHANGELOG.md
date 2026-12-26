@@ -2,6 +2,12 @@
 
 Una sección por hito, con sus specs y hashes. Método: `AGENTS.md`.
 
+## SPEC-063 SingleMeatPileOnDeath (closed, 2026-12-26)
+
+Tester report (issue #9): with corpses off, a dead bibite left 3 to 5 full meat pellets. RUSTibites copied a bug of the original game on purpose; it no longer does (deviation D33). Details in `docs/specs/SPEC-063-SingleMeatPileOnDeath.md`.
+- A death with corpses off leaves one meat pellet and one stomach spill, whatever killed the bibite (`aa8f8fd`). Worlds with corpses off hold less meat than before and evolve differently; worlds with corpses on do not change, bit for bit.
+- Close: `scripts\check.ps1` exit 0.
+
 ## SPEC-065 ClicksUnderScreens (closed, 2026-12-26)
 
 User report on the alpha build `feea3ae`: with Settings open in the title menu, a click where *Load Game* would be opened the load menu. Details in `docs/specs/SPEC-065-ClicksUnderScreens.md`.
