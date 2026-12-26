@@ -54,7 +54,7 @@ Each new option (3-5) is kept only if it gives a measured gain (D4); otherwise i
 
 | Stage | Description | Commit |
 |---|---|---|
-| 1 | Measurement of today's switches in the window (fast math, thread counts) and of drawing's share of the frame at x20/x50 | — |
+| 1 | Measurement of today's switches in the window (fast math, thread counts) and of drawing's share of the frame at x20/x50 | done 2026-12-26 (section 6) |
 | 2 | Fast Math and Worker Threads on the page (saved, read at start-up, help text, fast-math marker); T1-T5 for them | — |
 | 3 | Frame cap while fast-forwarding; D4 decides | — |
 | 4 | Simplified drawing; D4 decides | — |
@@ -71,3 +71,24 @@ Each new option (3-5) is kept only if it gives a measured gain (D4); otherwise i
 ## 6. Log
 
 - 2026-12-21: drafted at the user's request. Files are all in `bibites-view`, so it can run at the same time as SPEC-060 (`bibites-core`) without touching the same files.
+- 2026-12-26: approved by the user. **Stage 1, measurement (no code).** Alpha package `0ff4878` (same code as `develop`), i7-13620H (16 threads), RTX 4060 Laptop, window at its default size, `Minimum FPS` 15, autosave off, private data folder, runs one at a time, options interleaved and their order reversed every round; each run is the median of 6-8 s after a 4 s settling time. World: a copy of the user's "Drifting Scenario" save of 2026-12-22 (1,066 bibites, 6,110 pellets, 20 ticks/s at x1; the 406 h autosave named in section 3 was no longer in the autosave folder). It is saturated at x20 (400 owed) and at x50 (1,000 owed).
+
+  | Run at x50 | ticks/s (range) | against its batch's default |
+  |---|---|---|
+  | default (batch A, 4 rounds) | 261 (252-270) | - |
+  | Fast Math | 259 (251-266) | -0.8 % |
+  | 1 thread | 195 (191-198) | -25.4 % |
+  | 2 threads | 280 (275-284) | +7.1 % |
+  | 4 threads | 272 (270-274) | +4.2 % |
+  | 8 threads | 271 (264-274) | +3.7 % |
+  | default (batch B, 3 rounds) | 259 (254-294) | - |
+  | plain shapes (`--no-assets`), game's camera | 265 (257-270) | +2.3 % |
+  | whole world in view, sprites / plain shapes | 261 / 264 | +0.7 % / +1.6 % |
+  | window held at 6 fps (`Minimum FPS` 5), stand-in for option 3 | 272 (266-272) | +4.7 % |
+  | a bibite selected and followed (its panel open) | 242 (242-243) | -6.6 % |
+
+  At x20 (2 rounds): default 284, Fast Math 295 (+4.0 %), whole world in plain shapes 291 (+2.5 %). At x1 every run holds 19.9 ticks/s at 144 fps. A generated world of 600 bibites at x50 (3 rounds) ran at two machine speeds (about 1,040 and 1,485 ticks/s, all options alike), so its medians are not comparable; within each speed no option stood out.
+
+  **Drawing's share.** At x20 and x50 a frame lasts 65 ms (15 fps): the `Minimum FPS` rule already gives the frame to the ticks. What runs before the ticks are handed over and so delays them (advance, scene, UI) is 1.5-2.5 ms of it, 2-4 %. The drawing itself runs beside the ticks and costs them nothing measurable: 17 ms per frame of drawing (whole world in plain shapes) leaves the ticks per second where they were. With a bibite followed the UI takes 3.7 ms.
+
+  **Reading against D4 (10 %).** Options 3, 4 and 5 cannot reach it on this world: the stand-in for the cap gives under 5 %, plain shapes about 2 %, and removing the whole cost of following a bibite, more than a slower HUD could save, about 7 %. Fast Math shows no gain outside the noise in the window. Two to four threads are slightly faster than automatic here and leave cores free; one thread is clearly slower, unlike in the 2026-12-20 measurement on another world. Limits: one machine, with a fast graphics card.
