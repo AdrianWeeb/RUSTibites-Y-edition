@@ -1,6 +1,6 @@
 # SPEC-068 — ExperimentalBackground
 
-- **Status:** en curso (drafted and approved by the user on 2026-12-26)
+- **Status:** cerrada (drafted, approved and closed on 2026-12-26)
 - **Branch:** `fix/spec-068-experimental-background` (from `develop`)
 - **Item:** — (user report on the alpha build `feea3ae`: the experimental background "has nothing to do with the original game's"; upstream issue #8 shows the same background, but its title asks for the effect on the fertility zones, and nothing in `Here/` does that)
 
@@ -57,12 +57,12 @@ The shader's own names also confirm the three globals that deviation D27 lists a
 
 ## 5. Closing criteria
 
-- [ ] Synthetic tests of section 3 green
-- [ ] `scripts\check.ps1` exit 0
-- [ ] `AGENTS.md` invariants audited
-- [ ] `docs/DEVIATIONS.md` and `docs/CHANGELOG.md` updated (`docs/PARITY_REMAINING.md` if it lists the item)
-- [ ] The user looks at the background near, far and outside the square in the exported build
-- [ ] Status `cerrada` and focus rotated in `docs/specs/README.md`
+- [x] Synthetic tests of section 3 green
+- [x] `scripts\check.ps1` exit 0 (on `cd259df`; only documents changed after it)
+- [x] `AGENTS.md` invariants audited
+- [x] `docs/DEVIATIONS.md` and `docs/CHANGELOG.md` updated (`docs/PARITY_REMAINING.md` if it lists the item)
+- [x] The background near, far and outside the square in the exported build: accepted by the user on 2026-12-26 without comments on the picture
+- [x] Status `cerrada` in `docs/specs/README.md` (the focus line is left as it was: the user has an uncommitted edit on it)
 
 ## 6. Log
 
@@ -75,3 +75,4 @@ Stage hashes and audit notes.
 - 2026-12-26: this machine does have a window, so the comparison of test D was measured and not only looked at. Window (`RUSTIBITES_SELF_SHOT`) against `--screenshot`, middle of the picture: background near, far and outside the square, no pixel differs by more than 8 levels of 256; bloom near, none; bloom from very far, 2.2 % of the pixels, with a mean difference of 0.4 levels. Both programs compile on the graphics card.
 - 2026-12-26: bloom, old values against the real ones: same colours and same ring, but the old picture had rings of one size and the real one has large, medium and small rings at different depths.
 - 2026-12-26: the headless background is evaluated once per output pixel (it was once per 2 x 2 block), so the thin borders match the window's.
+- 2026-12-26: invariants audited: only `crates/bibites-view/src/render/` changes, no new flat files in `src/`, the largest file touched has 2783 lines, and the simulation is untouched. Not measured: the cost of a frame with the new program.

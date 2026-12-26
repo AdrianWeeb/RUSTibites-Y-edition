@@ -2,6 +2,14 @@
 
 Una sección por hito, con sus specs y hashes. Método: `AGENTS.md`.
 
+## SPEC-068 ExperimentalBackground (closed, 2026-12-26)
+
+User report on the alpha build `feea3ae`: the experimental background had nothing to do with the original game's. Only pixels change. Details in `docs/specs/SPEC-068-ExperimentalBackground.md`.
+- The background's constants follow the order read from the game's shader, from one table, and the cells cover the whole view instead of stopping at the simulation square (`06b5f95`).
+- The window runs a translation of the game's program, with its four parallax layers, instead of an imitation that painted green dots (`6b35da3`).
+- The Red Death bloom uses its material's real order too: same colours and ring, now with large, medium and small cells (`cd259df`).
+- Close: `scripts\check.ps1` exit 0. The cost of a frame was not measured.
+
 ## SPEC-067 NoCorpsesInSaves (closed, 2026-12-26)
 
 User report on the alpha build `feea3ae`: loading a world of about 100 bibites brought back hundreds of corpses. Details in `docs/specs/SPEC-067-NoCorpsesInSaves.md`.
