@@ -2,6 +2,8 @@
 
 mod button_guard;
 mod cli;
+#[cfg(test)]
+mod click_audit_tests;
 mod headless;
 mod key_repeat;
 mod menu_repaint;

@@ -71,6 +71,7 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-059](SPEC-059-SleepingCorpseBridgeWalk.md) | SleepingCorpseBridgeWalk | cerrada | — (user report: low TPS in crowded worlds; sleeping corpses still walk the physics bridge arrays) |
 | [SPEC-060](SPEC-060-RestingCorpseTurnCost.md) | RestingCorpseTurnCost | cerrada | — (user report: low TPS in crowded worlds; per-corpse turn, hash refresh and summaries of resting corpses) |
 | [SPEC-061](SPEC-061-SimulationPagePerformanceOptions.md) | SimulationPagePerformanceOptions | borrador | — (user request: performance options on the Simulation page, off by default, applied after a restart) |
+| [SPEC-065](SPEC-065-ClicksUnderScreens.md) | ClicksUnderScreens | en curso | — (user report: a click under an open title-menu screen reaches the title's buttons) |
 
 UI-P1-4 (informes de testers sin reproducir) sigue sin spec propia: SPEC-022 no encontró datos de reproducción; se abre cuando los haya.
 

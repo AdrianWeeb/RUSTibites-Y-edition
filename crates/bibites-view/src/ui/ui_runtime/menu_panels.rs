@@ -307,20 +307,12 @@ pub(super) fn menu_hit_action(menu: &crate::menu::MenuState, node: &Node) -> Opt
         | MenuView::Credits
         | MenuView::Library
         | MenuView::Settings => {
-            let command = if path.contains("/ButtonsPanel/") {
-                match name {
-                    "Continue" => MenuCommand::MainButton(0),
-                    "NewSim" => MenuCommand::MainButton(1),
-                    "LoadSim" => MenuCommand::MainButton(2),
-                    "Editor" => MenuCommand::MainButton(3),
-                    "Settings" => MenuCommand::MainButton(4),
-                    "Achievements" => MenuCommand::MainButton(5),
-                    "More" => MenuCommand::MainButton(6),
-                    "Credits" => MenuCommand::MainButton(7),
-                    "Quit" => MenuCommand::MainButton(8),
-                    _ => return None,
-                }
-            } else if name == "CloseButton" || name == "BackButton" {
+            // SPEC-065 D1: these captures still hold the title's buttons (`ButtonsPanel`) under the screen. In the game the screen's background takes the
+            // pointer, so they are no click here.
+            if path.contains("/ButtonsPanel/") {
+                return None;
+            }
+            let command = if name == "CloseButton" || name == "BackButton" {
                 MenuCommand::Back
             } else if menu.view() == MenuView::Library {
                 match name {
