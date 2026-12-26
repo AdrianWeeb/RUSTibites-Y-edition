@@ -51,9 +51,9 @@ The shader's own names also confirm the three globals that deviation D27 lists a
 
 | Stage | Description | Commit |
 |---|---|---|
-| 1 | Constants and coverage in the headless picture (D1, D2, D5; tests A, B, C, E) | — |
-| 2 | The game's program in the window (D1, D4; test D) | — |
-| 3 | Red Death bloom (D3; test A) | — |
+| 1 | Constants and coverage in the headless picture (D1, D2, D5; tests A, B, C, E) | `06b5f95` |
+| 2 | The game's program in the window (D1, D4; test D) | `6b35da3` |
+| 3 | Red Death bloom (D3; test A) | `cd259df` |
 
 ## 5. Closing criteria
 
@@ -70,3 +70,8 @@ Stage hashes and audit notes.
 
 - 2026-12-26: the bloom's current values carry a comment that says they match pictures of the original game at several zooms. Those pictures are not in the repository. The real order wins because it comes from the game's file and from the program, but stage 3 compares both pictures before replacing it.
 - 2026-12-26: tried in a throwaway copy, headless picture only. With the real order the four layers of cell borders appear; with today's order only two do, plus loose specks.
+- 2026-12-26: the order of both materials was read again from the shaders' own tables (`UnityPerMaterial`) before touching the code. The six slots of the layers are the same in both programs, so one table (`render/cell_layers.rs`) feeds the four places: headless and window, background and bloom. The bloom's program really pairs `_Cell3Smooth` with `_Cell2Thickness` and `_Cell2Smooth` with `_Cell3Thickness`; the background's does not cross them.
+- 2026-12-26: tests A, B, C and D were seen to fail for the stated cause before each change. Test B first passed by chance, because the wrong size and thickness left specks at a similar spacing; it now fixes those values and measures the density alone (3.7 units before; it now has to fall between 25 and 200, around the 50 of a cell).
+- 2026-12-26: this machine does have a window, so the comparison of test D was measured and not only looked at. Window (`RUSTIBITES_SELF_SHOT`) against `--screenshot`, middle of the picture: background near, far and outside the square, no pixel differs by more than 8 levels of 256; bloom near, none; bloom from very far, 2.2 % of the pixels, with a mean difference of 0.4 levels. Both programs compile on the graphics card.
+- 2026-12-26: bloom, old values against the real ones: same colours and same ring, but the old picture had rings of one size and the real one has large, medium and small rings at different depths.
+- 2026-12-26: the headless background is evaluated once per output pixel (it was once per 2 x 2 block), so the thin borders match the window's.
