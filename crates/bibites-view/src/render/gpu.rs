@@ -1252,62 +1252,108 @@ void main() {
 }"#;
 
 /// Fragment shader for the animated cells in `Shader Graphs/background`.
-/// The hash textures are built once with the same integer cell hash used by
-/// the game's background and bloom programs; the layered cellular field is
-/// evaluated directly on the GPU instead of rasterising a quarter-size CPU
-/// image and uploading it every frame.
-pub(super) const BACKGROUND_FRAGMENT_SHADER: &str = r#"#version 100
+/// GLSL shared by the programs that draw cell layers: the hash of a cell, the distance to the nearest cell point and a layer's border. The hashes come from
+/// two textures of 1024 x 1024 cells ([`cell_hash_textures`]) because this GLSL has no integer maths, so the pattern repeats beyond them.
+const CELL_FUNCTIONS: &str = r#"
+vec2 cell_hash(vec2 ic) {
+    vec2 at = (mod(ic + 512.0, 1024.0) + 0.5) / 1024.0;
+    vec3 a = floor(texture2D(hash_a, at).rgb * 255.0 + 0.5);
+    vec3 b = floor(texture2D(hash_b, at).rgb * 255.0 + 0.5);
+    return vec2(a.r * 65536.0 + a.g * 256.0 + a.b, b.r * 65536.0 + b.g * 256.0 + b.b);
+}
+
+float nearest(vec2 cell, float angle) {
+    vec2 ic = floor(cell);
+    vec2 fc = cell - ic;
+    float best = 8.0;
+    for (int j = -1; j <= 1; j++) {
+        for (int i = -1; i <= 1; i++) {
+            vec2 n = vec2(float(i), float(j));
+            vec2 h = cell_hash(ic + n);
+            vec2 o = 0.5 * vec2(sin(h.x * angle * 5.9604652e-8), cos(h.y * angle * 5.9604652e-8));
+            best = min(best, length(n + o - fc + 0.5));
+        }
+    }
+    return best;
+}
+
+float smooth_step(float t) {
+    t = clamp(t, 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+float band(float dist, float limit, float thickness, float width) {
+    return smooth_step((dist - limit) * (-1.0 / width)) * smooth_step((dist - (limit - thickness)) / width);
+}
+"#;
+
+/// The constant buffer slots of a cell material as GLSL constants `s<first>`, `s<first + 1>`, ...
+fn glsl_slots(first: usize, slots: &[[f32; 4]]) -> String {
+    slots
+        .iter()
+        .enumerate()
+        .map(|(i, [x, y, z, w])| {
+            format!(
+                "const vec4 s{} = vec4({x:?}, {y:?}, {z:?}, {w:?});\n",
+                first + i
+            )
+        })
+        .collect()
+}
+
+/// Fragment shader of the experimental background: `Shader Graphs/background`'s pixel program read from its compiled form (`bg_pixel`), without its grid.
+/// Four layers of cell borders, each slid against the view by its depth (`_ParallaxAmountN`), add up and take the colour from `_Color` toward `_CellColor`.
+/// The slots are those of [`background_constants`], from the same table.
+pub(super) fn background_fragment_shader() -> String {
+    let slots = BACKGROUND_CELLS.slots([1.0, 0.0]);
+    format!(
+        "{BACKGROUND_HEAD}{}{CELL_FUNCTIONS}{BACKGROUND_MAIN}",
+        glsl_slots(7, &slots)
+    )
+}
+
+const BACKGROUND_HEAD: &str = r#"#version 100
 precision highp float;
 
 varying highp vec2 uv;
 
 uniform sampler2D hash_a;
 uniform sampler2D hash_b;
-// Camera centre, pixels per world unit, and animated time.
+// the camera's centre x and y, its zoom (pixels per world unit), the time
 uniform vec4 bg_cam;
+// the window's width and height
 uniform vec2 bg_size;
-// The two material colours.
+// _Color and _CellColor
 uniform vec4 bg_color;
 uniform vec4 bg_cell;
 
-vec2 cell_hash(vec2 cell) {
-    vec2 at = (mod(cell + 512.0, 1024.0) + 0.5) / 1024.0;
-    vec3 a = floor(texture2D(hash_a, at).rgb * 255.0 + 0.5);
-    vec3 b = floor(texture2D(hash_b, at).rgb * 255.0 + 0.5);
-    return vec2(dot(a, vec3(65536.0, 256.0, 1.0)), dot(b, vec3(65536.0, 256.0, 1.0))) / 16777215.0;
-}
+// the material's slots, in the order of the game's constant buffer
+"#;
 
-float cell_distance(vec2 p, float speed) {
-    vec2 base = floor(p);
-    vec2 local = fract(p);
-    float nearest = 2.0;
-    for (int y = -1; y <= 1; y++) {
-        for (int x = -1; x <= 1; x++) {
-            vec2 offset = vec2(float(x), float(y));
-            vec2 random = cell_hash(base + offset);
-            float phase = bg_cam.w * speed * 0.01;
-            vec2 drift = 0.025 * vec2(sin(phase + random.x * 6.2831853), cos(phase + random.y * 6.2831853));
-            vec2 point = offset + vec2(0.2) + 0.6 * random + drift;
-            nearest = min(nearest, length(point - local));
-        }
-    }
-    return nearest;
+const BACKGROUND_MAIN: &str = r#"
+// Where a point of the view falls in a layer that lies `parallax` units below the world.
+vec2 layer_place(vec2 world, float parallax, vec2 offset) {
+    vec2 half_view = bg_size / bg_cam.z * 0.5;
+    float eye = (half_view.x + half_view.y) * 0.5;
+    return (world - bg_cam.xy) * ((eye + parallax) / eye - 1.0) + world + offset;
 }
 
 void main() {
-    vec2 pixel = uv * bg_size;
-    vec2 world = vec2(bg_cam.x + (pixel.x - bg_size.x * 0.5) / bg_cam.z,
-                      bg_cam.y - (pixel.y - bg_size.y * 0.5) / bg_cam.z);
-
-    float d0 = cell_distance(world * 0.020, 100.0);
-    float d1 = cell_distance(world * 0.015, 200.0);
-    float d2 = cell_distance(world * 0.010, 500.0);
-    float d3 = cell_distance(world * 0.0075, 1000.0);
-    float cells = 0.38 * (1.0 - smoothstep(0.18, 0.62, d0))
-                + 0.29 * (1.0 - smoothstep(0.18, 0.62, d1))
-                + 0.20 * (1.0 - smoothstep(0.18, 0.62, d2))
-                + 0.13 * (1.0 - smoothstep(0.18, 0.62, d3));
-    gl_FragColor = mix(bg_color, bg_cell, clamp(cells, 0.0, 1.0));
+    vec2 at = uv * bg_size;
+    vec2 world = vec2(bg_cam.x + (at.x - bg_size.x * 0.5) / bg_cam.z, bg_cam.y - (at.y - bg_size.y * 0.5) / bg_cam.z);
+    float angle1 = bg_cam.w * s11.x + 25.0;
+    float angle2 = bg_cam.w * s12.x + 25.0;
+    float total = 0.0;
+    total += band(nearest(layer_place(world, s9.x, vec2(-100.0, 500.0)) * s7.w, angle1), s8.x, s8.w, 0.5 * s8.w * s10.w);
+    total += band(nearest(layer_place(world, s9.w, vec2(310.0, -5463.0)) * s11.w, angle2), s12.y, s10.x, 0.5 * s7.x * s10.x);
+    total += band(nearest(layer_place(world, s11.y, vec2(-4327.0, -43200.0)) * s8.y, angle2), s9.y, s10.y, 0.5 * s7.y * s10.y);
+    total += band(nearest(layer_place(world, s11.z, vec2(34543.0, 987.0)) * s8.z, angle2), s9.z, s10.z, 0.5 * s7.z * s10.z);
+    float cells = total * s12.z * 0.25;
+    float alpha = clamp(bg_cell.a * cells + bg_color.a, 0.0, 1.0);
+    if (alpha == 0.0) {
+        discard;
+    }
+    gl_FragColor = vec4(mix(bg_color.rgb, bg_cell.rgb, cells), alpha);
 }"#;
 
 /// Fragment shader of the bloom material: `Shader Graphs/algeaBloom`'s pixel program read from its compiled form (`algea_pixel`), with the material's values
@@ -1519,7 +1565,7 @@ impl GpuZoneMaterial {
         let background = load_material(
             ShaderSource::Glsl {
                 vertex: ZONE_VERTEX_SHADER,
-                fragment: BACKGROUND_FRAGMENT_SHADER,
+                fragment: &background_fragment_shader(),
             },
             MaterialParams {
                 pipeline_params: blend(),

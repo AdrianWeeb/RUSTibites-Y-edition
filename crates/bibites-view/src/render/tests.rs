@@ -278,6 +278,35 @@ fn the_red_death_bloom_creeps_in_from_the_shade_and_is_the_games_pixel_program()
     assert!(red_bloom_cells(Vec2::new(1500.0, 0.0), &camera, 0.0, 0.5, 4000.0).is_none());
 }
 
+/// `nearest` of the window's cell shaders (`CELL_FUNCTIONS`), over the same hash function ([`cell_hashes`]).
+fn nearest(cell: [f32; 2], angle: f32) -> f32 {
+    let ic = [cell[0].floor(), cell[1].floor()];
+    let fc = [cell[0] - ic[0], cell[1] - ic[1]];
+    let mut best = 8.0_f32;
+    for j in -1..=1 {
+        for i in -1..=1 {
+            let n = [i as f32, j as f32];
+            let (a, b) = cell_hashes((ic[0] + n[0]) as i32, (ic[1] + n[1]) as i32);
+            let o = [
+                0.5 * (a as f32 * angle * 5.960_465e-8).sin(),
+                0.5 * (b as f32 * angle * 5.960_465e-8).cos(),
+            ];
+            let d = [n[0] + o[0] - fc[0] + 0.5, n[1] + o[1] - fc[1] + 0.5];
+            best = best.min((d[0] * d[0] + d[1] * d[1]).sqrt());
+        }
+    }
+    best
+}
+
+/// `band` of the window's cell shaders.
+fn band(dist: f32, limit: f32, thickness: f32, width: f32) -> f32 {
+    let smooth = |t: f32| {
+        let t = t.clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    smooth((dist - limit) * (-1.0 / width)) * smooth((dist - (limit - thickness)) / width)
+}
+
 /// `BLOOM_FRAGMENT_SHADER` written out in Rust over the same hash function ([`cell_hashes`]): the window's GLSL program is a line for line copy of this.
 fn bloom_reference(
     world: Vec2,
@@ -318,31 +347,6 @@ fn bloom_reference(
         to_camera[0] / length / (to_camera[2] / length),
         to_camera[1] / length / (to_camera[2] / length),
     ];
-    let nearest = |cell: [f32; 2], angle: f32| -> f32 {
-        let ic = [cell[0].floor(), cell[1].floor()];
-        let fc = [cell[0] - ic[0], cell[1] - ic[1]];
-        let mut best = 8.0_f32;
-        for j in -1..=1 {
-            for i in -1..=1 {
-                let n = [i as f32, j as f32];
-                let (a, b) = cell_hashes((ic[0] + n[0]) as i32, (ic[1] + n[1]) as i32);
-                let o = [
-                    0.5 * (a as f32 * angle * 5.960_465e-8).sin(),
-                    0.5 * (b as f32 * angle * 5.960_465e-8).cos(),
-                ];
-                let d = [n[0] + o[0] - fc[0] + 0.5, n[1] + o[1] - fc[1] + 0.5];
-                best = best.min((d[0] * d[0] + d[1] * d[1]).sqrt());
-            }
-        }
-        best
-    };
-    let smooth = |t: f32| {
-        let t = t.clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
-    };
-    let band = |dist: f32, limit: f32, thickness: f32, width: f32| {
-        smooth((dist - limit) * (-1.0 / width)) * smooth((dist - (limit - thickness)) / width)
-    };
     let cell = |scale: f32, shift: f32| {
         [
             (p.x - shift * slope[0]) * scale,
@@ -2149,4 +2153,106 @@ fn the_background_cells_cover_a_view_outside_the_simulation_square() {
             .count();
         assert!(lit > 1000, "{lit} lit pixels in the quarter at {x0}, {y0}");
     }
+}
+
+/// The window's program holds the constants the headless picture runs with, and draws the game's four layers, each at its own depth.
+#[test]
+fn the_window_background_shader_is_the_games_program_with_the_same_constants() {
+    let source = gpu::background_fragment_shader();
+    assert!(!source.contains("pub "), "Rust visibility in GLSL");
+    let slots = gpu::background_constants([0, 0, 0, 255], [255; 4]);
+    for (slot, value) in slots.iter().enumerate().skip(7) {
+        let [x, y, z, w] = value;
+        let line = format!("const vec4 s{slot} = vec4({x:?}, {y:?}, {z:?}, {w:?});");
+        assert!(source.contains(&line), "missing: {line}");
+    }
+    for parallax in ["s9.x", "s9.w", "s11.y", "s11.z"] {
+        assert!(
+            source.contains(&format!("layer_place(world, {parallax},")),
+            "no layer lies at the depth {parallax}"
+        );
+    }
+}
+
+/// The window's background program written out in Rust, line for line.
+fn background_reference(
+    world: Vec2,
+    camera: &Camera,
+    time: f32,
+    color: Rgba,
+    cell: Rgba,
+) -> [f32; 4] {
+    let slots = gpu::background_constants(color, cell);
+    let (s7, s8, s9) = (slots[7], slots[8], slots[9]);
+    let (s10, s11, s12) = (slots[10], slots[11], slots[12]);
+    let eye = (camera.screen.x + camera.screen.y) / camera.zoom * 0.5 * 0.5;
+    let place = |parallax: f32, offset: [f32; 2], density: f32| {
+        let slide = (eye + parallax) / eye - 1.0;
+        [
+            ((world.x - camera.center.x) * slide + world.x + offset[0]) * density,
+            ((world.y - camera.center.y) * slide + world.y + offset[1]) * density,
+        ]
+    };
+    let (angle1, angle2) = (time * s11[0] + 25.0, time * s12[0] + 25.0);
+    let total = band(
+        nearest(place(s9[0], [-100.0, 500.0], s7[3]), angle1),
+        s8[0],
+        s8[3],
+        0.5 * s8[3] * s10[3],
+    ) + band(
+        nearest(place(s9[3], [310.0, -5463.0], s11[3]), angle2),
+        s12[1],
+        s10[0],
+        0.5 * s7[0] * s10[0],
+    ) + band(
+        nearest(place(s11[1], [-4327.0, -43200.0], s8[1]), angle2),
+        s9[1],
+        s10[1],
+        0.5 * s7[1] * s10[1],
+    ) + band(
+        nearest(place(s11[2], [34543.0, 987.0], s8[2]), angle2),
+        s9[2],
+        s10[2],
+        0.5 * s7[2] * s10[2],
+    );
+    let cells = total * s12[2] * 0.25;
+    let (from, to) = (slots[0], slots[6]);
+    let mix = |k: usize| from[k] + (to[k] - from[k]) * cells;
+    [
+        mix(0),
+        mix(1),
+        mix(2),
+        (to[3] * cells + from[3]).clamp(0.0, 1.0),
+    ]
+}
+
+#[test]
+fn the_background_program_read_from_the_game_is_what_the_window_shader_computes() {
+    let (color, cell) = ([10, 40, 20, 255], [200, 255, 120, 255]);
+    let mut seed = 777_u32;
+    let mut next = || {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (seed >> 8) as f32 / 16_777_216.0
+    };
+    let mut lit = 0;
+    for (center, zoom, time) in [
+        (Vec2::ZERO, 2.0_f32, 0.0_f32),
+        (Vec2::new(300.0, -200.0), 0.5, 20.0),
+        (Vec2::new(9000.0, 7000.0), 0.1, 357.25),
+    ] {
+        let camera = Camera::new(center, zoom, Vec2::new(1920.0, 1080.0));
+        for _ in 0..400 {
+            let world = camera.screen_to_world(Vec2::new(next() * 1920.0, next() * 1080.0));
+            let game = gpu::background_cells(world, &camera, time, color, cell).expect("opaque");
+            let copy = background_reference(world, &camera, time, color, cell);
+            for k in 0..4 {
+                assert!(
+                    (game[k] - copy[k]).abs() * 255.0 < 1.5,
+                    "{world:?} at zoom {zoom}: {game:?} against {copy:?}"
+                );
+            }
+            lit += i32::from(game[0] > 0.06);
+        }
+    }
+    assert!(lit > 200, "only {lit} points lie on a border");
 }
