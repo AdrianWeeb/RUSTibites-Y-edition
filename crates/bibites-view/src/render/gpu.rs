@@ -1,4 +1,4 @@
-use super::cell_layers::BACKGROUND_CELLS;
+use super::cell_layers::{BACKGROUND_CELLS, RED_ALGAE_CELLS};
 use super::*;
 
 // ---------------------------------------------------------------------------
@@ -652,13 +652,32 @@ pub(super) fn red_bloom_ring(fill: f32, shade_end: f32) -> (f32, f32) {
     (outer - width, outer)
 }
 
-/// The Red Death bloom at a world point: the game's pixel program (`algea_pixel`, `Shader Graphs/algeaBloom`) with the material's values (`redAlgaeMat`, sharedassets2)
-/// and the camera globals the program reads (`cb0[19]` the time, `cb0[21]` the camera's place, `cb0[25]` the orthographic half sizes, `cb0[130].y` `_ShadeStart`).
-/// The material's constants sit in the order the compiled program reads them: `_Color`, `_Fade`, `_CellColor`, then the smooths, densities, sizes,
-/// thicknesses and parallax amounts of the cells, then `_cellSpeed1`, `_cellSpeed2`, `_Fill`, `_stepification`, `_pixelification` and `_minFade`. The four
-/// components of each per-cell slot hold cells 3, 4, 1 and 2 (found by fitting the program's picture to the original game's, a world at several zooms and
-/// places: of the 24 orders this one's red coverage, contrast and cell size match every view; the property order 1, 2, 3, 4 gave a fifth too little red and
-/// cells that were too smooth). `None` where the program discards (no bloom).
+/// The material constants of the bloom program (`UnityPerMaterial` of `Shader Graphs/algeaBloom`), in the shader's own order.
+pub(super) fn red_bloom_constants(fill: f32) -> [[f32; 4]; 10] {
+    let [s3, s4, s5, s6, s7, s8] = RED_ALGAE_CELLS.slots([fill, 16.0]);
+    [
+        // _Color
+        [0.278_431_4, 0.0, 0.211_764_71, 1.0],
+        // _Fade
+        [1000.0, 0.0, 0.0, 0.0],
+        // _CellColor
+        [1.0, 0.0, 0.166_115_76, 1.0],
+        // the four layers; the last slot ends with _Fill and _stepification
+        s3,
+        s4,
+        s5,
+        s6,
+        s7,
+        s8,
+        // _pixelification, _minFade
+        [1.0, 10.0, 0.0, 0.0],
+    ]
+}
+
+/// The Red Death bloom at a world point: the game's pixel program (`algea_pixel`, `Shader Graphs/algeaBloom`) with the values of `redAlgaeMat`
+/// ([`red_bloom_constants`]) and the globals it reads: `_TimeParameters` (`cb0[19]`), `_WorldSpaceCameraPos` (`cb0[21]`), `unity_OrthoParams` (`cb0[25]`)
+/// and `_ShadeEnd` (`cb0[130].y`). The program itself pairs `_Cell3Smooth` with `_Cell2Thickness` and `_Cell2Smooth` with `_Cell3Thickness`. `None` where
+/// it discards (no bloom).
 pub(super) fn red_bloom_cells(
     world: Vec2,
     camera: &Camera,
@@ -679,24 +698,12 @@ pub(super) fn red_bloom_cells(
             _ => [0.0; 4],
         })
         .collect();
-    let cb1 = [
-        [0.278_431_4, 0.0, 0.211_764_71, 1.0],
-        [1000.0, 0.0, 0.0, 0.0],
-        [1.0, 0.0, 0.166_115_76, 1.0],
-        [1.26, 1.6, 1.31, 0.87],
-        [0.0075, 0.01, 0.01, 0.01],
-        [0.2, 0.6, 0.4, 0.2],
-        [0.2, 0.5, 0.3, 0.2],
-        [50.0, 100.0, -10.0, 10.0],
-        [0.25, 0.15, fill, 16.0],
-        [1.0, 10.0, 0.0, 0.0],
-    ];
     crate::internals_shaders::algea_pixel(
         [0.5, 0.5],
         [1.0; 4],
         [world.x, world.y, 0.0],
         &cb0,
-        &cb1,
+        &red_bloom_constants(fill),
         &|_| [1.0; 4],
     )
 }
@@ -1356,12 +1363,20 @@ void main() {
     gl_FragColor = vec4(mix(bg_color.rgb, bg_cell.rgb, cells), alpha);
 }"#;
 
-/// Fragment shader of the bloom material: `Shader Graphs/algeaBloom`'s pixel program read from its compiled form (`algea_pixel`), with the material's values
-/// (`redAlgaeMat`) in the order the program reads its constant buffer (see `red_bloom_cells`). The world point of the pixel is snapped to `_pixelification`;
+/// Fragment shader of the bloom material: `Shader Graphs/algeaBloom`'s pixel program read from its compiled form (`algea_pixel`), with the slots of
+/// [`red_bloom_constants`] from the same table. The world point of the pixel is snapped to `_pixelification`;
 /// four layers of cells (a 3 x 3 search for the nearest of a hashed point per cell, shifted against the view by their parallax) each give a band of the distance
 /// to it, the bands add up and are posterised to 1/16; the colour runs from `_Color` to `_CellColor` with them, and the whole is faded in by the ring that
-/// grows in from `_ShadeEnd` (`_Fill`). The hashes come from the two textures.
-pub(super) const BLOOM_FRAGMENT_SHADER: &str = r#"#version 100
+/// grows in from `_ShadeEnd` (`_Fill`).
+pub(super) fn bloom_fragment_shader() -> String {
+    let slots = RED_ALGAE_CELLS.slots([0.0, 16.0]);
+    format!(
+        "{BLOOM_HEAD}{}{CELL_FUNCTIONS}{BLOOM_MAIN}",
+        glsl_slots(3, &slots)
+    )
+}
+
+const BLOOM_HEAD: &str = r#"#version 100
 precision highp float;
 
 varying highp vec2 uv;
@@ -1374,46 +1389,10 @@ uniform vec4 bloom_cam;
 // the window's width and height, _ShadeEnd (the global the ring reads), _Fill
 uniform vec4 bloom_size;
 
-// the per-cell slots of the constant buffer (components hold cells 3, 4, 1 and 2): smooth, density, size, thickness, parallax
-const vec4 s3 = vec4(1.26, 1.6, 1.31, 0.87);
-const vec4 s4 = vec4(0.0075, 0.01, 0.01, 0.01);
-const vec4 s5 = vec4(0.2, 0.6, 0.4, 0.2);
-const vec4 s6 = vec4(0.2, 0.5, 0.3, 0.2);
-const vec4 s7 = vec4(50.0, 100.0, -10.0, 10.0);
-// _cellSpeed1, _cellSpeed2, (_Fill), _stepification
-const vec4 s8 = vec4(0.25, 0.15, 0.0, 16.0);
+// the material's slots, in the order of the game's constant buffer (_Fill comes from bloom_size)
+"#;
 
-vec2 cell_hash(vec2 ic) {
-    vec2 at = (mod(ic + 512.0, 1024.0) + 0.5) / 1024.0;
-    vec3 a = floor(texture2D(hash_a, at).rgb * 255.0 + 0.5);
-    vec3 b = floor(texture2D(hash_b, at).rgb * 255.0 + 0.5);
-    return vec2(a.r * 65536.0 + a.g * 256.0 + a.b, b.r * 65536.0 + b.g * 256.0 + b.b);
-}
-
-float nearest(vec2 cell, float angle) {
-    vec2 ic = floor(cell);
-    vec2 fc = cell - ic;
-    float best = 8.0;
-    for (int j = -1; j <= 1; j++) {
-        for (int i = -1; i <= 1; i++) {
-            vec2 n = vec2(float(i), float(j));
-            vec2 h = cell_hash(ic + n);
-            vec2 o = 0.5 * vec2(sin(h.x * angle * 5.9604652e-8), cos(h.y * angle * 5.9604652e-8));
-            best = min(best, length(n + o - fc + 0.5));
-        }
-    }
-    return best;
-}
-
-float smooth_step(float t) {
-    t = clamp(t, 0.0, 1.0);
-    return t * t * (3.0 - 2.0 * t);
-}
-
-float band(float dist, float limit, float thickness, float width) {
-    return smooth_step((dist - limit) * (-1.0 / width)) * smooth_step((dist - (limit - thickness)) / width);
-}
-
+const BLOOM_MAIN: &str = r#"
 void main() {
     vec2 at = uv * bloom_size.xy;
     vec2 world = vec2(bloom_cam.x + (at.x - bloom_size.x * 0.5) / bloom_cam.z, bloom_cam.y - (at.y - bloom_size.y * 0.5) / bloom_cam.z);
@@ -1548,7 +1527,7 @@ impl GpuZoneMaterial {
         let bloom = load_material(
             ShaderSource::Glsl {
                 vertex: ZONE_VERTEX_SHADER,
-                fragment: BLOOM_FRAGMENT_SHADER,
+                fragment: &bloom_fragment_shader(),
             },
             MaterialParams {
                 pipeline_params: blend(),

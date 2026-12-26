@@ -62,6 +62,41 @@ pub(super) const BACKGROUND_CELLS: CellMaterial = CellMaterial {
     speeds: [0.1, 0.05],
 };
 
+/// `redAlgaeMat`.
+pub(super) const RED_ALGAE_CELLS: CellMaterial = CellMaterial {
+    layers: [
+        CellLayer {
+            smooth: 1.31,
+            density: 0.01,
+            size: 0.4,
+            thickness: 0.3,
+            parallax: -10.0,
+        },
+        CellLayer {
+            smooth: 0.87,
+            density: 0.01,
+            size: 0.2,
+            thickness: 0.2,
+            parallax: 10.0,
+        },
+        CellLayer {
+            smooth: 1.26,
+            density: 0.0075,
+            size: 0.2,
+            thickness: 0.2,
+            parallax: 50.0,
+        },
+        CellLayer {
+            smooth: 1.6,
+            density: 0.01,
+            size: 0.6,
+            thickness: 0.5,
+            parallax: 100.0,
+        },
+    ],
+    speeds: [0.25, 0.15],
+};
+
 impl CellMaterial {
     /// The six slots that hold the layers, in the order both programs share: from slot 7 of `background` and from slot 3 of `algeaBloom`. `last` is what the
     /// program keeps in the two components left (`_ShowTexture` and nothing, or `_Fill` and `_stepification`).

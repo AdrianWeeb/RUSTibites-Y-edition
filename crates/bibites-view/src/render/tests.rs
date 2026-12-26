@@ -307,7 +307,7 @@ fn band(dist: f32, limit: f32, thickness: f32, width: f32) -> f32 {
     smooth((dist - limit) * (-1.0 / width)) * smooth((dist - (limit - thickness)) / width)
 }
 
-/// `BLOOM_FRAGMENT_SHADER` written out in Rust over the same hash function ([`cell_hashes`]): the window's GLSL program is a line for line copy of this.
+/// The window's bloom program (`bloom_fragment_shader`) written out in Rust over the same hash function ([`cell_hashes`]): the window's GLSL program is a line for line copy of this.
 fn bloom_reference(
     world: Vec2,
     camera: &Camera,
@@ -315,14 +315,9 @@ fn bloom_reference(
     fill: f32,
     shade_end: f32,
 ) -> Option<[f32; 4]> {
-    let (s3, s4, s5, s6, s7) = (
-        [1.26_f32, 1.6, 1.31, 0.87],
-        [0.0075_f32, 0.01, 0.01, 0.01],
-        [0.2_f32, 0.6, 0.4, 0.2],
-        [0.2_f32, 0.5, 0.3, 0.2],
-        [50.0_f32, 100.0, -10.0, 10.0],
-    );
-    let s8 = [0.25_f32, 0.15, 0.0, 16.0];
+    let slots = gpu::red_bloom_constants(fill);
+    let (s3, s4, s5) = (slots[3], slots[4], slots[5]);
+    let (s6, s7, s8) = (slots[6], slots[7], slots[8]);
     let fill2 = fill * fill;
     let spread = fill2 * 10.0 + (1.0 - fill2) * 1000.0;
     let ring =
@@ -1947,12 +1942,14 @@ fn the_background_program_golden_with_the_camera_fixed() {
 
 #[test]
 fn the_bloom_shader_text_has_no_rust_tokens_and_declares_every_constant_it_uses() {
-    let source = gpu::BLOOM_FRAGMENT_SHADER;
+    let source = gpu::bloom_fragment_shader();
     assert!(!source.contains("pub(super)"), "Rust visibility in GLSL");
     assert!(!source.contains("pub "), "Rust visibility in GLSL");
-    for slot in 3..=8 {
-        let declaration = format!("const vec4 s{slot} =");
-        assert!(source.contains(&declaration), "s{slot} is not declared");
+    // The same constants as the headless picture (`_Fill` is a uniform: 0 in the constant).
+    let slots = gpu::red_bloom_constants(0.0);
+    for (slot, [x, y, z, w]) in slots.iter().enumerate().take(9).skip(3) {
+        let line = format!("const vec4 s{slot} = vec4({x:?}, {y:?}, {z:?}, {w:?});");
+        assert!(source.contains(&line), "missing: {line}");
     }
 }
 
@@ -2255,4 +2252,17 @@ fn the_background_program_read_from_the_game_is_what_the_window_shader_computes(
         }
     }
     assert!(lit > 200, "only {lit} points lie on a border");
+}
+
+#[test]
+fn every_red_bloom_slot_holds_the_property_the_shader_names() {
+    let json = include_str!("../../../../assets/game/materials/redAlgaeMat.json");
+    let floats = material_floats(json);
+    let slots = gpu::red_bloom_constants(0.25);
+    assert_layer_slots(&slots[3..9], json);
+    assert_eq!(slots[1][0], floats["_Fade"]);
+    assert_eq!(slots[8][2], 0.25, "_Fill");
+    assert_eq!(slots[8][3], floats["_stepification"]);
+    assert_eq!(slots[9][0], floats["_pixelification"]);
+    assert_eq!(slots[9][1], floats["_minFade"]);
 }
