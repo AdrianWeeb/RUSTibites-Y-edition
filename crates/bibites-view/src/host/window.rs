@@ -2229,7 +2229,7 @@ pub fn route_ui_frame(
                 frame.action_at(input.cursor)
         {
             let at = input.cursor / scale;
-            let list = save_panel::layout(app.camera.screen.x / scale).view;
+            let list = save_panel::layout(app.camera.screen / scale).view;
             if at.x >= list[0]
                 && at.x < list[0] + list[2]
                 && at.y >= list[1]

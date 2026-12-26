@@ -550,14 +550,53 @@ fn place_group(node: &Node, group: &Group, old: Rect, new: Rect, placed: &mut [O
         .map(|&index| node.children[index].native_rect.unwrap_or(old))
         .collect();
     let old_sizes: Vec<f32> = rects.iter().map(|rect| width(*rect, main)).collect();
+    let inner_new = (width(new, cross) - cross_lo - cross_hi).max(0.0);
+    let inner_old = (width(old, cross) - cross_lo - cross_hi).max(0.0);
+    // A child the group sizes and that is flexible across it fills the group there; the others keep their size.
+    let cross_size_of = |slot: usize| {
+        let child = &node.children[kids[slot]];
+        let fills = group.control[cross] && child_flexible(group, child, cross) > 0.0;
+        if fills {
+            inner_new
+        } else {
+            width(rects[slot], cross)
+        }
+    };
+    // `AspectRatioFitter`: a child whose size along the group follows its size across it takes the size the ratio gives (SPEC-064, D3).
+    let fitted_sizes: Vec<Option<f32>> = (0..kids.len())
+        .map(|slot| {
+            let (mode, ratio) = node.children[kids[slot]].layout.aspect?;
+            let ratio = if ratio > 0.0 { ratio } else { 1.0 };
+            match mode {
+                Aspect::HeightControlsWidth if main == 0 => Some(cross_size_of(slot) * ratio),
+                Aspect::WidthControlsHeight if main == 1 => Some(cross_size_of(slot) / ratio),
+                _ => None,
+            }
+        })
+        .collect();
+    let has_fitted = fitted_sizes.iter().any(Option::is_some);
+    // The size every child has before the group's surplus.
+    let own_sizes: Vec<f32> = fitted_sizes
+        .iter()
+        .zip(&old_sizes)
+        .map(|(fitted, old)| fitted.unwrap_or(*old))
+        .collect();
     let flexes: Vec<f32> = kids
         .iter()
-        .map(|&index| child_flexible(group, &node.children[index], main))
+        .zip(&fitted_sizes)
+        .map(|(&index, fitted)| {
+            if fitted.is_some() && group.control[main] {
+                0.0
+            } else {
+                child_flexible(group, &node.children[index], main)
+            }
+        })
         .collect();
     let total_flexible: f32 = flexes.iter().sum();
     let gaps = group.spacing * (kids.len() - 1) as f32;
     // What the children take with no surplus (their own sizes): the group's size over that is its surplus, which is shared among the flexible ones.
     let preferred_total = old_sizes.iter().sum::<f32>() + gaps + pad_lo + pad_hi;
+    let preferred_new = own_sizes.iter().sum::<f32>() + gaps + pad_lo + pad_hi;
     let align_main = if group.vertical {
         group.align[1]
     } else {
@@ -569,10 +608,10 @@ fn place_group(node: &Node, group: &Group, old: Rect, new: Rect, placed: &mut [O
     let (cells_old, cells_new, start_shift): (Vec<f32>, Vec<f32>, f32) = if total_flexible > 0.0 {
         if sizes_hold_the_surplus {
             // The flexible children were given the surplus the group had: their captured sizes hold it, and what the size gained is shared by the flexible sizes.
-            let gained = new_size - old_size;
+            let gained = (new_size - old_size) - (preferred_new - preferred_total);
             (
                 old_sizes.clone(),
-                old_sizes
+                own_sizes
                     .iter()
                     .zip(&flexes)
                     .map(|(size, flex)| size + flex * gained / total_flexible)
@@ -582,14 +621,14 @@ fn place_group(node: &Node, group: &Group, old: Rect, new: Rect, placed: &mut [O
         } else {
             // Children the group does not size sit in cells that hold the surplus, and stay the size they are.
             let share_old = (old_size - preferred_total).max(0.0) / total_flexible;
-            let share_new = (new_size - preferred_total).max(0.0) / total_flexible;
+            let share_new = (new_size - preferred_new).max(0.0) / total_flexible;
             (
                 old_sizes
                     .iter()
                     .zip(&flexes)
                     .map(|(size, flex)| size + flex * share_old)
                     .collect(),
-                old_sizes
+                own_sizes
                     .iter()
                     .zip(&flexes)
                     .map(|(size, flex)| size + flex * share_new)
@@ -598,16 +637,16 @@ fn place_group(node: &Node, group: &Group, old: Rect, new: Rect, placed: &mut [O
             )
         }
     } else {
-        // Nothing is flexible: the children move by the group's alignment of what its size gained.
+        // Nothing is flexible: the children move by the group's alignment of what its size gained. A fitted child may be larger than the group: it goes past
+        // both of its edges as the alignment says (the fitter grows it about its pivot).
+        let least = if has_fitted { f32::MIN } else { 0.0 };
         (
             old_sizes.clone(),
-            old_sizes.clone(),
+            own_sizes.clone(),
             align_main
-                * ((new_size - preferred_total).max(0.0) - (old_size - preferred_total).max(0.0)),
+                * ((new_size - preferred_new).max(least) - (old_size - preferred_total).max(least)),
         )
     };
-    let inner_new = (width(new, cross) - cross_lo - cross_hi).max(0.0);
-    let inner_old = (width(old, cross) - cross_lo - cross_hi).max(0.0);
     let align_cross = if group.vertical {
         group.align[0]
     } else {
@@ -626,12 +665,12 @@ fn place_group(node: &Node, group: &Group, old: Rect, new: Rect, placed: &mut [O
         let size = if controlled {
             cells_new[slot]
         } else {
-            old_sizes[slot]
+            own_sizes[slot]
         };
         let inside_cell = if controlled {
             0.0
         } else {
-            (cells_new[slot] - cells_old[slot]) * align_main
+            (cells_new[slot] - cells_old[slot] - (own_sizes[slot] - old_sizes[slot])) * align_main
         };
         let position = old_position + start_shift + gained_before + inside_cell;
         gained_before += cells_new[slot] - cells_old[slot];
@@ -641,9 +680,21 @@ fn place_group(node: &Node, group: &Group, old: Rect, new: Rect, placed: &mut [O
             [new[3] - position - size, new[3] - position]
         };
         // The cross axis: a child the group sizes and that is flexible there fills the group; the others keep their size and their place by the alignment.
-        let fills = group.control[cross] && child_flexible(group, child, cross) > 0.0;
         let cross_old = width(child_old, cross);
-        let cross_size = if fills { inner_new } else { cross_old };
+        // The other way round of the fitters: the size across the group follows the one along it, and the child is aligned in the group.
+        let fitted_across = match child.layout.aspect {
+            Some((Aspect::HeightControlsWidth, ratio)) if main == 1 && ratio > 0.0 => {
+                Some(size * ratio)
+            }
+            Some((Aspect::WidthControlsHeight, ratio)) if main == 0 && ratio > 0.0 => {
+                Some(size / ratio)
+            }
+            _ => None,
+        };
+        let fills = fitted_across.is_none()
+            && group.control[cross]
+            && child_flexible(group, child, cross) > 0.0;
+        let cross_size = fitted_across.unwrap_or_else(|| cross_size_of(slot));
         let old_offset = if cross == 0 {
             child_old[0] - old[0]
         } else {
@@ -1038,6 +1089,110 @@ mod tests {
         // The parent is 2560 x 1080: the square that fits is 1080 across, in the middle.
         assert_eq!((got[2] - got[0], got[3] - got[1]), (1080.0, 1080.0));
         assert!(((got[0] + got[2]) / 2.0 - 1280.0).abs() < 1e-3, "{got:?}");
+    }
+
+    /// SPEC-064 C (D3): the save picture of Load Game. `Preview Holder` (a horizontal group that sizes its children, centred) holds a square
+    /// `HeightControlsWidth` child: it is as high as the holder and stays a square in its middle.
+    #[test]
+    fn a_square_inside_a_horizontal_group_stays_square_and_centred() {
+        let mut holder = node(
+            "UI/holder",
+            [100.0, 300.0, 900.0, 800.0],
+            ([0.0, 0.0], [1.0, 1.0]),
+        );
+        holder.layout.group = Some(Group {
+            spacing: 0.0,
+            ..group_of(false, [0.5, 0.5], [true, true], [false, true])
+        });
+        let mut preview = node(
+            "UI/holder/preview",
+            [250.0, 300.0, 750.0, 800.0],
+            ([0.0, 1.0], [0.0, 1.0]),
+        );
+        preview.layout.aspect = Some((Aspect::HeightControlsWidth, 1.0));
+        holder.children = vec![preview];
+        let root = canvas_root(vec![holder]);
+        // Taller, shorter, wider, and so tall that the square is wider than its holder.
+        for canvas in [
+            [1920.0, 1440.0],
+            [1920.0, 864.0],
+            [2560.0, 1080.0],
+            [1920.0, 2160.0],
+        ] {
+            let relaid = relayout(&[&root], canvas);
+            let around = rect_in(&relaid, &root, &[0]);
+            let got = rect_in(&relaid, &root, &[0, 0]);
+            let side = 500.0 + canvas[1] - 1080.0;
+            assert_eq!(width(got, 1), side, "{canvas:?}");
+            assert_eq!(width(got, 0), side, "{canvas:?}: not a square: {got:?}");
+            assert_eq!(got[1], around[1]);
+            assert_eq!(
+                got[0] + got[2],
+                around[0] + around[2],
+                "{canvas:?}: {got:?} is not in the middle of {around:?}"
+            );
+        }
+    }
+
+    /// SPEC-064 C (D3): the child after the square starts where the square ends, and a group that aligns to the left keeps the square there.
+    #[test]
+    fn what_follows_a_square_in_its_group_starts_after_it() {
+        for (align, expand) in [([0.0, 0.5], [false, true]), ([0.5, 0.5], [false, true])] {
+            let mut row = node(
+                "UI/row",
+                [0.0, 80.0, 1920.0, 1080.0],
+                ([0.0, 0.0], [1.0, 1.0]),
+            );
+            row.layout.group = Some(group_of(false, align, [true, true], expand));
+            let left = align[0] * (1920.0 - 1000.0 - 10.0 - 300.0);
+            let mut square = node(
+                "UI/row/square",
+                [left, 80.0, left + 1000.0, 1080.0],
+                ([0.0, 1.0], [0.0, 1.0]),
+            );
+            square.layout.aspect = Some((Aspect::HeightControlsWidth, 1.0));
+            let text = node(
+                "UI/row/text",
+                [left + 1010.0, 80.0, left + 1310.0, 1080.0],
+                ([0.0, 1.0], [0.0, 1.0]),
+            );
+            row.children = vec![square, text];
+            let root = canvas_root(vec![row]);
+            for canvas in [[1920.0, 1280.0], [1920.0, 880.0]] {
+                let relaid = relayout(&[&root], canvas);
+                let square = rect_in(&relaid, &root, &[0, 0]);
+                let text = rect_in(&relaid, &root, &[0, 1]);
+                let side = canvas[1] - 80.0;
+                assert_eq!((width(square, 0), width(square, 1)), (side, side));
+                assert_eq!(text[0], square[2] + 10.0);
+                assert_eq!(width(text, 0), 300.0);
+                assert_eq!(square[0], align[0] * (1920.0 - side - 310.0));
+            }
+        }
+    }
+
+    /// SPEC-064 C (D3): the same along the other axis (`WidthControlsHeight` in a vertical group).
+    #[test]
+    fn a_child_whose_height_follows_its_width_keeps_its_ratio_in_a_vertical_group() {
+        let mut column = node(
+            "UI/column",
+            [0.0, 0.0, 1920.0, 1080.0],
+            ([0.0, 0.0], [1.0, 1.0]),
+        );
+        column.layout.group = Some(group_of(true, [0.5, 0.0], [true, true], [true, false]));
+        let mut picture = node(
+            "UI/column/picture",
+            [0.0, 600.0, 1920.0, 1080.0],
+            ([0.0, 1.0], [0.0, 1.0]),
+        );
+        picture.layout.aspect = Some((Aspect::WidthControlsHeight, 4.0));
+        column.children = vec![picture];
+        let root = canvas_root(vec![column]);
+        let relaid = relayout(&[&root], [2560.0, 1080.0]);
+        assert_eq!(
+            rect_in(&relaid, &root, &[0, 0]),
+            [0.0, 1080.0 - 640.0, 2560.0, 1080.0]
+        );
     }
 
     #[test]

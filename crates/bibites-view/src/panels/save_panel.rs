@@ -13,7 +13,8 @@
 //! Geometry, fonts and colours are the prefab's (read with `tools/unity/dump_ui_tree.py`, `dump_ui_components.py`, `dump_fonts.py` and the scratch
 //! `button_colors.py`): a full-screen navy `Background` (5 over the canvas on every side) with a horizontal layout group (padding 50, spacing 50)
 //! of two columns, the list (`gray_panel`, 895 at 1920) and the selected panel (`base_icon`, 885): the widths are the two panels' sprites' minimum sizes
-//! (20 and 10) plus half of what is left, so they only depend on the screen's width. The list has a 30 inset `ScrollRect` (sensitivity 50, a scrollbar
+//! (20 and 10) plus half of what is left, so they only depend on the screen's width; both
+//! are as high as the screen less 45 above and below (990 at 1080). The list has a 30 inset `ScrollRect` (sensitivity 50, a scrollbar
 //! when the rows do not fit) of 50 high `SaveItem` rows (`base_icon`, padding 15 / 5, spacing 10: the name in Roboto-Bold 25, the date in
 //! Roboto-Bold 20, 200 wide) 5 apart. The selected panel is a vertical group (padding 50 / 50 / 45 / 20, spacing 40) with the delete (60 x 60) and
 //! close (50 x 50) buttons out of the flow, the picture (a square as high as what is left, `base_icon` with the raw image inset 10), the 253.92 high
@@ -49,8 +50,6 @@ const HIT_ROWS: u32 = 9510;
 
 /// The root reaches 5 past the canvas on each side; with the padding of 50 the columns start 45 in.
 const SIDE: f32 = 45.0;
-/// The two columns are as high as the canvas less 90.
-const COLUMN_H: f32 = 990.0;
 /// The two panels' minimum widths (`Image.preferredWidth` of a sliced sprite: the borders): `gray_panel` 20, `base_icon` 10.
 const LIST_MIN: f32 = 20.0;
 const SELECTED_MIN: f32 = 10.0;
@@ -64,9 +63,8 @@ pub const PICTURE: u32 = 400;
 const ROW_H: f32 = 50.0;
 const ROW_SPACING: f32 = 5.0;
 const CONTENT_PAD: [f32; 4] = [15.0, 15.0, 15.0, 50.0];
-/// The scroll view's inset in the list and its height.
+/// The scroll view's inset in the list.
 const VIEW_INSET: f32 = 30.0;
-const VIEW_H: f32 = COLUMN_H - 2.0 * VIEW_INSET;
 /// `ScrollRect.scrollSensitivity` of the prefab, per wheel notch.
 const WHEEL_STEP: f32 = 50.0;
 /// `ScrollRect.elasticity` (Unity's default; the prefab's value was not read) and how far one frame's wheel steps can pull the content past its end.
@@ -404,16 +402,16 @@ impl SavePanel {
         CONTENT_PAD[2] + rows * ROW_H + between + CONTENT_PAD[3]
     }
 
-    /// The farthest the list scrolls.
+    /// The farthest the list scrolls in a view `view_h` high (`Layout::view`).
     #[must_use]
-    pub fn max_scroll(&self) -> f32 {
-        (self.content_height() - VIEW_H).max(0.0)
+    pub fn max_scroll(&self, view_h: f32) -> f32 {
+        (self.content_height() - view_h).max(0.0)
     }
 
     /// Whether the rows do not fit and the scrollbar is there.
     #[must_use]
-    pub fn has_scrollbar(&self) -> bool {
-        self.max_scroll() > 0.0
+    pub fn has_scrollbar(&self, view_h: f32) -> bool {
+        self.max_scroll(view_h) > 0.0
     }
 
     /// The list's scrollbar in `layout` (`Scrollbar Vertical`: 20 wide at the view's right edge, 17 short of its height).
@@ -424,35 +422,35 @@ impl SavePanel {
                 layout.view[0] + layout.view[2] - BAR_W,
                 layout.view[1],
                 BAR_W,
-                VIEW_H - BAR_SHORT,
+                layout.view[3] - BAR_SHORT,
             ],
             self.content_height(),
-            VIEW_H,
-            self.scroll.clamp(0.0, self.max_scroll()),
+            layout.view[3],
+            self.scroll.clamp(0.0, self.max_scroll(layout.view[3])),
             Style::SAVES,
         )
     }
 
     /// The wheel moves the content by the scroll sensitivity per notch (a positive wheel is up). The prefab's `ScrollRect` is elastic: the content
     /// may go past its ends (`OnScroll` does not clamp it) and [`Self::spring`] pulls it back.
-    pub fn wheel(&mut self, notches: f32) {
-        if !self.has_scrollbar() {
+    pub fn wheel(&mut self, notches: f32, view_h: f32) {
+        if !self.has_scrollbar(view_h) {
             return;
         }
         let overshoot = ELASTIC_LIMIT;
-        self.scroll =
-            (self.scroll - notches * WHEEL_STEP).clamp(-overshoot, self.max_scroll() + overshoot);
+        self.scroll = (self.scroll - notches * WHEEL_STEP)
+            .clamp(-overshoot, self.max_scroll(view_h) + overshoot);
     }
 
     /// `ScrollRect.LateUpdate` for the elastic movement: a content past its ends is pulled back by `SmoothDamp` with the `elasticity` as its smooth time.
-    pub fn spring(&mut self, dt: f32) {
+    pub fn spring(&mut self, dt: f32, view_h: f32) {
         // After a drag the content keeps moving and slows down (`inertia`, `decelerationRate` 0.135).
         if self.drag.is_none() && self.inertia.abs() > 1.0 {
-            let inside = self.scroll >= 0.0 && self.scroll <= self.max_scroll();
+            let inside = self.scroll >= 0.0 && self.scroll <= self.max_scroll(view_h);
             if inside {
                 self.scroll += self.inertia * dt;
                 self.inertia *= DECELERATION.powf(dt);
-                if self.scroll < 0.0 || self.scroll > self.max_scroll() {
+                if self.scroll < 0.0 || self.scroll > self.max_scroll(view_h) {
                     // Past an end the elastic spring takes the speed over.
                     self.scroll_speed = self.inertia;
                     self.inertia = 0.0;
@@ -465,7 +463,7 @@ impl SavePanel {
         } else {
             return;
         }
-        let target = self.scroll.clamp(0.0, self.max_scroll());
+        let target = self.scroll.clamp(0.0, self.max_scroll(view_h));
         if (self.scroll - target).abs() < 0.01 {
             self.scroll = target;
             self.scroll_speed = 0.0;
@@ -484,9 +482,9 @@ impl SavePanel {
 
     /// `DeleteSelectedSave` once the file is gone: the list is read again and the row at the same place (the last one when it was the last)
     /// is selected, its name into the field; with no row left nothing is selected and the field keeps its text.
-    pub fn after_delete(&mut self, rows: Vec<SaveRow>, index: usize) {
+    pub fn after_delete(&mut self, rows: Vec<SaveRow>, index: usize, view_h: f32) {
         self.rows = rows;
-        self.scroll = self.scroll.clamp(0.0, self.max_scroll());
+        self.scroll = self.scroll.clamp(0.0, self.max_scroll(view_h));
         self.selected = None;
         if let Some(last) = self.rows.len().checked_sub(1) {
             self.select(index.min(last));
@@ -494,7 +492,7 @@ impl SavePanel {
     }
 }
 
-/// The rectangles (`[x, y, w, h]`, reference px) of the panel's parts, which only depend on the width of the screen.
+/// The rectangles (`[x, y, w, h]`, reference px) of the panel's parts, which only depend on the size of the canvas.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Layout {
     /// The list's panel.
@@ -529,21 +527,23 @@ pub struct Layout {
     pub indicator: [f32; 4],
 }
 
-/// The prefab's layout at a canvas `ref_width` units wide (1920 at 16:9).
+/// The prefab's layout in a canvas of `canvas` units (1920 x 1080 at 16:9 and scale 1).
 #[must_use]
-pub fn layout(ref_width: f32) -> Layout {
+pub fn layout(canvas: Vec2) -> Layout {
+    let ref_width = canvas.x;
+    let column_h = canvas.y - 2.0 * SIDE;
     // The two columns share what the minimum widths leave: padding 50 each side of a root 10 wider than the canvas, spacing 50.
     let free = ref_width + 10.0 - 100.0 - 50.0 - LIST_MIN - SELECTED_MIN;
     let list_w = LIST_MIN + free / 2.0;
     let selected_w = SELECTED_MIN + free / 2.0;
-    let list = [SIDE, SIDE, list_w, COLUMN_H];
+    let list = [SIDE, SIDE, list_w, column_h];
     let selected_x = SIDE + list_w + 50.0;
-    let selected = [selected_x, SIDE, selected_w, COLUMN_H];
+    let selected = [selected_x, SIDE, selected_w, column_h];
     let view = [
         list[0] + VIEW_INSET,
         list[1] + VIEW_INSET,
         list_w - 2.0 * VIEW_INSET,
-        VIEW_H,
+        column_h - 2.0 * VIEW_INSET,
     ];
     // The vertical group: padding 45 on top and 20 below, the picture's holder takes what the lines and the button leave.
     let inner_x = selected_x + 50.0;
@@ -553,7 +553,8 @@ pub fn layout(ref_width: f32) -> Layout {
     let list_h = line30 + 20.0 + 45.0 + 20.0 + line30 + 20.0 + line25 + 20.0 + line25;
     let button_h = 100.0;
     let top = SIDE + 45.0;
-    let bottom = SIDE + COLUMN_H - 20.0;
+    // A canvas too low for the lines and the button has no picture, and the button stays under the lines.
+    let bottom = (SIDE + column_h - 20.0).max(top + 2.0 * SPACING + list_h + button_h);
     let holder_h = bottom - top - 2.0 * SPACING - list_h - button_h;
     let holder = [inner_x, top, inner_w, holder_h];
     let picture = [
@@ -565,8 +566,8 @@ pub fn layout(ref_width: f32) -> Layout {
     let image = [
         picture[0] + 10.0,
         picture[1] + 10.0,
-        holder_h - 20.0,
-        holder_h - 20.0,
+        (holder_h - 20.0).max(0.0),
+        (holder_h - 20.0).max(0.0),
     ];
     // The list of lines: padding 50 left and right, spacing 20.
     let lines_x = inner_x + 50.0;
@@ -763,8 +764,15 @@ impl App {
         self.last_action = "confirm: delete save?".to_owned();
     }
 
+    /// The panel's layout in the window's canvas.
+    pub(crate) fn save_panel_layout(&self) -> Layout {
+        let screen = self.camera.screen;
+        layout(screen / UiFrame::scaler(screen.x, screen.y))
+    }
+
     /// The file of a row is gone: the list follows (`DeleteSelectedSave`).
     pub(crate) fn save_panel_after_delete(&mut self, path: &Path) {
+        let view_h = self.save_panel_layout().view[3];
         let rows = match self.save_panel.as_ref() {
             Some(_) => read_rows(self),
             None => return,
@@ -778,16 +786,17 @@ impl App {
             .position(|row| row.path == path)
             .or(panel.selected)
             .unwrap_or(0);
-        panel.after_delete(rows, index);
+        panel.after_delete(rows, index, view_h);
     }
 
     /// Typing into the name field: characters and Ctrl + V go in, Backspace deletes, Enter ends the editing.
     pub(crate) fn edit_save_name(&mut self, input: &FrameInput) {
+        let view_h = self.save_panel_layout().view[3];
         let Some(panel) = self.save_panel.as_mut() else {
             return;
         };
         panel.blink += input.dt;
-        panel.spring(input.dt);
+        panel.spring(input.dt, view_h);
         if !panel.focused {
             return;
         }
@@ -859,7 +868,9 @@ impl App {
         let panel = self.save_panel.as_mut()?;
         let scale = UiFrame::scaler(self.camera.screen.x, self.camera.screen.y);
         let at = cursor / scale;
-        let bar = panel.bar(&layout(self.camera.screen.x / scale));
+        let layout = layout(self.camera.screen / scale);
+        let view_h = layout.view[3];
+        let bar = panel.bar(&layout);
         let mut clicked = None;
         // The content follows the pointer once it has moved past the threshold; a press that did not move is the click it was.
         if let Some(mut drag) = panel.drag {
@@ -869,7 +880,7 @@ impl App {
                 }
                 if drag.moved {
                     let wanted = drag.start_scroll - (at.y - drag.start_y);
-                    let max = panel.max_scroll();
+                    let max = panel.max_scroll(view_h);
                     let over = if wanted < 0.0 {
                         wanted
                     } else if wanted > max {
@@ -882,7 +893,7 @@ impl App {
                     panel.scroll = if over == 0.0 {
                         base
                     } else {
-                        base + rubber(over, VIEW_H)
+                        base + rubber(over, view_h)
                     };
                     let dt = dt.max(1e-4);
                     panel.inertia = panel.inertia * 0.5 + (panel.scroll - before) / dt * 0.5;
@@ -941,13 +952,14 @@ impl App {
         };
         let scale = UiFrame::scaler(self.camera.screen.x, self.camera.screen.y);
         let at = cursor / scale;
-        let list = layout(self.camera.screen.x / scale).list;
+        let layout = layout(self.camera.screen / scale);
+        let list = layout.list;
         if at.x >= list[0]
             && at.x < list[0] + list[2]
             && at.y >= list[1]
             && at.y < list[1] + list[3]
         {
-            panel.wheel(wheel);
+            panel.wheel(wheel, layout.view[3]);
         }
     }
 }
@@ -985,8 +997,8 @@ pub fn draw(
     };
     let s = UiFrame::scaler(width, height);
     let d = Drawer::new(s, ui, metrics, app.cursor);
-    let ref_width = width / s;
-    let layout = layout(ref_width);
+    let layout = layout(Vec2::new(width, height) / s);
+    let view_h = layout.view[3];
     let pressed = app.pointer_down;
     let over = |rect: [f32; 4]| {
         let at = app.cursor / s;
@@ -1044,7 +1056,7 @@ pub fn draw(
 
     // --- The list --------------------------------------------------------------------------------------------------------------------
     d.slice(frame, "gray_panel", 10.0, 4.0, layout.list, WHITE);
-    let bar = panel.has_scrollbar();
+    let bar = panel.has_scrollbar(view_h);
     let row_w =
         layout.view[2] - CONTENT_PAD[0] - CONTENT_PAD[1] - if bar { BAR_W - 3.0 } else { 0.0 };
     let top = layout.view[1];
@@ -1052,11 +1064,11 @@ pub fn draw(
     for (index, row) in panel.rows.iter().enumerate() {
         let y = top + CONTENT_PAD[2] + index as f32 * (ROW_H + ROW_SPACING) - panel.scroll;
         // The rows at the edges of the view are cut by its mask (`Mask` of the viewport).
-        if y + ROW_H <= top || y >= top + VIEW_H {
+        if y + ROW_H <= top || y >= top + view_h {
             continue;
         }
         if !masked {
-            let clip = [layout.view[0], top, layout.view[2], VIEW_H];
+            let clip = [layout.view[0], top, layout.view[2], view_h];
             frame.draws.push(UiDraw::Clip(Some([
                 d.at(clip[0], clip[1]).x,
                 d.at(clip[0], clip[1]).y,
@@ -1076,7 +1088,7 @@ pub fn draw(
             state_tint(rect, true, selected),
         );
         // Only the part inside the view takes the pointer.
-        let (hit_top, hit_bottom) = (rect[1].max(top), (rect[1] + rect[3]).min(top + VIEW_H));
+        let (hit_top, hit_bottom) = (rect[1].max(top), (rect[1] + rect[3]).min(top + view_h));
         hit(
             frame,
             HIT_ROWS + index as u32,
@@ -1341,10 +1353,13 @@ fn draw_input(
 mod tests {
     use super::*;
 
+    /// The list's view in a canvas 1080 high.
+    const VIEW_H: f32 = 930.0;
+
     /// The prefab's stored sizes at 1920 x 1080.
     #[test]
     fn the_layout_is_the_prefabs_at_full_hd() {
-        let layout = layout(1920.0);
+        let layout = layout(Vec2::new(1920.0, 1080.0));
         // `SavesList` 895 x 990 and `SelectedPanel` 885 x 990, 50 apart, 45 from the corner.
         assert_eq!(layout.list, [45.0, 45.0, 895.0, 990.0]);
         assert_eq!(layout.selected, [990.0, 45.0, 885.0, 990.0]);
@@ -1398,7 +1413,7 @@ mod tests {
     #[test]
     fn the_columns_follow_the_width_of_the_screen_not_the_texts() {
         // 21:9: 2520 wide.
-        let wide = layout(2520.0);
+        let wide = layout(Vec2::new(2520.0, 1080.0));
         assert_eq!(
             wide.list[2] + wide.selected[2] + 50.0,
             2520.0 + 10.0 - 100.0
@@ -1568,7 +1583,7 @@ mod tests {
             })
             .collect();
         panel.scroll = 500.0;
-        let scale = UiFrame::scaler(1280.0, 800.0);
+        let scale = UiFrame::scaler(1280.0, 720.0);
         let at = |y: f32| Vec2::new(300.0 * scale, y * scale);
         // A press that does not move gives its click back on release.
         app.save_panel_hold_press(at(300.0), SaveAction::Row(3));
@@ -1595,12 +1610,18 @@ mod tests {
         let speed = app.save_panel.as_ref().expect("panel").inertia;
         assert!(speed > 100.0, "{speed}");
         for _ in 0..10 {
-            app.save_panel.as_mut().expect("panel").spring(0.016);
+            app.save_panel
+                .as_mut()
+                .expect("panel")
+                .spring(0.016, VIEW_H);
         }
         let later = app.save_panel.as_ref().expect("panel").scroll;
         assert!(later > dragged, "it keeps moving ({later})");
         for _ in 0..600 {
-            app.save_panel.as_mut().expect("panel").spring(0.016);
+            app.save_panel
+                .as_mut()
+                .expect("panel")
+                .spring(0.016, VIEW_H);
         }
         assert!(
             app.save_panel.as_ref().expect("panel").inertia.abs() <= 1.0
@@ -1622,10 +1643,9 @@ mod tests {
             })
             .collect();
         // 40 rows: 15 + 2195 + 50 = 2260 in a view 930 high.
-        assert_eq!(panel.max_scroll(), 1330.0);
-        let scale = UiFrame::scaler(1280.0, 800.0);
-        let ref_width = 1280.0 / scale;
-        let layout = layout(ref_width);
+        assert_eq!(panel.max_scroll(VIEW_H), 1330.0);
+        let scale = UiFrame::scaler(1280.0, 720.0);
+        let layout = layout(Vec2::new(1280.0, 720.0) / scale);
         let at = |y: f32, x: f32| Vec2::new(x * scale, y * scale);
         let bar = app.save_panel.as_ref().expect("panel").bar(&layout);
         let handle = bar.handle();
@@ -1669,8 +1689,8 @@ mod tests {
     #[test]
     fn the_list_scrolls_in_steps_of_fifty_between_its_ends() {
         let mut panel = panel();
-        assert!(!panel.has_scrollbar(), "three rows fit");
-        panel.wheel(-1.0);
+        assert!(!panel.has_scrollbar(VIEW_H), "three rows fit");
+        panel.wheel(-1.0, VIEW_H);
         assert_eq!(panel.scroll, 0.0);
         // 20 rows: 15 + 20 * 50 + 19 * 5 + 50 = 1160 against 930.
         panel.rows = (0..20)
@@ -1681,24 +1701,24 @@ mod tests {
             })
             .collect();
         assert_eq!(panel.content_height(), 1160.0);
-        assert_eq!(panel.max_scroll(), 230.0);
-        assert!(panel.has_scrollbar());
-        panel.wheel(-1.0);
+        assert_eq!(panel.max_scroll(VIEW_H), 230.0);
+        assert!(panel.has_scrollbar(VIEW_H));
+        panel.wheel(-1.0, VIEW_H);
         assert_eq!(
             panel.scroll, 50.0,
             "a notch down moves the content up by 50"
         );
-        panel.wheel(-10.0);
+        panel.wheel(-10.0, VIEW_H);
         assert!(panel.scroll > 230.0, "the elastic list goes past its end");
         for _ in 0..60 {
-            panel.spring(0.016);
+            panel.spring(0.016, VIEW_H);
         }
         assert_eq!(panel.scroll, 230.0, "and springs back to it");
-        panel.wheel(1.0);
+        panel.wheel(1.0, VIEW_H);
         assert_eq!(panel.scroll, 180.0);
         // 16 rows are the first that need the bar (940 against 930); 15 do not.
         panel.rows.truncate(15);
-        assert!(!panel.has_scrollbar());
+        assert!(!panel.has_scrollbar(VIEW_H));
         panel.rows = (0..16)
             .map(|index| SaveRow {
                 path: PathBuf::from(format!("{index}.zip")),
@@ -1706,7 +1726,7 @@ mod tests {
                 date: String::new(),
             })
             .collect();
-        assert!(panel.has_scrollbar());
+        assert!(panel.has_scrollbar(VIEW_H));
     }
 
     use crate::app::LoadedWorld;
@@ -1721,7 +1741,7 @@ mod tests {
         ));
         let _ = std::fs::remove_dir_all(&dir);
         let world = LoadedWorld::load(None, 7, 12, 1).expect("starter world");
-        let mut app = App::new(world, Vec2::new(1280.0, 800.0), None);
+        let mut app = App::new(world, Vec2::new(1280.0, 720.0), None);
         app.storage = StoragePaths::new(dir.clone());
         app.user_settings_path = Some(dir.join("settings.json"));
         app.apply_ui_actions(&[UiAction::Invoke(ControlCommand::ResetWarnings)]);
@@ -1967,7 +1987,7 @@ mod tests {
                 date: String::new(),
             })
             .collect();
-        let scale = UiFrame::scaler(1280.0, 800.0);
+        let scale = UiFrame::scaler(1280.0, 720.0);
         // Over the selected panel nothing moves; over the list it scrolls by a notch.
         let over = |x: f32, y: f32| Vec2::new(x * scale, y * scale);
         app.save_panel_wheel(over(1200.0, 500.0), -1.0);
@@ -2010,6 +2030,118 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// SPEC-064 D (D4): the columns end one margin above the bottom of the canvas at every scale, and what is drawn is what answers.
+    #[test]
+    fn the_panel_is_as_high_as_the_canvas_at_every_ui_scale() {
+        for (scale, height) in [
+            (0.5, 1080.0),
+            (0.75, 1080.0),
+            (0.75, 1057.0),
+            (1.0, 1080.0),
+            (1.25, 1080.0),
+            // A 4K resolution picked in a small window: nothing left for the picture.
+            (2.0, 1080.0),
+        ] {
+            let (mut app, dir) = app_in("scales");
+            app.camera.screen = Vec2::new(1920.0, height);
+            app.apply_ui_actions(&[UiAction::Invoke(ControlCommand::OpenSavePanel)]);
+            let panel = app.save_panel.as_mut().expect("panel");
+            panel.name = "ok".to_owned();
+            panel.rows = (0..60)
+                .map(|index| SaveRow {
+                    path: PathBuf::from(format!("{index}.zip")),
+                    name: index.to_string(),
+                    date: String::new(),
+                })
+                .collect();
+            crate::ui::set_ui_scale_settings(true, 1.0, scale);
+            let s = UiFrame::scaler(1920.0, height);
+            let label = format!("scale {scale}, {height} high");
+            let frame_of = |app: &App| {
+                let mut frame = UiFrame::new(s);
+                draw(&mut frame, app, &UiAssets::empty(), None, 1920.0, height);
+                frame
+            };
+            let near = |a: f32, b: f32| (a - b).abs() < 0.01;
+            let frame = frame_of(&app);
+            // The list's panel and the selected one: the drawn rectangles that start at the top margin (the window-wide veil starts at 0).
+            let columns: Vec<f32> = frame
+                .draws
+                .iter()
+                .filter_map(|draw| match draw {
+                    UiDraw::Rect { pos, size, .. } | UiDraw::NineSlice { pos, size, .. }
+                        if near(pos.y, 45.0 * s) =>
+                    {
+                        Some(pos.y + size.y)
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(columns.len(), 2, "{label}");
+            for bottom in columns {
+                assert!(near(bottom, height - 45.0 * s), "{label}: {bottom}");
+            }
+            // Every control answers in the middle of where it is drawn, and none leaves the window.
+            let mut seen = Vec::new();
+            for (id, pos, size) in &frame.hits {
+                let centre = *pos + *size * 0.5;
+                let action = frame.actions.iter().find(|(other, _)| other == id);
+                let action = action.expect("an action").1;
+                if action == UiAction::SavePanel(SaveAction::Background) {
+                    continue;
+                }
+                assert_eq!(frame.action_at(centre), Some(action), "{label}");
+                assert!(pos.y >= 0.0 && pos.y + size.y <= height + 0.01, "{label}");
+                seen.push(action);
+            }
+            for wanted in [
+                SaveAction::Name,
+                SaveAction::Save,
+                SaveAction::Delete,
+                SaveAction::Close,
+                SaveAction::Row(0),
+            ] {
+                assert!(
+                    seen.contains(&UiAction::SavePanel(wanted)),
+                    "{label}: {wanted:?}"
+                );
+            }
+            // The rows reach the bottom of the view, the wheel works there, and the end of the list is the end of the view.
+            let rows_end = |frame: &UiFrame| {
+                frame
+                    .hits
+                    .iter()
+                    .filter(|(id, ..)| (HIT_ROWS..HIT_ROWS + 60).contains(id))
+                    .map(|(_, pos, size)| pos.y + size.y)
+                    .fold(0.0, f32::max)
+            };
+            let view_bottom = height - 75.0 * s;
+            let end = rows_end(&frame);
+            assert!(
+                end <= view_bottom + 0.01 && end > view_bottom - 6.0 * s,
+                "{label}: {end}"
+            );
+            let foot = Vec2::new(300.0 * s, view_bottom - 5.0 * s);
+            app.save_panel_wheel(foot, -1.0);
+            assert_eq!(app.save_panel.as_ref().expect("panel").scroll, 50.0);
+            app.save_panel_wheel(foot, -1000.0);
+            for _ in 0..200 {
+                app.handle_input(&idle());
+            }
+            let end = rows_end(&frame_of(&app));
+            assert!(near(end, view_bottom - 50.0 * s), "{label}: {end}");
+            // The handle of the scrollbar, pulled below the window, stays inside the view and leaves the list there.
+            let scroll = app.save_panel.as_ref().expect("panel").scroll;
+            let bar_x = (45.0 + 895.0 + (1920.0 / s - 1920.0) / 2.0 - 40.0) * s;
+            app.save_panel_pointer(Vec2::new(bar_x, view_bottom - 30.0 * s), true, true, 0.016);
+            assert!(app.save_panel.as_ref().expect("panel").bar_drag.is_some());
+            app.save_panel_pointer(Vec2::new(bar_x, height * 2.0), false, true, 0.016);
+            assert_eq!(app.save_panel.as_ref().expect("panel").scroll, scroll);
+            let _ = std::fs::remove_dir_all(dir);
+        }
+        crate::ui::set_ui_scale_settings(true, 1.0, 1.0);
+    }
+
     #[test]
     fn deleting_a_row_selects_the_one_that_takes_its_place() {
         let mut panel = panel();
@@ -2021,7 +2153,7 @@ mod tests {
             .filter(|row| row.name != "beta")
             .cloned()
             .collect();
-        panel.after_delete(rows, 1);
+        panel.after_delete(rows, 1, VIEW_H);
         assert_eq!(panel.selected, Some(1));
         assert_eq!(panel.name, "gamma");
         // The last one goes: the one before it.
@@ -2031,11 +2163,11 @@ mod tests {
             .filter(|row| row.name != "gamma")
             .cloned()
             .collect();
-        panel.after_delete(rows, 1);
+        panel.after_delete(rows, 1, VIEW_H);
         assert_eq!(panel.selected, Some(0));
         assert_eq!(panel.name, "alpha");
         // The only one goes: nothing is selected and the field keeps its text.
-        panel.after_delete(Vec::new(), 0);
+        panel.after_delete(Vec::new(), 0, VIEW_H);
         assert_eq!(panel.selected, None);
         assert_eq!(panel.name, "alpha");
     }
