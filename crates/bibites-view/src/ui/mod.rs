@@ -1364,6 +1364,10 @@ pub struct UiFrame {
     pub actions: Vec<(UiId, UiAction)>,
     /// Hover rectangles of the captured controls that have a `TooltipTrigger`, back to front.
     pub tips: Vec<crate::tooltip::TipRect>,
+    /// How many draws the frame held when each click area was added: what is drawn from there on is over it. The tests look for controls that answer
+    /// under something opaque with it.
+    #[cfg(test)]
+    pub hit_draws: Vec<usize>,
 }
 
 /// One screen-space UI primitive.
@@ -1485,11 +1489,40 @@ impl UiFrame {
             hits: Vec::new(),
             actions: Vec::new(),
             tips: Vec::new(),
+            #[cfg(test)]
+            hit_draws: Vec::new(),
+        }
+    }
+
+    /// Puts everything of `over` on top of this frame: a panel built as a frame of its own.
+    pub fn append(&mut self, over: Self) {
+        #[cfg(test)]
+        {
+            let below = self.draws.len();
+            self.hit_draws
+                .extend(over.hit_draws.iter().map(|draws| draws + below));
+        }
+        self.draws.extend(over.draws);
+        self.hits.extend(over.hits);
+        self.actions.extend(over.actions);
+        self.tips.extend(over.tips);
+    }
+
+    /// Puts `under` behind everything the frame draws.
+    pub fn draw_under(&mut self, under: impl IntoIterator<Item = UiDraw>) {
+        let before = self.draws.len();
+        self.draws.splice(0..0, under);
+        let _added = self.draws.len() - before;
+        #[cfg(test)]
+        for draws in &mut self.hit_draws {
+            *draws += _added;
         }
     }
 
     /// Registers an interactive rectangle (drawn separately).
     pub fn hit(&mut self, id: UiId, pos: Vec2, size: Vec2, action: UiAction) {
+        #[cfg(test)]
+        self.hit_draws.push(self.draws.len());
         self.hits.push((id, pos, size));
         self.actions.push((id, action));
     }

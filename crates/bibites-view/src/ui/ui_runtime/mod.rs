@@ -1243,10 +1243,7 @@ impl RuntimeUi {
                 26_000,
                 None,
             );
-            frame.draws.extend(extra.draws);
-            frame.hits.extend(extra.hits);
-            frame.actions.extend(extra.actions);
-            frame.tips.extend(extra.tips);
+            frame.append(extra);
         }
         // Panels opened from the toolbar / top-right buttons replay the nodes the
         // game activates for them (captured as separate sessions).
@@ -1279,18 +1276,12 @@ impl RuntimeUi {
                 20_000 + 1_000 * index as UiId,
                 None,
             );
-            frame.draws.extend(extra.draws);
-            frame.hits.extend(extra.hits);
-            frame.actions.extend(extra.actions);
-            frame.tips.extend(extra.tips);
+            frame.append(extra);
         }
         if app.panels.is_open(PanelKind::WorldDynamics)
             && let Some(extra) = self.build_dyn_panel_frame(app, ui, fonts, width, height)
         {
-            frame.draws.extend(extra.draws);
-            frame.hits.extend(extra.hits);
-            frame.actions.extend(extra.actions);
-            frame.tips.extend(extra.tips);
+            frame.append(extra);
         }
         frame
     }

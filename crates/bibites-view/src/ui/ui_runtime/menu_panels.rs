@@ -700,7 +700,7 @@ impl RuntimeUi {
                     tint: [255, 255, 255, 255],
                 },
             );
-            frame.draws.insert(0, background);
+            frame.draw_under([background]);
         }
         Some(frame)
     }
@@ -786,14 +786,11 @@ impl RuntimeUi {
             _ => None,
         };
         if let Some(color) = opaque_root {
-            frame.draws.insert(
-                0,
-                UiDraw::Rect {
-                    pos: Vec2::ZERO,
-                    size: Vec2::new(width, height),
-                    color,
-                },
-            );
+            frame.draw_under([UiDraw::Rect {
+                pos: Vec2::ZERO,
+                size: Vec2::new(width, height),
+                color,
+            }]);
         } else if side_panel {
             // The title screen stays visible behind the side panels (in-game: the paused
             // world, dimmed).
@@ -819,7 +816,7 @@ impl RuntimeUi {
                     },
                 );
             if !menu.video_background() {
-                frame.draws.insert(0, background);
+                frame.draw_under([background]);
             }
             if matches!(menu.view(), MenuView::Achievements | MenuView::Credits) {
                 // These panels have no close button in the capture: top-right corner.
@@ -832,14 +829,11 @@ impl RuntimeUi {
             }
         } else if menu.overlay() {
             // In-game Load Game panel: the paused world stays visible, dimmed.
-            frame.draws.insert(
-                0,
-                UiDraw::Rect {
-                    pos: Vec2::ZERO,
-                    size: Vec2::new(width, height),
-                    color: [0, 0, 0, 170],
-                },
-            );
+            frame.draw_under([UiDraw::Rect {
+                pos: Vec2::ZERO,
+                size: Vec2::new(width, height),
+                color: [0, 0, 0, 170],
+            }]);
         }
         if menu.view() == MenuView::NewGame && menu.tps_open() {
             emit_tps_panel(&mut frame, ui, metrics, menu, s);

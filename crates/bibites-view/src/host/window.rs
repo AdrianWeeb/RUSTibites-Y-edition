@@ -242,13 +242,32 @@ pub(super) fn dump_layer_bboxes(app: &App) {
 }
 
 pub(super) fn build_ui_frame(app: &App, themed: &ThemedUi, width: f32, height: f32) -> ui::UiFrame {
-    match &themed.runtime {
+    build_ui_frame_from(
+        app,
+        themed.runtime.as_ref(),
+        &themed.ui,
+        themed.fonts.sdf(),
+        width,
+        height,
+    )
+}
+
+/// [`build_ui_frame`] without the text fonts, which only the drawing needs: the layout and click tests run without the extracted fonts.
+pub(super) fn build_ui_frame_from(
+    app: &App,
+    runtime: Option<&ui_runtime::RuntimeUi>,
+    assets: &ui::UiAssets,
+    sdf: Option<&crate::text_sdf::SdfFonts>,
+    width: f32,
+    height: f32,
+) -> ui::UiFrame {
+    match runtime {
         Some(runtime) => {
             let use_runtime_inspector = runtime.uses_inspector_session(app);
             // `UserControl.Update`: H deactivates the whole `MainUI` canvas, so nothing is drawn
             // or clickable (the confirmation popups are not part of it).
             let mut frame = if app.show_hud {
-                runtime.build_frame_with_fonts(app, &themed.ui, themed.fonts.sdf(), width, height)
+                runtime.build_frame_with_fonts(app, assets, sdf, width, height)
             } else {
                 ui::UiFrame::new(ui::UiFrame::scaler(width, height))
             };
@@ -256,76 +275,33 @@ pub(super) fn build_ui_frame(app: &App, themed: &ThemedUi, width: f32, height: f
                 if !use_runtime_inspector {
                     // The expanded Stats panel comes from the runtime inspector
                     // session; other tabs still use the live curated panel.
-                    hud::draw_selection_panel(&mut frame, app, &themed.ui, width, height);
+                    hud::draw_selection_panel(&mut frame, app, assets, width, height);
                 }
-                hud::draw_extra_panels(
-                    &mut frame,
-                    app,
-                    &themed.ui,
-                    themed.fonts.sdf(),
-                    width,
-                    height,
-                    true,
-                );
+                hud::draw_extra_panels(&mut frame, app, assets, sdf, width, height, true);
             }
             // The scenario saver (a form over the whole screen); the overwrite question goes over it.
-            runtime.emit_scenario_saver(
-                &mut frame,
-                app,
-                &themed.ui,
-                themed.fonts.sdf(),
-                width,
-                height,
-            );
+            runtime.emit_scenario_saver(&mut frame, app, assets, sdf, width, height);
             // The confirmation popup (game wording and look) goes over everything.
-            runtime.emit_confirm_dialog(
-                &mut frame,
-                app,
-                &themed.ui,
-                themed.fonts.sdf(),
-                width,
-                height,
-            );
-            error_popup::emit_world(
-                &mut frame,
-                app,
-                &themed.ui,
-                themed.fonts.sdf(),
-                width,
-                height,
-            );
+            runtime.emit_confirm_dialog(&mut frame, app, assets, sdf, width, height);
+            error_popup::emit_world(&mut frame, app, assets, sdf, width, height);
             // The Zones tab's Preview panel hangs left of the dynamic panel.
-            zone_preview::emit(
-                &mut frame,
-                app,
-                &themed.ui,
-                themed.fonts.sdf(),
-                width,
-                height,
-            );
+            zone_preview::emit(&mut frame, app, assets, sdf, width, height);
             // An open dropdown list hangs over the panels (its blocker covers the screen).
             if let Some(open) = app.dropdown_open.as_ref() {
                 dropdown::emit(
                     &mut frame,
-                    &themed.ui,
-                    themed.fonts.sdf(),
+                    assets,
+                    sdf,
                     open,
                     Vec2::new(width, height),
                     app.cursor,
                 );
             }
             // The tooltip canvas is on top of all of it.
-            tooltip::emit(
-                &mut frame,
-                app,
-                &themed.ui,
-                themed.fonts.sdf(),
-                width,
-                height,
-            );
+            tooltip::emit(&mut frame, app, assets, sdf, width, height);
             frame
         }
-        None => hud::build(app, &themed.ui, width, height),
+        None => hud::build(app, assets, width, height),
     }
 }
 

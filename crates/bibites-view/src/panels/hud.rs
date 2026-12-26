@@ -1457,7 +1457,7 @@ pub fn draw_extra_panels(
         if !labels.is_empty() {
             let mut under = UiFrame::new(frame.scale);
             crate::target_weights::draw(&mut under, ui, metrics, &app.camera, &labels);
-            frame.draws.splice(0..0, under.draws);
+            frame.draw_under(under.draws);
         }
     }
     // The drag rectangle and the multi-selection panel sit under every other panel and modal.
