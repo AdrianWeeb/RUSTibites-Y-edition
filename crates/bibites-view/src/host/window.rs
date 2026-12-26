@@ -1271,6 +1271,10 @@ pub(super) fn run_window(
                         menu_dirty = true;
                     }
                 }
+                // UI Scale and Screen Resolution apply as soon as they are picked, with no world open (SPEC-064, D1).
+                if title_settings_frame(state) {
+                    menu_dirty = true;
+                }
                 if menu_dirty || menu_texture.is_none() {
                     let build_started = std::time::Instant::now();
                     if let Some(themed) = themed.as_mut() {

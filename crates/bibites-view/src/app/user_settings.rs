@@ -783,10 +783,17 @@ impl UserSettings {
     }
 
     /// Picks option `choice` of dropdown setting `index` (a pick in its list).
+    ///
+    /// A picked Screen Resolution switches its automatic detection off, so that the pick lasts (SPEC-064 D2, deviation D35: the game leaves the check
+    /// box on and the next resize of the window discards the pick).
     pub fn pick_choice(&mut self, index: usize, choice: usize) {
         if let Some(options) = Self::choice_labels(index)
             && choice < options.len()
         {
+            if DEFS[index].key == "ScreenResolutionFactor" {
+                self.values
+                    .insert("AutomaticallyDetectScreenResolution", Value::Bool(false));
+            }
             self.set(index, Value::Choice(choice));
         }
     }

@@ -767,6 +767,22 @@ fn apply_cli_time(app: &mut App, args: &Args) {
     }
 }
 
+/// `UIScaler`: hands the settings that scale the interface to the UI. `true` when the scale is another one from now on (what was painted before is stale).
+fn apply_ui_scale(settings: &user_settings::UserSettings) -> bool {
+    let before = ui::ui_scale_settings();
+    ui::set_ui_scale_settings(
+        settings.flag("Automatically Detect Screen Resolution"),
+        [0.667, 0.711, 0.833, 1.0, 1.333, 2.0][settings.choice("Screen Resolution").min(5)],
+        [0.5, 0.75, 1.0, 1.15, 1.25][settings.choice("UI Scale").min(4)],
+    );
+    before != ui::ui_scale_settings()
+}
+
+/// SPEC-064 D1: what the title menu's loop does with the settings once per frame, after its clicks and before it paints. `true`: paint the menu again.
+fn title_settings_frame(menu: &menu::MenuState) -> bool {
+    apply_ui_scale(menu.user_settings())
+}
+
 fn apply_user_settings(app: &mut App, settings: &user_settings::UserSettings) {
     app.tps_defaults = settings.tps_defaults();
     // SPEC-035 D6: the Simulation page's check box, unless `--slow-motion` named the mode for this launch.
@@ -778,11 +794,7 @@ fn apply_user_settings(app: &mut App, settings: &user_settings::UserSettings) {
         },
     );
     machine_calibration::calibrator().set_use(settings.flag(machine_calibration::LABEL_USE));
-    ui::set_ui_scale_settings(
-        settings.flag("Automatically Detect Screen Resolution"),
-        [0.667, 0.711, 0.833, 1.0, 1.333, 2.0][settings.choice("Screen Resolution").min(5)],
-        [0.5, 0.75, 1.0, 1.15, 1.25][settings.choice("UI Scale").min(4)],
-    );
+    apply_ui_scale(settings);
     if let Some(assets) = app.assets.as_mut() {
         // `UserSettings.FertilityColor` (zone shader base) and `Background`
         // (camera clear colour).
