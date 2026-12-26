@@ -631,12 +631,11 @@ pub struct BodyState {
     pub dying: bool,
     /// Corpse flag (`dead`).
     pub dead: bool,
-    /// Runtime-only (never saved): how many `Hurting` calls of this tick left the health below zero of a body that was not dead yet.
-    /// The game's `Die()` runs on the first and, with corpses off, bursts the body into its meat pile on the spot; the body is only
-    /// destroyed at the end of the frame, so every `UseEnergy` / `Attack` after the first one finds a dead body below zero health and
-    /// bursts it again: one more meat pile (and one more stomach spill) per call. A starving body gets four (metabolism, fat,
-    /// muscles, healing). Read by [`BibiteStore::die_now`], reset by [`BodyState::die`].
-    pub death_hurts: u8,
+    /// Runtime-only (never saved): a `Hurting` call of this tick left the health below zero of a body that was not dead yet. The game's
+    /// `Die()` runs on the spot, so the death stands even if the healing of the same turn brings the health back up. With corpses off
+    /// the game bursts the body again for every later lethal hurt of the frame; here a death leaves one meat pile (deviation D33).
+    /// Reset at the start of the metabolism spend and by [`BodyState::die`].
+    pub lethal_hurt: bool,
     /// Gene-derived parameters.
     pub params: BodyParams,
     /// Derived geometry (size, area, radii, caps).
@@ -659,7 +658,7 @@ impl BodyState {
             total_damage_suffered: 0.0,
             dying: false,
             dead: false,
-            death_hurts: 0,
+            lethal_hurt: false,
             corpse_energy_offset: 0.0,
             corpse_decay: 0.0,
             energy_gained_total: 0.0,
@@ -937,7 +936,7 @@ impl BodyState {
                     exploded: true,
                 }
             } else {
-                self.death_hurts = self.death_hurts.saturating_add(1);
+                self.lethal_hurt = true;
                 HurtReport {
                     dealt,
                     died: true,
@@ -986,7 +985,7 @@ impl BodyState {
             return DeathReport::default();
         }
         self.dead = true;
-        self.death_hurts = 0;
+        self.lethal_hurt = false;
         if !corpses_enabled {
             return DeathReport {
                 meat_energy: Some(self.total_energy(extra_stored_energy)),

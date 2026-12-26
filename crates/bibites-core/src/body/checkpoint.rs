@@ -816,7 +816,7 @@ pub(super) mod checkpoint_codec {
             total_damage_suffered: r.f32()?,
             dying: r.bool()?,
             dead: r.bool()?,
-            death_hurts: 0,
+            lethal_hurt: false,
             corpse_energy_offset: r.f32()?,
             corpse_decay: r.f32()?,
             energy_gained_total: r.f64()?,

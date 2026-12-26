@@ -2521,7 +2521,7 @@ impl BibiteStore {
         settings: &SimSettings,
         events: &mut Vec<BibiteEvent>,
     ) {
-        let (report, pos, radius, bursts) = {
+        let (report, pos, radius) = {
             let Some(record) = self.get_mut(id) else {
                 return;
             };
@@ -2544,8 +2544,6 @@ impl BibiteStore {
             }
             let extra = record.egg_layer.progress * record.egg_layer.egg_energy
                 + record.fat.amount * settings.materials.fat.energy_density;
-            // With corpses off the game bursts the body on `Die()` and once more for every later `Hurting` of the same frame.
-            let bursts = record.body.death_hurts.max(1);
             let had_numbers = body_has_numbers(&record.body);
             let report = record.body.die(
                 settings.scenario.corpses_enabled,
@@ -2556,25 +2554,19 @@ impl BibiteStore {
             let report = report_for_numbers(report, had_numbers);
             record.let_go_on_death(pellets);
             record.mouth_off_on_death();
-            (
-                report,
-                record.pos,
-                record.body.geometry.body_length / 2.0,
-                bursts,
-            )
+            (report, record.pos, record.body.geometry.body_length / 2.0)
         };
         if let Some(energy) = report.meat_energy {
-            for _ in 0..bursts {
-                let _ = pellets.spawn_meat_pile_with_radius(
-                    pos,
-                    energy,
-                    radius,
-                    rng,
-                    settings.scenario.min_pellet_size,
-                );
-                if !swallowed && let Some(record) = self.get(id) {
-                    spill_stomach(record, pellets, settings);
-                }
+            // One burst per death, however many hurts the body took this tick (deviation D33).
+            let _ = pellets.spawn_meat_pile_with_radius(
+                pos,
+                energy,
+                radius,
+                rng,
+                settings.scenario.min_pellet_size,
+            );
+            if !swallowed && let Some(record) = self.get(id) {
+                spill_stomach(record, pellets, settings);
             }
         }
         events.push(BibiteEvent::Death { bibite: id, cause });

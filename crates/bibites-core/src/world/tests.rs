@@ -5783,6 +5783,64 @@ mod tests {
         }
     }
 
+    /// With corpses off every death is a burst (a meat pile, a spilled stomach, a removal): bibites that starve and bibites bitten to
+    /// death in a dense pile must leave the serial world's results on the pool, deviation D33 included.
+    #[test]
+    fn deaths_without_corpses_are_bit_identical_serial_and_multithreaded() {
+        use crate::brain::Output;
+        let build = |threads: usize| {
+            let mut settings = default_settings();
+            settings.scenario.corpses_enabled = false;
+            // The brains never step, so the outputs set by hand stay as they are.
+            settings.brain_tps = 1_000_000;
+            settings.independents.limit_bibite_birth = false;
+            let mut world = packed_world_with(240, 300.0, settings);
+            world.set_parallel_gates(crate::sim::ParallelGates::EAGER);
+            world.set_threads(threads);
+            world
+        };
+        let start = build(1).bibites.len();
+        let worlds = run_same_checkpoints(
+            vec![
+                ("serial".to_owned(), build(1)),
+                ("4 threads".to_owned(), build(4)),
+            ],
+            6,
+            6,
+            |world, round| {
+                force_pass_b_profiles(world, round);
+                let ids: Vec<BibiteId> = world.bibites.ids().collect();
+                for (index, id) in ids.into_iter().enumerate() {
+                    let record = world.bibites.get_mut(id).expect("record");
+                    if index % 11 == round {
+                        // Starves in its next turn.
+                        record.body.energy.amount = 0.0;
+                        record.body.health.amount = 1e-6;
+                    } else if index % 3 == 0 {
+                        // One bite away from death.
+                        record.body.health.amount = 0.01;
+                    } else if index % 3 == 1 {
+                        // Bites whatever its mouth touches.
+                        record.brain.set_output_value(Output::Want2Attack, 1.0);
+                        record.brain.set_output_value(Output::Want2Eat, 0.0);
+                        record.mouth.bite_progress = record.mouth_derived.bite_period * 2.0;
+                    }
+                }
+            },
+        );
+        let world = &worlds[0].1;
+        let lost = start - world.bibites.len();
+        let kills: u64 = world
+            .bibites
+            .iter()
+            .map(|(_, record)| record.feeding.bibite_kills)
+            .sum();
+        // About twenty bibites starve in each of the six rounds; the other deaths are the biters'.
+        assert!(lost > 60, "only {lost} bibites died");
+        assert!(kills > 0, "no bibite was bitten to death");
+        assert!(!world.pellets.is_empty(), "the deaths left meat");
+    }
+
     /// A corpse's decay runs in the body sweep on the pool (its own record only); a corpse that bursts (meat pile, spilled stomach,
     /// removal) and a body that lays the eggs of its womb as it dies keep that part in dense order. Corpses that burst at different
     /// ticks, bodies dying with eggs, and live bibites biting, eating and grabbing corpses before and after them in dense order must

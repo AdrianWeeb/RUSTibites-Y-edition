@@ -1183,8 +1183,8 @@ impl BibiteStore {
         // `UseEnergy((metabolism + brain.brainUpkeepCost) * Time.fixedDeltaTime)`: the argument is one double expression rounded once.
         let upkeep = ((f64::from(record.body.metabolism) + f64::from(record.derived.brain_upkeep))
             * f64::from(dt)) as f32;
-        // A new frame of the game: the `Hurting` calls of the last one are over (see `BodyState::death_hurts`).
-        record.body.death_hurts = 0;
+        // A new frame of the game: the `Hurting` calls of the last one are over (see `BodyState::lethal_hurt`).
+        record.body.lethal_hurt = false;
         let spend = record.body.use_energy(upkeep, true);
         let mut death = None;
         if spend.died {
@@ -1795,8 +1795,8 @@ impl BibiteStore {
             }
             if settings.scenario.corpses_enabled {
                 // `Hurting` calls `Die` at once (`BibiteBody.cs:736-764`): a second bite in the same step meets the
-                // corpse at full health and is no new kill. With corpses off the body is still bursting once per
-                // later `Hurting` of the frame, which the queued death keeps (`death_hurts`).
+                // corpse at full health and is no new kill. With corpses off the death is queued and leaves one meat pile
+                // at the end of the step, however many bites follow (deviation D33).
                 self.die_now(
                     bite.target,
                     DeathCause::Bitten,
@@ -1911,7 +1911,7 @@ impl BibiteStore {
 
     pub(super) fn resolve_death(&mut self, death: PendingDeath, ctx: &mut BibiteTickCtx<'_>) {
         let settings = ctx.settings;
-        let (report, pos, radius, bursts) = {
+        let (report, pos, radius) = {
             let Some(record) = self.get_mut(death.id) else {
                 return;
             };
@@ -1920,8 +1920,6 @@ impl BibiteStore {
             }
             let extra = record.egg_layer.progress * record.egg_layer.egg_energy
                 + record.fat.amount * settings.materials.fat.energy_density;
-            // With corpses off the game bursts the body on `Die()` and once more for every later `Hurting` of the same frame.
-            let bursts = record.body.death_hurts.max(1);
             let had_numbers = body_has_numbers(&record.body);
             let report = record.body.die(
                 settings.scenario.corpses_enabled,
@@ -1932,27 +1930,21 @@ impl BibiteStore {
             let report = report_for_numbers(report, had_numbers);
             record.let_go_on_death(ctx.pellets);
             record.mouth_off_on_death();
-            (
-                report,
-                record.pos,
-                record.body.geometry.body_length / 2.0,
-                bursts,
-            )
+            (report, record.pos, record.body.geometry.body_length / 2.0)
         };
         if let Some(energy) = report.meat_energy {
-            for _ in 0..bursts {
-                let _ = ctx.pellets.spawn_meat_pile_with_radius(
-                    pos,
-                    energy,
-                    radius,
-                    ctx.rng,
-                    settings.scenario.min_pellet_size,
-                );
-                if !death.swallowed
-                    && let Some(record) = self.get(death.id)
-                {
-                    spill_stomach(record, ctx.pellets, settings);
-                }
+            // One burst per death, however many hurts the body took this tick (deviation D33).
+            let _ = ctx.pellets.spawn_meat_pile_with_radius(
+                pos,
+                energy,
+                radius,
+                ctx.rng,
+                settings.scenario.min_pellet_size,
+            );
+            if !death.swallowed
+                && let Some(record) = self.get(death.id)
+            {
+                spill_stomach(record, ctx.pellets, settings);
             }
         }
         ctx.events.push(BibiteEvent::Death {
@@ -2396,13 +2388,13 @@ pub(super) fn pass_b_post<S: OrganShared>(
     // A spend this turn that took the health below zero (the egg layer's, the fat's, the muscles', the healing's) is the game's
     // `UseEnergy` -> `Hurting` -> `Die()` on the spot; the results of those spends are not looked at one by one, so the turn ends
     // with the check: without it a bibite whose fat refills the energy before the next metabolism spend lives on at negative health.
-    // The death stands whatever the rest of the turn did to the health (`death_hurts` counts the lethal spends): the healing runs
+    // The death stands whatever the rest of the turn did to the health (`lethal_hurt` marks a lethal spend): the healing runs
     // last and adds `hp` after its own spend, and a Want2Heal output that is NaN makes `hp` the whole missing health (`min` of a NaN
     // is the other number, in the game's `Mathf.Min` as here), which brought a bibite without energy back from every lethal spend:
     // it lived on, and laid eggs, on health alone (the glitch save of 2026-11-13: 257,000 of them).
     let non_finite = !record.body.health.amount.is_finite()
         || record.body.health.amount < 0.0
-        || record.body.death_hurts > 0;
+        || record.body.lethal_hurt;
     let last_pos = record.propulsion.last_pos;
     record.propulsion.total_travel += record.pos.distance(last_pos);
     record.propulsion.last_pos = record.pos;

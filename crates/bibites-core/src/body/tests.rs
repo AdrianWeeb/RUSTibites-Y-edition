@@ -740,44 +740,78 @@ mod b2b_tests {
         );
     }
 
-    /// With corpses off the game's `Die()` bursts the body on the spot, and the body lives on until the end of the frame, so every later
-    /// `UseEnergy` of that frame (fat, muscles, healing) meets a dead body below zero health and bursts it again: a starving bibite
-    /// leaves four meat piles of the same energy (measured against the game, 2026-11-11). A death that was not a hurt leaves one.
-    #[test]
-    fn a_starving_body_without_corpses_bursts_once_per_energy_spend_of_the_frame() {
+    /// A bibite without energy, with `stomach` in it, in a world without corpses, ticked until it starves: the energy of its body as it
+    /// dies and the pellets the death leaves.
+    fn starve_without_corpses(
+        stomach: &[(StomachMaterial, f32)],
+    ) -> (f32, Vec<(MaterialKind, f32)>, SimSettings) {
         let (mut store, mut settings, genome, brain) = fixture();
         settings.scenario.corpses_enabled = false;
         store.set_settings(settings.clone());
         let id = spawn_adult(&mut store, &genome, &brain);
-        {
+        let plant = organ_material(&settings.materials.plant);
+        let meat = organ_material(&settings.materials.meat);
+        let body_energy = {
             let record = store.get_mut(id).unwrap();
+            for (material, amount) in stomach {
+                record.stomach.add_matter(*material, *amount, &plant, &meat);
+            }
             record.body.energy.amount = 0.0;
-            record.body.health.amount = 0.001;
-        }
+            record.body.health.amount = 1e-6;
+            record.body.total_energy(
+                record.egg_layer.progress * record.egg_layer.egg_energy
+                    + record.fat.amount * settings.materials.fat.energy_density,
+            )
+        };
         let mut services = Services::new();
-        for _ in 0..200 {
+        {
             let mut ctx = services.ctx(&settings);
             store.tick(&mut ctx);
-            if store.is_empty() {
-                break;
-            }
         }
-        assert_eq!(store.len(), 0, "the bibite starved");
-        let amounts: Vec<f32> = services
+        assert_eq!(store.len(), 0, "the bibite starved in its first turn");
+        let left = services
             .pellets
             .ids()
-            .filter_map(|pellet| services.pellets.get(pellet).map(|view| view.amount))
+            .filter_map(|pellet| services.pellets.get(pellet))
+            .map(|view| (view.material, view.amount))
             .collect();
-        // Metabolism (which kills), fat, muscles and healing always spend; an adult that makes eggs spends a fifth time.
+        (body_energy, left, settings)
+    }
+
+    /// Every energy spend of the turn that starves a body (metabolism, fat, muscles, healing) hurts it below zero health, and the game bursts
+    /// it once for each; here a death leaves one pile, with the energy of the body (deviation D33, SPEC-063).
+    #[test]
+    fn a_starving_body_without_corpses_leaves_one_meat_pellet() {
+        let (body_energy, left, settings) = starve_without_corpses(&[]);
+        assert_eq!(left.len(), 1, "one pile per death: {left:?}");
+        assert_eq!(left[0].0, MaterialKind::Meat);
+        let energy = left[0].1 * settings.materials.meat.energy_density;
         assert!(
-            (4..=5).contains(&amounts.len()),
-            "each energy spend of the frame bursts the dead body again: {amounts:?}"
+            (energy - body_energy).abs() < body_energy * 1e-3,
+            "the pile holds {energy}, the body held {body_energy}"
         );
-        assert!(
-            amounts
+    }
+
+    /// The stomach spills once too: one pellet per material, with what the stomach held.
+    #[test]
+    fn a_starving_body_without_corpses_spills_its_stomach_once() {
+        let (body_energy, mut left, settings) = starve_without_corpses(&[
+            (StomachMaterial::Plant, 20.0),
+            (StomachMaterial::Meat, 10.0),
+        ]);
+        assert_eq!(left.len(), 3, "the body, the plant and the meat: {left:?}");
+        let mut take = |kind: MaterialKind, amount: f32| {
+            let found = left
                 .iter()
-                .all(|amount| (*amount - amounts[0]).abs() < 1e-3),
-            "all four carry the body's energy: {amounts:?}"
+                .position(|(k, a)| *k == kind && (a - amount).abs() < amount * 0.01);
+            assert!(found.is_some(), "no {kind:?} pellet of {amount}: {left:?}");
+            left.remove(found.unwrap());
+        };
+        take(MaterialKind::Plant, 20.0);
+        take(MaterialKind::Meat, 10.0);
+        take(
+            MaterialKind::Meat,
+            body_energy / settings.materials.meat.energy_density,
         );
     }
 
@@ -2252,6 +2286,50 @@ mod holder_tests {
             0,
             "no second kill"
         );
+    }
+
+    /// With corpses off a bitten bibite dies at the end of the step, and every bite of the step after the lethal one hurts it below zero
+    /// health again: it still leaves one pile.
+    #[test]
+    fn a_body_bitten_several_times_as_it_dies_without_corpses_leaves_one_pile() {
+        let mut settings = SimSettings::game_defaults();
+        settings.scenario.corpses_enabled = false;
+        let mut store = BibiteStore::with_settings(settings.clone());
+        let mut pellets = PelletStore::default();
+        let mut eggs = EggStore::default();
+        let mut rng = Rng::from_seed(5);
+        let mut events = Vec::new();
+        let victim = spawn_adult_at(&mut store, Vec2::new(0.0, 300.0));
+        let damage = store.get(victim).unwrap().body.health.amount + 1.0;
+        for index in 0..3 {
+            let by = spawn_adult_at(&mut store, Vec2::new(index as f32 * 300.0, 0.0));
+            store.resolve_bite(
+                PendingBite {
+                    by,
+                    target: victim,
+                    damage,
+                    drain: false,
+                    knockback: 0.0,
+                    direction: Vec2::ZERO,
+                },
+                &mut pellets,
+                &mut eggs,
+                0,
+                &mut rng,
+                &settings,
+                &mut events,
+            );
+        }
+        // What the biters' full stomachs dropped is not the victim's.
+        let before = pellets.len();
+        store.resolve_pending_deaths(&mut pellets, &mut eggs, 0, &settings, &mut rng, &mut events);
+        assert!(store.get(victim).is_none(), "the victim is gone");
+        assert_eq!(pellets.len() - before, 1, "one pile per death");
+        let deaths = events
+            .iter()
+            .filter(|event| matches!(event, BibiteEvent::Death { .. }))
+            .count();
+        assert_eq!(deaths, 1);
     }
 
     /// A bibite whose size is not a number (a negative growth with a fractional exponent makes one) leaves no corpse and no meat when it dies: a corpse of NaN

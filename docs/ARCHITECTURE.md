@@ -751,6 +751,7 @@ Summary of the permanent decisions:
 | Frame-rate coupling | Reproduce configured-TPS-equivalent behaviour | deterministic headless runs |
 | Randomness | Deterministic `Rng` replaces unseeded game RNGs | reproducibility; mutation parity statistical |
 | `data.bin` | Opaque pass-through in M1 | round-trip safety |
+| Death with corpses off | One meat pellet and one stomach spill per death; the game leaves 3 to 5 of each (D33) | vanilla bug that creates energy; owner decision |
 | 0.6.4a1 folder saves | Unsupported | not in the decompiled build |
 
 Add entries here and in `DEVIATIONS.md` whenever an intentional divergence is
