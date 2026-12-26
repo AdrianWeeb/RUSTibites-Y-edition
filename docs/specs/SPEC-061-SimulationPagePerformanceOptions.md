@@ -1,6 +1,6 @@
 # SPEC-061 — SimulationPagePerformanceOptions
 
-- **Status:** en curso (drafted 2026-12-21, approved by the user 2026-12-26)
+- **Status:** cerrada (drafted 2026-12-21, approved 2026-12-26, closed 2026-12-26 by the user's decision with the measurements only: no option was programmed)
 - **Branch:** `feat/spec-061-simulation-page-performance-options` (from `develop`)
 - **Item:** — (user request: options on the Simulation page to get the most out of drawing and ticks per second, off by default, applied when the game restarts)
 
@@ -54,19 +54,21 @@ Each new option (3-5) is kept only if it gives a measured gain (D4); otherwise i
 
 | Stage | Description | Commit |
 |---|---|---|
-| 1 | Measurement of today's switches in the window (fast math, thread counts) and of drawing's share of the frame at x20/x50 | done 2026-12-26 (section 6) |
-| 2 | Fast Math and Worker Threads on the page (saved, read at start-up, help text, fast-math marker); T1-T5 for them | — |
-| 3 | Frame cap while fast-forwarding; D4 decides | — |
-| 4 | Simplified drawing; D4 decides | — |
-| 5 | Slower HUD refresh; D4 decides | — |
+| 1 | Measurement of today's switches in the window (fast math, thread counts) and of drawing's share of the frame at x20/x50 (section 6) | `6312e39` |
+| 2 | Fast Math and Worker Threads on the page (saved, read at start-up, help text, fast-math marker); T1-T5 for them | dropped |
+| 3 | Frame cap while fast-forwarding; D4 decides | dropped |
+| 4 | Simplified drawing; D4 decides | dropped |
+| 5 | Slower HUD refresh; D4 decides | dropped |
 
 ## 5. Closing criteria
 
-- [ ] Section 3 tests green
-- [ ] `scripts\check.ps1` exit 0
-- [ ] `AGENTS.md` invariants audited (files only under `bibites-view/src/{app,panels,host,render,ui}`)
-- [ ] `docs/CHANGELOG.md` updated; `docs/PROFILING.md` names the page options next to the launch arguments
-- [ ] Status `cerrada` and focus rotated in `docs/specs/README.md`
+The user closed the spec after stage 1 (2026-12-26), so the criteria of the options no longer apply:
+
+- [x] Stage 1 figures in section 6
+- [x] `scripts\check.ps1` exit 0
+- [x] `docs/CHANGELOG.md` updated
+- [x] Status `cerrada` and focus rotated in `docs/specs/README.md`
+- Section 3 tests, the audit of the files touched and the note in `docs/PROFILING.md`: not applicable, no option was programmed
 
 ## 6. Log
 
@@ -92,3 +94,4 @@ Each new option (3-5) is kept only if it gives a measured gain (D4); otherwise i
   **Drawing's share.** At x20 and x50 a frame lasts 65 ms (15 fps): the `Minimum FPS` rule already gives the frame to the ticks. What runs before the ticks are handed over and so delays them (advance, scene, UI) is 1.5-2.5 ms of it, 2-4 %. The drawing itself runs beside the ticks and costs them nothing measurable: 17 ms per frame of drawing (whole world in plain shapes) leaves the ticks per second where they were. With a bibite followed the UI takes 3.7 ms.
 
   **Reading against D4 (10 %).** Options 3, 4 and 5 cannot reach it on this world: the stand-in for the cap gives under 5 %, plain shapes about 2 %, and removing the whole cost of following a bibite, more than a slower HUD could save, about 7 %. Fast Math shows no gain outside the noise in the window. Two to four threads are slightly faster than automatic here and leave cores free; one thread is clearly slower, unlike in the 2026-12-20 measurement on another world. Limits: one machine, with a fast graphics card.
+- 2026-12-26: **closed by the user with the measurements only.** Stages 2-5 are dropped, Fast Math and Worker Threads included: both stay available as launch arguments (`--fast-math`, `--threads N`). The program is unchanged.

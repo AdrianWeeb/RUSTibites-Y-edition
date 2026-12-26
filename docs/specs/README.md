@@ -2,7 +2,7 @@
 
 Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`template/SPEC-000-Template.md`](template/SPEC-000-Template.md).
 
-**Current focus:** none in progress; `SPEC-061` (draft, performance options on the Simulation page) awaits approval.
+**Current focus:** none in progress.
 
 **Previous focus (2026-12-19 to 2026-12-21):** `SPEC-053` to `SPEC-060`: the long-run TPS collapse (an animated drag woke resting pellets and corpses), reliable benchmarks, save version stamps, tester reports and the cost of resting corpses in crowded worlds; all closed and integrated in `develop`.
 
@@ -70,7 +70,7 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-058](SPEC-058-BlindVision.md) | BlindVision | cerrada | — (tester report: some bibites see nothing in their field of view; ghost spatial-hash entries fill the 128-slot vision buffer) |
 | [SPEC-059](SPEC-059-SleepingCorpseBridgeWalk.md) | SleepingCorpseBridgeWalk | cerrada | — (user report: low TPS in crowded worlds; sleeping corpses still walk the physics bridge arrays) |
 | [SPEC-060](SPEC-060-RestingCorpseTurnCost.md) | RestingCorpseTurnCost | cerrada | — (user report: low TPS in crowded worlds; per-corpse turn, hash refresh and summaries of resting corpses) |
-| [SPEC-061](SPEC-061-SimulationPagePerformanceOptions.md) | SimulationPagePerformanceOptions | en curso | — (user request: performance options on the Simulation page, off by default, applied after a restart) |
+| [SPEC-061](SPEC-061-SimulationPagePerformanceOptions.md) | SimulationPagePerformanceOptions | cerrada | — (user request: performance options on the Simulation page, off by default, applied after a restart) |
 | [SPEC-063](SPEC-063-SingleMeatPileOnDeath.md) | SingleMeatPileOnDeath | cerrada | — (tester report, issue #9: with corpses off a death leaves 3-5 full meat pellets) |
 | [SPEC-064](SPEC-064-UiScaleAndResolution.md) | UiScaleAndResolution | cerrada | — (user report: UI Scale and Screen Resolution do nothing in the title menu, and panels lose their proportions at other scales) |
 | [SPEC-065](SPEC-065-ClicksUnderScreens.md) | ClicksUnderScreens | cerrada | — (user report: a click under an open title-menu screen reaches the title's buttons) |

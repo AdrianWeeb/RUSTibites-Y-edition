@@ -2,6 +2,13 @@
 
 Una sección por hito, con sus specs y hashes. Método: `AGENTS.md`.
 
+## SPEC-061 SimulationPagePerformanceOptions (closed, 2026-12-26)
+
+Performance options for the Simulation page, closed by the user after the measurement stage. No option was programmed and the program is unchanged. Details in `docs/specs/SPEC-061-SimulationPagePerformanceOptions.md`.
+- On the user's 1,066-bibite world at x50 no new option could reach the 10 % the spec asked for: the *Minimum FPS* rule already gives the frame to the ticks, and the drawing runs beside them (`6312e39`).
+- Fast Math showed no gain outside the noise in the window; 2 threads gave 7 % over automatic and 1 thread lost 25 %. One machine only.
+- Close: `scripts\check.ps1` exit 0.
+
 ## SPEC-066 OneSaveFolder (closed, 2026-12-26)
 
 User report on the alpha build `feea3ae`: the saves folder and the list of saves changed from one time to the next. No save is moved, renamed or converted. Details in `docs/specs/SPEC-066-OneSaveFolder.md`.
