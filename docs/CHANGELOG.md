@@ -2,6 +2,13 @@
 
 Una sección por hito, con sus specs y hashes. Método: `AGENTS.md`.
 
+## SPEC-065 ClicksUnderScreens (closed, 2026-12-26)
+
+User report on the alpha build `feea3ae`: with Settings open in the title menu, a click where *Load Game* would be opened the load menu. Details in `docs/specs/SPEC-065-ClicksUnderScreens.md`.
+- The title's buttons take no click under Settings, Library, Achievements, Additional Tools and Credits (`5cd836c`).
+- A permanent test audits every screen and panel for controls that answer under something opaque and panels that let a click through; it found nothing else (`6888b53`).
+- Close: `scripts\check.ps1` exit 0.
+
 ## SPEC-056 LiveMaterialSettings (closed, 2026-12-20)
 
 Tester report (issue #4): some material values ignored the live material settings. The game reads `MatterMaterialManager` instances that the settings rewrite; RUSTibites now does too. With default settings nothing changes, bit for bit. Audit in `docs/specs/SPEC-056-LiveMaterialSettings.md`.

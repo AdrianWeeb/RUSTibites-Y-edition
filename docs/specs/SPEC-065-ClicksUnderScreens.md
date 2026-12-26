@@ -1,6 +1,6 @@
 # SPEC-065 — ClicksUnderScreens
 
-- **Status:** en curso (drafted and approved by the user on 2026-12-26)
+- **Status:** cerrada (drafted and approved by the user on 2026-12-26)
 - **Branch:** `fix/spec-065-clicks-under-screens` (from `develop`)
 - **Item:** — (user report on the alpha build `feea3ae`: with Settings open in the title menu, a click where *Load Game* would be opens the load menu; "if it happens in the main menu, it must happen in others")
 
@@ -42,17 +42,23 @@ Synthetic, written first:
 
 | Stage | Description | Commit |
 |---|---|---|
-| 1 | The five screens of the title menu (D1, D3; tests A, B) | — |
-| 2 | Permanent audit of every screen, and what it finds (D2, D4; test C) | — |
+| 1 | The five screens of the title menu (D1, D3; tests A, B) | `5cd836c` |
+| 2 | Permanent audit of every screen, and what it finds (D2, D4; test C) | `6888b53` |
 
 ## 5. Closing criteria
 
-- [ ] Synthetic tests of section 3 green
-- [ ] `scripts\check.ps1` exit 0
-- [ ] `AGENTS.md` invariants audited
-- [ ] `docs/CHANGELOG.md` updated (`docs/PARITY_REMAINING.md` does not apply)
-- [ ] Status `cerrada` and focus rotated in `docs/specs/README.md`
+- [x] Synthetic tests of section 3 green
+- [x] `scripts\check.ps1` exit 0
+- [x] `AGENTS.md` invariants audited
+- [x] `docs/CHANGELOG.md` updated (`docs/PARITY_REMAINING.md` does not apply)
+- [x] Status `cerrada` and focus rotated in `docs/specs/README.md`
 
 ## 6. Log
 
-Stage hashes and audit notes.
+Closed on 2026-12-26. Stage 1 `5cd836c`, stage 2 `6888b53`; `scripts\check.ps1` exit 0 after each.
+
+- Test A failed before the fix with the nine `MainButton` actions in Settings. `menu_hit_action` now maps nothing under `ButtonsPanel` on those five screens.
+- D4: test C found nothing in the Species panel (four tabs), the two placers, the tower panels, the Bibite Editor, the dropdown lists, the toolbar submenus, the multi-selection panel and the scenario saver. A temporary run with the extracted art found nothing either.
+- Test C counts a rectangle or nine-slice as opaque from alpha 201 (panels are drawn from 225, the veils stop at 170). Verified by removing the tower panel's click blocker: the test fails.
+- Limit of test C: it runs without the extracted art, so a background that is only a plain image is not seen. Title-menu dropdown lists need the fonts and are not built; they share `dropdown::emit` with the world's, which the test covers.
+- `MenuCommand::MainButton` is no longer built by any screen; the variant stays, so that test A can name it.
