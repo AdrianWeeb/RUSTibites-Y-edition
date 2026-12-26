@@ -2011,6 +2011,8 @@ impl App {
             }
             ControlCommand::OpenFolder => {
                 let path = self.storage.scenarios_dir();
+                // SPEC-066 D2: created when nothing was saved there yet.
+                let _ = std::fs::create_dir_all(&path);
                 self.last_action = match open_folder_in_os(&path) {
                     Ok(folder) => format!("opened {}", folder.display()),
                     Err(message) => message,
@@ -2324,10 +2326,19 @@ pub(crate) fn folder_for_file_manager(
     })
 }
 
+#[cfg(test)]
+thread_local! {
+    /// What the file manager would have been asked to open on this thread.
+    pub(crate) static OPENED_FOLDERS: std::cell::RefCell<Vec<std::path::PathBuf>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// Opens a folder in the platform file manager (`LoadGamePanel.OpenSaveFolder` and its kin), through the one launcher of `bibites-io` (SPEC-043 D1).
 /// Returns the folder opened, or the message to show when it could not be (D2: never swallowed). Tests never start a program.
 pub(crate) fn open_folder_in_os(path: &std::path::Path) -> Result<std::path::PathBuf, String> {
     let folder = folder_for_file_manager(path)?;
+    #[cfg(test)]
+    OPENED_FOLDERS.with(|opened| opened.borrow_mut().push(folder.clone()));
     #[cfg(not(test))]
     bibites_io::storage::open_in_file_manager(&folder)
         .map_err(|error| format!("Cannot open {}: {error}", folder.display()))?;

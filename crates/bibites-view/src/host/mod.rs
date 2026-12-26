@@ -9,6 +9,8 @@ mod key_repeat;
 mod menu_repaint;
 mod menu_text;
 #[cfg(test)]
+mod save_folder_tests;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod ui_scale_tests;
@@ -1045,17 +1047,23 @@ fn handle_dropped_files(
     app.last_action = message;
 }
 
-/// Data roots the title menu reads scenarios/saves from, in priority order: the
-/// installed game's folder (`%USERPROFILE%/AppData/LocalLow/The Bibites/The Bibites`),
-/// then the viewer's own data folder, then the working-directory test data.
+/// Data roots the title menu reads scenarios/saves from (SPEC-066 D1): the folder that receives the saves first, then the installed game's folder
+/// (`%USERPROFILE%/AppData/LocalLow/The Bibites/The Bibites`) and the viewer's own data folder, whichever is another one and exists.
 fn menu_data_roots() -> Vec<PathBuf> {
-    let mut roots = Vec::new();
-    if let Some(root) = bibites_io::storage::StoragePaths::game_root_guess() {
-        roots.push(root);
-    }
-    let local = bibites_io::storage::StoragePaths::default_local().root;
-    if local.is_dir() {
-        roots.push(local);
+    data_roots_of(
+        bibites_io::storage::StoragePaths::default_content().root,
+        bibites_io::storage::StoragePaths::game_root_guess(),
+        bibites_io::storage::StoragePaths::default_local().root,
+    )
+}
+
+/// [`menu_data_roots`] for the folder in use, the installed game's folder and the port's own one.
+fn data_roots_of(in_use: PathBuf, game: Option<PathBuf>, local: PathBuf) -> Vec<PathBuf> {
+    let mut roots = vec![in_use];
+    for other in game.into_iter().chain(Some(local)) {
+        if other.is_dir() && !roots.contains(&other) {
+            roots.push(other);
+        }
     }
     roots
 }

@@ -335,14 +335,22 @@ impl MenuState {
         self.tps_values[index] = (value.round() as i32).clamp(min as i32, max as i32);
     }
 
-    /// The folder "Open Saves Folder" shows (`SaveController.SavePath`): the first data folder's `Savefiles` the Load list reads, else the folder the
-    /// list falls back to (`--saves-dir`, the test saves). `None` when there is none.
+    /// The folder "Open Saves Folder" shows (`SaveController.SavePath`, SPEC-066 D2): the selected save's, else the `Savefiles` of the folder that
+    /// receives the saves (the first data folder), else the folder the list falls back to (`--saves-dir`, the test saves). `None` when there is none.
     pub(crate) fn saves_folder(&self) -> Option<PathBuf> {
-        self.data_roots
-            .iter()
-            .map(|root| root.join("Savefiles"))
-            .find(|path| path.is_dir())
+        self.selected_save_path()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf)
+            .or_else(|| self.data_folder_in_use("Savefiles"))
             .or_else(|| Some(self.saves_dir.clone()).filter(|path| path.is_dir()))
+    }
+
+    /// `name` in the folder that receives the saves, created when it is not there yet (SPEC-066 D2). A folder that cannot be created is returned
+    /// all the same, so that opening it says why.
+    fn data_folder_in_use(&self, name: &str) -> Option<PathBuf> {
+        let folder = self.data_roots.first()?.join(name);
+        let _ = std::fs::create_dir_all(&folder);
+        Some(folder)
     }
 
     /// Opens `folder` in the file manager, or says why not in the status line (SPEC-043 D2).
@@ -1772,13 +1780,9 @@ impl MenuState {
                 self.user_settings.set_tps_defaults(self.tps_values);
                 MenuAction::None
             }
-            // `ScenarioSelectorPanel.OpenSaveFolder`: the first data folder that has scenarios (the list reads them all).
+            // `ScenarioSelectorPanel.OpenSaveFolder`: the scenarios of the folder that receives the saves (the list reads them all).
             MenuCommand::OpenFolder => {
-                let folder = self
-                    .data_roots
-                    .iter()
-                    .map(|root| root.join("Scenarios"))
-                    .find(|path| path.is_dir());
+                let folder = self.data_folder_in_use("Scenarios");
                 self.open_folder(folder, "Scenarios folder not found");
                 MenuAction::None
             }

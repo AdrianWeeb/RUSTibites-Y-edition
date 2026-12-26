@@ -1681,8 +1681,9 @@ fn color_picker_modal_edits_submits_cancels_and_respects_allow_alpha() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// SPEC-043 T1, T2, T5: "Open Saves Folder" of the Load list opens the folder of the saves the list reads (the first data folder's `Savefiles`), and says
-/// so; with no such folder it says that instead. The scenarios' button finds the first data folder that has scenarios.
+/// SPEC-043 T1, T2, T5, as changed by SPEC-066 D2: "Open Saves Folder" of the Load list opens the folder of the selected save, else the `Savefiles` of
+/// the folder in use (the first data folder), and says so; with no data folder at all it says that there is none. The scenarios' button opens the
+/// folder in use.
 #[test]
 fn the_open_folder_buttons_open_the_folders_their_lists_read() {
     let root = std::env::temp_dir().join(format!("rustibites-spec043-{}", std::process::id()));
@@ -1693,13 +1694,13 @@ fn the_open_folder_buttons_open_the_folders_their_lists_read() {
     std::fs::create_dir_all(game.join("Savefiles")).expect("saves");
     std::fs::create_dir_all(game.join("Scenarios")).expect("scenarios");
     let mut menu = MenuState::new(None, &root.join("no-saves-here"));
-    menu.set_data_roots(vec![empty.clone()]);
+    menu.set_data_roots(Vec::new());
     assert_eq!(menu.saves_folder(), None);
     menu.menu_command(MenuCommand::OpenSavesFolder);
     assert_eq!(menu.status(), "Saves folder not found");
     menu.menu_command(MenuCommand::OpenFolder);
     assert_eq!(menu.status(), "Scenarios folder not found");
-    menu.set_data_roots(vec![empty, game.clone()]);
+    menu.set_data_roots(vec![game.clone(), empty]);
     assert_eq!(menu.saves_folder(), Some(game.join("Savefiles")));
     menu.menu_command(MenuCommand::OpenSavesFolder);
     assert!(
