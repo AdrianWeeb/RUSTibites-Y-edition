@@ -2,6 +2,13 @@
 
 Una sección por hito, con sus specs y hashes. Método: `AGENTS.md`.
 
+## SPEC-066 OneSaveFolder (closed, 2026-12-26)
+
+User report on the alpha build `feea3ae`: the saves folder and the list of saves changed from one time to the next. No save is moved, renamed or converted. Details in `docs/specs/SPEC-066-OneSaveFolder.md`.
+- The folder that receives the saves is listed first, *open folder* opens the selected save's folder (else the one in use, creating it when missing), and a packaged build keeps `userdata` beside its executable wherever it is started from (`66d8d3b`).
+- Load Game and Save Game hold the saves of both data folders, those of the other one labelled; the panel says where it saves and never writes to or deletes from the other folder (`0ff4878`, deviation D36).
+- Close: `scripts\check.ps1` exit 0.
+
 ## SPEC-064 UiScaleAndResolution (closed, 2026-12-26)
 
 User report on the alpha build `feea3ae`: *UI Scale* did nothing in the title menu and distorted the interface in a world, and *Screen Resolution* did nothing. Details in `docs/specs/SPEC-064-UiScaleAndResolution.md`.
