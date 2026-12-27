@@ -119,3 +119,25 @@ If part B gets stuck later, it moves to its own spec and this one closes with pa
 
 - 2026-12-27: drafted. The user chose A and then B over A alone and over A + B + a new solver (which would change how an existing world evolves), with a measured prototype before the engine is touched.
 - 2026-12-27: approved. Stage 1 changes method: the paths run inside the engine of the spike branch, not on recorded inputs, because a replay would find every body in the cache and flatter the figures. D10 corrected: the draft missed two bodies of different regions that meet inside a third.
+- 2026-12-27, stage 1 measured (prototype: `55afef2` on `spike/spec-077-physics-prototype`). Median `physics` in ms per tick (whole tick in brackets), today's path and prototype interleaved:
+
+| World | Threads | Runs | Today | A | A + B | A + B, `physics` |
+|---|---|---|---|---|---|---|
+| 1, user's save | automatic | 4 | 2.64 (4.78) | 2.17 (4.37) | 1.47 (3.46) | -44 % |
+| 1, user's save | automatic | 4 | 2.51 (4.40) | 2.06 (4.01) | 1.38 (3.33) | -45 % |
+| 1, user's save | automatic | 5 | 2.66 (4.76) | - | 1.56 (3.68) | -42 % |
+| 1, user's save | 6 | 5 | 2.69 (4.89) | 2.36 (4.57) | 1.61 (3.70) | -40 % |
+| 1, user's save | 1 | 4 | 2.15 (5.59) | 1.78 (4.74) | - | - |
+| 1, user's save | 1 | 4 | 2.04 (5.34) | 1.92 (5.09) | - | - |
+| `rich`, 2,000 | automatic | 3 | 3.72 (5.37) | 4.45 (6.01) | 3.00 (4.37) | -19 % |
+| `rich`, 2,000 | automatic | 5 | 3.64 (5.37) | - | 3.17 (4.65) | -13 % |
+| `rich`, 2,000 | 6 | 5 | 3.47 (4.93) | 4.29 (5.89) | 2.57 (3.97) | -26 % |
+| 20,000 bibites | automatic | 3 | 6.15 (11.03) | 17.28 (22.06) | 7.05 (11.47) | +15 % |
+| 20,000 bibites | automatic | 5 | 5.03 (9.01) | - | 6.87 (10.95) | +37 % |
+| 20,000 bibites | 6 | 5 | 5.15 (9.38) | 14.07 (18.21) | 7.07 (10.97) | +37 % |
+
+- Bits: `state_fingerprint` equal to today's path on world 1 (up to 1,500 ticks), `rich`, `seasons`, 3,000 bibites with 40 % corpses, 8,000 and 20,000 bibites, not every pairing of world and setting: A at 1 thread, A + B at 1, 4 and automatic threads, 7 and 23 forced regions. No tick was handed back to today's path. Of the core's tests with A + B on, 816 pass and 6 fail; the six assert counters, stage times or solver scratch the prototype does not fill.
+- `physics` includes the prototype's copy of the motion to the records, timed as `write-back`: 0.02 ms on world 1, 0.4 ms with 20,000. D5 removes it.
+- Where A + B loses: with 20,000 bibites the serial parts weigh, by stage about 0.8 ms sharing the bodies out, 0.6 the join pass and up to 1.3 publishing. In `rich` the join pass is the largest known cost: 800 of 3,300 bodies per tick end there, about 1.4 ms. A alone has no pool, so it loses in both worlds. As it stands A + B breaks D3 with 20,000 bibites.
+- Limits: the computer was not fully idle (other programs open, and another project compiling around some runs), the runs are fewer than the protocol's 5 where the table says so, and A + B was not timed at 1 thread. Slow outliers in the first series are runs where the thread tuner stayed inline.
+- By the rule above, world 1 passes with equal bits, and A alone falls between 10 % and 25 %: stages 2-7 stand. The decision is the user's.
