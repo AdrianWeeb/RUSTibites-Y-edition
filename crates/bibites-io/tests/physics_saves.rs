@@ -13,7 +13,7 @@ use bibites_core::world::{World, WorldContents};
 use bibites_io::{load_world_contents, save_world_contents};
 use physics_worlds::{CASES, run};
 
-/// [`digest`] of the save of each world at its end.
+/// [`digest`] of the save of each world at its end, with the rigid bodies of the eggs taken out ([`without_egg_bodies`]).
 const PINNED: [(&str, u64); CASES.len()] = [
     ("resting_and_moving_pellets", 1_114_240_543_529_785_519),
     ("eggs", 14_719_596_369_308_933_228),
@@ -53,6 +53,29 @@ fn digest(files: &Files) -> u64 {
         }
     }
     hash
+}
+
+const BOM: &[u8] = b"\xEF\xBB\xBF";
+
+/// The files with `rb2d` taken out of the eggs' (SPEC-078, D7): what the saves held before eggs had it. An egg's file is parsed and written
+/// again in the way of the saves, which changes nothing else in it.
+fn without_egg_bodies(files: &Files) -> Files {
+    files
+        .iter()
+        .map(|(name, bytes)| {
+            if !name.starts_with("eggs/") {
+                return (name.clone(), bytes.clone());
+            }
+            let json = bytes
+                .strip_prefix(BOM)
+                .expect("a save starts its files with a BOM");
+            let mut egg: serde_json::Value = serde_json::from_slice(json).expect("egg");
+            // `shift_remove`: plain `remove` moves the last section into the gap.
+            egg.as_object_mut().expect("object").shift_remove("rb2d");
+            let json = serde_json::to_vec(&egg).expect("written");
+            (name.clone(), [BOM, json.as_slice()].concat())
+        })
+        .collect()
 }
 
 fn assert_same(name: &str, what: &str, first: &Files, second: &Files) {
@@ -119,7 +142,7 @@ fn the_saves_of_the_safety_net_keep_their_contents_and_survive_a_round_trip() {
             motion(&loaded.to_contents()) == motion(&read),
             "{name}: a body moves differently in the loaded world"
         );
-        let found = digest(&first);
+        let found = digest(&without_egg_bodies(&first));
         if found != pinned {
             wrong.push((name, found));
         }
