@@ -1,6 +1,6 @@
 # SPEC-078 — EggRigidBodyInSaves
 
-- **Status:** en curso (drafted and approved by the user on 2026-12-27)
+- **Status:** cerrada (drafted, approved by the user and closed on 2026-12-27)
 - **Branch:** `fix/spec-078-egg-rigid-body` (from `develop`; D8 says what it needs before stage 1)
 - **Item:** — (found while building the safety net of `SPEC-077`, stage 2)
 
@@ -49,7 +49,7 @@ All synthetic, in `crates/bibites-io/tests/`. T1 to T3 are written first and mus
 - **T1 (writing, D1, D2):** a world with an egg of known position, rotation and velocity (three different values, none zero) is saved. Its `eggs/egg_0.bb8` has `rb2d` with exactly the five fields and those values, after `transform`. The two single-egg exports give the same section.
 - **T2 (reading, D3):** `save_min.zip`, rewritten in memory with the egg's `rb2d` at a non-zero velocity as the original writes it: the loaded egg has that velocity, bit for bit, and after one tick it has moved in that direction. Its position and rotation are those of `transform`.
 - **T3 (round trip, D2, D3):** save, load, save again: same egg velocity in bits and identical `eggs/` files.
-- **T4 (old saves, D4; passes before and after):** the same file without `rb2d`, and with an `rb2d` that lacks `vy`: both load; the egg is at rest in the first, and has `vx` and zero in the second.
+- **T4 (old saves, D4; its first half passes before and after):** the same file without `rb2d`, and with an `rb2d` that lacks `vy`: both load; the egg is at rest in the first, and has `vx` and zero in the second.
 - **T5 (safety net, D7):** `physics_saves.rs` with both numbers per world. The present nine numbers are not edited. Its comparison of the motion of every body, file against loaded world, now covers eggs that move.
 - **T6 (guard, D6):** the existing suites pass with no other expected value changed, `physics_safety_net.rs` and the golden fingerprints included.
 
@@ -59,18 +59,18 @@ No performance criterion: it adds one short section per egg to the file and does
 
 | Stage | Description | Commit |
 |---|---|---|
-| 1 | Test only: `physics_saves.rs` takes `rb2d` out of the `eggs/` files before the digest. With today's code there is nothing to take out, so the nine numbers pass unedited; that proves the method | — |
-| 2 | T1 to T4, `egg_to_json` and `parse_egg`, and the second number per world of T5 | — |
+| 1 | Test only: `physics_saves.rs` takes `rb2d` out of the `eggs/` files before the digest. With today's code there is nothing to take out, so the nine numbers pass unedited; that proves the method | `fa2fca1` |
+| 2 | T1 to T4, `egg_to_json` and `parse_egg`, and the second number per world of T5 | `b5dee04` |
 
 ## 5. Closing criteria
 
-- [ ] Tests of section 3 pass; T1 to T3 were seen failing before the change
-- [ ] The nine present digests are unedited, and section 6 lists the worlds whose whole digest changed
-- [ ] `scripts\check.ps1` exit 0
-- [ ] `AGENTS.md` invariants audited
-- [ ] `docs/CHANGELOG.md` updated, and a note in `docs/PARITY_REMAINING.md`
+- [x] Tests of section 3 pass; T1 to T3 were seen failing before the change
+- [x] The nine present digests are unedited, and section 6 lists the worlds whose whole digest changed
+- [x] `scripts\check.ps1` exit 0
+- [x] `AGENTS.md` invariants audited
+- [x] `docs/CHANGELOG.md` updated, and a note in `docs/PARITY_REMAINING.md`
 - [ ] A save with a moving egg opens in the original game (optional local check by the user)
-- [ ] Status `cerrada` and focus rotated in `docs/specs/README.md`
+- [x] Status `cerrada` in `docs/specs/README.md`; the focus stays on `SPEC-077`, in progress
 
 ## 6. Log
 
@@ -79,3 +79,6 @@ No performance criterion: it adds one short section per egg to the file and does
   - **Birth direction.** The original does not save `birthOrientation`, so a loaded egg hatches facing a random direction (`EggHatching.Hatch`). `parse_egg` always gives it (0, -1).
   - **Pellets.** The original writes a pellet's `rb2d` but `LoadPellet` reads only its position, so its pellets stop on loading. Ours keep their velocity and rotation.
 - 2026-12-27: approved by the user as drafted. Commit `9b6e9f1` taken by a merge (D8).
+- 2026-12-27, stage 1 (`fa2fca1`): the nine numbers pass unedited with the eggs' files parsed, stripped of `rb2d` and written again.
+- 2026-12-27, stage 2 (`b5dee04`): T1 to T3 failed before the change, and so did the second half of T4 (an `rb2d` without `vy`), which the draft wrongly said passed; all pass after it. Of the nine worlds only `eggs` holds eggs at its end: its whole digest went from `14719596369308933228` to `13305263841571191031`. `births_and_deaths` and `everything` have eggs on the way but none in the save.
+- Audit: only `crates/bibites-io` changed (`bundle.rs` and its tests); no flat file in `src/`; nothing runs in a tick. `scripts\check.ps1`: exit 0. Not done: opening a save in the original game.
