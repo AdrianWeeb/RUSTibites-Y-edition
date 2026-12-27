@@ -225,7 +225,7 @@ fn summarize(index: usize, chunk: &[TickSample]) -> WindowSummary {
 pub fn tps_variation_pct(windows: &[WindowSummary]) -> Option<f64> {
     let values: Vec<f64> = windows.iter().map(|window| window.tps).collect();
     let (mean, deviation) = crate::report::mean_and_deviation(&values)?;
-    (windows.len() >= 2 && mean > 0.0).then(|| deviation / mean * 100.0)
+    (windows.len() >= 2 && mean > 0.0).then_some(deviation / mean * 100.0)
 }
 
 /// Pearson correlation of two series; `None` when they differ in length, are shorter than two or one of them is constant.
