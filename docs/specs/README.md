@@ -85,6 +85,7 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-074](SPEC-074-ModCommands.md) | ModCommands | borrador | — (user request: modding framework, [M2](../modding/README.md)) |
 | [SPEC-075](SPEC-075-ModTestingAndReference.md) | ModTestingAndReference | borrador | — (user request: modding framework, [M2](../modding/README.md)) |
 | [SPEC-076](SPEC-076-Rust1101.md) | Rust1101 | aprobada | — (user request: modding framework, [M1](../modding/README.md)) |
+| [SPEC-078](SPEC-078-EggRigidBodyInSaves.md) | EggRigidBodyInSaves | borrador | — (save parity gap found by `SPEC-077`: a moving egg stops after saving and loading) |
 
 UI-P1-4 (informes de testers sin reproducir) sigue sin spec propia: SPEC-022 no encontró datos de reproducción; se abre cuando los haya.
 
