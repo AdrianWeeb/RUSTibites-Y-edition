@@ -1,0 +1,95 @@
+//! SPEC-077 T1 and T7: how the worlds of `physics_worlds` evolve, fixed on the engine as it was before the spec changed where the physics
+//! keeps its data. A change that moves one of these numbers is wrong; the numbers are never pinned again to fit it.
+
+mod physics_worlds;
+
+use bibites_core::sim::{PhysicsWork, state_fingerprint};
+use bibites_core::world::World;
+use physics_worlds::{CASES, run};
+
+/// [`state_fingerprint`] of each world at its end.
+const PINNED: [(&str, u64); CASES.len()] = [
+    ("resting_and_moving_pellets", 1_962_984_634_384_665_055),
+    ("eggs", 12_695_455_805_033_124_734),
+    ("corpses", 7_235_388_963_025_440_023),
+    ("grabs", 7_703_840_552_349_609_632),
+    ("giant_pellets", 12_229_234_104_406_663_943),
+    ("births_and_deaths", 13_541_963_946_268_126_349),
+    ("pellet_merges", 9_298_878_732_378_197_883),
+    ("world_wrapping", 66_374_263_610_943_020),
+    ("everything", 6_150_098_803_046_298_197),
+];
+
+/// Most hand-offs to the pool of a step when every stage uses it (18 in the busiest world, `everything`).
+const HAND_OFFS_PER_STEP: u64 = 18;
+
+/// The whole state, rotations, eggs, holds and random generator included, as bytes.
+fn checkpoint(world: &World) -> Vec<u8> {
+    world
+        .capture_checkpoint_state()
+        .expect("checkpoint")
+        .encode()
+        .expect("encoded checkpoint")
+}
+
+#[test]
+fn the_worlds_of_the_safety_net_keep_their_fingerprints_serial_and_pooled() {
+    let mut wrong = Vec::new();
+    for (case, (name, pinned)) in CASES.iter().zip(PINNED) {
+        assert_eq!(case.name, name);
+        let serial = run(case, 1);
+        let pooled = run(case, 4);
+        assert!(
+            checkpoint(&serial) == checkpoint(&pooled),
+            "{name}: 4 threads differ from 1"
+        );
+        let found = state_fingerprint(&serial);
+        if found != pinned {
+            wrong.push((name, found));
+        }
+    }
+    assert!(wrong.is_empty(), "moved fingerprints: {wrong:#?}");
+}
+
+/// T7: how much work a step may be, not how long it takes. The bounds are what the engine did before the spec; its stages lower them as
+/// they remove copies and hand-offs, and nothing raises them.
+#[test]
+fn a_physics_step_copies_and_hands_off_no_more_than_before() {
+    for case in &CASES {
+        let name = case.name;
+        let serial = run(case, 1);
+        let pooled = run(case, 4);
+        let (work, shared) = (serial.physics_work(), pooled.physics_work());
+        assert_eq!(work.steps, case.ticks, "{name}: one step per tick");
+        assert!(work.bodies > 0, "{name}: {work:?}");
+        assert_eq!(work.hand_offs, 0, "{name}: one thread uses no pool");
+        assert_eq!(
+            (work.bodies, work.copies),
+            (shared.bodies, shared.copies),
+            "{name}: the threads change who works, not how much"
+        );
+        // Two copies on the way in and two on the way out for every body, and three more for the ones in an island.
+        let island_bodies = serial.load_stats().island_bodies;
+        assert!(island_bodies > 0, "{name}: nothing touched anything");
+        assert!(
+            work.copies <= 4 * work.bodies + 3 * island_bodies,
+            "{name}: {work:?}, {island_bodies} bodies in islands"
+        );
+        assert!(shared.hand_offs > 0, "{name}: the pool was never used");
+        assert!(
+            shared.hand_offs <= HAND_OFFS_PER_STEP * shared.steps,
+            "{name}: {shared:?}"
+        );
+    }
+}
+
+/// The counters start again with the phase timings, so that a benchmark reads its measured ticks only.
+#[test]
+fn the_physics_work_is_reset_with_the_phase_timings() {
+    let mut world = run(&CASES[0], 1);
+    assert_ne!(world.physics_work(), PhysicsWork::default());
+    world.reset_phase_timings();
+    assert_eq!(world.physics_work(), PhysicsWork::default());
+    world.tick();
+    assert_eq!(world.physics_work().steps, 1);
+}

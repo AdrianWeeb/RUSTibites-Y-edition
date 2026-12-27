@@ -332,6 +332,17 @@ impl BibiteScratch {
         Self::default()
     }
 
+    /// The copies of bodies and the hand-offs to the pool of the physics steps since [`BibiteScratch::reset_physics_work`].
+    #[must_use]
+    pub fn physics_work(&self) -> crate::sim::PhysicsWork {
+        self.physics.work
+    }
+
+    /// Zeroes [`BibiteScratch::physics_work`].
+    pub fn reset_physics_work(&mut self) {
+        self.physics.work = crate::sim::PhysicsWork::default();
+    }
+
     /// Moves the stage times of the body tick and of the physics step into `timings`.
     pub fn drain_clocks(
         &mut self,

@@ -143,6 +143,8 @@ pub(super) fn fine_steps(
     }
     let island_count = island_bodies.len();
     scratch.load.record_islands(&island_bodies);
+    // (The solver's copy and the body in, the solver's copy out.)
+    scratch.work.copies += 3 * held.len() as u64;
     let mut body_start = vec![0u32; island_count + 1];
     for i in 0..island_count {
         body_start[i + 1] = body_start[i] + island_bodies[i];
@@ -557,6 +559,7 @@ pub(super) fn fine_steps(
         let pair_bodies = &scratch.pair_bodies[..];
         if threads > 1 && island_count >= 2 * ISLANDS_PER_CHUNK && held.len() >= min_island_bodies {
             use rayon::prelude::*;
+            scratch.work.hand_offs += 1;
             // Runs of islands in their order, each about an even share of the work (an island bigger than a share is a run of its own), started
             // the heaviest first: a big island that one worker picked up last was the whole step's tail. The outputs are put back in the
             // islands' order, so what the step leaves is the serial one's (each island writes only its own bodies and its own output).

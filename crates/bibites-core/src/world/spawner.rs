@@ -1144,8 +1144,15 @@ impl World {
         self.load_stats
     }
 
+    /// How much the physics phase copied bodies and used the pool since the last reset of the phase timings (SPEC-077 T7).
+    #[must_use]
+    pub fn physics_work(&self) -> crate::sim::PhysicsWork {
+        self.bibite_scratch.physics_work()
+    }
+
     /// Resets the phase timing accumulators and the load counters (bench harnesses).
     pub fn reset_phase_timings(&mut self) {
+        self.bibite_scratch.reset_physics_work();
         self.load_stats = crate::sim::LoadStats::default();
         self.phase_timings.reset();
     }

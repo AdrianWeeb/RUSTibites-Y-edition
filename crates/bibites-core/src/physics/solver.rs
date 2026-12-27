@@ -252,6 +252,8 @@ pub(super) fn solve_soft_step(
     }
     let island_count = island_bodies.len();
     scratch.load.record_islands(island_bodies);
+    // (In and out.)
+    scratch.work.copies += 2 * held.len() as u64;
     reset(body_start, island_count + 1, 0);
     for i in 0..island_count {
         body_start[i + 1] = body_start[i] + island_bodies[i];
@@ -315,6 +317,7 @@ pub(super) fn solve_soft_step(
             && island_count >= 2 * ISLANDS_PER_CHUNK
         {
             use rayon::prelude::*;
+            scratch.work.hand_offs += 1;
             // The heaviest islands first (a big island that a worker picked up last was the step's tail). Each island writes only its own
             // bodies and constraints, so the order they run in changes nothing.
             pieces.sort_by_key(|(bodies, cons)| std::cmp::Reverse(bodies.len() + cons.len()));

@@ -1094,6 +1094,21 @@ impl LoadStats {
     }
 }
 
+/// How much the physics phase moved bodies around and how often it went to the worker pool, summed over the physics steps since the last
+/// reset of the phase timings (SPEC-077 T7; observational only). The tests give these counters upper bounds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PhysicsWork {
+    /// Physics steps.
+    pub steps: u64,
+    /// Bodies in the steps (bibites, pellets and eggs; the resting ones left out are not counted).
+    pub bodies: u64,
+    /// Times the motion of a body was written to another of the places that hold it: the bodies the bridge builds, the solver's copies,
+    /// the islands' copies, and the way back to the stores.
+    pub copies: u64,
+    /// Times a stage handed its work to the pool and waited for it. (It depends on the threads; the other counters do not.)
+    pub hand_offs: u64,
+}
+
 /// Nanoseconds accumulated per [`Stage`] by the code that runs it; the world moves them into its [`PhaseTimings`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StageClock {

@@ -2,7 +2,7 @@
 
 Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`template/SPEC-000-Template.md`](template/SPEC-000-Template.md).
 
-**Current focus:** `SPEC-077` (single owner and regional physics). Stage 1 is measured; stage 2 waits for the decision on its figures.
+**Current focus:** `SPEC-077` (single owner and regional physics). Stage 1 is measured and stage 2 (the safety net) is done; stage 3 is next.
 
 **Previous focus (2026-12-19 to 2026-12-21):** `SPEC-053` to `SPEC-060`: the long-run TPS collapse (an animated drag woke resting pellets and corpses), reliable benchmarks, save version stamps, tester reports and the cost of resting corpses in crowded worlds; all closed and integrated in `develop`.
 
