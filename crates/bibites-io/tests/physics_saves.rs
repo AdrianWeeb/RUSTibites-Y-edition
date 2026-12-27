@@ -1,6 +1,9 @@
 //! SPEC-077 T2: what the saves of the worlds of the safety net hold, fixed on the engine as it was before the spec changed where the
 //! physics keeps its data. A change that moves one of these numbers changes what the original game reads; they are never pinned again to
 //! fit it.
+//!
+//! SPEC-078 changed the saves on purpose, only in the files of the eggs, which gained their rigid body: the first number of each world is the
+//! one from before it, without that section, and the second is of the whole save.
 
 #[path = "../../bibites-core/tests/physics_worlds/mod.rs"]
 mod physics_worlds;
@@ -13,17 +16,54 @@ use bibites_core::world::{World, WorldContents};
 use bibites_io::{load_world_contents, save_world_contents};
 use physics_worlds::{CASES, run};
 
-/// [`digest`] of the save of each world at its end, with the rigid bodies of the eggs taken out ([`without_egg_bodies`]).
-const PINNED: [(&str, u64); CASES.len()] = [
-    ("resting_and_moving_pellets", 1_114_240_543_529_785_519),
-    ("eggs", 14_719_596_369_308_933_228),
-    ("corpses", 1_663_571_829_807_377_209),
-    ("grabs", 13_498_743_340_955_389_965),
-    ("giant_pellets", 17_410_307_849_452_499_176),
-    ("births_and_deaths", 7_630_094_677_758_524_772),
-    ("pellet_merges", 11_926_949_045_088_820_838),
-    ("world_wrapping", 12_399_023_094_018_723_911),
-    ("everything", 5_093_261_923_655_374_045),
+/// Two [`digest`]s of the save of each world at its end: with the rigid bodies of the eggs taken out ([`without_egg_bodies`]), which is the
+/// number from before SPEC-078, and of the whole save.
+const PINNED: [(&str, u64, u64); CASES.len()] = [
+    (
+        "resting_and_moving_pellets",
+        1_114_240_543_529_785_519,
+        1_114_240_543_529_785_519,
+    ),
+    (
+        "eggs",
+        14_719_596_369_308_933_228,
+        13_305_263_841_571_191_031,
+    ),
+    (
+        "corpses",
+        1_663_571_829_807_377_209,
+        1_663_571_829_807_377_209,
+    ),
+    (
+        "grabs",
+        13_498_743_340_955_389_965,
+        13_498_743_340_955_389_965,
+    ),
+    (
+        "giant_pellets",
+        17_410_307_849_452_499_176,
+        17_410_307_849_452_499_176,
+    ),
+    (
+        "births_and_deaths",
+        7_630_094_677_758_524_772,
+        7_630_094_677_758_524_772,
+    ),
+    (
+        "pellet_merges",
+        11_926_949_045_088_820_838,
+        11_926_949_045_088_820_838,
+    ),
+    (
+        "world_wrapping",
+        12_399_023_094_018_723_911,
+        12_399_023_094_018_723_911,
+    ),
+    (
+        "everything",
+        5_093_261_923_655_374_045,
+        5_093_261_923_655_374_045,
+    ),
 ];
 
 /// Every file of a save with its bytes unpacked, in the order of the archive (the compressed bytes may change with the library).
@@ -122,7 +162,7 @@ fn the_saves_of_the_safety_net_keep_their_contents_and_survive_a_round_trip() {
     let dir = std::env::temp_dir().join(format!("rustibites_physics_saves_{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("scratch directory");
     let mut wrong = Vec::new();
-    for (case, (name, pinned)) in CASES.iter().zip(PINNED) {
+    for (case, (name, pinned, pinned_whole)) in CASES.iter().zip(PINNED) {
         assert_eq!(case.name, name);
         let world = run(case, 1);
         let path = dir.join(format!("{name}.zip"));
@@ -136,16 +176,20 @@ fn the_saves_of_the_safety_net_keep_their_contents_and_survive_a_round_trip() {
         let read = load_world_contents(&path, None).expect("load");
         let again = save(&read, &dir.join("again.zip"));
         assert_same(name, "read and written", &first, &again);
-        // (Against what the file says: it keeps rotations in degrees, no turning speed of a bibite or an egg, and no speed of an egg.)
+        // (Against what the file says: it keeps rotations in degrees and no turning speed of a bibite or an egg.)
         let loaded = World::from_contents(read.clone()).expect("world");
         assert!(
             motion(&loaded.to_contents()) == motion(&read),
             "{name}: a body moves differently in the loaded world"
         );
         let found = digest(&without_egg_bodies(&first));
-        if found != pinned {
-            wrong.push((name, found));
+        let whole = digest(&first);
+        if (found, whole) != (pinned, pinned_whole) {
+            wrong.push((name, found, whole));
         }
+        // Only an egg's file has anything to take out.
+        let eggs = first.iter().any(|(file, _)| file.starts_with("eggs/"));
+        assert_eq!(found != whole, eggs, "{name}: the digests and the eggs");
     }
     let _ = std::fs::remove_dir_all(&dir);
     assert!(wrong.is_empty(), "the saves changed: {wrong:#?}");
