@@ -159,3 +159,22 @@ If part B gets stuck later, it moves to its own spec and this one closes with pa
 - What fixed it, in order of what it showed: (1) sharing the bodies out and publishing run on the pool; (2) the cuts that no group of bodies joins are independent borders, each solved apart, so D10's join pass is one per border; (3) boxes are computed in the first pass along the columns, and bodies nothing touches never enter a region's results: a second pass along the columns moves them. A region that visits the columns body by body waits for memory; (4) minimum sizes before handing work to the pool, without which world 1 went from about 1.4 to 1.8 ms.
 - Bits: equal to today's path on the same six worlds with 7 and 23 forced regions, and on world 1, `rich`, 8,000 and 20,000 bibites at 6 and automatic threads. The one-thread region rule came after that; with it, world 1, `rich` and 20,000 were compared again at 1 thread, equal. The core's tests gave the same 816 passes and the same six failures (before that last rule).
 - Open: `rich` at 1 thread breaks D3 (+9 %). Both paths give the same bits, so the engine may keep today's path for one thread, at the price of keeping both; that is a decision for stage 6. With 20,000 bibites the gain is small: today's step already uses the pool well there.
+- 2026-12-27, stage 1, third prototype (`3acd019`, same spike branch), asked by the user to remove the loss of `rich` at 1 thread (+9 % above). Medians in ms per tick, whole tick in brackets:
+
+| World | Threads | Runs | Today | A + B | `physics` | Tick |
+|---|---|---|---|---|---|---|
+| `rich`, 2,000 | 1 | 8 | 3.12 (4.76) | 3.23 (4.82) | +3 % | +1 % |
+| `rich`, 2,000 | automatic | 5 | 3.19 (4.62) | 2.06 (3.30) | -35 % | -29 % |
+| `rich`, 2,000 | 6 | 5 | 3.20 (4.55) | 2.08 (3.29) | -35 % | -28 % |
+| 1, user's save | automatic | 5 | 2.73 (4.84) | 1.47 (3.62) | -46 % | -25 % |
+| 1, user's save | 6 | 5 | 2.70 (5.43) | 1.64 (3.84) | -39 % | -29 % |
+| 1, user's save | 1 | 5 | 2.25 (5.86) | 2.21 (5.73) | -2 % | -2 % |
+| 20,000 bibites | automatic | 5 | 5.05 (9.18) | 4.59 (8.58) | -9 % | -7 % |
+| 20,000 bibites | 6 | 5 | 5.01 (8.87) | 4.92 (8.80) | -2 % | -1 % |
+| 20,000 bibites | 1 | 5 | 10.16 (22.48) | 10.87 (21.89) | +7 % | -3 % |
+
+- Only the first row is the final code. The others were taken just before its last change (two copies skipped when there is one region), when `rich` at 1 thread gave +3 % in 5 runs. Another project was compiling at the start of that series, and the runs of world 1 spread widely.
+- What removed it: no cuts at 1 thread below 8,000 bodies; the sweep compares eight boxes at a time over columns; the grouped bodies are listed in the step's order, so there is little to sort; with one region nothing is shared out and no reach of the pellets is worked out.
+- Tried and discarded: leaving pellet-pellet pairs out. Pellets are layer 9 and the pair (9, 9) collides; the tick looked 11 % faster than today's and every fingerprint was different. A figure counts only after its bits are compared.
+- Bits of the final code: equal on the six worlds with 7 and 23 forced regions; on world 1, `rich` and 20,000 bibites at 1 thread; on world 1 and `rich` at 6 and automatic threads. The core's tests, with 1 and with 5 forced regions: 816 pass, and the same six fail.
+- By D3 no measured world loses more than 3 % of the tick any more, at 1, 6 or automatic threads. At 1 thread A + B gains almost nothing: its gain is the pool's.
