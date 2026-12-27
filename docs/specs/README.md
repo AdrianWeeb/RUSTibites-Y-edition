@@ -77,6 +77,14 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-066](SPEC-066-OneSaveFolder.md) | OneSaveFolder | cerrada | — (user report: the saves folder and the list of saves change from one time to the next) |
 | [SPEC-067](SPEC-067-NoCorpsesInSaves.md) | NoCorpsesInSaves | cerrada | — (user report: loading a save brings back hundreds of corpses; the Load card counts them) |
 | [SPEC-068](SPEC-068-ExperimentalBackground.md) | ExperimentalBackground | cerrada | — (user report: the experimental background has nothing to do with the original game's; the Red Death bloom had the same fault) |
+| [SPEC-069](SPEC-069-WasmPrototype.md) | WasmPrototype | aprobada | — (user request: modding framework, [M1](../modding/README.md)) |
+| [SPEC-070](SPEC-070-ModLoadingSandbox.md) | ModLoadingSandbox | borrador | — (user request: modding framework, [M1](../modding/README.md)) |
+| [SPEC-071](SPEC-071-FirstModApiAndKit.md) | FirstModApiAndKit | borrador | — (user request: modding framework, [M1](../modding/README.md)) |
+| [SPEC-072](SPEC-072-ModEvents.md) | ModEvents | borrador | — (user request: modding framework, [M2](../modding/README.md)) |
+| [SPEC-073](SPEC-073-ModWorldReading.md) | ModWorldReading | borrador | — (user request: modding framework, [M2](../modding/README.md)) |
+| [SPEC-074](SPEC-074-ModCommands.md) | ModCommands | borrador | — (user request: modding framework, [M2](../modding/README.md)) |
+| [SPEC-075](SPEC-075-ModTestingAndReference.md) | ModTestingAndReference | borrador | — (user request: modding framework, [M2](../modding/README.md)) |
+| [SPEC-076](SPEC-076-Rust1101.md) | Rust1101 | aprobada | — (user request: modding framework, [M1](../modding/README.md)) |
 
 UI-P1-4 (informes de testers sin reproducir) sigue sin spec propia: SPEC-022 no encontró datos de reproducción; se abre cuando los haya.
 
