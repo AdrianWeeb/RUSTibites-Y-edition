@@ -2,6 +2,7 @@
 """capture_deferred_last.py - hotkey page (read-only wording), workshop EditShared buttons, challenge params."""
 from __future__ import annotations
 
+import os
 import base64
 import gzip
 import json
@@ -91,7 +92,7 @@ def save(name, dump):
 def main():
     global s
     OUT.mkdir(parents=True, exist_ok=True)
-    B, _, Lo, La = cap.import_api(Path(r"C:\Users\Storme\Desktop\Projects\BibitesInfo\BibitesAPI"))
+    B, _, Lo, La = cap.import_api(Path(os.environ.get("BIBITES_API_HOME", str(Path.home() / "BibitesAPI"))))
     s = cap.WorldSession(build_args(__import__("argparse").Namespace()), B, Lo, La)
     data = {"schema": "rustibites.assets.functional_ui.deferred_controls.v1", "steps": []}
     try:

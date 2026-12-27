@@ -1,3 +1,4 @@
+import os
 import json
 from pathlib import Path
 
@@ -33,7 +34,7 @@ fixtures = [
 doc = {
     "schema": "rustibites.compat.game_report.v1",
     "game_version": "0.6.3.1",
-    "player_log": r"C:\Users\Storme\AppData\Local\Low\The Bibites\The Bibites\Player.log",
+    "player_log": str(Path(os.environ.get("BIBITES_DATA_DIR", str(Path.home() / "AppData" / "LocalLow" / "The Bibites" / "The Bibites"))) / "Player.log"),
     "method": "one fixture per fresh process/lab via tools/roundtrip/load_compat_pack.py --one-fixture <name> "
               "--hard-timeout 90 --settle 2 --resave-retries 2 (watchdog 2e8eda4); loads previously verified "
               "one-per-process, re-save retest after fmt 0989692",

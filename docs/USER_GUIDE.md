@@ -134,7 +134,7 @@ scenario to measure a realistic world.
 
 How many of the machine's threads a tick should use, and from what size of world sharing the work pays, depend on the machine (its cores, how fast the
 system wakes one, its memory bandwidth) as much as on the world. The simulation always measures its own ticks and keeps the faster way
-(`docs/BENCHMARKS.md`, "The line and the levels are measured"), but it starts from a first guess made on one machine. A calibration looks at the machine once,
+(`docs/archive/BENCHMARKS.md`, "The line and the levels are measured"), but it starts from a first guess made on one machine. A calibration looks at the machine once,
 on purpose, and hands the simulation a first guess that is right for it:
 
 1. **Workers**: a world of a few thousand bibites ticks on 2, 3, 4 ... up to every thread the machine has, at each of the four levels of eagerness; the most
@@ -215,6 +215,13 @@ wired, while `--tab`/headless `--click` work). Common options:
   rasteriser (no GPU/display needed); `--select-first`, `--center-on-selected`,
   `--ortho-size`, `--fit`, `--no-assets`, `--simple-hud`, `--ui-only`,
   `--runtime-ui/--no-runtime-ui`, `--click X,Y` for HUD A/B.
+- `--slow-motion constant|vanilla` — how the world runs below 1x. `constant`
+  (default) keeps one full step per tick, so a slowed run computes the same
+  world as at 1x, only slower; `vanilla` runs the game's shorter steps
+  (`fixedDeltaTime = base * speed`, the tps panel then shows the 1x figure).
+  The same choice is the *Vanilla Slow Motion* box in **Settings > Simulation**
+  (off by default, changeable while running); the option wins over the box for
+  the whole launch (`DEVIATIONS.md` D32).
 - `--sim-thread` (or `RUSTIBITES_SIM_THREAD=1`) — **interactive window only**:
   while you only move the camera, the world is ticked on a thread of its own
   and the window draws what that thread publishes, so a big world no longer
@@ -265,10 +272,10 @@ licensing note.
 
 ## 11. Contributing
 
-Workspace layout: `crates/bibites-core` (dependency-free simulation),
+Workspace layout: `crates/bibites-core` (simulation core),
 `crates/bibites-io` (formats/migrations), `crates/bibites-cli` (headless CLI),
-`docs/spec/` (reverse-engineered specs), `Here/` (decompiled game source,
-**read-only reference**).
+`crates/bibites-view` (2D viewer), `docs/specs/` (spec-driven workflow),
+`Here/` (decompiled 0.6.3.1 game source, **read-only reference**).
 
 Before pushing, run the workspace gates from the repository root:
 
@@ -282,8 +289,8 @@ Rules:
 - Never modify `Here/`, the game install, or the game's `AppData` folders.
 - Game-data tests skip cleanly when `testdata/` is absent, so CI stays green
   without the game.
-- New format/migration behavior needs a spec note in `docs/spec/` and a test
-  under `crates/bibites-io/tests/`; behavior deviations go in
+- New format/migration behavior needs an approved spec in `docs/specs/` and a
+  synthetic test under `crates/bibites-io/tests/`; behavior deviations go in
   [DEVIATIONS.md](DEVIATIONS.md).
 - The team task board (shared tasks) is the workflow; claim a task before
   starting, keep write scopes disjoint, and report exact commands/results.
@@ -294,4 +301,4 @@ Rules:
 - [INTERFACES.md](INTERFACES.md) — cross-module contracts.
 - [PARITY.md](PARITY.md) — game-vs-Rust capture protocol and current results.
 - [DEVIATIONS.md](DEVIATIONS.md) — deliberate differences from the game.
-- `docs/spec/` — per-subsystem reverse-engineered specifications.
+- [specs/README.md](specs/README.md) — spec-driven workflow and closed specs.

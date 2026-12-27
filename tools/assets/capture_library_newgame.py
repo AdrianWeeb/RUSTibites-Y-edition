@@ -8,6 +8,7 @@ and library_newgame_behavior.json with paths/labels/control options.
 """
 from __future__ import annotations
 
+import os
 import base64
 import gzip
 import io
@@ -109,7 +110,7 @@ def click_label(plugin, label):
 def main():
     global s
     OUT.mkdir(parents=True, exist_ok=True)
-    B, _, Lo, La = cap.import_api(Path(r"C:\Users\Storme\Desktop\Projects\BibitesInfo\BibitesAPI"))
+    B, _, Lo, La = cap.import_api(Path(os.environ.get("BIBITES_API_HOME", str(Path.home() / "BibitesAPI"))))
     s = cap.WorldSession(build_args(__import__("argparse").Namespace()), B, Lo, La)
     actions = []
     try:

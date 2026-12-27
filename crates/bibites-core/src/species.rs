@@ -1,8 +1,7 @@
 //! Species registry, genetic distance and lineage bookkeeping.
 //!
 //! Port of `Here/SimulationScripts.BibiteScripts/Species.cs` and
-//! `Here/ManagementScripts/GlobalLineageManager.cs`; the authoritative write-up
-//! with source references is `docs/spec/01-brain-genetics.md` ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â§9.
+//! `Here/ManagementScripts/GlobalLineageManager.cs`.
 //!
 //! Speciation is **bookkeeping only** ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â it never feeds back into bibite
 //! behaviour. Assignment compares a bibite's genome+brain against each species'
@@ -885,6 +884,17 @@ pub struct SpeciesRegistry {
     cached_span_active_count: usize,
     /// Prunes the world has not applied to its members yet (`removed`, `survivor`).
     merges: Vec<(SpeciesId, SpeciesId)>,
+    /// Records the last recount went through (a probe for the tests of SPEC-052: it must follow the live species, not every species ever).
+    recount_visits: usize,
+    /// Position of each record by species id (`records` keeps the game's recorded order, so ids are not positions). A hit is checked
+    /// against the record, and a miss falls back to the linear search: it can be stale, never wrong.
+    index: std::collections::HashMap<u32, usize>,
+    /// Species whose count changed since the last recount (births, deaths, direct edits).
+    touched: Vec<SpeciesId>,
+    /// Species the last recount found members in: the only ones, with `touched`, that can hold a count.
+    counted: Vec<SpeciesId>,
+    /// The next recount goes through every record (a registry just made, loaded or restored may hold counts nobody tracked).
+    full_recount: bool,
 }
 
 impl Default for SpeciesRegistry {
@@ -922,6 +932,11 @@ impl SpeciesRegistry {
             cached_span: 0.0,
             cached_span_active_count: usize::MAX,
             merges: Vec::new(),
+            recount_visits: 0,
+            index: std::collections::HashMap::new(),
+            touched: Vec::new(),
+            counted: Vec::new(),
+            full_recount: true,
         }
     }
 
@@ -960,6 +975,8 @@ impl SpeciesRegistry {
             ));
         };
         self.records = checkpoint.records;
+        self.reindex();
+        self.full_recount = true;
         self.active = checkpoint.active;
         self.next_id = checkpoint.next_id;
         self.node_max_innovation = checkpoint.node_max_innovation;
@@ -1034,12 +1051,35 @@ impl SpeciesRegistry {
 
     /// Looks up a species by id.
     pub fn get(&self, id: SpeciesId) -> Option<&SpeciesRecord> {
-        self.records.iter().find(|record| record.id == id)
+        self.position(id).map(|at| &self.records[at])
     }
 
-    /// Mutable lookup (used by the world for energy/count updates).
+    /// Mutable lookup (used by the world for energy/count updates). The edit may change the species' count, so the next recount
+    /// looks at it.
     pub fn get_mut(&mut self, id: SpeciesId) -> Option<&mut SpeciesRecord> {
-        self.records.iter_mut().find(|record| record.id == id)
+        let at = self.position(id)?;
+        if self.touched.len() >= 4096 {
+            self.touched.clear();
+            self.full_recount = true;
+        }
+        self.touched.push(id);
+        Some(&mut self.records[at])
+    }
+
+    /// Position of species `id` in `records`.
+    fn position(&self, id: SpeciesId) -> Option<usize> {
+        match self.index.get(&id.value()) {
+            Some(&at) if self.records.get(at).is_some_and(|record| record.id == id) => Some(at),
+            _ => self.records.iter().position(|record| record.id == id),
+        }
+    }
+
+    /// Rebuilds the id index after records moved (an insert before the end, a removal, a restore).
+    fn reindex(&mut self) {
+        self.index.clear();
+        for (at, record) in self.records.iter().enumerate() {
+            self.index.insert(record.id.value(), at);
+        }
     }
 
     /// Iterates all recorded species in the game's recorded order.
@@ -1400,7 +1440,11 @@ impl SpeciesRegistry {
     pub fn current_used_span(&self, s: &SimSettings) -> f32 {
         let base = s.independents.species_genetic_span;
         let scaling = s.independents.species_span_scaling_factor;
-        let count = if self.cached_span_active_count == usize::MAX { self.active.len() } else { self.cached_span_active_count };
+        let count = if self.cached_span_active_count == usize::MAX {
+            self.active.len()
+        } else {
+            self.cached_span_active_count
+        };
         base + (count.saturating_sub(SPECIES_SPAN_FREE_COUNT)) as f32 * scaling
     }
 
@@ -1536,6 +1580,7 @@ impl SpeciesRegistry {
             // `new Species(BibiteTemplate)`: its log keeps what one point lived.
             stats: SpeciesStats::new(true),
         };
+        self.index.insert(id.value(), self.records.len());
         self.records.push(record);
         self.active.push(id);
         self.update_span_count();
@@ -1544,7 +1589,12 @@ impl SpeciesRegistry {
 
     /// `GlobalLineageManager.CheckSpeciesOfEgg` (an egg that resumes hatching after a load): the first active species whose distance to the egg is
     /// within the used span, else the nearest one (`None` when no species is active).
-    pub fn check_species_of_egg(&mut self, genome: &Genome, brain: &Brain, s: &SimSettings) -> Option<SpeciesId> {
+    pub fn check_species_of_egg(
+        &mut self,
+        genome: &Genome,
+        brain: &Brain,
+        s: &SimSettings,
+    ) -> Option<SpeciesId> {
         let span = self.used_span(s);
         let mut best: Option<(f32, SpeciesId)> = None;
         for id in self.active.clone() {
@@ -1569,15 +1619,34 @@ impl SpeciesRegistry {
         brain: &Brain,
         only_look_up: bool,
     ) -> SpeciesId {
-        let found = if name.is_empty() { None } else { self.records.iter().find(|record| record.name() == name).map(|record| record.id) };
+        let found = if name.is_empty() {
+            None
+        } else {
+            self.records
+                .iter()
+                .find(|record| record.name() == name)
+                .map(|record| record.id)
+        };
         let Some(id) = found else {
-            return self.add_template_species(if name.is_empty() { "Zz zzspecies" } else { name }, description, genome, brain);
+            return self.add_template_species(
+                if name.is_empty() {
+                    "Zz zzspecies"
+                } else {
+                    name
+                },
+                description,
+                genome,
+                brain,
+            );
         };
         if only_look_up || self.active.contains(&id) {
             return id;
         }
         let recorded = self.index_of(id).unwrap_or(usize::MAX);
-        let place = self.active.iter().position(|other| self.index_of(*other).is_some_and(|index| index > recorded));
+        let place = self
+            .active
+            .iter()
+            .position(|other| self.index_of(*other).is_some_and(|index| index > recorded));
         match place {
             Some(at) => self.active.insert(at, id),
             None => self.active.push(id),
@@ -1646,6 +1715,7 @@ impl SpeciesRegistry {
                 // Game inserts a child species immediately after its parent in
                 // recordedSpecies and in the active list's recorded ordering.
                 self.records.insert(parent_index + 1, record);
+                self.reindex();
                 let active_pos = self
                     .active
                     .iter()
@@ -1659,6 +1729,7 @@ impl SpeciesRegistry {
                 return id;
             }
         }
+        self.index.insert(id.value(), self.records.len());
         self.records.push(record);
         self.active.push(id);
         self.update_span_count();
@@ -1707,6 +1778,7 @@ impl SpeciesRegistry {
     where
         I: IntoIterator<Item = SpeciesId>,
     {
+        self.full_recount = true;
         for record in &mut self.records {
             record.stats.count = 0;
         }
@@ -1736,6 +1808,12 @@ impl SpeciesRegistry {
         before.saturating_sub(self.active.len())
     }
 
+    /// Records the last recount of member counts went through.
+    #[must_use]
+    pub fn recount_visits(&self) -> usize {
+        self.recount_visits
+    }
+
     /// Number of species-log records taken so far (`GlobalLineageManager.nRecords`).
     #[must_use]
     pub fn n_records(&self) -> u64 {
@@ -1755,6 +1833,7 @@ impl SpeciesRegistry {
     where
         I: IntoIterator<Item = SpeciesId>,
     {
+        self.full_recount = true;
         for record in &mut self.records {
             record.stats.count = 0;
         }
@@ -1765,6 +1844,48 @@ impl SpeciesRegistry {
         }
     }
 
+    /// Sets each species' member count in a single O(records) pass using a direct lookup closure
+    /// (eliminating the O(active × records) linear scan of `reconcile_counts_by_species`).
+    pub fn reconcile_counts_with<F>(&mut self, mut count_of: F)
+    where
+        F: FnMut(SpeciesId) -> u32,
+    {
+        self.recount_visits = self.records.len();
+        for record in &mut self.records {
+            record.stats.count = count_of(record.id);
+        }
+    }
+
+    /// [`SpeciesRegistry::reconcile_counts_with`] for the tick: only the species that can hold a count are visited. That is the ones
+    /// with members now (`present`, each once), the ones that had them at the last recount and the ones touched since; every other
+    /// record holds 0 by the invariant of `counted` and `touched`. After a full recount (a new, loaded or restored registry, or
+    /// any other variant of the recount) the first call goes through every record.
+    pub fn reconcile_counts_sparse<F>(&mut self, present: &[SpeciesId], mut count_of: F)
+    where
+        F: FnMut(SpeciesId) -> u32,
+    {
+        if self.full_recount {
+            self.reconcile_counts_with(&mut count_of);
+            self.full_recount = false;
+        } else {
+            let before = std::mem::take(&mut self.counted);
+            let touched = std::mem::take(&mut self.touched);
+            let mut visits = 0;
+            for id in before.iter().chain(&touched).chain(present) {
+                if let Some(at) = self.position(*id) {
+                    self.records[at].stats.count = count_of(*id);
+                    visits += 1;
+                }
+            }
+            self.recount_visits = visits;
+            // Reuse the buffers.
+            self.touched = touched;
+        }
+        self.touched.clear();
+        self.counted.clear();
+        self.counted.extend_from_slice(present);
+    }
+
     /// [`SpeciesRegistry::reconcile_counts`] for members already counted by species: `counts` lists each species with
     /// its number of members (a species it does not list has none). One look-up per species where the other takes one per
     /// member, and a look-up is a linear search through every species ever recorded.
@@ -1772,6 +1893,7 @@ impl SpeciesRegistry {
     where
         I: IntoIterator<Item = (SpeciesId, u32)>,
     {
+        self.full_recount = true;
         for record in &mut self.records {
             record.stats.count = 0;
         }
@@ -1785,7 +1907,8 @@ impl SpeciesRegistry {
     /// Adds/removes aggregate member energy (the world passes per-bibite deltas;
     /// game `Species.energy` sums live members).
     pub fn add_energy(&mut self, species: SpeciesId, delta: f32) {
-        if let Some(record) = self.get_mut(species) {
+        if let Some(at) = self.position(species) {
+            let record = &mut self.records[at];
             record.stats.energy += delta;
         }
     }
@@ -1833,30 +1956,35 @@ impl SpeciesRegistry {
         // of this log (the registry's own `stats.energy` is never kept up by the world, so summing it left `maxEnergy` at 0 in every
         // saved world - and the game's lineage mesh divides by it: its shapes came out as NaN).
         let active: std::collections::HashSet<SpeciesId> = self.active.iter().copied().collect();
+        // The first sample of each species, as the linear search used to find it.
+        let mut sample_of: std::collections::HashMap<SpeciesId, &SpeciesDataPoint> =
+            std::collections::HashMap::with_capacity(samples.len());
+        for (id, point) in samples {
+            sample_of.entry(*id).or_insert(point);
+        }
         let total_energy: f32 = self
             .records
             .iter()
             .filter(|record| active.contains(&record.id))
             .map(|record| {
-                samples
-                    .iter()
-                    .find(|(id, _)| *id == record.id)
-                    .map_or(record.stats.energy, |(_, point)| point.energy)
+                sample_of
+                    .get(&record.id)
+                    .map_or(record.stats.energy, |point| point.energy)
             })
             .sum();
         self.max_count = self.max_count.max(total_count as f32);
         self.max_energy = self.max_energy.max(total_energy);
         for record in &mut self.records {
-            let point = samples.iter().find(|(id, _)| *id == record.id).map_or_else(
+            let point = sample_of.get(&record.id).map_or_else(
                 || SpeciesDataPoint::from_counts(record.stats.count, record.stats.energy),
-                |(_, point)| *point,
+                |point| **point,
             );
             record.stats.log.push(point);
         }
         // `LogSpeciesInfo` order: tree cleanup first (extinct species are still
         // in `activeSpecies`), then drop the empty ones.
         self.species_tree_cleanup();
-        let empty: Vec<SpeciesId> = self
+        let empty: std::collections::HashSet<SpeciesId> = self
             .active
             .iter()
             .copied()
@@ -1873,8 +2001,9 @@ impl SpeciesRegistry {
         let limit = self.prune_point_limit.max(1) as u32;
         let mut to_prune: Vec<SpeciesId> = Vec::new();
         let mut kept: Vec<SpeciesId> = Vec::new();
+        let active: std::collections::HashSet<SpeciesId> = self.active.iter().copied().collect();
         for record in &self.records {
-            if self.active.contains(&record.id) || record.stats.n_points_present() > limit {
+            if active.contains(&record.id) || record.stats.n_points_present() > limit {
                 continue;
             }
             if record.absolute_keep() {
@@ -1968,6 +2097,7 @@ impl SpeciesRegistry {
         }
         let index = self.index_of(species)?;
         let removed = self.records.remove(index);
+        self.reindex();
         self.active.retain(|id| *id != species);
         let parent = removed.parent;
         let children = removed.children.clone();
@@ -2185,7 +2315,7 @@ impl SpeciesRegistry {
     }
 
     fn index_of(&self, id: SpeciesId) -> Option<usize> {
-        self.records.iter().position(|record| record.id == id)
+        self.position(id)
     }
 }
 
@@ -2234,7 +2364,7 @@ fn capitalize(value: &str) -> String {
 }
 
 /// The gene-distance denominator for a gene, i.e. the editor maximum
-/// (`docs/spec/01-brain-genetics.md` ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â§9.1). Exposed so `bibites-io` can share
+/// (`GlobalLineageManager.cs`). Exposed so `bibites-io` can share
 /// validation of `speciesData.json` templates.
 pub fn gene_distance_denominator(gene: Gene) -> f32 {
     gene.def().max
@@ -2555,7 +2685,10 @@ mod tests {
         let mut far = genome.clone();
         outlier(&mut far);
         let other = registry.add_template_species("Zzb zztwo", "", &far, &brain);
-        assert_eq!(registry.check_species_of_egg(&genome, &brain, &s), Some(near));
+        assert_eq!(
+            registry.check_species_of_egg(&genome, &brain, &s),
+            Some(near)
+        );
         assert_eq!(registry.check_species_of_egg(&far, &brain, &s), Some(other));
     }
 
@@ -2565,11 +2698,20 @@ mod tests {
         let mut registry = SpeciesRegistry::new();
         let (genome, brain) = pair();
         let first = registry.find_species_from_template("Zza zzone", "", &genome, &brain, false);
-        assert_eq!(registry.find_species_from_template("Zza zzone", "", &genome, &brain, false), first);
+        assert_eq!(
+            registry.find_species_from_template("Zza zzone", "", &genome, &brain, false),
+            first
+        );
         registry.active.clear();
-        assert_eq!(registry.find_species_from_template("Zza zzone", "", &genome, &brain, true), first);
+        assert_eq!(
+            registry.find_species_from_template("Zza zzone", "", &genome, &brain, true),
+            first
+        );
         assert!(registry.active.is_empty());
-        assert_eq!(registry.find_species_from_template("Zza zzone", "", &genome, &brain, false), first);
+        assert_eq!(
+            registry.find_species_from_template("Zza zzone", "", &genome, &brain, false),
+            first
+        );
         assert_eq!(registry.active, vec![first]);
         let _ = s;
     }
@@ -2964,7 +3106,14 @@ mod tests {
         let s = settings();
         let (genome, brain) = pair();
         let ids: Vec<SpeciesId> = (0..25)
-            .map(|n| registry.add_template_species(&format!("Zz{} zzspecies", "a".repeat(n + 1)), "", &genome, &brain))
+            .map(|n| {
+                registry.add_template_species(
+                    &format!("Zz{} zzspecies", "a".repeat(n + 1)),
+                    "",
+                    &genome,
+                    &brain,
+                )
+            })
             .collect();
         let base = s.independents.species_genetic_span;
         let scaling = s.independents.species_span_scaling_factor;
@@ -2998,9 +3147,18 @@ mod tests {
             let parent = *line.last().expect("the line");
             line.push(registry.create_species(&genome, &brain, &meta, Some(parent)));
         }
-        let genus: Vec<String> = line.iter().map(|id| registry.get(*id).expect("record").generic_name.clone()).collect();
-        assert!(genus[..5].iter().all(|name| *name == genus[0]), "the root and its four descendants share a genus: {genus:?}");
-        assert_ne!(genus[5], genus[4], "the sixth species of the line takes a new genus: {genus:?}");
+        let genus: Vec<String> = line
+            .iter()
+            .map(|id| registry.get(*id).expect("record").generic_name.clone())
+            .collect();
+        assert!(
+            genus[..5].iter().all(|name| *name == genus[0]),
+            "the root and its four descendants share a genus: {genus:?}"
+        );
+        assert_ne!(
+            genus[5], genus[4],
+            "the sixth species of the line takes a new genus: {genus:?}"
+        );
         // The new genus starts a count of its own: the species that follow keep it.
         assert!(genus[5..].iter().all(|name| *name == genus[5]), "{genus:?}");
     }
@@ -3024,24 +3182,40 @@ mod tests {
         // `SpeciesNameGenerator.latinNames`: the words of the game's `patreon_supporters` asset (the four the source names, then the
         // supporters', the biggest pledges first), exactly as the game has them: some end in a space.
         assert!(LATIN_NAMES.len() > 800, "{}", LATIN_NAMES.len());
-        assert_eq!(LATIN_NAMES[0], "leo", "the creator's pledge is `int.MaxValue`");
+        assert_eq!(
+            LATIN_NAMES[0], "leo",
+            "the creator's pledge is `int.MaxValue`"
+        );
         for built_in in ["borgpolisi", "aentekus", "mayzi"] {
             assert!(LATIN_NAMES.contains(&built_in), "{built_in}");
         }
-        assert!(LATIN_NAMES.iter().any(|word| word.ends_with(' ')), "the trailing spaces of the game's data are kept");
+        assert!(
+            LATIN_NAMES.iter().any(|word| word.ends_with(' ')),
+            "the trailing spaces of the game's data are kept"
+        );
         let mut registry = SpeciesRegistry::with_seed(7);
         let mut last_half = 0;
         for _ in 0..2_000 {
             let generic = registry.random_unused_genus();
             let specific = registry.random_unused_specific(Some(&generic));
             // The genus is a word with its first letter raised, the epithet a word as it is.
-            assert!(LATIN_NAMES.iter().any(|word| capitalize(word) == generic), "{generic:?}");
+            assert!(
+                LATIN_NAMES.iter().any(|word| capitalize(word) == generic),
+                "{generic:?}"
+            );
             assert!(LATIN_NAMES.contains(&specific.as_str()), "{specific:?}");
-            last_half += usize::from(LATIN_NAMES[LATIN_NAMES.len() / 2..].iter().any(|word| capitalize(word) == generic));
+            last_half += usize::from(
+                LATIN_NAMES[LATIN_NAMES.len() / 2..]
+                    .iter()
+                    .any(|word| capitalize(word) == generic),
+            );
         }
         // `1 - U^4` is near 1 for most draws: a genus comes from the end of the list far more often than from its start
         // (P(second half) = 0.5^(1/4) = 0.84).
-        assert!((1_500..=1_850).contains(&last_half), "{last_half} of 2000 genera from the second half of the list");
+        assert!(
+            (1_500..=1_850).contains(&last_half),
+            "{last_half} of 2000 genera from the second half of the list"
+        );
     }
 
     /// Test-only helper to create a child species directly (assignment cannot be
@@ -3533,8 +3707,10 @@ mod birth_path_golden {
     use crate::genome::{Genome, GenomeMeta, MutationFactor};
     use crate::rng::Rng;
 
-    /// The vector without the species' names (see the loop over `registry.records()`); 0x8dbf_8f7e_8145_a174 while the names were in it.
-    const EXPECTED_HASH: u64 = 0x1deb_4e72_9188_fe19;
+    /// The vector without the species' names (see the loop over `registry.records()`).
+    /// Moved from `0x1deb_4e72_9188_fe19` in SPEC-028 (D30) when `Brain::add_synapse`
+    /// began drawing inputs from `[0, N_INPUTS)` so `Phero3Heading` can evolve.
+    const EXPECTED_HASH: u64 = 0x46a3_fa54_32e8_a896;
 
     fn mix(hash: &mut u64, value: u64) {
         *hash ^= value;
@@ -3726,7 +3902,11 @@ mod checkpoint_tests {
         registry.max_energy = 0.0;
         // The sample species' log has points of 12.5, 12.5, 6.25, 0, 0, 18.75 (newest first in `at`): the most together is 18.75.
         registry.raise_max_energy_from_history();
-        assert!((registry.max_energy() - 18.75).abs() < 1e-3, "{}", registry.max_energy());
+        assert!(
+            (registry.max_energy() - 18.75).abs() < 1e-3,
+            "{}",
+            registry.max_energy()
+        );
         // A stored value above what the logs give stays (a game save).
         registry.max_energy = 500.0;
         registry.raise_max_energy_from_history();
@@ -3853,5 +4033,137 @@ mod species_view_tests {
         assert_eq!(child_sel.root, root);
         assert!(child_sel.children.is_empty());
         assert!(registry.selected_lineage(SpeciesId::new(9_999)).is_none());
+    }
+}
+
+/// SPEC-052: the id index and the sparse recount must give what the linear search and the full recount give, and the work of a recount must
+/// follow the species with members, not every species ever recorded.
+#[cfg(test)]
+mod long_run {
+    use super::tests::pair;
+    use super::*;
+
+    fn next(state: &mut u64) -> u64 {
+        *state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        *state >> 33
+    }
+
+    #[test]
+    fn the_sparse_recount_matches_the_full_one_while_species_pile_up() {
+        let (genome, brain) = pair();
+        let mut registry = SpeciesRegistry::new();
+        let mut rng = 7_u64;
+        let mut ids: Vec<SpeciesId> = Vec::new();
+        let mut worst_visits = 0;
+        // 600 hours of world time at one log every 5 minutes, a speciation each round, about 20 species alive.
+        for round in 0..7_200_u32 {
+            let id = registry.add_template_species(
+                &format!(
+                    "Zz{} zzspecies{round}",
+                    "a".repeat(1 + (round % 7) as usize)
+                ),
+                "",
+                &genome,
+                &brain,
+            );
+            ids.push(id);
+            let alive = ids.len().min(20);
+            let live: Vec<SpeciesId> = (0..alive)
+                .map(|k| ids[ids.len() - 1 - ((k * 3 + (next(&mut rng) % 3) as usize) % ids.len())])
+                .collect();
+            // Incremental bookkeeping between recounts, as births and deaths do it.
+            for _ in 0..3 {
+                let at = (next(&mut rng) as usize) % ids.len();
+                if next(&mut rng) % 2 == 0 {
+                    registry.on_birth(ids[at], ids[at], 1);
+                } else {
+                    registry.on_death(ids[at]);
+                }
+            }
+            let mut counts: std::collections::BTreeMap<u32, u32> =
+                std::collections::BTreeMap::new();
+            for id in &live {
+                *counts.entry(id.value()).or_default() += 1;
+            }
+            let present: Vec<SpeciesId> = counts.keys().map(|id| SpeciesId::new(*id)).collect();
+            let checked = round % 97 == 0 || round < 3;
+            let reference = checked.then(|| {
+                let mut reference = registry.clone();
+                reference.reconcile_counts_with(|id| counts.get(&id.value()).copied().unwrap_or(0));
+                reference
+            });
+            registry.reconcile_counts_sparse(&present, |id| {
+                counts.get(&id.value()).copied().unwrap_or(0)
+            });
+            if let Some(reference) = &reference {
+                let a: Vec<u32> = registry.records().iter().map(|r| r.stats.count).collect();
+                let b: Vec<u32> = reference.records().iter().map(|r| r.stats.count).collect();
+                assert_eq!(a, b, "round {round}");
+            }
+            if round > 0 {
+                worst_visits = worst_visits.max(registry.recount_visits());
+            }
+        }
+        assert_eq!(registry.species_count(), 7_200);
+        // 20 alive + 20 before + 3 touched, whatever the 7 200 species recorded.
+        assert!(worst_visits <= 64, "worst recount visited {worst_visits}");
+        let a: Vec<u32> = registry.records().iter().map(|r| r.stats.count).collect();
+        assert_eq!(a.iter().filter(|c| **c > 0).count(), 20.min(a.len()));
+    }
+
+    #[test]
+    fn the_log_uses_the_first_sample_of_a_species_among_thousands() {
+        let (genome, brain) = pair();
+        let mut registry = SpeciesRegistry::new();
+        let ids: Vec<SpeciesId> = (0..2_000)
+            .map(|n| {
+                registry.add_template_species(&format!("Zz{n} zzspecies"), "", &genome, &brain)
+            })
+            .collect();
+        let sample = |count: u16, energy: f32| SpeciesDataPoint {
+            count,
+            energy,
+            ..SpeciesDataPoint::default()
+        };
+        // Species 5 appears twice: the first sample wins, as the linear search found it. The others log from their counts.
+        let samples = vec![
+            (ids[5], sample(3, 30.0)),
+            (ids[9], sample(1, 10.0)),
+            (ids[5], sample(8, 80.0)),
+        ];
+        registry.log_stats_with(&samples);
+        let newest = |id: SpeciesId| registry.get(id).expect("species").stats.log.point(0, 0);
+        assert_eq!((newest(ids[5]).count, newest(ids[5]).energy), (3, 30.0));
+        assert_eq!(newest(ids[9]).count, 1);
+        assert_eq!(newest(ids[100]), SpeciesDataPoint::default());
+    }
+
+    #[test]
+    fn the_id_index_agrees_with_the_linear_search_after_inserts_prunes_and_restores() {
+        let (genome, brain) = pair();
+        let mut registry = SpeciesRegistry::new();
+        let ids: Vec<SpeciesId> = (0..300)
+            .map(|n| {
+                registry.add_template_species(&format!("Zz{n} zzspecies"), "", &genome, &brain)
+            })
+            .collect();
+        for _ in 0..6 {
+            registry.log_stats_with(&[]);
+        }
+        let check = |registry: &SpeciesRegistry| {
+            for id in &ids {
+                let linear = registry.records().iter().find(|record| record.id == *id);
+                assert_eq!(registry.get(*id).map(|r| r.id), linear.map(|r| r.id));
+            }
+        };
+        check(&registry);
+        let checkpoint = registry.capture_checkpoint();
+        let mut other = SpeciesRegistry::new();
+        other.add_template_species("Qq qqspecies", "", &genome, &brain);
+        other.restore_checkpoint(checkpoint).expect("restore");
+        check(&other);
+        assert_eq!(other.species_count(), registry.species_count());
     }
 }

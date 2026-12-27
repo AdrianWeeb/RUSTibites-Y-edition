@@ -8,6 +8,7 @@ map (x,y,material,amount) and records: count, radial histogram, radius stats, an
 """
 from __future__ import annotations
 
+import os
 import json
 import math
 import sys
@@ -45,7 +46,7 @@ def pct(vals, q):
 def main():
     RAW.mkdir(parents=True, exist_ok=True)
     REF.mkdir(parents=True, exist_ok=True)
-    B, _, Lo, La = cap.import_api(Path(r"C:\Users\Storme\Desktop\Projects\BibitesInfo\BibitesAPI"))
+    B, _, Lo, La = cap.import_api(Path(os.environ.get("BIBITES_API_HOME", str(Path.home() / "BibitesAPI"))))
     s = cap.WorldSession(build_args(__import__("argparse").Namespace()), B, Lo, La)
     samples = []
     snapshots = []

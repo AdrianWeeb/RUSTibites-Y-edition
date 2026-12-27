@@ -15,6 +15,7 @@
 //! lists what this port saves; the port's private files (user settings, challenge
 //! progress, thumbnail cache) stay in the separate *state* folder either way.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -26,6 +27,17 @@ use bibites_core::world::WorldContents;
 
 use crate::world::{load_world_contents, save_world_contents};
 use crate::{Error, Result};
+
+/// The root of [`StoragePaths::default_local`]: `explicit` (`RUSTIBITES_DATA_DIR`) when set; else, for a packaged build (the package's `VERSION.txt`
+/// beside `exe`), the `userdata` beside the executable, wherever it was started from; else `userdata` of the working directory (SPEC-066 D6).
+fn local_root(explicit: Option<std::ffi::OsString>, exe: Option<&Path>) -> PathBuf {
+    if let Some(explicit) = explicit {
+        return PathBuf::from(explicit);
+    }
+    exe.and_then(Path::parent)
+        .filter(|dir| dir.join("VERSION.txt").is_file())
+        .map_or_else(|| PathBuf::from("userdata"), |dir| dir.join("userdata"))
+}
 
 /// Directory layout used by the viewer's save/load/scenario UI.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,12 +77,14 @@ impl StoragePaths {
         &self.state
     }
 
-    /// Default layout: `$RUSTIBITES_DATA_DIR`, else `./userdata`.
+    /// Default layout: `$RUSTIBITES_DATA_DIR`, else `userdata` (beside a packaged executable, else in the working directory).
     #[must_use]
     pub fn default_local() -> Self {
-        let root = std::env::var_os("RUSTIBITES_DATA_DIR")
-            .map_or_else(|| PathBuf::from("userdata"), PathBuf::from);
-        Self::new(root)
+        let exe = std::env::current_exe().ok();
+        Self::new(local_root(
+            std::env::var_os("RUSTIBITES_DATA_DIR"),
+            exe.as_deref(),
+        ))
     }
 
     /// Where the interactive viewer keeps worlds, autosaves, scenarios and bibites:
@@ -557,10 +571,23 @@ pub fn cleanup_autosaves_limited(
     Ok(removed)
 }
 
+/// The contents with each corpse turned into its meat; copied only when there is one.
+fn without_corpses(contents: &WorldContents) -> Result<Cow<'_, WorldContents>> {
+    if !contents.has_corpses() {
+        return Ok(Cow::Borrowed(contents));
+    }
+    let mut contents = contents.clone();
+    contents.corpses_to_meat()?;
+    Ok(Cow::Owned(contents))
+}
+
 /// High-level viewer storage facade: maps UI actions (save-as, load, quick
 /// save/load, list refresh, import/export) to io storage and save APIs. The
 /// caller owns the `World`; pass `world.to_contents()` to save and
 /// `World::from_contents(contents)` after loading.
+///
+/// No save it writes or loads holds a corpse, only the meat each one was going to leave
+/// (`WorldContents::corpses_to_meat`, deviation D34).
 #[derive(Debug, Clone)]
 pub struct SaveBrowser {
     /// Directory layout used by the viewer.
@@ -588,6 +615,7 @@ impl SaveBrowser {
         if destination.exists() && !overwrite {
             return Err(Error::invalid_data("save already exists"));
         }
+        let contents = &*without_corpses(contents)?;
         let mut bundle = crate::world::save_bundle_from_contents(contents, None)?;
         bundle.templates = self.bundled_templates(contents);
         crate::write_save_bundle(&bundle, &destination)?;
@@ -614,7 +642,8 @@ impl SaveBrowser {
                 self.paths.bibites_dir().join(&name)
             };
             if !row.is_external && name.to_ascii_lowercase().ends_with(".bb8template") {
-                let official = crate::load_template(&source).is_ok_and(|loaded| loaded.template.is_official);
+                let official =
+                    crate::load_template(&source).is_ok_and(|loaded| loaded.template.is_official);
                 if official {
                     continue;
                 }
@@ -673,7 +702,9 @@ impl SaveBrowser {
 
     /// Load a save by path into world contents (load panel / quick load).
     pub fn load_world(&self, path: impl AsRef<Path>) -> Result<WorldContents> {
-        load_world_contents(path, None)
+        let mut contents = load_world_contents(path, None)?;
+        contents.corpses_to_meat()?;
+        Ok(contents)
     }
 
     /// Quick save to `Savefiles/quick.zip` (always overwrites).
@@ -878,7 +909,8 @@ pub struct SaveCard {
     pub version: Option<String>,
     /// Simulated seconds.
     pub sim_time: f64,
-    /// `scene.nBibites` (`None` shows `?`).
+    /// Living bibites plus eggs, counted from the save's entries (`None` shows `?`). Not `scene.nBibites`: builds before SPEC-030 stored the
+    /// corpses in it.
     pub n_bibites: Option<u64>,
     /// `scene.nPellets`.
     pub n_pellets: u64,
@@ -901,7 +933,11 @@ pub fn save_problem(path: &Path) -> Option<String> {
         Err(error) => return Some(error.to_string()),
     };
     // `GetSceneOfSave`: `scene.bb8scene`, else `scene.json`.
-    let name = if archive.by_name("scene.bb8scene").is_ok() { "scene.bb8scene" } else { "scene.json" };
+    let name = if archive.by_name("scene.bb8scene").is_ok() {
+        "scene.bb8scene"
+    } else {
+        "scene.json"
+    };
     let mut entry = match archive.by_name(name) {
         Ok(entry) => entry,
         Err(error) => return Some(error.to_string()),
@@ -911,7 +947,9 @@ pub fn save_problem(path: &Path) -> Option<String> {
         return Some(error.to_string());
     }
     let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
-    serde_json::from_slice::<serde_json::Value>(bytes).err().map(|error| error.to_string())
+    serde_json::from_slice::<serde_json::Value>(bytes)
+        .err()
+        .map(|error| error.to_string())
 }
 
 /// The version a save was written by (`GetVersionOfFile` over the scene): `None` when the file has no readable scene or version.
@@ -919,7 +957,11 @@ pub fn save_problem(path: &Path) -> Option<String> {
 pub fn save_version(path: &Path) -> Option<crate::version::Version> {
     let file = std::fs::File::open(path).ok()?;
     let mut archive = zip::ZipArchive::new(file).ok()?;
-    let name = if archive.by_name("scene.bb8scene").is_ok() { "scene.bb8scene" } else { "scene.json" };
+    let name = if archive.by_name("scene.bb8scene").is_ok() {
+        "scene.bb8scene"
+    } else {
+        "scene.json"
+    };
     let mut entry = archive.by_name(name).ok()?;
     let mut bytes = Vec::new();
     std::io::Read::read_to_end(&mut entry, &mut bytes).ok()?;
@@ -954,11 +996,11 @@ pub fn read_save_card(path: &Path) -> SaveCard {
             .get("simulatedTime")
             .and_then(serde_json::Value::as_f64)
             .unwrap_or(0.0);
-        card.n_bibites = scene.get("nBibites").and_then(serde_json::Value::as_u64);
         card.n_pellets = scene
             .get("nPellets")
             .and_then(serde_json::Value::as_u64)
             .unwrap_or(0);
+        card.n_bibites = Some(0);
     }
     if let Some(settings) = read_json("settings.bb8settings") {
         let size = settings.get("SimulationSize").or_else(|| {
@@ -976,6 +1018,9 @@ pub fn read_save_card(path: &Path) -> SaveCard {
         if std::io::Read::read_to_end(&mut entry, &mut bytes).is_ok() {
             card.preview_png = Some(bytes);
         }
+    }
+    if card.n_bibites.is_some() {
+        card.n_bibites = crate::bundle::count_living_and_eggs(path);
     }
     card
 }
@@ -1068,7 +1113,7 @@ impl SaveBrowser {
         self.paths.ensure_layout()?;
         let name = autosave_file_name(timestamp)?;
         let destination = self.paths.autosaves_dir().join(name);
-        save_world_contents(&destination, contents)?;
+        save_world_contents(&destination, &*without_corpses(contents)?)?;
         if schedule.max_files > 0 {
             cleanup_autosaves_limited(
                 &self.paths,
@@ -1940,4 +1985,34 @@ pub fn record_challenge_result_over(
         std::fs::rename(&tmp, &path)?;
     }
     Ok(ChallengeRecordOutcome { previous, improved })
+}
+
+#[cfg(test)]
+mod local_root_tests {
+    use std::path::{Path, PathBuf};
+
+    use super::local_root;
+
+    /// SPEC-066 E (D6): a packaged build (the `VERSION.txt` of the package beside the executable) keeps `userdata` beside itself; a run from the
+    /// repository keeps the working directory; `RUSTIBITES_DATA_DIR` wins over both.
+    #[test]
+    fn userdata_sits_beside_the_packaged_executable() {
+        let dir = std::env::temp_dir().join(format!("rustibites-spec066-e-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (package, repo) = (dir.join("package"), dir.join("target"));
+        std::fs::create_dir_all(&package).expect("package");
+        std::fs::create_dir_all(&repo).expect("repo");
+        std::fs::write(package.join("VERSION.txt"), "RUSTibites-alpha").expect("version");
+        let packaged = package.join("RUSTibites.exe");
+        let built = repo.join("rustibites-view.exe");
+        assert_eq!(local_root(None, Some(&packaged)), package.join("userdata"));
+        assert_eq!(local_root(None, Some(&built)), PathBuf::from("userdata"));
+        assert_eq!(local_root(None, None), PathBuf::from("userdata"));
+        let explicit = Some(Path::new("elsewhere").as_os_str().to_owned());
+        assert_eq!(
+            local_root(explicit, Some(&packaged)),
+            PathBuf::from("elsewhere")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

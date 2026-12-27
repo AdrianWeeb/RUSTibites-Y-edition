@@ -10,8 +10,13 @@ use bibites_io::{
 };
 
 fn base_save() -> Option<PathBuf> {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/real/saves/lol.zip");
-    path.is_file().then_some(path)
+    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let real = manifest.join("../../testdata/real/saves/lol.zip");
+    if real.is_file() {
+        return Some(real);
+    }
+    let synthetic = manifest.join("tests/fixtures/bundles/save_min.zip");
+    synthetic.is_file().then_some(synthetic)
 }
 
 fn scratch(name: &str) -> PathBuf {

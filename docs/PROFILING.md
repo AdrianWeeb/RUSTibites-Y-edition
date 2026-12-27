@@ -5,8 +5,8 @@ exists on the reference machine, and how to record before/after numbers that
 other people can compare.
 
 This is the "how to investigate" companion to
-[`BENCHMARKS.md`](BENCHMARKS.md) (throughput numbers) and
-[`PERF_DIAGNOSIS.md`](PERF_DIAGNOSIS.md) (the historical bottleneck analysis).
+[`archive/BENCHMARKS.md`](archive/BENCHMARKS.md) (historical throughput numbers) and
+[`archive/PERF_DIAGNOSIS.md`](archive/PERF_DIAGNOSIS.md) (the historical bottleneck analysis).
 The runnable tooling is [`tools/profiling/`](../tools/profiling/README.md).
 
 ## TL;DR: pick a tier
@@ -23,18 +23,63 @@ Start with Tier 1/2. On the current engine they already show **physics + body
 = ~85–90% of the tick**, so a profiler is only needed to divide that *within*
 physics/body.
 
+## Standard run (SPEC-042: the one recipe to play and to measure)
+
+Every tps figure in a spec or a bug report names its **build profile, threads and flags** (SPEC-042 D2). Without that, numbers
+from different binaries get compared (a `debug` viewer ticks several times slower than an optimised one).
+
+| Item | Standard | Why |
+|---|---|---|
+| Build profile | `release` (fat LTO). `perf` (no LTO, ~10 % slower, builds in a fraction of the memory) when `release` does not fit the machine; say so | `cargo run` without `--release` is `dev` (opt-level 1): **never** play or measure with it |
+| Viewer | `scripts\play.ps1 [-Save <save.zip>]` (raw recipe: `cargo run --release -p bibites-view -- --threads 0 <save.zip>`) | the exe is `target\release\rustibites-view.exe` (not `target\debug\`) |
+| Threads | `--threads 0` (every core, the default) for playing; state the number when measuring | the pool tuner picks inline/pooled by itself |
+| Tick mode | the window default (ticks overlapped with drawing). `--sim-thread` only to test it: it has an intermittent slow mode with no known cause (SPEC-023 stage 8) | the startup line says which one runs |
+| `Minimum FPS` | leave it off or **above** the fps the machine reaches. `5` pins the window to 5 fps at x10/x100 (SPEC-023 stage 7) | it throttles the sim by design |
+| Frame log | `scripts\play.ps1 -Log` (sets `RUSTIBITES_LOG_FRAMES=1` and writes `target\frames-<profile>-<timestamp>.log`; by hand: `$env:RUSTIBITES_LOG_FRAMES = "1"`; stderr, once a second: fps, ms per phase, ticks per frame, tps of the time panel) | it is what `frames.log` of SPEC-040 holds |
+| Headless | `cargo run --release -p bibites-cli -- bench ...` or `--profile perf` (see the tiers below) | no window, no GPU |
+
+Launchers (SPEC-042 D4): `scripts\play.ps1` is the only normal way to open the game (`release`, `--threads 0`, default ticks; `-Perf` when `release` does not fit, `-FastMath` breaks bit-exactness and is announced, `-DryRun` prints the command). `scripts\debug.ps1` is the `dev` build for debugging only, with a warning: its tps are not valid for measuring. Both print a `launch: profile=...; threads=...` line before the viewer's own `build: ...` line.
+
+Tick-cost diagnostics (SPEC-046/047, version 0.3.0): with `RUSTIBITES_LOG_FRAMES=1` the log also shows, for the ticking thread and the window thread, CPU, P/E core class and clock, plus the pool tuner mode. `scripts\tick_cost_runs.ps1 -Runs N` (1-16, default 4; `-Seconds`, `-Speed`, `-SimThread`, `-Save`, `-FollowFirst`, `-Analyze <logs>`, `-DryRun`) repeats N viewer starts and summarises µs per tick, core class, tuner mode and dominant phases; it flags a start as "high level" when it costs more than 1.4 × the median of the others at the same speed. `--follow-first` / `-FollowFirst` follows the first bibite from the start. Debug switches (not for normal play): `RUSTIBITES_DEBUG_NO_FAST_CORES=1` skips the fast-core request, `RUSTIBITES_DEBUG_NO_PUBLISH=1` and `RUSTIBITES_DEBUG_PIN_CPU=N` (`-NoPublish`, `-PinCpu`) for `--sim-thread`. `RUSTIBITES_GATES=<mode>[,<stage>=<size|max>]` (SPEC-050) overrides the pool gates, per stage if wanted (details in "Current hotspots").
+
+The viewer prints on start `build: ...; ticks: ...` after the `threads: ...` line: a `debug` build says `DEBUG ... WARNING`. If a
+log lacks that line it comes from a binary older than SPEC-042 and its build is unknown.
+
 ## Tier 1: phase timings (always on, no setup)
 
 `World` times every top-level tick section into `PhaseTimings` on every tick
-(sub-µs overhead). Definition: `crates/bibites-core/src/sim.rs:324` (`enum
-Phase`), `:362` (`PHASE_COUNT = 17`), `:366` (`Phase::ALL` order), `:388`
-(`Phase::name`), `:417` (`PhaseTimings`). The `step` marks each phase right after
-the work: `crates/bibites-core/src/world.rs:2640`–`:2691` (e.g.
-`mark_phase(Phase::Sensing, start)` at `:2654`, `Phase::Body` `:2657`,
-`Phase::Physics` `:2684`, `Phase::HashSync` `:2691`).
+(sub-µs overhead). Definition: `crates/bibites-core/src/sim.rs` (`enum Phase`,
+`PHASE_COUNT`, `Phase::ALL` order, `Phase::name`, `enum Stage`, `PhaseTimings`).
+The tick marks each phase right after the work with `mark_phase(Phase::…, start)`
+in `crates/bibites-core/src/world/spawner.rs`.
 
-Human `bench` output prints the mean per phase after every repetition
-(`crates/bibites-cli/src/engine.rs:766`); JSON output only carries totals:
+`bench` (`crates/bibites-cli/src/engine.rs`, `fn bench`) also times every tick from
+outside the world (SPEC-037). The human output prints, per repetition, the tick
+spread (mean, p50, p95, p99, max), the peak memory of the process and the phase
+table; with `--repeat` above 1 it ends with the spread of the ticks per second
+between repetitions (what a change has to beat to count). The JSON output has one
+line per repetition with the same numbers (`tick_ms`, `phase_ms`, `stage_ms` keyed
+`phase/stage`, `pellets_end`, `eggs_end`, `peak_bytes`) and a last line with
+`"kind":"spread"`.
+
+What the figures are (SPEC-054; read this before quoting one):
+- **Bibites are living bibites.** `bibites_start`/`bibites_end` count the living; `corpses_start`/`corpses_end` count the dead. `bibite-updates/s` is ticks/s × the mean of the living at the start and at the end (the line says so).
+- **Resting corpses** (SPEC-059): when the world has them, `bench` prints how many sleep, per tick how many the step skipped, how many fell asleep or were woken (by a change, by a touch), and the dense positions the bridge's build and write-back worked on, out of all bibites and corpses. These are for the measured ticks only.
+- **The clock is the sum of the ticks**, so `--window` and the counters read between ticks do not change the tps.
+- **`--warmup <N>`** ticks the world before the clock and the phase timings start (`warmup_ticks` in JSON). Without it (the default, so existing commands keep their fingerprint) the first ticks are in the figures, and the summary line says `no warm-up`.
+- **The headline is the median repetition**, never the fastest. The spread line gives median, min, max, mean, deviation and max/min, and says `steady` or `NOISY, do not compare this run with another`: a run is noisy above 5 % variation or a 1.15× range between repetitions. Repeat a noisy run on a quiet machine (nothing compiling, no other timing) before comparing it with anything. JSON: `tps_min`, `tps_median`, `tps_max`, `noisy` in the `spread` line.
+- **Two modes.** When the tick times split into two clusters (each with at least 10 % of the ticks, means 1.5× apart, the split explaining 80 % of the variance) `bench` prints `two modes in the tick times: ...` and the JSON has `tick_modes`. A mean that sits between two modes describes neither; look at `--window` to see whether the modes alternate (an every-N-ticks cost) or come in stretches (a state the world drifts between).
+- **`--start-time <hours>`** starts the world's simulated clock at that time; animators and anything that depends on the age of the world continue from there. `--preset rich` benchmarks a synthetic world whose zones keep
+pellets (the default one is eaten out within a few thousand ticks).
+
+`bench --window <N>` (SPEC-042) logs a line every N ticks (tps; tick mean/p95/max;
+pellets promoted/slept/woken per tick; solver island bodies; inline/pool/probe ticks of
+the pool tuner) and, per repetition, the tps variation between windows, the slowest
+window against the fastest with the phases that grew, and the correlation of the tick
+time with the promoted pellets. `--window-csv <path>` appends every window (all phases
+and stages in ms/tick) to a CSV. It only reads counters after each tick: the state
+fingerprint is the same with and without it. Use `--repeat 1` per invocation to repeat
+with the same seed (a repetition inside one invocation uses its own seed).
 
 ```powershell
 # One process, full phase table per repetition.
@@ -75,6 +120,52 @@ Reading it:
   always report binary SHA-256 + load with the numbers (see
   [Reporting template](#reporting-template)).
 
+## Before/after protocol for large worlds (SPEC-023)
+
+1. Close the viewer and other heavy applications (an open viewer used about 3 cores and moved results by up to 3x); use the performance power plan.
+2. Build once per side (`cargo build --locked --profile perf -p bibites-cli`) and keep both executables.
+3. Run before and after alternately, 5 times each, at 1 thread, 6 threads and automatic. Report the median and the range, in ticks/s and ms per phase.
+4. Compare `state_fingerprint` (`--json`) between before and after. Repetitions of one invocation share a seed (SPEC-054 D4), so their fingerprints must be equal (`bench` prints `DETERMINISM FAILURE` when they are not); `--vary-seed` gives each its own.
+5. A change is kept only with at least 10% gain in the phase it touches and no more than 3% loss in the total of any reference world.
+
+Reference worlds (synthetic, dense):
+
+```powershell
+target\perf\rustibites.exe bench --bibites 2000 --pellets 10000 --ticks 300 --repeat 1
+```
+
+```powershell
+target\perf\rustibites.exe bench --bibites 5000 --pellets 10000 --ticks 200 --repeat 1
+```
+
+```powershell
+target\perf\rustibites.exe bench --bibites 10000 --pellets 20000 --ticks 100 --repeat 1
+```
+
+Local saves are measured with `bench --scenario <save.zip>` and are never committed.
+
+### Reproducing a user's TPS report (SPEC-054)
+
+A report of "the tps collapse in my long game" is reproduced from a **copy of their autosave**, never from a fresh synthetic world: the constant-settings synthetic worlds of the presets above do not have what a long game has (an animator moving a setting, thousands of resting pellets, hours of simulated time). SPEC-052 was closed on a synthetic argument and the collapse stayed; SPEC-053 found its cause in the autosave in minutes.
+
+1. Copy the autosave to a scratch folder (outside the repo). Never commit it and never put its path in the repo.
+2. Look at it: `rustibites info <copy.zip>` (bibites, pellets, settings, animators, simulated time).
+3. Measure it, one thread first, three repetitions, a warm-up, windows to see whether the cost is steady or comes in modes (nothing else compiling or timing):
+
+```powershell
+target\perf\rustibites.exe bench --scenario <copy.zip> --threads 1 --warmup 150 --ticks 600 --repeat 3 --window 100
+```
+
+4. Read the output in this order: `NOISY` or `steady` (if noisy, stop and repeat), `two modes` (an every-N-ticks cost such as an animator evaluation shows up as a fast mode and a slow mode), then the windows' `promoted slept woken` per tick (a world that rests has `woken` near 0; thousands per tick are a wake storm) and the phase table.
+5. To tell the save from the engine, run the same save with the suspected input held constant (for an animated setting: a copy of the save without that animator) and compare the two medians. The difference is the figure to put in the spec.
+6. Reproduce it synthetically so a test can keep it: `bench --preset seasons` is the long-game world (15 living bibites, 5 corpses, 6,000 resting pellets, `dragCoefficient` animated, starting at 115 h; `--start-time`, `--pellets`, `--bibites`, `--warmup` override). The tick-work guard `animating_any_setting_leaves_a_resting_world_resting` (crate `bibites-core`, `world/animated_settings_guard.rs`) covers every animatable setting and zone field with counters.
+
+A performance fix closes only with the before/after figures of step 3 taken on the reported case (see `docs/TESTING_POLICY.md`, rule 8).
+
+In the window: set `RUSTIBITES_LOG_FRAMES=1` and run `rustibites-view <save.zip> --speed 5 --fit world`; once a second it prints fps, ticks/s and the ms per frame of each part (`join` is the wait for the ticks). Point `RUSTIBITES_DATA_DIR` at a scratch folder to fix the settings (`Minimum FPS` is otherwise inherited from the installed game).
+
+The human output also prints the stages inside `sensing`, the senses due per tick and the island sizes of the solver. A pass whose largest island holds most of the bodies cannot be split among workers.
+
 ## Tier 2: ignored audits (`perf_*` tests, no profiler needed)
 
 `bibites-core` ships manual audits behind `#[ignore]`, all compiled into the
@@ -88,11 +179,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\profiling\profile.ps1 
 
 | Test | Source | Prints |
 |---|---|---|
-| `world::tests::perf_phase_audit` | `crates/bibites-core/src/world.rs:5843` | Phase table for N=500, N=2000, N=2000@8 threads; 5000-bibite sensing/events/hash-sync micro-measurements |
-| `world::tests::perf_scale_sizes` | `world.rs:5813` | `size_of` for `BibiteRecord`, `Brain`, `SenseOutputs`, `SteeringInputs`, hash `Entry`, `QueryHit`, records, starter brain node/synapse counts |
-| `world::tests::perf_sensing_tick_profile` | `world.rs:5502` | due-tick cadence, per-due-bibite FOV µs, hash take/restore, prefilter, serial vs 8-thread sensing |
-| `world::tests::perf_sensing_breakdown` | `world.rs:5666` | forced-due sensing, herding-off/no-phero variants, query-only pass, sort-128-hit buffers, executor pool activations |
-| `body::perf_probe_clustered_and_spread` | `crates/bibites-core/src/body.rs:5133` | `step_physics` on spread 2000/5000 and clustered 2000/4000: elapsed, candidate pairs, contacts, triggers |
+| `world::tests::perf_phase_audit` | `crates/bibites-core/src/world/tests.rs` | Phase table for N=500, N=2000, N=2000@8 threads; 5000-bibite sensing/events/hash-sync micro-measurements |
+| `world::tests::perf_scale_sizes` | `world/tests.rs` | `size_of` for `BibiteRecord`, `Brain`, `SenseOutputs`, `SteeringInputs`, hash `Entry`, `QueryHit`, records, starter brain node/synapse counts |
+| `world::tests::perf_sensing_tick_profile` | `world/tests.rs` | due-tick cadence, per-due-bibite FOV µs, hash take/restore, prefilter, serial vs 8-thread sensing |
+| `world::tests::perf_sensing_breakdown` | `world/tests.rs` | forced-due sensing, herding-off/no-phero variants, query-only pass, sort-128-hit buffers, executor pool activations |
+| `body::perf_probe_clustered_and_spread` | `crates/bibites-core/src/body/tests.rs` | `step_physics` on spread 2000/5000 and clustered 2000/4000: elapsed, candidate pairs, contacts, triggers |
 | `body::perf_probe_world_phase_table` | `body.rs:5207` | body-only world phase table |
 | `sim::tests::perf_parallel_executor_overhead` | `crates/bibites-core/src/sim.rs:1073` | thread-pool activation cost vs serial for tiny chunk jobs |
 
@@ -168,7 +259,7 @@ the whole-engine rows use the bundled fixture genome and are for end-to-end
 regression tracking, not for target sign-off. This capture is already >25% better
 than the previous binary snapshot (`63435014…`: 159.09 vs 221.53 ms probe;
 ~94 vs ~198 ms whole-engine physics). See
-[`BENCHMARKS.md`](BENCHMARKS.md#dense-cluster-benchmark) for the published table
+[`archive/BENCHMARKS.md`](archive/BENCHMARKS.md#dense-cluster-benchmark) for the published table
 and per-world content SHA-256 details.
 
 ## Tier 3: sampling profilers (available/gaps)
@@ -229,10 +320,10 @@ and report the symbol build's SHA-256 with the capture.
 `tools/profiling` cannot add timers by itself: `crates/` is owned by the
 subsystem owners and root `Cargo.toml` is Lead-owned. The exact hooks:
 
-- **New top-level phase**: add a variant to `Phase` (`sim.rs:324`), bump
-  `PHASE_COUNT` and the `ALL` array order (`sim.rs:362`/`:366`), add the
-  `name()` arm (`sim.rs:388`), then wrap the section in `World::step` with
-  `self.mark_phase(Phase::X, start)` like `world.rs:2654`–`:2691`. The CLI phase
+- **New top-level phase**: add a variant to `Phase` (`sim.rs`), bump
+  `PHASE_COUNT` and the `ALL` array order, add the `name()` arm, then wrap the
+  section in the tick with `self.mark_phase(Phase::X, start)` like the others in
+  `world/spawner.rs`. The CLI phase
   table and `tools/bench/run_phases.ps1` pick it up automatically; for the CSV
   column order also extend `$script:BenchPhaseNames` in
   `tools/bench/bench_common.ps1` (unknown phases are still in the raw table).
@@ -251,6 +342,26 @@ task's scope is only `tools/profiling/` + this document.
 
 ## Current hotspots (as of the last audit)
 
+- **Per-stage pool gates (SPEC-050, `bench` `rich` 2000 + 10000 / 5000 + 10000, ticks/s, `fixed` vs a stage's gate at
+  `max`, i.e. inline):** `sensing` 116.9 -> 95.1 / 135.9 -> 107.8, `bodies` -> 99.6 / 106.4, `sweep` -> 108.9 / 102.3: the pool pays
+  there. Inline `brains`, `sorts`, `scans`, `due_brains` and `island_bodies` together: +4 % (6 threads, both worlds), +1.5 % / 0 %
+  (16 threads): below the 5 % bar, so no per-stage calibration. `RUSTIBITES_GATES=fixed,sensing=max` (any stage,
+  `<size>` or `max`) sets a stage by hand. `state_fingerprint` unchanged.
+- **Carried x order (SPEC-049, `bench` 2000 bibites + 10000 pellets `rich` / 5000 + 10000, ms/tick of
+  `x-order`):** the sweep keeps the order of the last tick by body tag, so bodies entering and leaving the step
+  (resting pellets waking and sleeping, births, deaths) no longer force a sort from scratch: 1 thread 0.311 -> 0.163
+  and 0.391 -> 0.186; pooled sweep (`RUSTIBITES_BROADPHASE=sweep`) 0.39 -> 0.28 and 0.43 -> 0.32. With 16 threads
+  the reference worlds go through the grid broadphase, whose time is what `x-order` shows there (unchanged). `bench`
+  prints a line `x-order: ...% repaired, ...% carried through bodies entering or leaving, sorted from scratch ...`
+  (`LoadStats::order`). `state_fingerprint` is the same before and after.
+- **Physics bridge and islands (SPEC-048, Murfus save, 1 thread, ms/tick):**
+  `solve` 0.85 = `solve/setup` 0.16 + `solve/islands` 0.49 + `solve/merge` 0.06
+  (+0.11 before `fine_steps`); `build-eggs+held` 0.25 = `held/promote` 0.14 +
+  `held/welds` 0.09; `bridge-after` 0.19 = `after/bibites` 0.15 + the rest. Islands
+  cost ~1 µs each (453 per pass, largest 5 bodies): forcing the pool
+  (`RUSTIBITES_GATES=fixed`) makes `solve/islands` 0.65 instead of 0.49, so the
+  remaining cost is not spread by finer splitting. The nested stages are
+  parts of their parent (never add them to it); `Stage::parent` tells which.
 - **physics + body = ~85–90%** of the tick at every measured population; within
   them the known candidates are the per-record organ loop (body) and the
   broadphase/narrowphase (physics). Phase tables cannot split inside a section —
@@ -324,6 +435,6 @@ settings, or from a run with a background `cargo build`.
   approval).
 - Phase timers are section-level only; nested attribution requires crate edits.
 - No allocation/memory profiling beyond `size_of` and process peak working set
-  (see `BENCHMARKS.md`).
+  (see `docs/archive/BENCHMARKS.md`).
 - All numbers here are from a shared machine: treat single-run absolute values
   as ±30%, use medians/repeats, and keep the load samples with the artifacts.

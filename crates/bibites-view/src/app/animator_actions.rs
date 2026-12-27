@@ -96,57 +96,155 @@ impl App {
     }
 
     /// The settings the "Add Setting" dropdown offers: every one no animator has yet, in the catalogue's order.
+    #[allow(dead_code)]
     pub(crate) fn animator_available(&self) -> Vec<Animatable> {
         let zones = self.explicit_zone_settings();
-        Session::available(&self.world.settings_changers, &Env { settings: &self.world.settings, zones: &zones, scale: 1.0 })
+        Session::available(
+            &self.world.settings_changers,
+            &Env {
+                settings: &self.world.settings,
+                zones: &zones,
+                scale: 1.0,
+            },
+        )
     }
 
     /// The choices of the animator dropdowns (`target`) and the current one.
-    pub(super) fn animator_dropdown_choices(&self, target: crate::ui::DropdownTarget) -> Option<(Vec<Choice>, usize)> {
+    pub(super) fn animator_dropdown_choices(
+        &self,
+        target: crate::ui::DropdownTarget,
+    ) -> Option<(Vec<Choice>, usize)> {
         let zones = self.explicit_zone_settings();
-        self.animator.dropdown_choices(&self.world.settings_changers, &Env { settings: &self.world.settings, zones: &zones, scale: 1.0 }, target)
+        self.animator.dropdown_choices(
+            &self.world.settings_changers,
+            &Env {
+                settings: &self.world.settings,
+                zones: &zones,
+                scale: 1.0,
+            },
+            target,
+        )
     }
 
     /// A pick in an animator dropdown's list; `false` when `target` is not one of them.
-    pub(crate) fn animator_dropdown_pick(&mut self, target: crate::ui::DropdownTarget, choice: usize) -> bool {
+    pub(crate) fn animator_dropdown_pick(
+        &mut self,
+        target: crate::ui::DropdownTarget,
+        choice: usize,
+    ) -> bool {
         let zones = self.explicit_zone_settings();
-        let env = Env { settings: &self.world.settings, zones: &zones, scale: 1.0 };
-        self.animator.dropdown_pick(&mut self.world.settings_changers, &env, target, choice)
+        let env = Env {
+            settings: &self.world.settings,
+            zones: &zones,
+            scale: 1.0,
+        };
+        self.animator
+            .dropdown_pick(&mut self.world.settings_changers, &env, target, choice)
     }
 
     /// The slider an animator control addresses and its value.
-    pub(crate) fn animator_slider(&self, reference: u16, field: u8) -> Option<(crate::zone_editor::SliderInfo, f32)> {
+    pub(crate) fn animator_slider(
+        &self,
+        reference: u16,
+        field: u8,
+    ) -> Option<(crate::zone_editor::SliderInfo, f32)> {
         let zones = self.explicit_zone_settings();
-        self.animator.slider(&self.world.settings_changers, &Env { settings: &self.world.settings, zones: &zones, scale: 1.0 }, reference, field)
+        self.animator.slider(
+            &self.world.settings_changers,
+            &Env {
+                settings: &self.world.settings,
+                zones: &zones,
+                scale: 1.0,
+            },
+            reference,
+            field,
+        )
     }
 
     /// An animator slider takes `value` (as it is for a typed value, kept inside the slider's range when dragged).
-    pub(crate) fn animator_set_value(&mut self, reference: u16, field: u8, value: f32, clamp: bool) {
+    pub(crate) fn animator_set_value(
+        &mut self,
+        reference: u16,
+        field: u8,
+        value: f32,
+        clamp: bool,
+    ) {
         let zones = self.explicit_zone_settings();
-        let env = Env { settings: &self.world.settings, zones: &zones, scale: 1.0 };
-        self.animator.set_value(&mut self.world.settings_changers, &env, reference, field, value, clamp);
+        let env = Env {
+            settings: &self.world.settings,
+            zones: &zones,
+            scale: 1.0,
+        };
+        self.animator.set_value(
+            &mut self.world.settings_changers,
+            &env,
+            reference,
+            field,
+            value,
+            clamp,
+        );
     }
 
     /// An animator slider follows the cursor.
-    pub(super) fn animator_slide(&mut self, reference: u16, field: u8, track: (f32, f32), cursor_x: f32) {
+    pub(super) fn animator_slide(
+        &mut self,
+        reference: u16,
+        field: u8,
+        track: (f32, f32),
+        cursor_x: f32,
+    ) {
         let scale = crate::ui::UiFrame::scaler(self.camera.screen.x, self.camera.screen.y);
+        let Some(x) = self.slider_x(cursor_x) else {
+            return;
+        };
         let zones = self.explicit_zone_settings();
-        let env = Env { settings: &self.world.settings, zones: &zones, scale };
-        self.animator.slide(&mut self.world.settings_changers, &env, reference, field, track, cursor_x);
+        let env = Env {
+            settings: &self.world.settings,
+            zones: &zones,
+            scale,
+        };
+        // `Session::slide` reads screen px: the offset the press took is already taken off.
+        self.animator.slide(
+            &mut self.world.settings_changers,
+            &env,
+            reference,
+            field,
+            track,
+            x * scale,
+        );
     }
 
     /// The frame animator `index`'s graph shows: the kept one, or the curve's own (`UpdateMinMax`).
+    #[allow(dead_code)]
     pub(crate) fn animator_graph_view(&mut self, index: usize) -> Option<animators::GraphView> {
-        self.animator.graph_view(&self.world.settings_changers, index)
+        self.animator
+            .graph_view(&self.world.settings_changers, index)
     }
 
     /// A press on the plot of animator `index`'s graph (`rect`: its edges in reference px, `cursor` in screen px): the point under it is picked
     /// and dragged; with Ctrl the point goes (`RemovePoint`), or on empty ground a new one is added (`AddPoint`).
-    pub(crate) fn animator_graph_press(&mut self, index: usize, rect: [f32; 4], cursor: crate::app::Vec2, ctrl: bool) {
+    pub(crate) fn animator_graph_press(
+        &mut self,
+        index: usize,
+        rect: [f32; 4],
+        cursor: crate::app::Vec2,
+        ctrl: bool,
+    ) {
         let scale = crate::ui::UiFrame::scaler(self.camera.screen.x, self.camera.screen.y);
         let zones = self.explicit_zone_settings();
-        let env = Env { settings: &self.world.settings, zones: &zones, scale };
-        if self.animator.graph_press(&mut self.world.settings_changers, &env, index, rect, [cursor.x, cursor.y], ctrl) {
+        let env = Env {
+            settings: &self.world.settings,
+            zones: &zones,
+            scale,
+        };
+        if self.animator.graph_press(
+            &mut self.world.settings_changers,
+            &env,
+            index,
+            rect,
+            [cursor.x, cursor.y],
+            ctrl,
+        ) {
             self.value_edit = None;
         }
     }
@@ -155,8 +253,16 @@ impl App {
     pub(crate) fn animator_graph_drag(&mut self, cursor: crate::app::Vec2) {
         let scale = crate::ui::UiFrame::scaler(self.camera.screen.x, self.camera.screen.y);
         let zones = self.explicit_zone_settings();
-        let env = Env { settings: &self.world.settings, zones: &zones, scale };
-        self.animator.graph_drag(&mut self.world.settings_changers, &env, [cursor.x, cursor.y]);
+        let env = Env {
+            settings: &self.world.settings,
+            zones: &zones,
+            scale,
+        };
+        self.animator.graph_drag(
+            &mut self.world.settings_changers,
+            &env,
+            [cursor.x, cursor.y],
+        );
     }
 
     /// The press is let go.
@@ -166,6 +272,7 @@ impl App {
 
     /// `RemovePoint`: the first point and the last two stay.
     pub(super) fn animator_remove_point(&mut self, index: usize, point: usize) {
-        self.animator.remove_point(&mut self.world.settings_changers, index, point);
+        self.animator
+            .remove_point(&mut self.world.settings_changers, index, point);
     }
 }

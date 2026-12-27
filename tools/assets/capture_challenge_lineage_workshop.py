@@ -2,6 +2,7 @@
 """capture_challenge_lineage_workshop.py - local challenge/champion/params, lineage/species, workshop states."""
 from __future__ import annotations
 
+import os
 import base64
 import gzip
 import json
@@ -100,7 +101,7 @@ def save(name, dump, extra=None):
 def main():
     global s
     OUT.mkdir(parents=True, exist_ok=True)
-    B, _, Lo, La = cap.import_api(Path(r"C:\Users\Storme\Desktop\Projects\BibitesInfo\BibitesAPI"))
+    B, _, Lo, La = cap.import_api(Path(os.environ.get("BIBITES_API_HOME", str(Path.home() / "BibitesAPI"))))
     s = cap.WorldSession(build_args(__import__("argparse").Namespace()), B, Lo, La)
     data = {"schema": "rustibites.assets.functional_ui.challenge_lineage_workshop.v1", "steps": []}
     try:

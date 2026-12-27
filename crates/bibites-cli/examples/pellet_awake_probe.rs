@@ -35,7 +35,9 @@ fn bucket(speed: f32) -> usize {
     }
 }
 
-const BUCKETS: [&str; 8] = ["0", "<1e-30", "<1e-10", "<1e-4", "<1e-2", "<1", "<10", ">=10"];
+const BUCKETS: [&str; 8] = [
+    "0", "<1e-30", "<1e-10", "<1e-4", "<1e-2", "<1", "<10", ">=10",
+];
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -57,7 +59,10 @@ fn main() {
         world.tick();
     }
     let stats = world.pellet_sleep_stats();
-    eprintln!("after {warm} ticks: asleep {} awake {}", stats.asleep, stats.awake);
+    eprintln!(
+        "after {warm} ticks: asleep {} awake {}",
+        stats.asleep, stats.awake
+    );
     // Follow three pellets whose only change is the rotation, for a few ticks: the values themselves.
     {
         let mut first: HashMap<u64, [u32; 6]> = HashMap::new();
@@ -83,7 +88,8 @@ fn main() {
                 continue;
             };
             let same_pos = pose.pos.x.to_bits() == old[0] && pose.pos.y.to_bits() == old[1];
-            let same_vel = pose.velocity.x.to_bits() == old[2] && pose.velocity.y.to_bits() == old[3];
+            let same_vel =
+                pose.velocity.x.to_bits() == old[2] && pose.velocity.y.to_bits() == old[3];
             if same_pos && same_vel && pose.rotation.to_bits() != old[4] && picked.len() < 3 {
                 picked.push(id);
             }

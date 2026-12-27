@@ -2,8 +2,8 @@
 
 This document freezes the **boundaries between subsystems** so several people
 can implement in parallel without churning each other's code. It complements
-[`ARCHITECTURE.md`](ARCHITECTURE.md) (whole-project design) and the subsystem
-specs in `docs/spec/`.
+[`ARCHITECTURE.md`](ARCHITECTURE.md) (whole-project design) and the active
+specs in `docs/specs/` (with `Here/` as the 0.6.3.1 C# reference).
 
 **Rule:** the concrete types below are the contract. If an implementation needs
 a different signature, message the Lead; the Lead updates this document and
@@ -91,8 +91,8 @@ impl SimSettings {
 }
 ```
 
-Field names for the hundreds of scenario/zone settings are defined by
-`docs/spec/04-formats-settings.md` and mirror the game's JSON names in
+Field names for the hundreds of scenario/zone settings are defined in
+`crates/bibites-core/src/settings.rs` and mirror the game's JSON names in
 `snake_case`. **fmt-dev is the source of truth for names.** Subsystems must not
 invent ad-hoc setting structs once `settings.rs` exists; request missing fields
 through the Lead.
@@ -460,19 +460,17 @@ impl World {
 }
 ```
 
-`World::tick` implements exactly the pipeline in
-`docs/spec/03-world-ecology.md` §9.2 (phases 0–15), calling:
+`World::tick` implements the authoritative 0.6.3.1 tick pipeline (phases 0–15),
+calling:
 `settings animators → tools positioning → zones → bibites (senses throttles,
 brain, organs, forces) → eggs → phero dissipation → pellet decay → rad towers →
 red death → colour killers → producers → physics step → collision callbacks →
 stats/logging`.
 
-**Phase-5 internal order (authoritative):** within "bibites", the order is fixed
-by `docs/spec/02-body-organs-physics.md` §2.3/§2.6, not by the one-line summary
-in the world spec: base metabolism + brain upkeep → brain (throttled senses →
+**Phase-5 internal order (authoritative):** within "bibites", the order matches
+`BibiteBody.cs` in `Here/`: base metabolism + brain upkeep → brain (throttled senses →
 `Brain::step`) → organs in the order armour → stomach → egg layer → fat → move →
-mouth → pheromone organ → propulsion forces → `UseEnergy`. World spec §9.2 is
-being corrected to match.
+mouth → pheromone organ → propulsion forces → `UseEnergy`.
 
 **Physics integration:** `physics.rs` borrows `BibiteStore` + `PelletStore`
 directly (no duplicate shadow bodies). The stores expose the pose/velocity fields
@@ -597,9 +595,9 @@ something — fix the interface, not the CLI.
 
 ## 11. Implementation status (2026-10-30)
 
-This section records the concrete APIs that have landed. Per-subsystem detail, section-by-section
-status and the gating test names live in each spec's **Implementation status** table
-(`docs/spec/README.md`).
+This section records the concrete APIs that have landed. Per-spec parity status
+and closure records live in [`specs/README.md`](specs/README.md) and
+[`PARITY_REMAINING.md`](PARITY_REMAINING.md).
 
 **Foundation** (`math/rng/arena/ids/error/clock`) — done. `Arena<T>`/`Handle`
 provide generational ids + dense iteration; `Rng` is xoshiro256\*\* with
@@ -629,8 +627,8 @@ meta/brain + body/organs/clock/growth/senses/throttle/mutation/children fields,
 `recompute_derived`, `colliders() -> [physics::Collider; 3]` with captured prefab
 constants); `BibiteSpawn`/`SpawnVitals`; `BibiteView`; `EggStore::{ids, spawn,
 remove, get, get_mut, len, tick, drain_aborted, to_save, spawn_loaded}`; save
-records `BibiteSave`/`EggSave`. The per-bibite tick is the two-pass schedule of
-`docs/spec/02-body-organs-physics.md` §2.6 (pass A: metabolism/upkeep + due-brain
+records `BibiteSave`/`EggSave`. The per-bibite tick uses a two-pass schedule
+(pass A: metabolism/upkeep + due-brain
 assembly and one `Brain::step_batch`; pass B: organs in game order, mouth/feeding/
 combat, growth/clock, kinematics/finalization); physics hookup is
 `BibiteStore::step_physics`. Parallel brains are gated by `PARALLEL_BRAIN_MIN_DUE`

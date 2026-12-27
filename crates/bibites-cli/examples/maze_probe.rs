@@ -62,10 +62,17 @@ fn main() {
     let ticks: u64 = args.get(2).expect("ticks").parse().expect("ticks");
     let seed: u64 = args.get(3).map_or(1, |s| s.parse().expect("seed"));
     let threads: usize = args.get(4).map_or(1, |s| s.parse().expect("threads"));
-    let fast: f32 = args.get(5).map_or(120.0, |s| s.parse().expect("fast_speed"));
-    let drop: f32 = args.get(6).map_or(10.0, |s| s.parse().expect("health_drop"));
+    let fast: f32 = args
+        .get(5)
+        .map_or(120.0, |s| s.parse().expect("fast_speed"));
+    let drop: f32 = args
+        .get(6)
+        .map_or(10.0, |s| s.parse().expect("health_drop"));
     let trace: Option<(u64, Vec2)> = match (args.get(7), args.get(8), args.get(9)) {
-        (Some(t), Some(x), Some(y)) => Some((t.parse().expect("trace_tick"), Vec2::new(x.parse().expect("x"), y.parse().expect("y")))),
+        (Some(t), Some(x), Some(y)) => Some((
+            t.parse().expect("trace_tick"),
+            Vec2::new(x.parse().expect("x"), y.parse().expect("y")),
+        )),
         _ => None,
     };
     let mut contents = bibites_io::load_world_contents(&path, None).expect("load the save");
@@ -120,10 +127,12 @@ fn main() {
     }
     let mut death_sites: Vec<(u64, Vec2)> = Vec::new();
     let (mut deaths, mut deaths_stuck, mut deaths_by_wall_energy) = (0u32, 0u32, 0u32);
-    let (mut deaths_shown, mut meat_shown, mut fast_shown, mut hurt_shown, mut killed_shown) = (0, 0, 0, 0, 0);
+    let (mut deaths_shown, mut meat_shown, mut fast_shown, mut hurt_shown, mut killed_shown) =
+        (0, 0, 0, 0, 0);
     let (mut new_meat, mut new_meat_fast, mut new_meat_inside) = (0u32, 0u32, 0u32);
     let (mut fast_ticks, mut max_pellet_speed) = (0u32, 0.0f32);
-    let (mut spin_shown, mut max_rim_speed, mut max_small_rim_speed, mut max_small_spin) = (0, 0.0f32, 0.0f32, 0.0f32);
+    let (mut spin_shown, mut max_rim_speed, mut max_small_rim_speed, mut max_small_spin) =
+        (0, 0.0f32, 0.0f32, 0.0f32);
     let (mut hurt_no_bite, mut hurt_no_bite_with_pellet) = (0u32, 0u32);
     let (mut max_bibite_speed, mut max_bibite_spin, mut thrown) = (0.0f32, 0.0f32, 0u32);
     for tick in 1..=ticks {
@@ -171,7 +180,11 @@ fn main() {
                 entry.anchor = (tick, record.pos);
             }
         }
-        let gone: Vec<u64> = seen.keys().filter(|k| !now.contains_key(k)).copied().collect();
+        let gone: Vec<u64> = seen
+            .keys()
+            .filter(|k| !now.contains_key(k))
+            .copied()
+            .collect();
         for k in gone {
             let s = seen.remove(&k).expect("seen");
             deaths += 1;
@@ -200,8 +213,15 @@ fn main() {
                                 view.material,
                                 view.amount,
                                 view.velocity.length(),
-                                if known_pellets.contains(&pkey(pid)) { "" } else { " (born this tick)" },
-                                born.get(&pkey(pid)).map_or(String::new(), |b| format!(" born at tick {} gap {:.1}", b.0, b.1))
+                                if known_pellets.contains(&pkey(pid)) {
+                                    ""
+                                } else {
+                                    " (born this tick)"
+                                },
+                                born.get(&pkey(pid)).map_or(String::new(), |b| format!(
+                                    " born at tick {} gap {:.1}",
+                                    b.0, b.1
+                                ))
                             ));
                         }
                     }
@@ -244,10 +264,16 @@ fn main() {
         for id in world.pellets.ids() {
             let k = pkey(id);
             pellets_now.insert(k);
-            let Some(view) = world.pellets.get(id) else { continue };
-            let spin = world.pellets.pose(id).map_or(0.0, |pose| pose.angular_velocity);
+            let Some(view) = world.pellets.get(id) else {
+                continue;
+            };
+            let spin = world
+                .pellets
+                .pose(id)
+                .map_or(0.0, |pose| pose.angular_velocity);
             // How fast the rim of the pellet moves: what a bibite that touches it meets, on top of the pellet's own speed.
             let rim_speed = spin.abs() * collider_radius(view.amount);
+            #[allow(clippy::neg_cmp_op_on_partial_ord)]
             if !(rim_speed <= 100.0) && spin_shown < 40 {
                 spin_shown += 1;
                 println!(
@@ -274,11 +300,16 @@ fn main() {
             }
             if speed > 25.0 || speed_hist.contains_key(&k) {
                 let history = speed_hist.entry(k).or_default();
-                history.push((tick, speed, nearest_giant(&giants, view.pos).unwrap_or(f32::NAN)));
+                history.push((
+                    tick,
+                    speed,
+                    nearest_giant(&giants, view.pos).unwrap_or(f32::NAN),
+                ));
                 if history.len() > 12 {
                     history.remove(0);
                 }
             }
+            #[allow(clippy::neg_cmp_op_on_partial_ord)]
             if !(speed <= fast) {
                 fast_now += 1;
                 if fast_shown < 40 {
@@ -295,31 +326,34 @@ fn main() {
                     );
                 }
             }
-            if !known_pellets.contains(&k) && view.material == MaterialKind::Meat {
-                if death_sites.iter().any(|(_, p)| (*p - view.pos).length() < 80.0) {
-                    new_meat += 1;
-                    let gap = nearest_giant(&giants, view.pos);
-                    born.insert(k, (tick, gap.unwrap_or(f32::NAN), view.amount));
-                    if speed > 50.0 {
-                        new_meat_fast += 1;
-                    }
-                    if gap.is_some_and(|g| g < 0.0) {
-                        new_meat_inside += 1;
-                        println!(
-                            "tick {tick}: meat born INSIDE a giant: amount {:.2} at ({:.0}, {:.0}), {:.1} units deep, speed {speed:.1}",
-                            view.amount,
-                            view.pos.x,
-                            view.pos.y,
-                            -gap.unwrap_or(0.0)
-                        );
-                    }
-                    if meat_shown < 30 {
-                        meat_shown += 1;
-                        println!(
-                            "tick {tick}: NEW MEAT near a death: amount {:.2} at ({:.0}, {:.0}) speed {speed:.1} rim gap {gap:?}",
-                            view.amount, view.pos.x, view.pos.y
-                        );
-                    }
+            if !known_pellets.contains(&k)
+                && view.material == MaterialKind::Meat
+                && death_sites
+                    .iter()
+                    .any(|(_, p)| (*p - view.pos).length() < 80.0)
+            {
+                new_meat += 1;
+                let gap = nearest_giant(&giants, view.pos);
+                born.insert(k, (tick, gap.unwrap_or(f32::NAN), view.amount));
+                if speed > 50.0 {
+                    new_meat_fast += 1;
+                }
+                if gap.is_some_and(|g| g < 0.0) {
+                    new_meat_inside += 1;
+                    println!(
+                        "tick {tick}: meat born INSIDE a giant: amount {:.2} at ({:.0}, {:.0}), {:.1} units deep, speed {speed:.1}",
+                        view.amount,
+                        view.pos.x,
+                        view.pos.y,
+                        -gap.unwrap_or(0.0)
+                    );
+                }
+                if meat_shown < 30 {
+                    meat_shown += 1;
+                    println!(
+                        "tick {tick}: NEW MEAT near a death: amount {:.2} at ({:.0}, {:.0}) speed {speed:.1} rim gap {gap:?}",
+                        view.amount, view.pos.x, view.pos.y
+                    );
                 }
             }
         }
@@ -346,7 +380,12 @@ fn main() {
                         fast_touch |= speed > 30.0 && d < 12.0;
                         near.push((
                             d,
-                            format!("{:?} amount {:.1} speed {speed:.1} gap {d:.1} born {:?}", view.material, view.amount, born.get(&pkey(pid))),
+                            format!(
+                                "{:?} amount {:.1} speed {speed:.1} gap {d:.1} born {:?}",
+                                view.material,
+                                view.amount,
+                                born.get(&pkey(pid))
+                            ),
                         ));
                     }
                 }
@@ -377,7 +416,10 @@ fn main() {
         // A closer look around one place and tick (`trace_tick trace_x trace_y` after the other arguments).
         if let Some((from, centre)) = trace {
             if tick + 3 >= from && tick <= from + 3 {
-                println!("---- trace tick {tick} around ({:.0}, {:.0}):", centre.x, centre.y);
+                println!(
+                    "---- trace tick {tick} around ({:.0}, {:.0}):",
+                    centre.x, centre.y
+                );
                 for (id, record) in world.bibites.iter() {
                     let d = (record.pos - centre).length();
                     if d < 90.0 {
@@ -401,7 +443,9 @@ fn main() {
                     }
                 }
                 for id in world.pellets.ids() {
-                    if let (Some(view), Some(pose)) = (world.pellets.get(id), world.pellets.pose(id)) {
+                    if let (Some(view), Some(pose)) =
+                        (world.pellets.get(id), world.pellets.pose(id))
+                    {
                         let d = (view.pos - centre).length();
                         if d < 45.0 && view.amount <= 5_000.0 {
                             println!(
@@ -429,11 +473,19 @@ fn main() {
             );
         }
     }
-    println!("== done: {ticks} ticks, {deaths} bibites gone ({deaths_stuck} stuck at a wall: not moved 15 units in 100 ticks and within 25 of a rim)");
+    println!(
+        "== done: {ticks} ticks, {deaths} bibites gone ({deaths_stuck} stuck at a wall: not moved 15 units in 100 ticks and within 25 of a rim)"
+    );
     println!(
         "new meat within 80 units of a death in the 40 ticks after it: {new_meat} ({new_meat_fast} born faster than 50 u/s, {new_meat_inside} born inside a giant); ticks with a pellet faster than {fast}: {fast_ticks}; fastest pellet ever {max_pellet_speed:.1}"
     );
-    println!("health drops of {drop}+ with no bibite within 45 units: {hurt_no_bite} ({hurt_no_bite_with_pellet} with a pellet touching)");
-    println!("fastest bibite ever {max_bibite_speed:.1} u/s, fastest spin {max_bibite_spin:.1} rad/s; bibite-ticks thrown (faster than 300 u/s or spinning over 30 rad/s): {thrown}");
-    println!("fastest pellet rim ever {max_rim_speed:.1} u/s (small pellets: {max_small_rim_speed:.1} u/s, spin up to {max_small_spin:.1} rad/s)");
+    println!(
+        "health drops of {drop}+ with no bibite within 45 units: {hurt_no_bite} ({hurt_no_bite_with_pellet} with a pellet touching)"
+    );
+    println!(
+        "fastest bibite ever {max_bibite_speed:.1} u/s, fastest spin {max_bibite_spin:.1} rad/s; bibite-ticks thrown (faster than 300 u/s or spinning over 30 rad/s): {thrown}"
+    );
+    println!(
+        "fastest pellet rim ever {max_rim_speed:.1} u/s (small pellets: {max_small_rim_speed:.1} u/s, spin up to {max_small_spin:.1} rad/s)"
+    );
 }

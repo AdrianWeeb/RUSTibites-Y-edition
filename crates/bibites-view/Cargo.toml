@@ -14,6 +14,7 @@ path = "src/main.rs"
 bibites-core.workspace = true
 bibites-brainsort.workspace = true
 bibites-io.workspace = true
+bibites-sysprobe.workspace = true
 macroquad = "0.4"
 # PNG encoder for headless screenshots. Kept explicit (rather than relying on a
 # transitive dependency) so the software rasteriser has a stable, documented

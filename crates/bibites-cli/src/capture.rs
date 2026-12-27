@@ -135,7 +135,7 @@ pub fn settings_hash(settings: &serde_json::Value) -> String {
                     hasher.update(b"b");
                     hasher.update([u8::from(flag)]);
                 } else if let Some(integer) = value.as_i64() {
-                    // Game integer settings are i32 (docs/spec/04); the Python
+                    // Game integer settings are i32 (see `Here/SettingScripts/`); the Python
                     // harness packs them as `<i`, so out-of-range values are a
                     // capture-side error.
                     debug_assert!(
@@ -1541,7 +1541,12 @@ fn recorded_death_cause(cause: DeathCause) -> &'static str {
 }
 
 /// Builds a `death` event from the last live snapshot of the bibite (`recorded`: the cause the simulation kept, when it still has the record).
-fn death_event(tick: i64, t: f64, snapshot: &BibiteSnapshot, recorded: Option<DeathCause>) -> EventRecord {
+fn death_event(
+    tick: i64,
+    t: f64,
+    snapshot: &BibiteSnapshot,
+    recorded: Option<DeathCause>,
+) -> EventRecord {
     let mut event = EventRecord::new(tick, "death");
     event.t = Some(t);
     event.id = Some(snapshot.external);
@@ -1565,7 +1570,11 @@ fn death_event(tick: i64, t: f64, snapshot: &BibiteSnapshot, recorded: Option<De
     event.bites = Some(snapshot.bites);
     event.damage_dealt = Some(snapshot.damage_dealt);
     event.eggs_laid = Some(snapshot.eggs_laid);
-    event.cause = Some(recorded.map_or_else(|| infer_death_cause(snapshot), recorded_death_cause).to_string());
+    event.cause = Some(
+        recorded
+            .map_or_else(|| infer_death_cause(snapshot), recorded_death_cause)
+            .to_string(),
+    );
     event
 }
 
@@ -1876,7 +1885,10 @@ pub fn write_world_capture(
             };
             if dead && !dead_logged.contains(&snapshot.id) {
                 dead_logged.insert(snapshot.id);
-                let recorded = world.bibites.get(snapshot.id).and_then(|record| record.death_cause);
+                let recorded = world
+                    .bibites
+                    .get(snapshot.id)
+                    .and_then(|record| record.death_cause);
                 lifecycle_events.push(death_event(event_tick, event_t, snapshot, recorded));
             }
         }
@@ -2404,7 +2416,11 @@ mod tests {
             eggs_laid: 0,
             initial: false,
         };
-        assert_eq!(death_event(1, 1.0, &snapshot, None).cause.as_deref(), Some("killed"), "the old guess, kept for a record that is gone");
+        assert_eq!(
+            death_event(1, 1.0, &snapshot, None).cause.as_deref(),
+            Some("killed"),
+            "the old guess, kept for a record that is gone"
+        );
         for (cause, name) in [
             (DeathCause::Starvation, "starved"),
             (DeathCause::Bitten, "killed"),
@@ -2413,7 +2429,10 @@ mod tests {
             (DeathCause::Hazard, "other"),
             (DeathCause::Removed, "other"),
         ] {
-            assert_eq!(death_event(1, 1.0, &snapshot, Some(cause)).cause.as_deref(), Some(name));
+            assert_eq!(
+                death_event(1, 1.0, &snapshot, Some(cause)).cause.as_deref(),
+                Some(name)
+            );
         }
     }
     use std::sync::atomic::{AtomicU64, Ordering};

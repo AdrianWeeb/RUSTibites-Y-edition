@@ -79,7 +79,7 @@ python tools\assets\capture_reference.py          # hidden game; bridge offscree
 python tools\assets\check_ui_coverage.py --strict # spec-dev UI expectation gate
 ```
 
-See also `docs/ASSETS_UI.md` (spec-dev UI expectation list and prefab role notes) and
+See also `docs/archive/ASSETS_UI.md` (historical UI expectation list and prefab role notes) and
 `docs/HEADLESS_POLICY.md`.
 
 

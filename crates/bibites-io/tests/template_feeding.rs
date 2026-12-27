@@ -19,8 +19,6 @@ use bibites_core::pellet::{MaterialKind, PelletSpawn};
 use bibites_core::settings::SimSettings;
 use bibites_core::world::{ScenarioData, World};
 
-const TEMPLATE_DIR: &str =
-    r"C:\Users\Storme\AppData\LocalLow\The Bibites\The Bibites\Bibites\Templates";
 const TICKS: u64 = 400;
 
 struct Probe {
@@ -133,13 +131,27 @@ impl Probe {
     }
 }
 
-fn template_dir() -> PathBuf {
-    PathBuf::from(TEMPLATE_DIR)
+fn template_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("BIBITES_DATA_DIR") {
+        return Some(PathBuf::from(dir).join("Bibites").join("Templates"));
+    }
+    let local_app_data = std::env::var_os("LOCALAPPDATA")?;
+    let local_low = Path::new(&local_app_data).parent()?.join("LocalLow");
+    Some(
+        local_low
+            .join("The Bibites")
+            .join("The Bibites")
+            .join("Bibites")
+            .join("Templates"),
+    )
 }
 
 #[test]
 fn real_basic_template_feeds_on_a_plant_in_front() {
-    let dir = template_dir();
+    let Some(dir) = template_dir() else {
+        eprintln!("skipping real-template feeding test (no BIBITES_DATA_DIR or LOCALAPPDATA)");
+        return;
+    };
     if !dir.is_dir() {
         eprintln!(
             "skipping real-template feeding test (absent): {}",

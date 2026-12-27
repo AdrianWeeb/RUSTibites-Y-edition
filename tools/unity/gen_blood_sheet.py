@@ -2,7 +2,7 @@
 7 x 7 pixels), as the alpha and the brightness (the largest colour channel: the material's `_ColorMode` is Color, which keeps the particle colour's hue and
 saturation and the texture's value) of each pixel, top row first.
 
-python tools/unity/gen_blood_sheet.py "C:/Users/Storme/TheBibites/The Bibites_Data"
+python tools/unity/gen_blood_sheet.py "<path/to/The Bibites_Data>"
 """
 import sys
 

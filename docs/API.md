@@ -5,7 +5,7 @@ This is the practical map of the public Rust API. It complements:
 * [`ARCHITECTURE.md`](ARCHITECTURE.md) — why the crates look like this (data layout, determinism,
   simulation pipeline);
 * [`INTERFACES.md`](INTERFACES.md) — the cross-module type contract;
-* [`spec/README.md`](spec/README.md) — the behavioural specifications the code implements;
+* [`specs/README.md`](specs/README.md) — spec-driven parity and feature specifications (alongside the local `Here/` 0.6.3.1 C# reference);
 * [`PARITY.md`](PARITY.md) — how runs are compared against the installed game.
 
 Everything below is taken from the code, not from the design sketches; the runnable example that
@@ -381,10 +381,8 @@ World ─► World::to_contents ─► WorldContents ──bibites_io::save_worl
 * Unknown JSON fields are preserved by io and re-emitted where the game tolerates it; core never
   sees serde types.
 * `data.bin` is an opaque `Vec<u8>` pass-through (`DEVIATIONS.md` D11).
-* Pre-0.6 settings migrations and 0.6.4a1 folder saves are explicitly out of scope for M1
-  (`docs/spec/04-formats-settings.md` §0.1/§8.5).
-* Exact round-trip rules: `docs/spec/04-formats-settings.md` §9; real-game acceptance:
-  `docs/ARCHITECTURE.md` §8.
+* Pre-0.4.0.0 saves and 0.6.4a1 folder saves are unsupported (`bibites-io` enforces the `0.4.0.0` load floor per `SPEC-002`).
+* Exact round-trip rules and real-game acceptance: `docs/ARCHITECTURE.md` §8 and `docs/archive/SAVE_COVERAGE.md`.
 
 ## 12. Errors, panics and validations
 

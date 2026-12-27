@@ -3,7 +3,7 @@
 //!
 //! Like [`crate::body`] this module has **no store/genome/brain/settings
 //! dependency**; callers pass primitive parameter structs. All formulas follow
-//! `docs/spec/02-body-organs-physics.md` and cite the decompiled source in the
+//! the decompiled 0.6.3.1 C# reference (`Here/`) cited in the
 //! doc comments. `f32` only, allocation-free, deterministic (no randomness).
 //!
 //! B2 will hold one of each state struct per bibite and call the `update`
@@ -133,11 +133,16 @@ pub enum StomachMaterial {
 }
 
 impl StomachMaterial {
-    /// Material constants for this stomach material.
-    pub fn params(self) -> MaterialParams {
+    /// The live parameters of this material, picked from the live plant and meat materials
+    /// (`MatterMaterialManager.Plant/Meat`, rewritten by the material settings).
+    pub fn pick<'a>(
+        self,
+        plant: &'a MaterialParams,
+        meat: &'a MaterialParams,
+    ) -> &'a MaterialParams {
         match self {
-            Self::Plant => MaterialParams::PLANT,
-            Self::Meat => MaterialParams::MEAT,
+            Self::Plant => plant,
+            Self::Meat => meat,
         }
     }
 }
@@ -196,10 +201,10 @@ impl StomachContent {
     }
 
     /// `digestionRate * energyDensity * lastConversionEfficiency`
-    /// (`StomachContent.cs:35`).
-    pub fn energy_gain_rate(&self) -> f32 {
+    /// (`StomachContent.cs:35-43`), with the live material.
+    pub fn energy_gain_rate(&self, plant: &MaterialParams, meat: &MaterialParams) -> f32 {
         self.digestion_rate
-            * self.material.params().energy_density
+            * self.material.pick(plant, meat).energy_density
             * self.last_conversion_efficiency
     }
 }
@@ -374,20 +379,20 @@ impl Stomach {
     }
 
     /// `mass = Σ amount·material.MassDensity·stomachContentContribution`
-    /// (`BibiteStomach.cs:64-75`).
-    pub fn mass(&self) -> f32 {
+    /// (`BibiteStomach.cs:64-75`), with the live materials (`StomachContent.cs:17`).
+    pub fn mass(&self, plant: &MaterialParams, meat: &MaterialParams) -> f32 {
         self.contents[..self.n_content]
             .iter()
-            .map(|c| c.amount * c.material.params().mass_density)
+            .map(|c| c.amount * c.material.pick(plant, meat).mass_density)
             .sum::<f32>()
             * self.stomach_content_contribution
     }
 
-    /// Total energy gain rate of all contents (E/s).
-    pub fn energy_gain_rate(&self) -> f32 {
+    /// Total energy gain rate of all contents (E/s), with the live materials.
+    pub fn energy_gain_rate(&self, plant: &MaterialParams, meat: &MaterialParams) -> f32 {
         self.contents[..self.n_content]
             .iter()
-            .map(|c| c.energy_gain_rate())
+            .map(|c| c.energy_gain_rate(plant, meat))
             .sum()
     }
 
@@ -1279,7 +1284,8 @@ pub struct PheromoneEmission {
 pub struct PheromoneOrgan {
     /// Seconds accumulated towards the 1 s emission.
     pub progress: f32,
-    /// `pheromoneCost`: the energy of the last emission (it keeps its value until the next one; the Biology panel's Flow details show it as a rate).
+    /// `pheromoneCost`: the energy of the last 1 s cycle (`0.0` when the cycle
+    /// did not emit; the Biology panel's Flow details show it as a rate).
     pub cost: f32,
 }
 
@@ -1318,13 +1324,16 @@ impl PheromoneOrgan {
         let (r, g, b) = (channel(0), channel(1), channel(2));
         let total = r + g + b;
         if total > PHEROMONE_EMIT_THRESHOLD {
+            let energy_cost = total * cost_per_strength;
+            self.cost = energy_cost;
             Some(PheromoneEmission {
                 r,
                 g,
                 b,
-                energy_cost: total * cost_per_strength,
+                energy_cost,
             })
         } else {
+            self.cost = 0.0;
             None
         }
     }
@@ -1688,6 +1697,7 @@ pub fn pellet_bite_input(
 ///
 /// On a first bite (`!ongoing`) the target's doubled armor strength is
 /// subtracted from the force (floored at zero, [`crate::body::reduced_bite_force`]).
+/// `meat_cohesiveness` is the live `MatterMaterialManager.Meat.Cohesiveness` (`BibiteMouth.cs:547`).
 pub fn bibite_bite_input(
     bite_width: f32,
     bite_strength: f32,
@@ -1695,6 +1705,7 @@ pub fn bibite_bite_input(
     internals_radius: f32,
     effective_radius: f32,
     ongoing: bool,
+    meat_cohesiveness: f32,
 ) -> BiteInput {
     let force = if ongoing {
         bite_strength
@@ -1709,7 +1720,7 @@ pub fn bibite_bite_input(
     BiteInput {
         mouth_opening,
         force,
-        cohesiveness: MaterialParams::MEAT.cohesiveness,
+        cohesiveness: meat_cohesiveness,
         radius: internals_radius,
     }
 }
@@ -2273,7 +2284,10 @@ mod tests {
             &MaterialParams::MEAT,
         );
         assert_eq!(stomach.n_content(), 2);
-        assert_close(stomach.mass(), 5.0 * 0.015 + 5.0 * 0.025);
+        assert_close(
+            stomach.mass(&MaterialParams::PLANT, &MaterialParams::MEAT),
+            5.0 * 0.015 + 5.0 * 0.025,
+        );
         assert_close(stomach.remove_matter(StomachMaterial::Plant, 2.0), 2.0);
         assert_close(stomach.total_amount(), 8.0);
     }
@@ -2685,6 +2699,19 @@ mod tests {
         assert!(!mouth.record_murder(10.0, 100.0));
         mouth.total_murders = 50;
         assert!(mouth.record_murder(5000.0, 100.0));
+    }
+
+    #[test]
+    fn pheromone_cost_resets_to_zero_when_emission_stops() {
+        let mut phero = PheromoneOrgan::new();
+        let emitted = phero.tick(1.0, [1.0, 0.0, 0.0], [false; 3], 1.0, 0.25);
+        assert!(emitted.is_some());
+        assert_close(phero.cost, 0.25);
+
+        // Next 1 s cycle with zero output: no emission and cost must clear to 0.0.
+        let silent = phero.tick(1.0, [0.0, 0.0, 0.0], [false; 3], 1.0, 0.25);
+        assert!(silent.is_none());
+        assert_eq!(phero.cost, 0.0);
     }
 
     #[test]

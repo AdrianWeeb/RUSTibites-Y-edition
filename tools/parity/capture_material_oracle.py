@@ -11,6 +11,7 @@ render texture exactly as `GenerateInternalsMap` does (`Graphics.Blit` + `ReadPi
 writes `internals_gpu_maps.txt` and `internals_gpu_preview.bin` there. (A pooled render texture keeps what the last user drew and the
 UI programs blend, so the plugin clears it first; without that the pictures were unions of earlier ones.)
 """
+import os
 import argparse
 import json
 import sys
@@ -30,7 +31,7 @@ NAMES = {'_InflateFactor': 'inflate', '_WombPortion': 'womb', '_ThroatPortion': 
 def main():
     out_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else Path('.')
     out_dir.mkdir(parents=True, exist_ok=True)
-    api = Path(r'C:\Users\Storme\Desktop\Projects\BibitesInfo\BibitesAPI')
+    api = Path(os.environ.get("BIBITES_API_HOME", str(Path.home() / "BibitesAPI")))
     BridgeClient, BridgeError, LiveRuntime, Lab = cap.import_api(api)
     session = cap.WorldSession(h.build_args(argparse.Namespace()), BridgeClient, LiveRuntime, Lab)
     pj = h.plugin_json

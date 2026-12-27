@@ -10,7 +10,7 @@ directory `assets/game/` (game art is not MIT — see `assets/game/LICENSE-ASSET
 * Read-only access to the installed game data:
   `C:\Program Files (x86)\Steam\steamapps\common\The Bibites\The Bibites_Data`
 * For `capture_reference.py`: the BibitesAPI checkout (`BIBITES_API_HOME`, default
-  `C:\Users\Storme\Desktop\Projects\BibitesInfo\BibitesAPI`) and the game installed. The game is started
+  `$BIBITES_API_HOME`) and the game installed. The game is started
   **hidden** (`window="hidden"`); screenshots come from the bridge's offscreen RenderTexture. Never open
   a visible window for this pipeline (see `docs/HEADLESS_POLICY.md`).
 * No plugin is required or deployed by these scripts; `extract.py`/`prefab_dump.py` only read asset

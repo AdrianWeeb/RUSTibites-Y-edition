@@ -2,6 +2,7 @@
 """dump_ui_geometry.py - native 1920 Canvas/root/panel screen semantics."""
 from __future__ import annotations
 
+import os
 import ctypes
 import ctypes.wintypes as wt
 import json
@@ -70,7 +71,7 @@ def main():
         out["settings"] = httpx.get(P + "/d/ui_geometry", timeout=120).json()
         sys.path.insert(0, str(ROOT / "tools" / "parity"))
         import capture as cap
-        B, _, _, _ = cap.import_api(Path(r"C:\Users\Storme\Desktop\Projects\BibitesInfo\BibitesAPI"))
+        B, _, _, _ = cap.import_api(Path(os.environ.get("BIBITES_API_HOME", str(Path.home() / "BibitesAPI"))))
         c = B(port=17800); c.load_world(SAVE); c.set_time(paused=True)
         time.sleep(0.5)
         out["world"] = httpx.get(P + "/d/ui_geometry", timeout=120).json()

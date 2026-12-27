@@ -28,7 +28,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PROJECT_DIR = HERE.parent.parent
-DEFAULT_API_HOME = Path(r"C:\Users\Storme\Desktop\Projects\BibitesInfo\BibitesAPI")
+DEFAULT_API_HOME = Path(os.environ.get("BIBITES_API_HOME", str(Path.home() / "BibitesAPI")))
 DEFAULT_GAME_DIR = Path(r"C:\Program Files (x86)\Steam\steamapps\common\The Bibites")
 PLUGIN_DIR = HERE / "plugin"
 BUILD_OUT = PROJECT_DIR / "testdata" / "parity" / "plugin" / "bin" / "ParityDump.dll"

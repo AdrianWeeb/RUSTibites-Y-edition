@@ -2,6 +2,7 @@
 """capture_native_inspector_tabs.py - correct native 1920 per-tab inspector UI refs + HUD toolbar."""
 from __future__ import annotations
 
+import os
 import base64
 import ctypes
 import ctypes.wintypes as wt
@@ -83,7 +84,7 @@ def main():
         hide(proc.pid)
         sys.path.insert(0, str(ROOT / "tools" / "parity"))
         import capture as cap
-        B, _, _, _ = cap.import_api(Path(r"C:\Users\Storme\Desktop\Projects\BibitesInfo\BibitesAPI"))
+        B, _, _, _ = cap.import_api(Path(os.environ.get("BIBITES_API_HOME", str(Path.home() / "BibitesAPI"))))
         c = B(port=17800); c.load_world(SAVE); c.set_time(paused=True)
         httpx.post(P + "/d/select_bibite", json={"x": -5.360003, "y": 831.0031}, timeout=30)
         httpx.post(P + "/d/press_button", json={"name": "StatsButton"}, timeout=30)

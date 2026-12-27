@@ -1,7 +1,7 @@
 //! Serde JSON models for `.bb8` genome/entity files and `.bb8template` files.
 //!
-//! These models mirror the game's JSON exactly (`docs/spec/04-formats-settings.md`
-//! section 4) and preserve unknown fields in `extra` maps so a load -> save
+//! These models mirror the game's JSON exactly (`Here/` 0.6.3.1)
+//! and preserve unknown fields in `extra` maps so a load -> save
 //! round-trip does not strip data written by another game version.
 //!
 //! The per-entity sections (`transform`, `rb2d`, `body`, `clock`, `egg`) are

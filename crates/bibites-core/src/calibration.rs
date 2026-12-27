@@ -103,7 +103,14 @@ impl Config {
     /// A calibration of two tiny worlds, only for the tests of the machinery.
     #[must_use]
     pub fn tiny(threads: usize) -> Self {
-        Self { threads, workers_bibites: 80, sizes: vec![60, 120], rounds: 1, block_nanos: 1_000_000.0, settle_ticks: 4 }
+        Self {
+            threads,
+            workers_bibites: 80,
+            sizes: vec![60, 120],
+            rounds: 1,
+            block_nanos: 1_000_000.0,
+            settle_ticks: 4,
+        }
     }
 }
 
@@ -122,7 +129,11 @@ impl Progress {
     /// The share done, 0 to 1.
     #[must_use]
     pub fn fraction(&self) -> f32 {
-        if self.total == 0 { 0.0 } else { (self.done as f32 / self.total as f32).clamp(0.0, 1.0) }
+        if self.total == 0 {
+            0.0
+        } else {
+            (self.done as f32 / self.total as f32).clamp(0.0, 1.0)
+        }
     }
 }
 
@@ -236,10 +247,23 @@ impl Calibration {
     #[must_use]
     pub fn to_text(&self) -> String {
         use std::fmt::Write as _;
-        let mut text = format!("{MAGIC}\nthreads={}\nworkers={}\npool_bibites={}\nstart_level={}\nspeedup={:.3}\nnoise={:.3}\nseconds={:.1}\nwhen={}\n",
-            self.threads, self.workers, self.pool_bibites, self.start_level, self.speedup, self.noise, self.seconds, self.when);
+        let mut text = format!(
+            "{MAGIC}\nthreads={}\nworkers={}\npool_bibites={}\nstart_level={}\nspeedup={:.3}\nnoise={:.3}\nseconds={:.1}\nwhen={}\n",
+            self.threads,
+            self.workers,
+            self.pool_bibites,
+            self.start_level,
+            self.speedup,
+            self.noise,
+            self.seconds,
+            self.when
+        );
         for row in &self.worker_rows {
-            let _ = writeln!(text, "workers_row={},{},{:.0}", row.workers, row.level, row.ns);
+            let _ = writeln!(
+                text,
+                "workers_row={},{},{:.0}",
+                row.workers, row.level, row.ns
+            );
         }
         for row in &self.rows {
             let _ = write!(text, "row={},{}", row.bibites, row.bodies);
@@ -283,7 +307,11 @@ impl Calibration {
                 "row" => {
                     let numbers: Vec<&str> = value.split(',').collect();
                     if numbers.len() != 2 + ARMS {
-                        return Err(format!("a size row has {} numbers, not {}", numbers.len(), 2 + ARMS));
+                        return Err(format!(
+                            "a size row has {} numbers, not {}",
+                            numbers.len(),
+                            2 + ARMS
+                        ));
                     }
                     let mut ns = [0.0; ARMS];
                     for (slot, number) in ns.iter_mut().zip(&numbers[2..]) {
@@ -300,8 +328,15 @@ impl Calibration {
                 }
             }
         }
-        fn number<T: std::str::FromStr>(found: &std::collections::BTreeMap<String, String>, key: &str) -> Result<T, String> {
-            found.get(key).ok_or_else(|| format!("{key} is missing"))?.parse().map_err(|_| format!("{key} does not read"))
+        fn number<T: std::str::FromStr>(
+            found: &std::collections::BTreeMap<String, String>,
+            key: &str,
+        ) -> Result<T, String> {
+            found
+                .get(key)
+                .ok_or_else(|| format!("{key} is missing"))?
+                .parse()
+                .map_err(|_| format!("{key} does not read"))
         }
         Ok(Self {
             threads: number(&found, "threads")?,
@@ -328,7 +363,11 @@ pub fn available_threads() -> usize {
 #[must_use]
 pub fn worker_candidates(threads: usize) -> Vec<usize> {
     let mut counts: Vec<usize> = (2..=threads.min(4)).collect();
-    counts.extend([6, 8, 12, 16, 24, 32].into_iter().filter(|count| *count <= threads));
+    counts.extend(
+        [6, 8, 12, 16, 24, 32]
+            .into_iter()
+            .filter(|count| *count <= threads),
+    );
     if threads >= 2 {
         counts.push(threads);
     }
@@ -343,7 +382,11 @@ pub fn pick_workers(rows: &[WorkerRow]) -> usize {
     let Some(best) = rows.iter().map(|row| row.ns).reduce(f64::min) else {
         return 1;
     };
-    rows.iter().filter(|row| row.ns <= best * WORKERS_TIE).map(|row| row.workers).max().unwrap_or(1)
+    rows.iter()
+        .filter(|row| row.ns <= best * WORKERS_TIE)
+        .map(|row| row.workers)
+        .max()
+        .unwrap_or(1)
 }
 
 /// The size from which the pool pays for good: between the last size where it did not and the first of those after it where it did, found by
@@ -351,13 +394,18 @@ pub fn pick_workers(rows: &[WorkerRow]) -> usize {
 /// the smallest size pays from there.
 #[must_use]
 pub fn crossover(rows: &[SizeRow]) -> Option<usize> {
-    let first = (0..rows.len()).find(|&start| rows[start..].iter().all(|row| row.ratio() < PAYS_BELOW))?;
+    let first =
+        (0..rows.len()).find(|&start| rows[start..].iter().all(|row| row.ratio() < PAYS_BELOW))?;
     if first == 0 {
         return Some(rows[0].bibites);
     }
     let (before, after) = (&rows[first - 1], &rows[first]);
     let (r0, r1) = (before.ratio(), after.ratio());
-    let t = if r0 > r1 { ((r0 - PAYS_BELOW) / (r0 - r1)).clamp(0.0, 1.0) } else { 1.0 };
+    let t = if r0 > r1 {
+        ((r0 - PAYS_BELOW) / (r0 - r1)).clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
     let (s0, s1) = (before.bibites as f64, after.bibites as f64);
     Some((s0 * (s1 / s0).powf(t)).round() as usize)
 }
@@ -378,7 +426,14 @@ pub fn start_level(rows: &[SizeRow], crossover: Option<usize>) -> u8 {
     if most == 0 {
         return 0;
     }
-    if votes[usize::from(last)] == most { last } else { votes.iter().position(|count| *count == most).map_or(0, |level| level as u8) }
+    if votes[usize::from(last)] == most {
+        last
+    } else {
+        votes
+            .iter()
+            .position(|count| *count == most)
+            .map_or(0, |level| level as u8)
+    }
 }
 
 /// How much the blocks of one way differed: the median over the ways of (the median block over the fastest) minus one. (The slowest block would count the
@@ -418,11 +473,14 @@ pub fn synthetic_world_in(count: usize, seed: u64, simulation_size: f32) -> Resu
     let mut settings = SimSettings::game_defaults();
     settings.independents.simulation_size = simulation_size;
     let scenario = ScenarioData::with_default_zone_group();
-    let mut world = World::new(settings, scenario, seed).map_err(|error| format!("could not build world: {error}"))?;
+    let mut world = World::new(settings, scenario, seed)
+        .map_err(|error| format!("could not build world: {error}"))?;
     let _ = world.seed_scenario_world();
     let (genome, meta, brain) = (Genome::starter(), GenomeMeta::default(), Brain::starter());
     for index in 0..count {
-        let mut rng = world.rng.fork(0xB1B1_7E50 ^ (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let mut rng = world
+            .rng
+            .fork(0xB1B1_7E50 ^ (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let (min, max) = (world.bounds.min(), world.bounds.max());
         let margin = (max - min).length() * 0.05;
         let (low, high) = (min + Vec2::splat(margin), max - Vec2::splat(margin));
@@ -440,7 +498,10 @@ pub fn synthetic_world_in(count: usize, seed: u64, simulation_size: f32) -> Resu
             energy: None,
             health: None,
         };
-        let id = world.bibites.spawn(spawn).map_err(|error| format!("could not spawn bibite: {error}"))?;
+        let id = world
+            .bibites
+            .spawn(spawn)
+            .map_err(|error| format!("could not spawn bibite: {error}"))?;
         world.register_bibite(id);
     }
     Ok(world)
@@ -461,7 +522,11 @@ fn time_block(world: &mut World, arm: Arm, ticks: u32) -> f64 {
 
 /// Ticks of a block of `block_nanos`, from what one tick costs (4 to 400).
 fn block_ticks(block_nanos: f64, tick_nanos: f64) -> u32 {
-    if tick_nanos <= 0.0 { 400 } else { ((block_nanos / tick_nanos) as u32).clamp(4, 400) }
+    if tick_nanos <= 0.0 {
+        400
+    } else {
+        ((block_nanos / tick_nanos) as u32).clamp(4, 400)
+    }
 }
 
 /// The progress of a calibration, and whether to go on.
@@ -477,19 +542,32 @@ impl Run<'_> {
         if self.cancel.load(Ordering::Relaxed) {
             return Err(Stop::Cancelled);
         }
-        (self.report)(&Progress { done: self.done, total: self.total, what });
+        (self.report)(&Progress {
+            done: self.done,
+            total: self.total,
+            what,
+        });
         self.done += 1;
         Ok(())
     }
 
     fn check(&self) -> Result<(), Stop> {
-        if self.cancel.load(Ordering::Relaxed) { Err(Stop::Cancelled) } else { Ok(()) }
+        if self.cancel.load(Ordering::Relaxed) {
+            Err(Stop::Cancelled)
+        } else {
+            Ok(())
+        }
     }
 }
 
 /// Measures every way `arms` lists on `world`, `rounds` times round, each way starting a round after the one that started the round before (so that
 /// none of them always meets the drift of the world first); returns the best block of each way and every block, by position in `arms`.
-fn measure_ways(world: &mut World, arms: &[Arm], config: &Config, run: &Run<'_>) -> Result<(Vec<f64>, Vec<Vec<f64>>), Stop> {
+fn measure_ways(
+    world: &mut World,
+    arms: &[Arm],
+    config: &Config,
+    run: &Run<'_>,
+) -> Result<(Vec<f64>, Vec<Vec<f64>>), Stop> {
     let inline = time_block(world, Arm::Inline, 6);
     let ticks = block_ticks(config.block_nanos, inline);
     let mut blocks: Vec<Vec<f64>> = vec![Vec::new(); arms.len()];
@@ -500,7 +578,10 @@ fn measure_ways(world: &mut World, arms: &[Arm], config: &Config, run: &Run<'_>)
             blocks[way].push(time_block(world, arms[way], ticks));
         }
     }
-    let best = blocks.iter().map(|way| way.iter().copied().fold(f64::MAX, f64::min)).collect();
+    let best = blocks
+        .iter()
+        .map(|way| way.iter().copied().fold(f64::MAX, f64::min))
+        .collect();
     Ok((best, blocks))
 }
 
@@ -508,13 +589,24 @@ fn measure_ways(world: &mut World, arms: &[Arm], config: &Config, run: &Run<'_>)
 ///
 /// # Errors
 /// [`Stop::Cancelled`] when `cancel` was set, [`Stop::NoWorld`] when a synthetic world could not be built.
-pub fn run(config: &Config, cancel: &AtomicBool, report: &mut dyn FnMut(&Progress)) -> Result<Calibration, Stop> {
+pub fn run(
+    config: &Config,
+    cancel: &AtomicBool,
+    report: &mut dyn FnMut(&Progress),
+) -> Result<Calibration, Stop> {
     let started = Instant::now();
-    let when = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |since| since.as_secs());
+    let when = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
     let threads = config.threads.max(1);
     let candidates = worker_candidates(threads);
     let measures_workers = candidates.len() > 1;
-    let mut steps = Run { cancel, report, done: 0, total: usize::from(measures_workers) + config.sizes.len() + 1 };
+    let mut steps = Run {
+        cancel,
+        report,
+        done: 0,
+        total: usize::from(measures_workers) + config.sizes.len() + 1,
+    };
     let mut all_blocks: Vec<Vec<f64>> = Vec::new();
     let mut worker_rows = Vec::new();
     let mut rows = Vec::new();
@@ -543,17 +635,23 @@ pub fn run(config: &Config, cancel: &AtomicBool, report: &mut dyn FnMut(&Progres
     // (the same world, made the same way), which keeps its threads, its buffers and its cache lines from block to block.
     let mut workers = threads;
     if measures_workers {
-        steps.step(format!("Workers: {} bibites on 2 to {threads} workers", config.workers_bibites))?;
+        steps.step(format!(
+            "Workers: {} bibites on 2 to {threads} workers",
+            config.workers_bibites
+        ))?;
         let mut worlds: Vec<World> = Vec::with_capacity(candidates.len());
         for &count in &candidates {
             steps.check()?;
-            let mut world = synthetic_world(config.workers_bibites, 0xCA11_B0A7).map_err(|_| Stop::NoWorld)?;
+            let mut world =
+                synthetic_world(config.workers_bibites, 0xCA11_B0A7).map_err(|_| Stop::NoWorld)?;
             world.set_parallel_gates(ParallelGates::SCALED);
             world.set_threads(count);
             world.run(u64::from(config.settle_ticks));
             worlds.push(world);
         }
-        let pairs: Vec<(usize, u8)> = (0..candidates.len()).flat_map(|world| (0..POOLED_LEVELS as u8).map(move |level| (world, level))).collect();
+        let pairs: Vec<(usize, u8)> = (0..candidates.len())
+            .flat_map(|world| (0..POOLED_LEVELS as u8).map(move |level| (world, level)))
+            .collect();
         let inline = time_block(&mut worlds[0], Arm::Inline, 6);
         let ticks = block_ticks(config.block_nanos, inline);
         let mut blocks: Vec<Vec<f64>> = vec![Vec::new(); pairs.len()];
@@ -572,8 +670,14 @@ pub fn run(config: &Config, cancel: &AtomicBool, report: &mut dyn FnMut(&Progres
                 .enumerate()
                 .filter(|(_, (world, _))| *world == index)
                 .flat_map(|(at, (_, level))| blocks[at].iter().map(move |ns| (*level, *ns)))
-                .fold((0_u8, f64::MAX), |best, (level, ns)| if ns < best.1 { (level, ns) } else { best });
-            worker_rows.push(WorkerRow { workers: count, level: best.0, ns: best.1 });
+                .fold((0_u8, f64::MAX), |best, (level, ns)| {
+                    if ns < best.1 { (level, ns) } else { best }
+                });
+            worker_rows.push(WorkerRow {
+                workers: count,
+                level: best.0,
+                ns: best.1,
+            });
         }
         all_blocks.extend(blocks);
         workers = pick_workers(&worker_rows);
@@ -582,8 +686,11 @@ pub fn run(config: &Config, cancel: &AtomicBool, report: &mut dyn FnMut(&Progres
     // 2. The landscape, with those workers: inline and the four levels at every size.
     let ways = Arm::ALL;
     for &bibites in &config.sizes {
-        steps.step(format!("Sizes: {bibites} bibites, inline and on {workers} workers"))?;
-        let mut world = synthetic_world(bibites, 0xCA11_B0A8 ^ bibites as u64).map_err(|_| Stop::NoWorld)?;
+        steps.step(format!(
+            "Sizes: {bibites} bibites, inline and on {workers} workers"
+        ))?;
+        let mut world =
+            synthetic_world(bibites, 0xCA11_B0A8 ^ bibites as u64).map_err(|_| Stop::NoWorld)?;
         world.set_parallel_gates(ParallelGates::SCALED);
         world.set_threads(threads);
         world.run(u64::from(config.settle_ticks));
@@ -592,7 +699,11 @@ pub fn run(config: &Config, cancel: &AtomicBool, report: &mut dyn FnMut(&Progres
         let (best, blocks) = measure_ways(&mut world, &ways, config, &steps)?;
         let mut ns = [0.0; ARMS];
         ns.copy_from_slice(&best);
-        rows.push(SizeRow { bibites, bodies, ns });
+        rows.push(SizeRow {
+            bibites,
+            bodies,
+            ns,
+        });
         all_blocks.extend(blocks);
     }
 
@@ -603,7 +714,10 @@ pub fn run(config: &Config, cancel: &AtomicBool, report: &mut dyn FnMut(&Progres
     Ok(Calibration {
         threads,
         workers,
-        pool_bibites: crossover.map_or_else(|| rows.last().map_or(1_000, |row| row.bibites) * NEVER_FACTOR, |size| size.max(SMALLEST_CROSSOVER)),
+        pool_bibites: crossover.map_or_else(
+            || rows.last().map_or(1_000, |row| row.bibites) * NEVER_FACTOR,
+            |size| size.max(SMALLEST_CROSSOVER),
+        ),
         start_level: level,
         speedup: biggest.map_or(1.0, |row| row.speedup()),
         noise: spread_of(&all_blocks),
@@ -621,7 +735,11 @@ mod tests {
     fn row(bibites: usize, inline: f64, levels: [f64; POOLED_LEVELS]) -> SizeRow {
         let mut ns = [inline; ARMS];
         ns[1..].copy_from_slice(&levels);
-        SizeRow { bibites, bodies: bibites * 3, ns }
+        SizeRow {
+            bibites,
+            bodies: bibites * 3,
+            ns,
+        }
     }
 
     /// A machine where the pool loses below ~1,000 bibites and wins above (level 1 the best).
@@ -642,11 +760,26 @@ mod tests {
         // 1,000 bibites: 640 / 700 = 0.914 (pays); 600: 450 / 400 = 1.125 (does not): between them, towards the 1,000 end.
         let size = crossover(&rows).expect("the pool pays at the big sizes");
         assert!((600..=1_000).contains(&size), "{size}");
-        assert!(size > 900, "the ratio at 1,000 is right at the line, so the crossing is near it: {size}");
+        assert!(
+            size > 900,
+            "the ratio at 1,000 is right at the line, so the crossing is near it: {size}"
+        );
         // A pool that pays at every size pays from the smallest; one that never pays has no crossover.
-        let all: Vec<SizeRow> = rows.iter().map(|row| SizeRow { ns: [100.0, 50.0, 60.0, 70.0, 80.0], ..*row }).collect();
+        let all: Vec<SizeRow> = rows
+            .iter()
+            .map(|row| SizeRow {
+                ns: [100.0, 50.0, 60.0, 70.0, 80.0],
+                ..*row
+            })
+            .collect();
         assert_eq!(crossover(&all), Some(150));
-        let never: Vec<SizeRow> = rows.iter().map(|row| SizeRow { ns: [100.0, 150.0, 160.0, 170.0, 180.0], ..*row }).collect();
+        let never: Vec<SizeRow> = rows
+            .iter()
+            .map(|row| SizeRow {
+                ns: [100.0, 150.0, 160.0, 170.0, 180.0],
+                ..*row
+            })
+            .collect();
         assert_eq!(crossover(&never), None);
         assert_eq!(crossover(&[]), None);
     }
@@ -664,7 +797,11 @@ mod tests {
     fn the_start_level_is_the_one_that_was_the_fastest_from_the_crossover_on() {
         let rows = desktop();
         let size = crossover(&rows);
-        assert_eq!(start_level(&rows, size), 1, "level 1 wins at 1,000, 1,600 and 2,500");
+        assert_eq!(
+            start_level(&rows, size),
+            1,
+            "level 1 wins at 1,000, 1,600 and 2,500"
+        );
         // Two votes for level 2 and one for level 0: level 2. A tie goes to the biggest size's.
         let mixed = vec![
             row(1_000, 700.0, [500.0, 600.0, 400.0, 800.0]),
@@ -672,31 +809,87 @@ mod tests {
             row(4_000, 2_800.0, [1_000.0, 1_500.0, 1_400.0, 1_500.0]),
         ];
         assert_eq!(start_level(&mixed, Some(1_000)), 2);
-        let tie = vec![row(1_000, 700.0, [500.0, 600.0, 400.0, 800.0]), row(2_000, 1_400.0, [800.0, 700.0, 900.0, 900.0])];
-        assert_eq!(start_level(&tie, Some(1_000)), 1, "one vote each: the bigger size's");
+        let tie = vec![
+            row(1_000, 700.0, [500.0, 600.0, 400.0, 800.0]),
+            row(2_000, 1_400.0, [800.0, 700.0, 900.0, 900.0]),
+        ];
+        assert_eq!(
+            start_level(&tie, Some(1_000)),
+            1,
+            "one vote each: the bigger size's"
+        );
         assert_eq!(start_level(&rows, None), 0, "no crossover, no level");
     }
 
     #[test]
     fn the_workers_are_the_most_that_are_within_twelve_percent_of_the_fastest() {
-        let at = |workers, ns| WorkerRow { workers, level: 1, ns };
+        let at = |workers, ns| WorkerRow {
+            workers,
+            level: 1,
+            ns,
+        };
         // Flat from 4 on (bandwidth-bound): every one of 4, 6, 8, 12 is within 12 %: use 12.
-        let flat = [at(2, 1_500.0), at(3, 1_200.0), at(4, 1_005.0), at(6, 1_000.0), at(8, 1_001.0), at(12, 1_010.0)];
+        let flat = [
+            at(2, 1_500.0),
+            at(3, 1_200.0),
+            at(4, 1_005.0),
+            at(6, 1_000.0),
+            at(8, 1_001.0),
+            at(12, 1_010.0),
+        ];
         assert_eq!(pick_workers(&flat), 12);
         // The measured shapes of a 6-core machine, four runs (2, 6 or 12 workers the fastest, by noise): 12 every time.
-        let first = [at(2, 2_108.0), at(3, 1_987.0), at(4, 2_001.0), at(6, 1_931.0), at(8, 1_968.0), at(12, 1_886.0)];
-        let second = [at(2, 1_897.0), at(3, 2_144.0), at(4, 2_181.0), at(6, 2_061.0), at(8, 2_073.0), at(12, 2_063.0)];
-        let third = [at(2, 4_285.0), at(3, 3_983.0), at(4, 3_910.0), at(6, 3_925.0), at(8, 3_855.0), at(12, 3_457.0)];
-        let fourth = [at(2, 4_995.0), at(3, 4_777.0), at(4, 4_595.0), at(6, 4_151.0), at(8, 4_448.0), at(12, 4_552.0)];
-        assert_eq!([&first, &second, &third, &fourth].map(|run| pick_workers(run)), [12, 12, 12, 12]);
+        let first = [
+            at(2, 2_108.0),
+            at(3, 1_987.0),
+            at(4, 2_001.0),
+            at(6, 1_931.0),
+            at(8, 1_968.0),
+            at(12, 1_886.0),
+        ];
+        let second = [
+            at(2, 1_897.0),
+            at(3, 2_144.0),
+            at(4, 2_181.0),
+            at(6, 2_061.0),
+            at(8, 2_073.0),
+            at(12, 2_063.0),
+        ];
+        let third = [
+            at(2, 4_285.0),
+            at(3, 3_983.0),
+            at(4, 3_910.0),
+            at(6, 3_925.0),
+            at(8, 3_855.0),
+            at(12, 3_457.0),
+        ];
+        let fourth = [
+            at(2, 4_995.0),
+            at(3, 4_777.0),
+            at(4, 4_595.0),
+            at(6, 4_151.0),
+            at(8, 4_448.0),
+            at(12, 4_552.0),
+        ];
+        assert_eq!(
+            [&first, &second, &third, &fourth].map(|run| pick_workers(run)),
+            [12, 12, 12, 12]
+        );
         // The last ones lose (hyper-threads, efficiency cores) by more than the noise: the best count that is not slower.
-        let loses = [at(2, 1_500.0), at(4, 1_000.0), at(6, 1_200.0), at(8, 1_300.0), at(12, 1_400.0)];
+        let loses = [
+            at(2, 1_500.0),
+            at(4, 1_000.0),
+            at(6, 1_200.0),
+            at(8, 1_300.0),
+            at(12, 1_400.0),
+        ];
         assert_eq!(pick_workers(&loses), 4);
         assert_eq!(pick_workers(&[]), 1);
     }
 
     #[test]
-    fn the_numbers_of_workers_tried_are_every_one_up_to_four_then_the_round_ones_and_the_machines_own() {
+    fn the_numbers_of_workers_tried_are_every_one_up_to_four_then_the_round_ones_and_the_machines_own()
+     {
         assert_eq!(worker_candidates(1), Vec::<usize>::new());
         assert_eq!(worker_candidates(2), [2]);
         assert_eq!(worker_candidates(4), [2, 3, 4]);
@@ -719,18 +912,45 @@ mod tests {
             noise: 0.043,
             seconds: 31.4,
             when: 1_790_000_000,
-            worker_rows: vec![WorkerRow { workers: 4, level: 1, ns: 1_000.0 }, WorkerRow { workers: 8, level: 2, ns: 900.0 }],
+            worker_rows: vec![
+                WorkerRow {
+                    workers: 4,
+                    level: 1,
+                    ns: 1_000.0,
+                },
+                WorkerRow {
+                    workers: 8,
+                    level: 2,
+                    ns: 900.0,
+                },
+            ],
             rows,
         };
         let back = Calibration::from_text(&calibration.to_text()).expect("it reads");
-        assert_eq!((back.threads, back.workers, back.pool_bibites, back.start_level, back.when), (12, 8, size, 1, 1_790_000_000));
-        assert!((back.speedup - 2.123).abs() < 1e-3 && (back.noise - 0.043).abs() < 1e-3 && (back.seconds - 31.4).abs() < 0.05);
+        assert_eq!(
+            (
+                back.threads,
+                back.workers,
+                back.pool_bibites,
+                back.start_level,
+                back.when
+            ),
+            (12, 8, size, 1, 1_790_000_000)
+        );
+        assert!(
+            (back.speedup - 2.123).abs() < 1e-3
+                && (back.noise - 0.043).abs() < 1e-3
+                && (back.seconds - 31.4).abs() < 0.05
+        );
         assert_eq!(back.worker_rows, calibration.worker_rows);
         assert_eq!(back.rows.len(), calibration.rows.len());
         assert_eq!(back.rows[3].ns, calibration.rows[3].ns);
         // What it hands the process: the pool's guess, bodies in the tuner's ratio.
         let profile = back.profile();
-        assert_eq!((profile.workers, profile.pool_bibites, profile.start_level), (8, size, 1));
+        assert_eq!(
+            (profile.workers, profile.pool_bibites, profile.start_level),
+            (8, size, 1)
+        );
         assert_eq!(profile.pool_bodies, (size as f64 * 2.5).round() as usize);
     }
 
@@ -738,8 +958,22 @@ mod tests {
     fn a_text_that_is_not_a_calibration_is_an_error_not_a_guess() {
         assert!(Calibration::from_text("").is_err());
         assert!(Calibration::from_text("hello\nthreads=4\n").is_err());
-        assert!(Calibration::from_text(&format!("{MAGIC}\nthreads=4\n")).is_err(), "the numbers are missing");
-        let good = Calibration { threads: 4, workers: 4, pool_bibites: 900, start_level: 0, speedup: 1.0, noise: 0.0, seconds: 1.0, when: 1, worker_rows: vec![], rows: vec![] };
+        assert!(
+            Calibration::from_text(&format!("{MAGIC}\nthreads=4\n")).is_err(),
+            "the numbers are missing"
+        );
+        let good = Calibration {
+            threads: 4,
+            workers: 4,
+            pool_bibites: 900,
+            start_level: 0,
+            speedup: 1.0,
+            noise: 0.0,
+            seconds: 1.0,
+            when: 1,
+            worker_rows: vec![],
+            rows: vec![],
+        };
         let text = good.to_text().replace("workers=4", "workers=lots");
         assert!(Calibration::from_text(&text).is_err());
         // A line this version does not know is skipped (a newer file read by an older program).
@@ -751,24 +985,62 @@ mod tests {
     fn a_real_tiny_calibration_runs_to_the_end_and_reports_every_step() {
         let cancel = AtomicBool::new(false);
         let mut reports = Vec::new();
-        let result = run(&Config::tiny(3), &cancel, &mut |progress| reports.push(progress.clone())).expect("it finishes");
+        let result = run(&Config::tiny(3), &cancel, &mut |progress| {
+            reports.push(progress.clone())
+        })
+        .expect("it finishes");
         assert_eq!(result.threads, 3);
-        assert!((2..=3).contains(&result.workers), "one of the numbers of workers that were tried: {}", result.workers);
-        assert_eq!(result.rows.iter().map(|row| row.bibites).collect::<Vec<_>>(), [60, 120]);
-        assert!(result.rows.iter().all(|row| row.ns.iter().all(|ns| *ns > 0.0 && ns.is_finite())), "{:?}", result.rows);
-        assert_eq!(result.worker_rows.iter().map(|row| row.workers).collect::<Vec<_>>(), [2, 3]);
-        assert!(result.pool_bibites >= SMALLEST_CROSSOVER && result.start_level < POOLED_LEVELS as u8);
+        assert!(
+            (2..=3).contains(&result.workers),
+            "one of the numbers of workers that were tried: {}",
+            result.workers
+        );
+        assert_eq!(
+            result
+                .rows
+                .iter()
+                .map(|row| row.bibites)
+                .collect::<Vec<_>>(),
+            [60, 120]
+        );
+        assert!(
+            result
+                .rows
+                .iter()
+                .all(|row| row.ns.iter().all(|ns| *ns > 0.0 && ns.is_finite())),
+            "{:?}",
+            result.rows
+        );
+        assert_eq!(
+            result
+                .worker_rows
+                .iter()
+                .map(|row| row.workers)
+                .collect::<Vec<_>>(),
+            [2, 3]
+        );
+        assert!(
+            result.pool_bibites >= SMALLEST_CROSSOVER && result.start_level < POOLED_LEVELS as u8
+        );
         // A step before every part: the workers, the two sizes, the working out.
         assert_eq!(reports.len(), 4, "{reports:?}");
         assert_eq!(reports[0].done, 0);
-        assert_eq!(reports.last().map(|progress| (progress.done, progress.total)), Some((3, 4)));
+        assert_eq!(
+            reports
+                .last()
+                .map(|progress| (progress.done, progress.total)),
+            Some((3, 4))
+        );
         assert!(reports.windows(2).all(|pair| pair[0].done < pair[1].done));
     }
 
     #[test]
     fn a_calibration_that_is_cancelled_gives_nothing() {
         let cancel = AtomicBool::new(true);
-        assert_eq!(run(&Config::tiny(2), &cancel, &mut |_| {}), Err(Stop::Cancelled));
+        assert_eq!(
+            run(&Config::tiny(2), &cancel, &mut |_| {}),
+            Err(Stop::Cancelled)
+        );
     }
 
     #[test]
@@ -777,7 +1049,11 @@ mod tests {
         let result = run(&Config::tiny(1), &cancel, &mut |_| {}).expect("it finishes at once");
         assert_eq!((result.workers, result.start_level), (1, 0));
         assert!(result.rows.is_empty());
-        assert!(result.pool_bibites >= 240, "a guess far above the sizes: {}", result.pool_bibites);
+        assert!(
+            result.pool_bibites >= 240,
+            "a guess far above the sizes: {}",
+            result.pool_bibites
+        );
     }
 
     #[test]
@@ -786,7 +1062,10 @@ mod tests {
         assert_eq!(world.bibites.len(), 50);
         // The same seed gives the same world.
         let again = synthetic_world(50, 7).expect("a world");
-        assert_eq!(crate::sim::state_fingerprint(&world), crate::sim::state_fingerprint(&again));
+        assert_eq!(
+            crate::sim::state_fingerprint(&world),
+            crate::sim::state_fingerprint(&again)
+        );
     }
 
     #[test]
@@ -800,19 +1079,37 @@ mod tests {
         mixed.set_parallel_gates(ParallelGates::SCALED);
         mixed.set_threads(3);
         for tick in 0..30 {
-            mixed.tick_in(Choice { arm: Arm::from_index(tick % ARMS), timed: false });
+            mixed.tick_in(Choice {
+                arm: Arm::from_index(tick % ARMS),
+                timed: false,
+            });
         }
-        assert_eq!(crate::sim::state_fingerprint(&inline), crate::sim::state_fingerprint(&mixed));
+        assert_eq!(
+            crate::sim::state_fingerprint(&inline),
+            crate::sim::state_fingerprint(&mixed)
+        );
     }
 
     #[test]
     fn a_world_takes_the_workers_and_the_guess_of_a_profile_it_is_told_about() {
         // (A profile for the process is set in `tests/machine_profile.rs`, a test of its own: the other tests make worlds.) Here the gates a profile gives.
-        let profile = MachineProfile { workers: 6, pool_bibites: 700, pool_bodies: 1_750, start_level: 2 };
+        let profile = MachineProfile {
+            workers: 6,
+            pool_bibites: 700,
+            pool_bodies: 1_750,
+            start_level: 2,
+        };
         let gates = ParallelGates::SCALED.with_profile(profile);
-        assert_eq!((gates.pool_bibites, gates.pool_bodies, gates.start_level), (700, 1_750, 2));
+        assert_eq!(
+            (gates.pool_bibites, gates.pool_bodies, gates.start_level),
+            (700, 1_750, 2)
+        );
         assert!(gates.adaptive, "the world still measures");
-        assert_eq!(gates.sweep, ParallelGates::SCALED.sweep, "the stages' sizes are the levels'");
+        assert_eq!(
+            gates.sweep,
+            ParallelGates::SCALED.sweep,
+            "the stages' sizes are the levels'"
+        );
         let prior = gates.pool_prior();
         assert_eq!((prior.bibites, prior.bodies, prior.level), (700, 1_750, 2));
     }

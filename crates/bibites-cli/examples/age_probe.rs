@@ -41,7 +41,14 @@ fn scatter(world: &World) -> (usize, f64) {
         last = Some(i64::from(slot));
     }
     let used = max_slot as usize + 1;
-    (used, if pairs == 0 { 0.0 } else { sum / pairs as f64 / used as f64 })
+    (
+        used,
+        if pairs == 0 {
+            0.0
+        } else {
+            sum / pairs as f64 / used as f64
+        },
+    )
 }
 
 /// The restart test (see the module comment).
@@ -49,7 +56,8 @@ fn compare(world: &mut World, threads: usize) {
     let mut fresh = World::from_contents(world.to_contents()).expect("reload the world");
     fresh.set_threads(threads);
     let (fresh_slots, fresh_scatter) = scatter(&fresh);
-    let (mut aged_time, mut aged_n, mut fresh_time, mut fresh_n) = (Duration::ZERO, 0_u64, Duration::ZERO, 0_u64);
+    let (mut aged_time, mut aged_n, mut fresh_time, mut fresh_n) =
+        (Duration::ZERO, 0_u64, Duration::ZERO, 0_u64);
     for _ in 0..4 {
         let (time, n) = run_chunk(world, 500);
         aged_time += time;
@@ -72,16 +80,29 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let path = PathBuf::from(args.get(1).expect("save path"));
     let chunks: u64 = args.get(2).expect("chunks").parse().expect("chunks");
-    let per_chunk: u64 = args.get(3).expect("ticks per chunk").parse().expect("ticks per chunk");
+    let per_chunk: u64 = args
+        .get(3)
+        .expect("ticks per chunk")
+        .parse()
+        .expect("ticks per chunk");
     let seed: u64 = args.get(4).map_or(1, |s| s.parse().expect("seed"));
     let threads: usize = args.get(5).map_or(0, |s| s.parse().expect("threads"));
-    let compare_every: u64 = args.get(6).map_or(10, |s| s.parse().expect("compare_every"));
+    let compare_every: u64 = args
+        .get(6)
+        .map_or(10, |s| s.parse().expect("compare_every"));
     let mut contents = bibites_io::load_world_contents(&path, None).expect("load the save");
     contents.seed = seed;
     let mut world = World::from_contents(contents).expect("world");
     world.set_threads(threads);
-    eprintln!("loaded {} bibites, {} pellets, {} eggs", world.bibites.len(), world.pellets.len(), world.eggs.len());
-    println!("chunk,tick,sim_s,bibites,eggs,pellets,slots_in_use,scatter,ms_per_tick,us_per_bibite_tick");
+    eprintln!(
+        "loaded {} bibites, {} pellets, {} eggs",
+        world.bibites.len(),
+        world.pellets.len(),
+        world.eggs.len()
+    );
+    println!(
+        "chunk,tick,sim_s,bibites,eggs,pellets,slots_in_use,scatter,ms_per_tick,us_per_bibite_tick"
+    );
     let mut tick = 0_u64;
     for chunk in 1..=chunks {
         let (wall, bibite_ticks) = run_chunk(&mut world, per_chunk);

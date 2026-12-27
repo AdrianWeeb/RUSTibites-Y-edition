@@ -3,6 +3,7 @@
 decay/recycle fixture). Saves game-written world for matching Rust capture. Hidden-only."""
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -23,7 +24,7 @@ def build_args(ns):
 
 
 def main() -> int:
-    BridgeClient, BridgeError, LiveRuntime, Lab = cap.import_api(Path(r"C:\Users\Storme\Desktop\Projects\BibitesInfo\BibitesAPI"))
+    BridgeClient, BridgeError, LiveRuntime, Lab = cap.import_api(Path(os.environ.get("BIBITES_API_HOME", str(Path.home() / "BibitesAPI"))))
     session = cap.WorldSession(build_args(__import__("argparse").Namespace()), BridgeClient, LiveRuntime, Lab)
     try:
         client = session.open()

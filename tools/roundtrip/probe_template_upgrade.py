@@ -12,7 +12,7 @@ import os
 import sys
 from pathlib import Path
 
-DEFAULT_API_HOME = Path(r"C:\Users\Storme\Desktop\Projects\BibitesInfo\BibitesAPI")
+DEFAULT_API_HOME = Path(os.environ.get("BIBITES_API_HOME", str(Path.home() / "BibitesAPI")))
 
 
 def main() -> int:

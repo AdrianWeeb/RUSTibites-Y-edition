@@ -174,8 +174,8 @@ pub struct ParallelGates {
     /// Record slots from which the scans of the store's per-slot summaries (a few ns a slot) run on the pool.
     pub scans: usize,
     /// Bodies and boxes (and, twice as many, candidate pairs) from which the physics step's sorts and column copies run on the
-    /// pool. The x order is sorted from scratch there instead of repaired from the last step's, which the pool only beats in a big
-    /// world, or in one where the repair gives up (the number of bodies changes every step).
+    /// pool. The x order is carried from the last step (SPEC-049, serial and pooled alike: only the changed tags are merged in) and
+    /// sorted from scratch only when that repair gives up (the number of bodies changes a lot between steps).
     pub sorts: usize,
     /// Bodies held by near contacts from which the physics step's islands of fine steps use the pool (with sixteen islands or
     /// more: the pool takes the islands eight to a chunk).
@@ -243,16 +243,16 @@ impl ParallelGates {
         pool_bibites: 1_200,
         pool_bodies: 3_000,
         sweep: 256,
-        records: 256,
+        records: 512,
         bodies: 3_000,
-        broadphase: 512,
-        narrow_pairs: 64,
+        broadphase: 1_200,
+        narrow_pairs: 384,
         due_brains: 1_500,
         brains: 128,
-        sensing: 96,
+        sensing: 384,
         scans: 8_192,
         sorts: 4_096,
-        island_bodies: 256,
+        island_bodies: 512,
         island_constraints: 512,
         // From 64 pellets (it was 2,048 until 2026-11-23): in the scenarios with a few hundred to two thousand pellets and a handful of bibites
         // (a world of pellets at rest) the physics step was most of the tick, and with the layer on those ticks run 1.6 to 9 times faster; worlds
@@ -275,9 +275,52 @@ impl ParallelGates {
     /// pool at that level of eagerness, 0 to 3, without measuring: `pooled:3` is `always`), `always`, `eager`, `nosleep`
     /// (`scaled` with the resting-pellet layer off, the reference the layer is checked against), `exact` (`scaled` with the layer that
     /// does not let the rotation noise of touching pellets rest: bit for bit the world with no layer) or `sleep:<pellets>` (`scaled`
-    /// with the layer from that many pellets on: where it pays). `None` for any other name.
+    /// with the layer from that many pellets on: where it pays). Any of them takes, after a comma, sizes by stage
+    /// (`scaled,sensing=2000,sorts=max`: see [`ParallelGates::with_stage_size`]; `max` is never on the pool). `None` for any other name.
     #[must_use]
     pub fn from_mode(mode: &str) -> Option<Self> {
+        // `<mode>,<stage>=<size>,...` (SPEC-050 D4): the sizes named by hand win over the mode's (and over a calibration).
+        let mut parts = mode.split(',');
+        let base = Self::from_base_mode(parts.next()?)?;
+        parts.try_fold(base, |gates, part| {
+            let (name, value) = part.split_once('=')?;
+            let value = value.trim();
+            let size = if value.eq_ignore_ascii_case("max") {
+                usize::MAX
+            } else {
+                value.parse::<usize>().ok().filter(|size| *size > 0)?
+            };
+            gates.with_stage_size(name.trim(), size)
+        })
+    }
+
+    /// These gates with the size of the stage called `name` (any case: `sweep`, `records`, `bodies`, `broadphase`, `narrow_pairs`,
+    /// `due_brains`, `brains`, `sensing`, `scans`, `sorts`, `island_bodies`, `island_constraints`, or the world's `pool_bibites` and
+    /// `pool_bodies`) set to `size` (`usize::MAX`: the stage never uses the pool). `None` for any other name.
+    #[must_use]
+    pub fn with_stage_size(mut self, name: &str, size: usize) -> Option<Self> {
+        let slot = match name.to_ascii_lowercase().as_str() {
+            "pool_bibites" => &mut self.pool_bibites,
+            "pool_bodies" => &mut self.pool_bodies,
+            "sweep" => &mut self.sweep,
+            "records" => &mut self.records,
+            "bodies" => &mut self.bodies,
+            "broadphase" => &mut self.broadphase,
+            "narrow_pairs" => &mut self.narrow_pairs,
+            "due_brains" => &mut self.due_brains,
+            "brains" => &mut self.brains,
+            "sensing" => &mut self.sensing,
+            "scans" => &mut self.scans,
+            "sorts" => &mut self.sorts,
+            "island_bodies" => &mut self.island_bodies,
+            "island_constraints" => &mut self.island_constraints,
+            _ => return None,
+        };
+        *slot = size;
+        Some(self)
+    }
+
+    fn from_base_mode(mode: &str) -> Option<Self> {
         let is = |name: &str| mode.eq_ignore_ascii_case(name);
         if is("scaled") {
             Some(Self::SCALED)
@@ -445,7 +488,9 @@ impl ParallelGates {
         crate::pool_tuner::Prior {
             bibites: self.pool_bibites.max(1),
             bodies: self.pool_bodies.max(1),
-            level: self.start_level.min(crate::pool_tuner::POOLED_LEVELS as u8 - 1),
+            level: self
+                .start_level
+                .min(crate::pool_tuner::POOLED_LEVELS as u8 - 1),
         }
     }
 
@@ -468,7 +513,11 @@ impl ParallelGates {
         static BY_HAND: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
         let gates = Self::from_environment();
         match machine_profile() {
-            Some(profile) if !*BY_HAND.get_or_init(|| std::env::var_os("RUSTIBITES_GATES").is_some()) => gates.with_profile(profile),
+            Some(profile)
+                if !*BY_HAND.get_or_init(|| std::env::var_os("RUSTIBITES_GATES").is_some()) =>
+            {
+                gates.with_profile(profile)
+            }
             _ => gates,
         }
     }
@@ -495,13 +544,17 @@ static MACHINE_PROFILE: std::sync::RwLock<Option<MachineProfile>> = std::sync::R
 /// The calibration of this machine that the process uses, if one was set.
 #[must_use]
 pub fn machine_profile() -> Option<MachineProfile> {
-    *MACHINE_PROFILE.read().unwrap_or_else(std::sync::PoisonError::into_inner)
+    *MACHINE_PROFILE
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// Sets (or, with `None`, forgets) the calibration the process uses. The worlds that exist keep what they have until they are told
 /// ([`crate::world::World::apply_machine_profile`]).
 pub fn set_machine_profile(profile: Option<MachineProfile>) {
-    *MACHINE_PROFILE.write().unwrap_or_else(std::sync::PoisonError::into_inner) = profile;
+    *MACHINE_PROFILE
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = profile;
 }
 
 impl Default for ParallelGates {
@@ -776,8 +829,14 @@ impl Phase {
 /// A timed stage inside the body and physics phases (observational only, like the phases).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
+    /// Sensing: the store's summaries and the list of due bibites.
+    SenseDue = 0,
+    /// Sensing: the bibites' places in the spatial hash.
+    SenseHash,
+    /// Sensing: the lookups of the due bibites and writing their senses back.
+    SenseQuery,
     /// Body: `resolve_pending_deaths`.
-    BodyDeaths = 0,
+    BodyDeaths,
     /// Body: pass A (energy, cadence, due list, starvation).
     BodyPassA,
     /// Body: the due brains' inputs.
@@ -797,6 +856,12 @@ pub enum Stage {
     PhysBuildPellets,
     /// Physics bridge: one physics body per egg, and the held pellets following their holders' mouths.
     PhysBuildEggs,
+    /// Inside `PhysBuildEggs` (SPEC-048): the eggs' bodies and the list of holders.
+    PhysEggBodies,
+    /// Inside `PhysBuildEggs` (SPEC-048): the resting pellets and corpses that a body of the step overlaps join it.
+    PhysPromote,
+    /// Inside `PhysBuildEggs` (SPEC-048): the welds of what each holder holds, the released grabs and the sleeping corpses' wake-ups.
+    PhysWelds,
     /// Physics step: the solver mirror copy.
     PhysMirror,
     /// Physics step: velocity integration.
@@ -815,18 +880,35 @@ pub enum Stage {
     PhysNarrow,
     /// Physics step: the velocity and position solvers.
     PhysSolve,
+    /// Inside `PhysSolve` (SPEC-048): the islands found and the bodies, pairs, welds and grabs laid out island by island.
+    PhysSolveSetup,
+    /// Inside `PhysSolve` (SPEC-048): the fine steps of every island (the pool's tasks included).
+    PhysSolveIslands,
+    /// Inside `PhysSolve` (SPEC-048): the islands' bodies put back and their outputs merged.
+    PhysSolveMerge,
     /// Physics step: publishing impulses and writing the bodies back.
     PhysWriteBack,
     /// Physics bridge: contact bookkeeping, mouth triggers, collision damage and the pass after the step.
     PhysBridge,
+    /// Inside `PhysBridge` (SPEC-048): the grabs the steps made, the record bookkeeping of the bibites and the poses.
+    PhysAfterBibites,
+    /// Inside `PhysBridge` (SPEC-048): the pellets' poses and rest, and the coasting pellets that were not in the step.
+    PhysAfterPellets,
+    /// Inside `PhysBridge` (SPEC-048): the eggs' poses.
+    PhysAfterEggs,
+    /// Inside `PhysBridge` (SPEC-048): the contacts' collision damage, the deaths and the scratch put back.
+    PhysAfterContacts,
 }
 
 /// Number of timed stages.
-pub const STAGE_COUNT: usize = 21;
+pub const STAGE_COUNT: usize = 34;
 
 impl Stage {
     /// All stages in tick order.
     pub const ALL: [Stage; STAGE_COUNT] = [
+        Stage::SenseDue,
+        Stage::SenseHash,
+        Stage::SenseQuery,
         Stage::BodyDeaths,
         Stage::BodyPassA,
         Stage::BodyAssemble,
@@ -837,6 +919,9 @@ impl Stage {
         Stage::PhysBuild,
         Stage::PhysBuildPellets,
         Stage::PhysBuildEggs,
+        Stage::PhysEggBodies,
+        Stage::PhysPromote,
+        Stage::PhysWelds,
         Stage::PhysMirror,
         Stage::PhysIntegrate,
         Stage::PhysAabb,
@@ -846,14 +931,22 @@ impl Stage {
         Stage::PhysPoses,
         Stage::PhysNarrow,
         Stage::PhysSolve,
+        Stage::PhysSolveSetup,
+        Stage::PhysSolveIslands,
+        Stage::PhysSolveMerge,
         Stage::PhysWriteBack,
         Stage::PhysBridge,
+        Stage::PhysAfterBibites,
+        Stage::PhysAfterPellets,
+        Stage::PhysAfterEggs,
+        Stage::PhysAfterContacts,
     ];
 
     /// The phase this stage belongs to.
     #[must_use]
     pub fn phase(self) -> Phase {
         match self {
+            Stage::SenseDue | Stage::SenseHash | Stage::SenseQuery => Phase::Sensing,
             Stage::BodyDeaths
             | Stage::BodyPassA
             | Stage::BodyAssemble
@@ -865,10 +958,31 @@ impl Stage {
         }
     }
 
+    /// The stage this one is a part of (its time is counted in the parent's too), or `None` for a top-level stage.
+    #[must_use]
+    pub fn parent(self) -> Option<Stage> {
+        match self {
+            Stage::PhysEggBodies | Stage::PhysPromote | Stage::PhysWelds => {
+                Some(Stage::PhysBuildEggs)
+            }
+            Stage::PhysSolveSetup | Stage::PhysSolveIslands | Stage::PhysSolveMerge => {
+                Some(Stage::PhysSolve)
+            }
+            Stage::PhysAfterBibites
+            | Stage::PhysAfterPellets
+            | Stage::PhysAfterEggs
+            | Stage::PhysAfterContacts => Some(Stage::PhysBridge),
+            _ => None,
+        }
+    }
+
     /// Short name for tables.
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
+            Stage::SenseDue => "due-list",
+            Stage::SenseHash => "hash-refresh",
+            Stage::SenseQuery => "query+apply",
             Stage::BodyDeaths => "deaths",
             Stage::BodyPassA => "pass-a",
             Stage::BodyAssemble => "assemble",
@@ -879,6 +993,9 @@ impl Stage {
             Stage::PhysBuild => "build-bibites",
             Stage::PhysBuildPellets => "build-pellets",
             Stage::PhysBuildEggs => "build-eggs+held",
+            Stage::PhysEggBodies => "held/egg-bodies",
+            Stage::PhysPromote => "held/promote",
+            Stage::PhysWelds => "held/welds",
             Stage::PhysMirror => "mirror",
             Stage::PhysIntegrate => "integrate-vel",
             Stage::PhysAabb => "aabb",
@@ -888,17 +1005,108 @@ impl Stage {
             Stage::PhysPoses => "poses",
             Stage::PhysNarrow => "narrowphase",
             Stage::PhysSolve => "solve",
+            Stage::PhysSolveSetup => "solve/setup",
+            Stage::PhysSolveIslands => "solve/islands",
+            Stage::PhysSolveMerge => "solve/merge",
             Stage::PhysWriteBack => "write-back",
             Stage::PhysBridge => "bridge-after",
+            Stage::PhysAfterBibites => "after/bibites",
+            Stage::PhysAfterPellets => "after/pellets",
+            Stage::PhysAfterEggs => "after/eggs",
+            Stage::PhysAfterContacts => "after/contacts",
         }
     }
 }
 
-/// Nanoseconds accumulated per [`Stage`] by the code that runs it; the world moves them into its [`PhaseTimings`].
+/// How much work the ticks held (observational only): what decides how well a tick can be split among workers. Reset with the
+/// phase timings.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LoadStats {
+    /// Bibites whose senses were due, summed over the ticks.
+    pub sense_due: u64,
+    /// Solver passes that had at least one island (bodies joined by contacts, welds or grabs).
+    pub solver_ticks: u64,
+    /// Islands, summed over those passes.
+    pub islands: u64,
+    /// Bodies in islands, summed over those passes.
+    pub island_bodies: u64,
+    /// Bodies in the largest island of each pass, summed over the passes.
+    pub largest_island_bodies: u64,
+    /// Bodies in the largest island seen.
+    pub largest_island: u32,
+    /// How the x order of each sweep was reached (SPEC-049 D3).
+    pub order: OrderStats,
+}
+
+/// Counts of how the x order of the sweep was reached, summed over the ticks (observational only).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OrderStats {
+    /// Ticks whose order was carried from the last tick (same bodies) and repaired.
+    pub repaired: u64,
+    /// Ticks whose order was carried although bodies entered or left the step (leavers dropped, entrants merged in).
+    pub carried_changed: u64,
+    /// Ticks sorted from scratch because too few of the bodies were there before.
+    pub scratch_changed: u64,
+    /// Ticks sorted from scratch because the repair ran out of its budget.
+    pub scratch_budget: u64,
+    /// Ticks whose order was reached on the pool (carried or sorted from scratch there); not part of [`Self::ticks`].
+    pub pooled: u64,
+    /// Swaps of the repairs that finished (the given-up ones are not counted).
+    pub swaps: u64,
+}
+
+impl OrderStats {
+    /// Ticks counted.
+    #[must_use]
+    pub fn ticks(&self) -> u64 {
+        self.repaired + self.carried_changed + self.scratch_changed + self.scratch_budget
+    }
+}
+
+impl LoadStats {
+    /// Counts one solver pass from the number of bodies of each of its islands.
+    pub fn record_islands(&mut self, sizes: &[u32]) {
+        let Some(&largest) = sizes.iter().max() else {
+            return;
+        };
+        self.solver_ticks += 1;
+        self.islands += sizes.len() as u64;
+        self.island_bodies += sizes.iter().map(|&size| u64::from(size)).sum::<u64>();
+        self.largest_island_bodies += u64::from(largest);
+        self.largest_island = self.largest_island.max(largest);
+    }
+
+    /// Moves the counts into `total` and zeroes them.
+    pub fn drain_into(&mut self, total: &mut Self) {
+        total.sense_due += self.sense_due;
+        total.solver_ticks += self.solver_ticks;
+        total.islands += self.islands;
+        total.island_bodies += self.island_bodies;
+        total.largest_island_bodies += self.largest_island_bodies;
+        total.largest_island = total.largest_island.max(self.largest_island);
+        total.order.repaired += self.order.repaired;
+        total.order.scratch_changed += self.order.scratch_changed;
+        total.order.scratch_budget += self.order.scratch_budget;
+        total.order.carried_changed += self.order.carried_changed;
+        total.order.pooled += self.order.pooled;
+        total.order.swaps += self.order.swaps;
+        *self = Self::default();
+    }
+}
+
+/// Nanoseconds accumulated per [`Stage`] by the code that runs it; the world moves them into its [`PhaseTimings`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StageClock {
     /// Nanoseconds per stage (index = stage as usize).
     pub nanos: [u64; STAGE_COUNT],
+}
+
+impl Default for StageClock {
+    fn default() -> Self {
+        Self {
+            nanos: [0; STAGE_COUNT],
+        }
+    }
 }
 
 impl StageClock {
@@ -925,7 +1133,7 @@ impl StageClock {
 /// Always-on measurement (17 `Instant` pairs per tick, sub-microsecond) so the
 /// CLI bench breakdown is always available. Timings are observational only and
 /// never affect simulation state or determinism.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PhaseTimings {
     /// Nanoseconds accumulated per [`Phase`] (index = phase as usize).
     pub nanos: [u64; PHASE_COUNT],
@@ -933,6 +1141,16 @@ pub struct PhaseTimings {
     pub ticks: u64,
     /// Nanoseconds accumulated per [`Stage`] inside the body and physics phases (index = stage as usize).
     pub stage_nanos: [u64; STAGE_COUNT],
+}
+
+impl Default for PhaseTimings {
+    fn default() -> Self {
+        Self {
+            nanos: [0; PHASE_COUNT],
+            ticks: 0,
+            stage_nanos: [0; STAGE_COUNT],
+        }
+    }
 }
 
 impl PhaseTimings {
@@ -1789,7 +2007,7 @@ mod tests {
         assert!(scaled.sorts >= scaled.bodies);
         // A world measures its own ticks to choose between inline and the pool; the fixed gates have the same sizes and do not.
         assert!(scaled.adaptive);
-        assert!(!ParallelGates::FIXED.adaptive);
+        const { assert!(!ParallelGates::FIXED.adaptive) };
         assert_eq!(
             ParallelGates::FIXED,
             ParallelGates {
@@ -1986,7 +2204,12 @@ mod tests {
             })
         );
         // Every gate of the pool has the same layer, so that a world's result does not depend on how its ticks run.
-        for gates in [ParallelGates::SCALED, ParallelGates::FIXED, ParallelGates::ALWAYS, ParallelGates::EAGER] {
+        for gates in [
+            ParallelGates::SCALED,
+            ParallelGates::FIXED,
+            ParallelGates::ALWAYS,
+            ParallelGates::EAGER,
+        ] {
             assert!(gates.settle_rotation);
             assert!(gates.pooled_level(1).settle_rotation && gates.pooled_level(3).settle_rotation);
         }
@@ -2015,6 +2238,58 @@ mod tests {
         assert_eq!(ParallelGates::from_mode("scaled "), None);
         assert_eq!(ParallelGates::from_mode("tuned"), None);
         assert_eq!(ParallelGates::from_mode("serial"), None);
+    }
+
+    #[test]
+    fn stage_sizes_by_hand() {
+        // SPEC-050 D4: sizes after a comma win over the mode's; the rest is the mode's, exactly.
+        let by_hand = ParallelGates::from_mode("scaled,sensing=2000").expect("a size");
+        assert_eq!(by_hand.sensing, 2000);
+        assert_eq!(
+            ParallelGates {
+                sensing: ParallelGates::SCALED.sensing,
+                ..by_hand
+            },
+            ParallelGates::SCALED
+        );
+        let never = ParallelGates::from_mode("FIXED, Sorts=max,island_bodies=7").expect("sizes");
+        assert_eq!(never.sorts, usize::MAX);
+        assert_eq!(never.island_bodies, 7);
+        assert!(!never.adaptive);
+        let percent = ParallelGates::from_mode("scaled:50,brains=9").expect("a mode with a size");
+        assert_eq!(percent.brains, 9);
+        assert_eq!(percent.sensing, ParallelGates::SCALED.sensing / 2);
+        for name in [
+            "sweep",
+            "records",
+            "bodies",
+            "broadphase",
+            "narrow_pairs",
+            "due_brains",
+            "brains",
+            "sensing",
+            "scans",
+            "sorts",
+            "island_bodies",
+            "island_constraints",
+        ] {
+            let gates = ParallelGates::from_mode(&format!("scaled,{name}=11")).expect(name);
+            assert_ne!(gates, ParallelGates::SCALED, "{name}");
+        }
+        for bad in [
+            "scaled,",
+            "scaled,sensing",
+            "scaled,sensing=",
+            "scaled,sensing=fast",
+            "scaled,sensing=0",
+            "scaled,sensing=-3",
+            "scaled,grid_bodies=5",
+            "scaled,nothing=5",
+            ",sensing=5",
+            "tuned,sensing=5",
+        ] {
+            assert_eq!(ParallelGates::from_mode(bad), None, "{bad}");
+        }
     }
 
     #[test]

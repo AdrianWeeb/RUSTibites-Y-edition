@@ -8,6 +8,7 @@ manifest under assets/game/reference/functional_ui_native/in_world/. No visible 
 """
 from __future__ import annotations
 
+import os
 import base64
 import ctypes
 import ctypes.wintypes as wt
@@ -107,7 +108,7 @@ def main():
         report["hidden"] = hide(proc.pid)
         sys.path.insert(0, str(ROOT / "tools" / "parity"))
         import capture as cap
-        B, _, _, _ = cap.import_api(Path(r"C:\Users\Storme\Desktop\Projects\BibitesInfo\BibitesAPI"))
+        B, _, _, _ = cap.import_api(Path(os.environ.get("BIBITES_API_HOME", str(Path.home() / "BibitesAPI"))))
         client = B(port=17800)
         client.load_world(SAVE)
         client.set_time(paused=True)

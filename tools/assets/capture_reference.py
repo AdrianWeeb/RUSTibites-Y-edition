@@ -16,6 +16,7 @@ The game is stopped in `finally`; no plugin is needed for screenshots and none i
 """
 from __future__ import annotations
 
+import os
 import argparse
 import json
 import sys
@@ -50,7 +51,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--save", default=str(DEFAULT_SAVE))
     ap.add_argument("--out", default=str(OUT))
-    ap.add_argument("--api-home", default=r"C:\Users\Storme\Desktop\Projects\BibitesInfo\BibitesAPI")
+    ap.add_argument("--api-home", default=os.environ.get("BIBITES_API_HOME", str(Path.home() / "BibitesAPI")))
     args = ap.parse_args()
     out = Path(args.out).absolute()
     out.mkdir(parents=True, exist_ok=True)

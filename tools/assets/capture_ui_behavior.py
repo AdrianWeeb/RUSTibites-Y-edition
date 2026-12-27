@@ -10,6 +10,7 @@ dialogs, clicked node paths and verdict. Writes behavioral_reference.json and up
 """
 from __future__ import annotations
 
+import os
 import gzip
 import json
 import sys
@@ -129,7 +130,7 @@ def main():
     global s
     OUT = REF
     OUT.mkdir(parents=True, exist_ok=True)
-    B, _, Lo, La = cap.import_api(Path(r"C:\Users\Storme\Desktop\Projects\BibitesInfo\BibitesAPI"))
+    B, _, Lo, La = cap.import_api(Path(os.environ.get("BIBITES_API_HOME", str(Path.home() / "BibitesAPI"))))
     s = cap.WorldSession(build_args(__import__("argparse").Namespace()), B, Lo, La)
     actions = []
     try:

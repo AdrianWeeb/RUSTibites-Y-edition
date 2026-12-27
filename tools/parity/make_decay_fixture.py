@@ -9,6 +9,7 @@ can be loaded by Rust. No plugin needed; the lab is stopped in `finally`. Run:
 """
 from __future__ import annotations
 
+import os
 import argparse
 import sys
 from pathlib import Path
@@ -36,7 +37,7 @@ def main() -> int:
     ap.add_argument("--meat", type=int, default=250)
     ap.add_argument("--plant", type=int, default=60)
     ap.add_argument("--amount", type=float, default=20.0)
-    ap.add_argument("--api-home", default=r"C:\Users\Storme\Desktop\Projects\BibitesInfo\BibitesAPI")
+    ap.add_argument("--api-home", default=os.environ.get("BIBITES_API_HOME", str(Path.home() / "BibitesAPI")))
     args = ap.parse_args()
     BridgeClient, BridgeError, LiveRuntime, Lab = cap.import_api(Path(args.api_home))
     session = cap.WorldSession(build_args(argparse.Namespace()), BridgeClient, LiveRuntime, Lab)

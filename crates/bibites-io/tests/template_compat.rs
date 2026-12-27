@@ -38,10 +38,27 @@ fn tolerant_pads_short_old_gene_arrays() {
     assert!(loaded.genome.genes.iter().all(|gene| gene.is_finite()));
 }
 
+fn user_templates_dir() -> Option<PathBuf> {
+    if let Some(dir) = std::env::var_os("BIBITES_DATA_DIR") {
+        return Some(PathBuf::from(dir).join("Bibites").join("Templates"));
+    }
+    let local_app_data = std::env::var_os("LOCALAPPDATA")?;
+    let local_low = Path::new(&local_app_data).parent()?.join("LocalLow");
+    Some(
+        local_low
+            .join("The Bibites")
+            .join("The Bibites")
+            .join("Bibites")
+            .join("Templates"),
+    )
+}
+
 #[test]
 fn real_user_template_folder_if_present() {
-    let dir =
-        Path::new(r"C:\Users\Storme\AppData\LocalLow\The Bibites\The Bibites\Bibites\Templates");
+    let Some(dir) = user_templates_dir() else {
+        eprintln!("skipping real user template folder (no BIBITES_DATA_DIR or LOCALAPPDATA)");
+        return;
+    };
     if !dir.is_dir() {
         eprintln!(
             "skipping real user template folder (absent): {}",
@@ -51,7 +68,7 @@ fn real_user_template_folder_if_present() {
     }
     let mut total = 0;
     let mut loaded = 0;
-    for entry in std::fs::read_dir(dir).unwrap() {
+    for entry in std::fs::read_dir(&dir).unwrap() {
         let path = entry.unwrap().path();
         if path.extension().and_then(|ext| ext.to_str()) != Some("bb8template") {
             continue;
@@ -66,9 +83,12 @@ fn real_user_template_folder_if_present() {
         }
     }
     eprintln!("real user templates: {loaded}/{total} loadable (tolerant)");
-    assert!(
-        total >= 100,
-        "expected the real user folder to be populated"
-    );
+    if total == 0 {
+        eprintln!(
+            "skipping real user template folder (no .bb8template files): {}",
+            dir.display()
+        );
+        return;
+    }
     assert_eq!(loaded, total, "all real user templates must load");
 }

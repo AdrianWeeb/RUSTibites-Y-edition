@@ -2,6 +2,7 @@
 """refine_ui_behavior.py - fill click-effect gaps: menu rows by path/press, inspector dialog dismissal."""
 from __future__ import annotations
 
+import os
 import json
 import sys
 import time
@@ -76,7 +77,7 @@ def add(actions, name, before, hit, after, note=None):
 
 def main():
     global s
-    B, _, Lo, La = cap.import_api(Path(r"C:\Users\Storme\Desktop\Projects\BibitesInfo\BibitesAPI"))
+    B, _, Lo, La = cap.import_api(Path(os.environ.get("BIBITES_API_HOME", str(Path.home() / "BibitesAPI"))))
     s = cap.WorldSession(build_args(__import__("argparse").Namespace()), B, Lo, La)
     extra = []
     try:

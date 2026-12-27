@@ -10,6 +10,7 @@ frames are identical at the end. One session; no simulation advances.
 """
 from __future__ import annotations
 
+import os
 import argparse
 import hashlib
 import json
@@ -51,7 +52,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--save", default=str(SAVE))
     ap.add_argument("--out-dir", default=str(OUTDIR))
-    ap.add_argument("--api-home", default=r"C:\Users\Storme\Desktop\Projects\BibitesInfo\BibitesAPI")
+    ap.add_argument("--api-home", default=os.environ.get("BIBITES_API_HOME", str(Path.home() / "BibitesAPI")))
     args = ap.parse_args()
     out = Path(args.out_dir).absolute()
     layers_dir = out / "layers"

@@ -3,6 +3,7 @@
 mod args;
 mod braincheck;
 mod engine;
+mod memory;
 // Parity capture emitter is wired to `run --capture` by the Lead; keep it
 // compiled and tested until then.
 #[allow(dead_code)]
@@ -15,6 +16,7 @@ mod parity;
 // compiled and tested until then.
 #[allow(dead_code)]
 mod report;
+mod windows;
 
 use std::process::ExitCode;
 
@@ -47,8 +49,18 @@ fn main() -> ExitCode {
 
 fn dispatch(command: Command) -> Result<(), String> {
     match command {
-        Command::Run(run) => engine::run(&run),
-        Command::Bench(bench) => engine::bench(&bench),
+        Command::Run(run) => {
+            if run.fast_math {
+                bibites_core::math::set_fast_math(true);
+            }
+            engine::run(&run)
+        }
+        Command::Bench(bench) => {
+            if bench.fast_math {
+                bibites_core::math::set_fast_math(true);
+            }
+            engine::bench(&bench)
+        }
         Command::Calibrate(calibrate) => engine::calibrate(&calibrate),
         Command::Info { input } => engine::info(&input),
         Command::Check { input } => engine::check(&input),

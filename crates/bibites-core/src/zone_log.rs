@@ -185,11 +185,11 @@ impl ZoneLog {
     #[must_use]
     pub fn at(&self, index: usize) -> ZoneDataPoint {
         let mut index = index;
-        for scale in 0..LAST {
-            if index < LAYOUT.data_size[scale] {
+        for (scale, &data_size) in LAYOUT.data_size.iter().enumerate().take(LAST) {
+            if index < data_size {
                 return self.point(scale, index);
             }
-            index -= LAYOUT.data_size[scale];
+            index -= data_size;
         }
         self.infinite.get(index).copied().unwrap_or_default()
     }

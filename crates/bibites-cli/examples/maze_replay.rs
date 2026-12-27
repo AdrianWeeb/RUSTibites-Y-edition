@@ -43,7 +43,13 @@ fn main() {
             let snapshot = world.capture_checkpoint_state().expect("capture");
             let bytes = snapshot.encode().expect("encode");
             std::fs::write(&out, &bytes).expect("write");
-            println!("tick {tick}: {} bibites, {} pellets; checkpoint of {} bytes written to {}", world.bibites.len(), world.pellets.len(), bytes.len(), out.display());
+            println!(
+                "tick {tick}: {} bibites, {} pellets; checkpoint of {} bytes written to {}",
+                world.bibites.len(),
+                world.pellets.len(),
+                bytes.len(),
+                out.display()
+            );
         }
         "play" => {
             let state = PathBuf::from(args.get(3).expect("state file"));
@@ -56,7 +62,11 @@ fn main() {
             let bytes = std::fs::read(&state).expect("read the checkpoint");
             let snapshot = bibites_core::sim::SimSnapshot::decode(&bytes).expect("decode");
             world.restore_checkpoint_state(&snapshot).expect("restore");
-            println!("restored: {} bibites, {} pellets", world.bibites.len(), world.pellets.len());
+            println!(
+                "restored: {} bibites, {} pellets",
+                world.bibites.len(),
+                world.pellets.len()
+            );
             let mut worst_bibite = 0.0f32;
             let mut worst_spin = 0.0f32;
             for step in 1..=ticks {
@@ -84,7 +94,9 @@ fn main() {
                     }
                     if d < 60.0 && record.n_held_targets > 0 {
                         for tag in &record.held_targets[..record.n_held_targets as usize] {
-                            let what = if let Some(pid) = bibites_core::body::pellet_id_from_tag(*tag) {
+                            let what = if let Some(pid) =
+                                bibites_core::body::pellet_id_from_tag(*tag)
+                            {
                                 world.pellets.get(pid).map_or("a pellet that is gone".to_owned(), |v| {
                                     format!("{:?} pellet amount {:.2} at ({:.1}, {:.1}) vel ({:.1}, {:.1})", v.material, v.amount, v.pos.x, v.pos.y, v.velocity.x, v.velocity.y)
                                 })
@@ -100,7 +112,9 @@ fn main() {
                     worst_spin = worst_spin.max(spin);
                 }
                 for id in world.pellets.ids() {
-                    if let (Some(view), Some(pose)) = (world.pellets.get(id), world.pellets.pose(id)) {
+                    if let (Some(view), Some(pose)) =
+                        (world.pellets.get(id), world.pellets.pose(id))
+                    {
                         let d = (view.pos - centre).length();
                         if (d < 40.0 && view.amount <= 5_000.0) || view.velocity.length() > 150.0 {
                             println!(
@@ -118,8 +132,12 @@ fn main() {
                     }
                 }
             }
-            println!("worst bibite speed {worst_bibite:.1} u/s, worst bibite spin {worst_spin:.1} rad/s");
+            println!(
+                "worst bibite speed {worst_bibite:.1} u/s, worst bibite spin {worst_spin:.1} rad/s"
+            );
         }
-        _ => eprintln!("usage: maze_replay snap <save.zip> <tick> <out.state> [seed] | play <save.zip> <in.state> <ticks> <x> <y> [seed]"),
+        _ => eprintln!(
+            "usage: maze_replay snap <save.zip> <tick> <out.state> [seed] | play <save.zip> <in.state> <ticks> <x> <y> [seed]"
+        ),
     }
 }

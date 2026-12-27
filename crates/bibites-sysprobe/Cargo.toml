@@ -1,0 +1,9 @@
+[package]
+name = "bibites-sysprobe"
+description = "Read-only OS probes for the viewer's diagnostics log: current CPU, core class (P/E) and clock"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]

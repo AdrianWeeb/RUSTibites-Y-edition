@@ -1,7 +1,6 @@
 //! Scenario and save `.zip` bundles.
 //!
-//! Spec: `docs/spec/04-formats-settings.md` sections 5 (save bundle), 6
-//! (scenario bundle), 8.2; `docs/INTERFACES.md` section 8.
+//! Reference: `Here/SaveSystem.cs` (save/scenario bundles); `docs/INTERFACES.md` section 8.
 //!
 //! * [`load_scenario_bundle`] reads `scenario.info` + settings + bundled
 //!   templates and builds a core [`ScenarioData`] (zones/zone-groups/spawn
@@ -276,7 +275,7 @@ fn read_entry_bytes(
     Ok(None)
 }
 
-fn entry_names(archive: &mut ZipArchive<std::fs::File>) -> Result<Vec<String>> {
+fn entry_names<R: Read + std::io::Seek>(archive: &mut ZipArchive<R>) -> Result<Vec<String>> {
     let mut names = Vec::with_capacity(archive.len());
     for index in 0..archive.len() {
         let entry = archive
@@ -287,7 +286,10 @@ fn entry_names(archive: &mut ZipArchive<std::fs::File>) -> Result<Vec<String>> {
     Ok(names)
 }
 
-fn read_entry(archive: &mut ZipArchive<std::fs::File>, index: usize) -> Result<Vec<u8>> {
+fn read_entry<R: Read + std::io::Seek>(
+    archive: &mut ZipArchive<R>,
+    index: usize,
+) -> Result<Vec<u8>> {
     let mut entry = archive
         .by_index(index)
         .map_err(|error| Error::invalid_data(format!("zip entry error: {error}")))?;
@@ -446,6 +448,7 @@ pub fn load_scenario_bundle(path: impl AsRef<Path>) -> Result<ScenarioBundle> {
         zone_groups: settings_file.zone_groups.clone(),
         bibite_spawns: settings_file.spawns.clone(),
         settings_changers: settings_file.changers.clone(),
+        challenge: settings_file.challenge.clone(),
         initial_pellets: Vec::new(),
         rad_towers: Vec::new(),
         phero_towers: Vec::new(),
@@ -534,6 +537,90 @@ pub fn write_scenario_bundle(bundle: &ScenarioBundle, path: impl AsRef<Path>) ->
 // Save bundles
 // ---------------------------------------------------------------------------
 
+/// The settings and scene migrations the game applies to saves older than `0.5` (`SaveSystem.LoadScene` and
+/// `SerializationHelper.DeserializeSettings`), which the port needs now that its floor is the game's `0.4`:
+/// * `< 0.5.0.6`: `plantGrowth` (read from `independents` or the root) is the `pelletGrowth`.
+/// * `< 0.5a4`: `scene.pelletSpawner` becomes zones: when it has more than one centre, a world-sized zone (`radiusRelative = 1`,
+///   `fertility = -1.5`) first, then one `Zone n` per centre with `radiusRelative = spawnRadius / SimulationSize` and its position
+///   `/ SimulationSize` (`ZoneSettings.DefaultZone`). The spawner is required: a save of that age without it is not loadable.
+///
+/// Returns whether the effective settings must be resolved again.
+fn migrate_before_0_5(
+    settings_file: &mut ScenarioSettingsFile,
+    settings_text: &str,
+    scene: &Value,
+    version: Version,
+) -> Result<bool> {
+    let mut changed = false;
+    if version < Version::new(0, 5, 0, 6, 0) {
+        let root: Value = serde_json::from_str(settings_text)
+            .map_err(|error| Error::invalid_data(format!("settings not JSON: {error}")))?;
+        let growth = root
+            .get("independents")
+            .unwrap_or(&root)
+            .get("plantGrowth")
+            .and_then(|setting| setting.get("Value"))
+            .and_then(|value| match value {
+                Value::Number(number) => number.as_f64().map(|number| number as f32),
+                Value::String(text) => text.parse::<f32>().ok(),
+                _ => None,
+            });
+        if let (Some(growth), Some(independents)) = (growth, settings_file.independents.as_mut()) {
+            independents.pellet_growth = growth;
+            changed = true;
+        }
+    }
+    if version < Version::new(0, 5, 0, 0, 4) {
+        let spawner = scene
+            .get("pelletSpawner")
+            .ok_or_else(|| Error::invalid_data("save before 0.5a4 has no pelletSpawner"))?;
+        let radius = spawner
+            .get("spawnRadius")
+            .and_then(Value::as_f64)
+            .ok_or_else(|| Error::invalid_data("pelletSpawner has no spawnRadius"))?
+            as f32;
+        let centers = spawner
+            .get("spawnCenters")
+            .and_then(Value::as_array)
+            .ok_or_else(|| Error::invalid_data("pelletSpawner has no spawnCenters"))?;
+        let size = settings_file
+            .independents
+            .as_ref()
+            .or(settings_file.recommended.as_ref())
+            .map_or(2000.0, |independents| independents.simulation_size);
+        let default_zone = || {
+            let mut zone = bibites_core::settings::ZoneSettings::game_defaults();
+            zone.radius_relative = 1.0;
+            zone.fertility = 1.0;
+            zone
+        };
+        let mut zones = Vec::new();
+        if centers.len() > 1 {
+            let mut global = default_zone();
+            global.radius_relative = 1.0;
+            global.fertility = -1.5;
+            zones.push(global);
+        }
+        for (index, center) in centers.iter().enumerate() {
+            let coordinate = |key: &str| {
+                center
+                    .get(key)
+                    .and_then(Value::as_f64)
+                    .map(|value| value as f32 / size)
+                    .ok_or_else(|| Error::invalid_data(format!("spawn centre has no {key}")))
+            };
+            let mut zone = default_zone();
+            zone.radius_relative = radius / size;
+            zone.pos_x = coordinate("x")?;
+            zone.pos_y = coordinate("y")?;
+            zone.name = format!("Zone {}", index + 1);
+            zones.push(zone);
+        }
+        settings_file.zones = zones;
+    }
+    Ok(changed)
+}
+
 /// Loads a save `.zip` into a plain [`SaveBundle`].
 pub fn load_save_bundle(path: impl AsRef<Path>) -> Result<SaveBundle> {
     let path = path.as_ref();
@@ -544,8 +631,8 @@ pub fn load_save_bundle(path: impl AsRef<Path>) -> Result<SaveBundle> {
         .ok_or_else(|| Error::invalid_data("save bundle has no settings section"))?;
     let settings_text = std::str::from_utf8(&settings_bytes)
         .map_err(|error| Error::invalid_data(format!("settings not UTF-8: {error}")))?;
-    let settings_file = parse_scenario_settings(settings_text)?;
-    let settings = resolve_effective_settings(
+    let mut settings_file = parse_scenario_settings(settings_text)?;
+    let mut settings = resolve_effective_settings(
         settings_file.scenario.clone(),
         settings_file.materials,
         settings_file.independents.clone(),
@@ -562,10 +649,15 @@ pub fn load_save_bundle(path: impl AsRef<Path>) -> Result<SaveBundle> {
         .and_then(Value::as_str)
         .ok_or_else(|| Error::invalid_data("scene has no version"))?;
     let version = Version::parse(version_text)?;
-    if version < Version::new(0, 5, 0, 0, 0) {
-        return Err(Error::unsupported(format!(
-            "save version {version} is older than the supported floor 0.5"
-        )));
+    crate::version::ensure_loadable(version)?;
+    if migrate_before_0_5(&mut settings_file, settings_text, &scene, version)? {
+        settings = resolve_effective_settings(
+            settings_file.scenario.clone(),
+            settings_file.materials,
+            settings_file.independents.clone(),
+            None,
+            settings_file.recommended.clone(),
+        );
     }
 
     let vars = read_entry_bytes(&mut archive, "vars.bb8scene")?
@@ -714,7 +806,9 @@ pub fn load_save_bundle(path: impl AsRef<Path>) -> Result<SaveBundle> {
 /// The zip is written to a file beside `path`, which takes `path`'s place when it is whole: a save that overwrites another (the quick save, an overwrite
 /// the player confirmed) keeps the old one when the new one cannot be finished (a full disk, a failure while it is written, a killed program).
 pub fn write_save_bundle(bundle: &SaveBundle, path: impl AsRef<Path>) -> Result<()> {
-    crate::write_replacing(path.as_ref(), |beside| write_save_bundle_in_place(bundle, beside))
+    crate::write_replacing(path.as_ref(), |beside| {
+        write_save_bundle_in_place(bundle, beside)
+    })
 }
 
 /// [`write_save_bundle`] straight into `path`.
@@ -841,6 +935,77 @@ fn has_a_null_position(bytes: &[u8]) -> bool {
     head.windows(NEEDLE.len()).any(|window| window == NEEDLE)
 }
 
+/// Living bibites plus eggs of a save, counted from its entries as the loader takes them (the entries it leaves out for a null position do not
+/// count). `None` when an entry cannot be read. Only the `dead` flag of each bibite is parsed, on several threads: a crowded save holds thousands
+/// of entries and the Load screen waits for the number.
+pub(crate) fn count_living_and_eggs(path: &Path) -> Option<u64> {
+    /// Entries worth a thread of their own.
+    const ENTRIES_PER_THREAD: usize = 64;
+    const MAX_THREADS: usize = 8;
+
+    let file = std::fs::read(path).ok()?;
+    let mut archive = ZipArchive::new(std::io::Cursor::new(file.as_slice())).ok()?;
+    let entries: Vec<(usize, bool)> = entry_names(&mut archive)
+        .ok()?
+        .iter()
+        .enumerate()
+        .filter_map(|(index, name)| {
+            let name = name.to_ascii_lowercase();
+            let egg = name.starts_with("eggs/");
+            (egg || name.starts_with("bibites/") || name.starts_with("bibytes/"))
+                .then_some((index, egg))
+        })
+        .collect();
+    let threads = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(MAX_THREADS)
+        .min(entries.len().div_ceil(ENTRIES_PER_THREAD))
+        .max(1);
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = entries
+            .chunks(entries.len().div_ceil(threads).max(1))
+            .map(|entries| {
+                let mut archive = archive.clone();
+                scope.spawn(move || {
+                    let mut count = 0;
+                    for (index, egg) in entries {
+                        let bytes = read_entry(&mut archive, *index).ok()?;
+                        count += u64::from(counts_as_living(&bytes, *egg)?);
+                    }
+                    Some(count)
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .map(|worker| worker.join().ok().flatten())
+            .sum()
+    })
+}
+
+/// Whether an entry of a save is an egg or a living bibite the loader takes; `None` when it is not a bibite's JSON.
+fn counts_as_living(bytes: &[u8], egg: bool) -> Option<bool> {
+    #[derive(serde::Deserialize)]
+    struct Entity {
+        #[serde(default)]
+        body: Body,
+    }
+    #[derive(Default, serde::Deserialize)]
+    struct Body {
+        #[serde(default)]
+        dead: bool,
+    }
+    if has_a_null_position(bytes) {
+        return Some(false);
+    }
+    if egg {
+        return Some(true);
+    }
+    let json = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(bytes);
+    let entity: Entity = serde_json::from_slice(json).ok()?;
+    Some(!entity.body.dead)
+}
+
 /// Whether the numbers a world needs of a loaded bibite are numbers (see the loader's loop).
 fn bibite_numbers_are_usable(save: &BibiteSave) -> bool {
     save.pos.x.is_finite()
@@ -927,7 +1092,8 @@ fn parse_bibite(value: &Value, version_text: &str, settings: &SimSettings) -> Re
         let size_ratio = loaded.genome.gene(Gene::SizeRatio);
         if size_ratio > 0.0 {
             // `BibiteBody.LoadState`: `growth.growth = d2Size / (SizeRatio * SizeRatio)`: the square and the quotient are one double expression, rounded once.
-            (f64::from(body.d2_size.unwrap_or(0.0)) / (f64::from(size_ratio) * f64::from(size_ratio))) as f32
+            (f64::from(body.d2_size.unwrap_or(0.0))
+                / (f64::from(size_ratio) * f64::from(size_ratio))) as f32
         } else {
             0.0
         }
@@ -1024,11 +1190,9 @@ fn parse_bibite(value: &Value, version_text: &str, settings: &SimSettings) -> Re
     ))
 }
 
-fn parse_egg(
-    value: &Value,
-    version_text: &str,
-    settings: &SimSettings,
-) -> Result<(EggSave, Extra, (Option<i32>, Option<i32>), i32)> {
+type ParsedEgg = (EggSave, Extra, (Option<i32>, Option<i32>), i32);
+
+fn parse_egg(value: &Value, version_text: &str, settings: &SimSettings) -> Result<ParsedEgg> {
     let value = with_version(value, version_text)?;
     let file: Bb8File = serde_json::from_value(value.clone())
         .map_err(|error| Error::invalid_data(format!("invalid egg JSON: {error}")))?;

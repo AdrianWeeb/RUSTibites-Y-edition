@@ -11,7 +11,10 @@ use bibites_core::world::{ScenarioData, World};
 #[ignore]
 fn oyster_probe() {
     let path = std::env::var("RUSTIBITES_PROBE_TEMPLATE").expect("RUSTIBITES_PROBE_TEMPLATE");
-    let seconds: u64 = std::env::var("RUSTIBITES_PROBE_SECONDS").ok().and_then(|v| v.parse().ok()).unwrap_or(120);
+    let seconds: u64 = std::env::var("RUSTIBITES_PROBE_SECONDS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(120);
     let vitals = match std::env::var("RUSTIBITES_PROBE_VITALS").as_deref() {
         Ok("adult") => SpawnVitals::Adult,
         Ok("egg") => SpawnVitals::FromEgg,
@@ -21,10 +24,18 @@ fn oyster_probe() {
     let mut settings = SimSettings::game_defaults();
     settings.independents.virgin_spawn_rate = 0.0;
     let mut world = World::new(settings, ScenarioData::empty(), 7).expect("world");
-    for index in 0..(if std::env::var("RUSTIBITES_PROBE_REFILL").is_ok() { 0 } else { 400 }) {
+    for index in 0..(if std::env::var("RUSTIBITES_PROBE_REFILL").is_ok() {
+        0
+    } else {
+        400
+    }) {
         let a = index as f32 * 2.399;
         let r = 4.0 + 2.2 * (index as f32).sqrt();
-        world.spawn_pellet(PelletSpawn::new(MaterialKind::Plant, 20.0, Vec2::new(r * a.cos(), r * a.sin())));
+        world.spawn_pellet(PelletSpawn::new(
+            MaterialKind::Plant,
+            20.0,
+            Vec2::new(r * a.cos(), r * a.sin()),
+        ));
     }
     let spawn = BibiteSpawn {
         pos: Vec2::ZERO,
@@ -41,8 +52,17 @@ fn oyster_probe() {
     let id = world.bibites.spawn(spawn).expect("spawn");
     world.register_bibite(id);
     let tps = world.settings.sim_tps.max(1) as u64;
-    let step_ticks = ((std::env::var("RUSTIBITES_PROBE_STEP").ok().and_then(|v| v.parse::<f32>().ok()).unwrap_or(5.0) * tps as f32).round() as u64).max(1);
-    let refill_until: f32 = std::env::var("RUSTIBITES_PROBE_REFILL_UNTIL").ok().and_then(|v| v.parse().ok()).unwrap_or(1e9);
+    let step_ticks = ((std::env::var("RUSTIBITES_PROBE_STEP")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+        .unwrap_or(5.0)
+        * tps as f32)
+        .round() as u64)
+        .max(1);
+    let refill_until: f32 = std::env::var("RUSTIBITES_PROBE_REFILL_UNTIL")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1e9);
     let refill = std::env::var("RUSTIBITES_PROBE_REFILL").is_ok();
     let mut follow: Option<(bibites_core::ids::BibiteId, u64)> = None;
     for tick in 0..seconds * tps {
@@ -60,12 +80,22 @@ fn oyster_probe() {
                     record.body.health.max_amount,
                     record.egg_layer.n_laid,
                     record.egg_layer.progress,
-                    record.brain.output_value(bibites_core::brain::Output::Want2Grow),
+                    record
+                        .brain
+                        .output_value(bibites_core::brain::Output::Want2Grow),
                     world.bibites.len(),
-                    record.pos.x, record.pos.y, record.vel.x, record.vel.y, record.rot,
+                    record.pos.x,
+                    record.pos.y,
+                    record.vel.x,
+                    record.vel.y,
+                    record.rot,
                 );
             } else {
-                eprintln!("t={:>4}s the bibite is gone; bibites={}", tick / tps, world.bibites.len());
+                eprintln!(
+                    "t={:>4}s the bibite is gone; bibites={}",
+                    tick / tps,
+                    world.bibites.len()
+                );
             }
         }
         if tick % tps == 0 {
@@ -77,12 +107,25 @@ fn oyster_probe() {
                     neg += 1;
                     if record.body.health.amount < min_health {
                         min_health = record.body.health.amount;
-                        worst = Some((bid, record.egg_layer.n_laid, record.body.energy.amount, record.egg_layer.energy_consumption, record.growth.growth, record.body.geometry.d2_size));
+                        worst = Some((
+                            bid,
+                            record.egg_layer.n_laid,
+                            record.body.energy.amount,
+                            record.egg_layer.energy_consumption,
+                            record.growth.growth,
+                            record.body.geometry.d2_size,
+                        ));
                     }
                 }
             }
             if neg > 0 {
-                eprintln!("NEG t={}s count={} min_health={:.4} worst(laid,energy,E/s,growth,d2)={:?}", tick / tps, neg, min_health, worst.map(|w| (w.1, w.2, w.3, w.4, w.5)));
+                eprintln!(
+                    "NEG t={}s count={} min_health={:.4} worst(laid,energy,E/s,growth,d2)={:?}",
+                    tick / tps,
+                    neg,
+                    min_health,
+                    worst.map(|w| (w.1, w.2, w.3, w.4, w.5))
+                );
             }
         }
         if follow.is_none() {
@@ -98,8 +141,18 @@ fn oyster_probe() {
                 match world.bibites.get(bid) {
                     Some(r) => eprintln!(
                         "F tick {} health={:.5} energy={:.5} dead={} born={} ready={} growth={:.4} mature={} womb={:.3} laid={} E/s={:.4} dying={}",
-                        tick - from, r.body.health.amount, r.body.energy.amount, r.body.dead, r.born, r.is_ready, r.growth.growth, r.growth.mature,
-                        r.egg_layer.progress, r.egg_layer.n_laid, r.egg_layer.energy_consumption, r.body.dying
+                        tick - from,
+                        r.body.health.amount,
+                        r.body.energy.amount,
+                        r.body.dead,
+                        r.born,
+                        r.is_ready,
+                        r.growth.growth,
+                        r.growth.mature,
+                        r.egg_layer.progress,
+                        r.egg_layer.n_laid,
+                        r.egg_layer.energy_consumption,
+                        r.body.dying
                     ),
                     None => eprintln!("F tick {} gone", tick - from),
                 }
@@ -121,7 +174,10 @@ fn oyster_probe() {
 #[ignore]
 fn oyster_phase_probe() {
     let path = std::env::var("RUSTIBITES_PROBE_TEMPLATE").expect("RUSTIBITES_PROBE_TEMPLATE");
-    let seconds: u64 = std::env::var("RUSTIBITES_PROBE_SECONDS").ok().and_then(|v| v.parse().ok()).unwrap_or(60);
+    let seconds: u64 = std::env::var("RUSTIBITES_PROBE_SECONDS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(60);
     let loaded = bibites_io::load_template(&path).expect("load template");
     let mut settings = SimSettings::game_defaults();
     settings.independents.virgin_spawn_rate = 0.0;
@@ -193,8 +249,12 @@ fn oyster_tick_probe() {
             record.body.energy.amount,
             record.body.energy.max_amount,
             record.body.energy_ratio(),
-            record.brain.input_value(bibites_core::brain::Input::EnergyRatio),
-            record.brain.output_value(bibites_core::brain::Output::Want2Grow),
+            record
+                .brain
+                .input_value(bibites_core::brain::Input::EnergyRatio),
+            record
+                .brain
+                .output_value(bibites_core::brain::Output::Want2Grow),
             record.growth.update_period,
             record.throttle.brain_counter,
         );
@@ -207,9 +267,14 @@ fn oyster_tick_probe() {
 #[ignore]
 fn pellet_overlap_probe() {
     let path = std::env::var("RUSTIBITES_PROBE_TEMPLATE").expect("RUSTIBITES_PROBE_TEMPLATE");
-    let amount: f32 = std::env::var("RUSTIBITES_PROBE_PELLET").ok().and_then(|v| v.parse().ok()).unwrap_or(200.0);
+    let amount: f32 = std::env::var("RUSTIBITES_PROBE_PELLET")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(200.0);
     let mut loaded = bibites_io::load_template(&path).expect("load template");
-    loaded.genome.set_gene(bibites_core::genome::Gene::SizeRatio, 1.0);
+    loaded
+        .genome
+        .set_gene(bibites_core::genome::Gene::SizeRatio, 1.0);
     let mut settings = SimSettings::game_defaults();
     settings.independents.virgin_spawn_rate = 0.0;
     let mut world = World::new(settings, ScenarioData::empty(), 7).expect("world");
@@ -236,7 +301,16 @@ fn pellet_overlap_probe() {
             let r = world.bibites.get(id).unwrap();
             eprintln!(
                 "PP t={:.2} pos=({:.3},{:.3}) vel=({:.3},{:.3}) speed={:.3} energy={:.2} d2={:.3} pellets={} held={}",
-                tick as f32 / tps as f32, r.pos.x, r.pos.y, r.vel.x, r.vel.y, r.vel.length(), r.body.energy.amount, r.body.geometry.d2_size, world.pellets.counts().plant_count, r.n_held_targets
+                tick as f32 / tps as f32,
+                r.pos.x,
+                r.pos.y,
+                r.vel.x,
+                r.vel.y,
+                r.vel.length(),
+                r.body.energy.amount,
+                r.body.geometry.d2_size,
+                world.pellets.counts().plant_count,
+                r.n_held_targets
             );
         }
         let r = world.bibites.get_mut(id).unwrap();

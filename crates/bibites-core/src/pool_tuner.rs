@@ -37,8 +37,14 @@
 //!   cores from everything else on the machine, the renderer included), inline takes back when it is within 5 % of the pool's, and between
 //!   levels of the pool a more eager one has to be 4 % better while a less eager one only has to be no worse (so a near tie goes to the
 //!   level that asks less of the machine, and no chain of switches can lead round to where it began).
-//! - **The world changes**: when its size has moved by 41 % since the measurements, they are taken again (the incumbent keeps running
-//!   until a probe says otherwise).
+//! - **The world changes**: when its size, or the incumbent's mean tick time (a slow average of it, over a burst of load from another
+//!   program), has moved by 41 % since the measurements, they are taken again (the incumbent keeps running until a probe says otherwise),
+//!   and the times of the ways measured for the old world are forgotten. A world that grew only makes the more parallel ways likelier to
+//!   win, and one that shrank the less parallel ones: only those start over, the others keep their wait (a world twice as big does not
+//!   make inline, which lost at half the size, any likelier to win, and every look at it is a run of the dearest ticks of the game, a
+//!   stutter). Ticks that got dearer at the same size say nothing of the side: the same bibites packed into bigger piles of contacts
+//!   (SPEC-042: the solver's islands grow from a few hundred bodies to fifteen hundred while the count barely moves) put more of the tick
+//!   into the islands one worker steps alone, so every way starts over.
 //!
 //! The tuner is a plain state machine without a clock: [`PoolTuner::choose`] says how the next tick runs, the caller times it and tells
 //! [`PoolTuner::record`]. The tests drive it with simulated machines.
@@ -204,6 +210,10 @@ pub struct PoolSwitch {
     pub to_ns: f64,
 }
 
+/// The most a probe may cost beyond what the incumbent would have taken for the same ticks, in nanoseconds: a way that is several times slower
+/// than the incumbent (but not ten times, and in its warm-up, where the soft abort does not look) used to run up to its whole block and stall the
+/// game for a second or more; past this the probe ends with what it measured so far.
+const PROBE_BUDGET_NANOS: f64 = 2.0 * BLOCK_NANOS;
 /// Ticks after a switch of way that are not measured (cold caches, sleeping workers).
 const WARM_UP_TICKS: u32 = 3;
 /// Fewest ticks of a block (a steady mean, a probe).
@@ -246,6 +256,9 @@ const SIZE_STEP: f64 = 1.41;
 const FLOOR_DIVISOR: usize = 4;
 /// Weight of a new tick in the moving average of the incumbent's mean.
 const EWMA_WEIGHT: f64 = 0.05;
+/// Weight of a new tick in the slow moving average that says the incumbent's ticks got dearer or cheaper (about the last 500 ticks: a burst of load
+/// from another program, a few dozen ticks long, moves it little; a world whose piles of contacts grow over minutes moves it all the way).
+const DRIFT_WEIGHT: f64 = 1.0 / 512.0;
 /// One tick counts for at most this many times the mean (a heavy tick is real, up to a point: the cadence of the bibites' brains and senses).
 const SPIKE_FACTOR: f64 = 4.0;
 /// Ticks of the incumbent between a win and the second look at the way that won.
@@ -264,6 +277,8 @@ struct Probe {
     sum: f64,
     /// Ticks so bad (see [`HARD_ABORT_FACTOR`]) that they were left out; a second one ends the probe.
     spikes: u32,
+    /// Every tick of the probe but the hiccups, warm-up ones included, summed, in nanoseconds (see [`PROBE_BUDGET_NANOS`]).
+    spent: f64,
 }
 
 /// Chooses, by timing the ticks of a world, how each one runs (see the module's documentation).
@@ -288,8 +303,14 @@ pub struct PoolTuner {
     /// The way that won its last probe and has to win another one (see the module's documentation).
     tentative: Option<usize>,
     probe: Option<Probe>,
+    /// Whether no probe may start (see [`PoolTuner::hold_probes`]); one that is running goes on.
+    hold: bool,
     /// The size metric the measurements are for (0: none yet).
     measured_size: usize,
+    /// The incumbent's mean tick time the measurements are for (`None`: not measured yet since they began), in nanoseconds.
+    measured_mean: Option<f64>,
+    /// A slow moving average of the incumbent's ticks (see [`DRIFT_WEIGHT`]), compared with `measured_mean`.
+    drift: Option<f64>,
     ticks: u64,
     stats: PoolTunerStats,
     switches: Vec<PoolSwitch>,
@@ -312,7 +333,10 @@ impl PoolTuner {
             backoff: [MIN_PERIOD; ARMS],
             tentative: None,
             probe: None,
+            hold: false,
             measured_size: 0,
+            measured_mean: None,
+            drift: None,
             ticks: 0,
             stats: PoolTunerStats::default(),
             switches: Vec::new(),
@@ -332,6 +356,13 @@ impl PoolTuner {
             stats.arm_ns[self.incumbent] = Some(mean);
         }
         stats
+    }
+
+    /// Whether the next tick may not start a probe (SPEC-044): a probe of another way costs up to twice what the incumbent's tick does, and the
+    /// caller says when that tick would land on a frame that is already long. A probe that has begun is not stopped (it would be measured
+    /// short), and the measurements go on with the incumbent; the probe is only put off to a tick that may take it.
+    pub fn hold_probes(&mut self, hold: bool) {
+        self.hold = hold;
     }
 
     /// The way the world runs between probes.
@@ -362,23 +393,50 @@ impl PoolTuner {
     }
 
     /// Starts measuring for a world of this size (the incumbent stays). The ways next to the incumbent are looked at as soon as it is measured,
-    /// the farther ones a little later each (every look is a block of ticks).
-    fn begin_measuring(&mut self, metric: usize) {
+    /// the farther ones a little later each (every look is a block of ticks). `change` is how the world changed since the last measurements
+    /// (`None`: there were none): only the ways on the side it can favour start over, the others keep their wait.
+    fn begin_measuring(&mut self, metric: usize, change: Option<Change>) {
         self.measured_size = metric;
+        self.measured_mean = None;
+        self.drift = None;
         self.steady = None;
         self.first_count = 0;
         self.last_spike = false;
         self.tentative = None;
         for arm in 0..ARMS {
-            self.wait[arm] = FAR_WAIT * arm.abs_diff(self.incumbent).saturating_sub(1) as u32;
+            let favoured = match change {
+                None => true,
+                Some(Change::Bigger) => arm > self.incumbent,
+                Some(Change::Smaller) => arm < self.incumbent,
+                Some(Change::Cost) => true,
+            };
+            if favoured {
+                self.wait[arm] = FAR_WAIT * arm.abs_diff(self.incumbent).saturating_sub(1) as u32;
+                self.backoff[arm] = MIN_PERIOD;
+            }
+            if arm != self.incumbent {
+                self.stats.arm_ns[arm] = None;
+            }
         }
-        self.backoff = [MIN_PERIOD; ARMS];
     }
 
-    /// Whether the world has changed size enough for the measurements to be taken again.
-    fn size_changed(&self, metric: usize) -> bool {
+    /// How the world has changed since the measurements, if enough for them to be taken again: its size, or the incumbent's mean tick time.
+    fn change(&self, metric: usize) -> Option<Change> {
+        let moved = |now: f64, then: f64| now > then * SIZE_STEP || now * SIZE_STEP < then;
         let (now, then) = (metric as f64, self.measured_size as f64);
-        now > then * SIZE_STEP || now * SIZE_STEP < then
+        if moved(now, then) {
+            Some(if now > then {
+                Change::Bigger
+            } else {
+                Change::Smaller
+            })
+        } else if let (Some(now), Some(then)) = (self.drift, self.measured_mean)
+            && moved(now, then)
+        {
+            Some(Change::Cost)
+        } else {
+            None
+        }
     }
 
     /// Ticks of a probe block, from the incumbent's mean tick time.
@@ -427,13 +485,16 @@ impl PoolTuner {
         let metric = size.metric();
         if self.measured_size == 0 {
             self.incumbent = self.prior_arm(size);
-            self.begin_measuring(metric);
-        } else if self.probe.is_none() && self.size_changed(metric) {
-            self.begin_measuring(metric);
+            self.begin_measuring(metric, None);
+        } else if self.probe.is_none()
+            && let Some(change) = self.change(metric)
+        {
+            self.begin_measuring(metric, Some(change));
         }
         let arm = if let Some(probe) = self.probe {
             probe.arm
         } else if self.steady.is_some()
+            && !self.hold
             && let Some(due) = self.due_arm()
         {
             self.probe = Some(Probe {
@@ -488,13 +549,19 @@ impl PoolTuner {
                     self.last_spike = false;
                     let capped = nanos.min(SPIKE_FACTOR * mean);
                     self.steady = Some(mean + EWMA_WEIGHT * (capped - mean));
+                    if let Some(drift) = self.drift.as_mut() {
+                        *drift += DRIFT_WEIGHT * (capped - *drift);
+                    }
                 }
             }
             None => {
                 self.first[self.first_count as usize] = nanos;
                 self.first_count += 1;
                 if self.first_count >= MIN_BLOCK {
-                    self.steady = Some(robust_mean(&self.first));
+                    let mean = robust_mean(&self.first);
+                    self.steady = Some(mean);
+                    self.measured_mean.get_or_insert(mean);
+                    self.drift.get_or_insert(mean);
                 }
             }
         }
@@ -516,13 +583,27 @@ impl PoolTuner {
             }
             return;
         }
+        // What the probe cost beyond the incumbent, hiccups left out. In a world of heavy ticks the budget is a few of the incumbent's ticks
+        // (one cold warm-up tick must not end a probe).
+        probe.spent += nanos;
+        let ticks = self.in_arm.saturating_sub(probe.spikes).max(1);
+        let budget = PROBE_BUDGET_NANOS.max(f64::from(SOFT_ABORT_TICKS) * steady);
+        let over_budget = probe.spent - f64::from(ticks) * steady > budget;
         if self.in_arm <= WARM_UP_TICKS {
+            if over_budget {
+                // Slow enough in its warm-up alone to cost more than a whole block: it loses on what it showed.
+                let mean = probe.spent / f64::from(ticks);
+                self.finish_probe(mean, Abort::Soft);
+            }
             return;
         }
         probe.count += 1;
         probe.sum += nanos.min(SPIKE_FACTOR * steady);
         let mean = probe.sum / f64::from(probe.count);
-        if probe.count >= SOFT_ABORT_TICKS && mean > SOFT_ABORT_FACTOR * steady {
+        // Clearly worse after a few ticks, or worse at all once over its budget: it loses on what it showed.
+        if (probe.count >= SOFT_ABORT_TICKS || over_budget) && mean > SOFT_ABORT_FACTOR * steady
+            || over_budget && mean > steady
+        {
             self.finish_probe(mean, Abort::Soft);
         } else if probe.count >= self.probe_block() {
             self.finish_probe(mean, Abort::No);
@@ -565,6 +646,8 @@ impl PoolTuner {
             self.tentative = None;
             self.incumbent = challenger;
             self.steady = Some(challenger_mean);
+            self.measured_mean = Some(challenger_mean);
+            self.drift = Some(challenger_mean);
             self.last_spike = false;
             self.stats.switches += 1;
             if self.switches.len() >= SWITCH_LOG {
@@ -619,6 +702,17 @@ fn robust_mean(block: &[f64]) -> f64 {
         .filter(|&&tick| tick <= limit)
         .fold((0.0, 0.0), |(sum, count), &tick| (sum + tick, count + 1.0));
     sum / count
+}
+
+/// How a world changed since its measurements.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Change {
+    /// Bigger: a more parallel way may pay now.
+    Bigger,
+    /// Smaller: a less parallel way may pay now.
+    Smaller,
+    /// The same size, its ticks dearer or cheaper: any way may.
+    Cost,
 }
 
 /// How a probe ended.
@@ -789,18 +883,52 @@ mod tests {
     }
 
     #[test]
-    fn a_world_big_enough_for_the_pool_starts_at_the_level_a_calibration_found_and_a_small_one_inline() {
+    fn a_held_tuner_starts_no_probe_and_a_released_one_does() {
+        let mut tuner = PoolTuner::new(PRIOR);
+        let run = |tuner: &mut PoolTuner, ticks: u32, hold: bool| {
+            for _ in 0..ticks {
+                tuner.hold_probes(hold);
+                let choice = tuner.choose(size(2_000));
+                if choice.timed {
+                    tuner.record(if choice.arm == Arm::Inline {
+                        1_000_000
+                    } else {
+                        1_100_000
+                    });
+                }
+            }
+        };
+        run(&mut tuner, 600, true);
+        assert_eq!(tuner.stats().probes, 0, "a held tuner probes");
+        run(&mut tuner, 3_000, false);
+        assert!(tuner.stats().probes > 0, "a released tuner never probes");
+    }
+
+    #[test]
+    fn a_world_big_enough_for_the_pool_starts_at_the_level_a_calibration_found_and_a_small_one_inline()
+     {
         // The prior's level is where a world that has reached the prior's size starts; below the size it starts inline whatever the level.
         for level in 0..POOLED_LEVELS as u8 {
             let mut tuner = PoolTuner::new(Prior { level, ..PRIOR });
-            assert_eq!(tuner.choose(size(5_000)).arm, Arm::Pooled(level), "level {level}");
+            assert_eq!(
+                tuner.choose(size(5_000)).arm,
+                Arm::Pooled(level),
+                "level {level}"
+            );
             assert_eq!(tuner.incumbent(), Arm::Pooled(level));
             let mut small = PoolTuner::new(Prior { level, ..PRIOR });
-            assert_eq!(small.choose(size(500)).arm, Arm::Inline, "level {level}: below the prior's size");
+            assert_eq!(
+                small.choose(size(500)).arm,
+                Arm::Inline,
+                "level {level}: below the prior's size"
+            );
         }
         // A level past the last one is the last one (a stored number from a build with more levels).
         let mut tuner = PoolTuner::new(Prior { level: 9, ..PRIOR });
-        assert_eq!(tuner.choose(size(5_000)).arm, Arm::Pooled(POOLED_LEVELS as u8 - 1));
+        assert_eq!(
+            tuner.choose(size(5_000)).arm,
+            Arm::Pooled(POOLED_LEVELS as u8 - 1)
+        );
         // And it is only a start: a machine where another level is better moves there on its own.
         let mut tuner = PoolTuner::new(Prior { level: 3, ..PRIOR });
         let mut level_one = DESKTOP;
@@ -1197,6 +1325,117 @@ mod tests {
         assert_eq!(run.tuner.incumbent(), Arm::Inline);
     }
 
+    /// Runs the tuner for `ticks` ticks on `machine` for a world of `bibites` bibites whose ticks cost `weight_at(tick, arm)` times as much per
+    /// bibite in each way (the same bibites packed into bigger piles of contacts). Gives the tuner and the tick of every switch.
+    fn drive_weight(
+        machine: Machine,
+        bibites: usize,
+        ticks: u64,
+        weight_at: impl Fn(u64, Arm) -> f64,
+    ) -> (PoolTuner, Vec<u64>) {
+        let mut tuner = PoolTuner::new(PRIOR);
+        let mut rng = Noise(0xD1F7);
+        let mut switch_ticks = Vec::new();
+        for tick in 0..ticks {
+            let choice = tuner.choose(size(bibites));
+            let (fixed, per_bibite) = machine.costs[choice.arm.index()];
+            let cost = (fixed + per_bibite * weight_at(tick, choice.arm) * bibites as f64)
+                * (1.0 + 0.03 * (rng.unit() * 2.0 - 1.0));
+            if choice.timed {
+                tuner.record(cost as u64);
+            }
+            switch_ticks.extend(tuner.take_switches().iter().map(|switch| switch.tick));
+        }
+        (tuner, switch_ticks)
+    }
+
+    #[test]
+    fn a_world_whose_ticks_get_dearer_at_the_same_size_is_measured_again() {
+        // 2,000 bibites on the pool, settled for 20,000 ticks (inline lost so often that it waits the longest), then the bodies pack into big
+        // piles over 2,000 ticks: the pool's share of a tick triples (the big islands go to one worker each) and inline's grows by a third,
+        // so inline is the faster from about tick 20,900. The size never moves, so only the dearer ticks can say the measurements are old:
+        // inline takes over soon after it pays, not after the longest wait (8,192 ticks).
+        let packed = |tick: u64| (tick.saturating_sub(20_000) as f64 / 2_000.0).min(1.0);
+        let weight = |tick: u64, arm: Arm| {
+            if arm == Arm::Inline {
+                1.0 + 0.3 * packed(tick)
+            } else {
+                1.0 + 2.0 * packed(tick)
+            }
+        };
+        let (tuner, switches) = drive_weight(DESKTOP, 2_000, 34_000, weight);
+        assert_eq!(tuner.incumbent(), Arm::Inline);
+        let first = switches
+            .iter()
+            .copied()
+            .find(|&tick| tick > 20_000)
+            .unwrap_or(u64::MAX);
+        assert!(
+            first < 23_500,
+            "inline took over at tick {first} (it pays from about tick 20,900)"
+        );
+    }
+
+    /// Looks at inline (runs of inline ticks between pooled ones) on the reference machine for a world of `size_at(tick)` bibites.
+    fn inline_looks(ticks: u64, size_at: impl Fn(u64) -> usize) -> (PoolTuner, u32) {
+        let mut tuner = PoolTuner::new(PRIOR);
+        let mut rng = Noise(0x10_0C5);
+        let (mut looks, mut was_inline) = (0, false);
+        for tick in 0..ticks {
+            let bibites = size_at(tick);
+            let choice = tuner.choose(size(bibites));
+            let is_inline = choice.arm == Arm::Inline;
+            if is_inline && !was_inline {
+                looks += 1;
+            }
+            was_inline = is_inline;
+            let cost = DESKTOP.cost(choice.arm, bibites) * (1.0 + 0.03 * (rng.unit() * 2.0 - 1.0));
+            tuner.record(cost as u64);
+        }
+        (tuner, looks)
+    }
+
+    #[test]
+    fn a_world_that_grows_on_the_pool_does_not_look_at_inline_again_at_every_step() {
+        // 2,000 bibites growing to 8,000 on the reference machine: the pool wins at every size, and inline loses by more the bigger the world.
+        // The measurements are taken again at every step of size (four of them), but inline keeps the wait it earned: it is looked at no more
+        // often than in a world that stays at 2,000 (each look at it is a run of the dearest ticks of the game: a stutter).
+        let ticks = 30_000;
+        let (grows, grown) =
+            inline_looks(ticks, |tick| 2_000 + tick as usize * 6_000 / ticks as usize);
+        let (_, steady) = inline_looks(ticks, |_| 2_000);
+        assert!(grows.incumbent().is_pooled());
+        assert!(
+            grown <= steady,
+            "{grown} looks at inline growing, {steady} staying"
+        );
+    }
+
+    #[test]
+    fn the_times_of_the_ways_measured_for_an_old_world_are_forgotten() {
+        let mut tuner = PoolTuner::new(PRIOR);
+        for _ in 0..3_000 {
+            let choice = tuner.choose(size(2_000));
+            tuner.record(DESKTOP.cost(choice.arm, 2_000) as u64);
+        }
+        let stats = tuner.stats();
+        assert!(
+            stats.inline_ns().is_some(),
+            "inline was looked at: {stats:?}"
+        );
+        // The world doubles: only the incumbent's time is kept until the others are looked at again.
+        let _ = tuner.choose(size(4_000));
+        let stats = tuner.stats();
+        let incumbent = tuner.incumbent().index();
+        for arm in 0..ARMS {
+            assert_eq!(
+                stats.arm_ns[arm].is_some(),
+                arm == incumbent,
+                "{arm}: {stats:?}"
+            );
+        }
+    }
+
     #[test]
     fn the_first_guess_only_decides_where_it_starts() {
         // A machine on which the pool pays from 150 bibites (a workstation with a quick wake) and the prior says 1,200: the probe finds out.
@@ -1268,5 +1507,41 @@ mod tests {
                 timed: true
             }
         );
+    }
+    #[test]
+    fn a_probe_of_a_way_several_times_slower_ends_within_its_budget() {
+        // SPEC-041 etapa 3: the incumbent takes 50 ms a tick, inline 300 ms (six times: not bad enough for the hard abort, and the soft abort
+        // does not look at the warm-up). Without a budget a look at inline ran its three warm-up ticks and four more (seven ticks, 2.1 s of
+        // stall); with it, a look ends once it has cost 0.4 s more than the incumbent would have: two ticks.
+        let machine = Machine {
+            costs: [
+                (300_000_000.0, 0.0),
+                (50_000_000.0, 0.0),
+                (60_000_000.0, 0.0),
+                (70_000_000.0, 0.0),
+                (80_000_000.0, 0.0),
+            ],
+        };
+        let mut tuner = PoolTuner::new(PRIOR);
+        let (mut streak, mut longest, mut looks) = (0, 0, 0);
+        for _ in 0..5_000 {
+            let choice = tuner.choose(size(20_000));
+            if choice.arm == Arm::Inline {
+                streak += 1;
+                if streak == 1 {
+                    looks += 1;
+                }
+                longest = longest.max(streak);
+            } else {
+                streak = 0;
+            }
+            tuner.record(machine.cost(choice.arm, 20_000) as u64);
+        }
+        assert!(looks > 0, "inline was never looked at");
+        assert!(
+            longest <= 2,
+            "a look at inline ran {longest} ticks in a row"
+        );
+        assert_eq!(tuner.incumbent(), Arm::Pooled(0));
     }
 }

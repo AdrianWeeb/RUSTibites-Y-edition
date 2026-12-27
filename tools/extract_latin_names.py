@@ -23,7 +23,7 @@ from pathlib import Path
 
 import UnityPy
 
-data_dir = sys.argv[1] if len(sys.argv) > 1 else 'C:/Users/Storme/TheBibites/The Bibites_Data'
+data_dir = sys.argv[1] if len(sys.argv) > 1 else os.environ.get("BIBITES_DATA_DIR", "The Bibites_Data")
 out_path = Path(sys.argv[2] if len(sys.argv) > 2 else 'crates/bibites-core/src/latin_names.rs')
 
 # `PatronsImporter.patreonHistoryInfos` as written in the source: (name, total pledge, latinized).

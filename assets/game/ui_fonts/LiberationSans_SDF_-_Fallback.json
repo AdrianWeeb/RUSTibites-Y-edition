@@ -18,8 +18,7 @@
       "name": "LiberationSans SDF Atlas",
       "width": 1,
       "height": 1,
-      "format": "Alpha8",
-      "png_base64": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVQIHWNgAAIAAAUAAY27m/MAAAAASUVORK5CYII="
+      "format": "Alpha8"
     }
   ],
   "material": {

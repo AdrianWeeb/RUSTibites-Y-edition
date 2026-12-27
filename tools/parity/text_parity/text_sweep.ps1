@@ -1,7 +1,7 @@
 # usage: ui_sweep.ps1 <exe> <tag>   -> renders every menu_ui reference session, prints mean diff and text-ink ratio per session
 param([string]$Exe, [string]$Tag)
-$py = "C:\Users\Storme\.pyenv\pyenv-win\versions\3.11.0\python.exe"
-$black = "C:\Users\Storme\AppData\Local\Temp\claude\03cb0fd17c9cd590\8d2193bd-3754-4825-9996-dc16f1b3141d\scratchpad\black.png"
+$py = if ($env:PYTHON) { $env:PYTHON } else { "python" }
+$black = if ($env:BLACK_PNG) { $env:BLACK_PNG } else { Join-Path ([System.IO.Path]::GetTempPath()) "black.png" }
 $refdir = "Z:\RUSTibites\assets\game\reference\functional_ui_native\menu_ui"
 New-Item -ItemType Directory -Force "C:\Temp\sweep_$Tag" | Out-Null
 Set-Location Z:\RUSTibites

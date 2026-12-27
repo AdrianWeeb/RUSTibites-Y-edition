@@ -7,6 +7,7 @@ and record camera/entity metadata. Refs go under assets/game/reference/{camera,a
 """
 from __future__ import annotations
 
+import os
 import json
 import sys
 from pathlib import Path
@@ -35,7 +36,7 @@ def main():
     arm_dir = ROOT / "assets/game/reference/arms"
     cam_dir.mkdir(parents=True, exist_ok=True)
     arm_dir.mkdir(parents=True, exist_ok=True)
-    B, _, Lo, La = cap.import_api(Path(r"C:\Users\Storme\Desktop\Projects\BibitesInfo\BibitesAPI"))
+    B, _, Lo, La = cap.import_api(Path(os.environ.get("BIBITES_API_HOME", str(Path.home() / "BibitesAPI"))))
     s = cap.WorldSession(build_args(__import__("argparse").Namespace()), B, Lo, La)
     try:
         c = s.open()

@@ -10,6 +10,7 @@ plugin deployed/removed externally.
 """
 from __future__ import annotations
 
+import os
 import argparse
 import json
 import sys
@@ -43,7 +44,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--save", default=str(SAVE))
     ap.add_argument("--out", default=str(OUT))
-    ap.add_argument("--api-home", default=r"C:\Users\Storme\Desktop\Projects\BibitesInfo\BibitesAPI")
+    ap.add_argument("--api-home", default=os.environ.get("BIBITES_API_HOME", str(Path.home() / "BibitesAPI")))
     args = ap.parse_args()
     BridgeClient, BridgeError, LiveRuntime, Lab = cap.import_api(Path(args.api_home))
     session = cap.WorldSession(build_args(argparse.Namespace()), BridgeClient, LiveRuntime, Lab)

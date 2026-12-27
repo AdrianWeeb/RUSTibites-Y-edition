@@ -35,7 +35,7 @@ def find(o):
 
 
 find(session)
-GAME = 'C:/Users/Storme/TheBibites/The Bibites_Data'
+GAME = os.environ.get("BIBITES_DATA_DIR", "The Bibites_Data")
 
 
 def formats(go_id):

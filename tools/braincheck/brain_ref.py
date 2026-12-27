@@ -2,8 +2,7 @@
 """Independent Python reference interpreter for The Bibites brain.
 
 This is a SECOND implementation of `Brain::step`, written directly from
-`docs/spec/01-brain-genetics.md` (§2 activations, §3 scheduling, §4 senses,
-§6 execution) and the decompiled game (`NEATBrain.cs`). It is deliberately NOT
+the decompiled game (`Here/`, `NEATBrain.cs`). It is deliberately NOT
 a port of `crates/bibites-core/src/brain.rs`: it shares no code, so agreement
 between the two catches same-author/same-code bugs.
 

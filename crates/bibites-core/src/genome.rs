@@ -2,7 +2,7 @@
 //!
 //! This is a faithful port of `Here/SimulationScripts.BibiteScripts/BibiteGenes.cs`
 //! and `Here/SettingScripts/BibiteEditorSettings.cs`; every constant carries a
-//! source reference (see `docs/spec/01-brain-genetics.md` §7/§8).
+//! source reference in `Here/`.
 //!
 //! * [`crate::genome::Gene`] enumerates the 35 genes in the game's exact array order.
 //! * [`crate::genome::Genome`] is a plain `[f32; 35]` plus the derived formulas body/world need.
@@ -188,7 +188,7 @@ pub const ALL_GENES: [Gene; N_GENES] = {
 /// Static definition of one gene: editor range, default, display metadata.
 ///
 /// Values are ported from `Here/SettingScripts/BibiteEditorSettings.cs`
-/// (the `geneSettings` list) and `docs/spec/01-brain-genetics.md` §7.1.
+/// (the `geneSettings` list).
 #[derive(Clone, Copy, Debug)]
 pub struct GeneDef {
     /// JSON / enum name (`"LayTime"`, …).
@@ -218,8 +218,7 @@ impl GeneDef {
 
 /// The 35 gene definitions, indexed by [`crate::genome::Gene`] discriminant.
 ///
-/// Source: `Here/SettingScripts/BibiteEditorSettings.cs:11-572`; see
-/// `docs/spec/01-brain-genetics.md` §7.1 for the rendered table.
+/// Source: `Here/SettingScripts/BibiteEditorSettings.cs:11-572`.
 pub const GENE_DEFS: [GeneDef; N_GENES] = [
     GeneDef {
         name: "LayTime",
@@ -1150,40 +1149,68 @@ impl Genome {
             return (child, child_meta);
         }
 
-        // Rare easter-egg roll (game: Mutate(), BibiteGenes.cs:370-387).
-        if s.allow_easter_eggs() {
-            let period = s.easter_eggs_period().max(1) as f32;
-            if rng.f32() < 1.0 / period {
-                match rng.usize_below(4) {
-                    0 => child_meta.is_rad = true,
-                    1 => child_meta.is_rain = true,
-                    2 => child_meta.is_source = true,
-                    _ => child_meta.is_killer = true,
-                }
-            }
-        }
-
-        // `count` is drawn once; sigma is re-read every mutation because the
-        // mutation-sigma gene itself may mutate first (BibiteGenes.cs:388-407).
-        let lambda = child.gene(Gene::AverageMutationNumber)
-            + s.background_mutation_chance()
-            + factor.probability_increase;
-        let count = poisson(rng, f64::from(lambda.max(0.0)));
-        child.mutate_times(count as usize, rng, s, factor);
+        child.mutate_with_roll(&mut child_meta, None, rng, s, factor);
 
         (child, child_meta)
     }
 
+    /// `BibiteGenes.Mutate(n)` (`BibiteGenes.cs:472-496`), without the `preventMutations` early return (the callers check it):
+    /// the rare easter-egg roll first, then `count` mutations - a fixed `n` when given, otherwise
+    /// `Poisson(genes[9] + backgroundMutationChance + factor.probability_increase)` drawn once (the sigma is re-read every
+    /// mutation because the mutation-sigma gene itself may mutate first).
+    pub fn mutate_with_roll<S: GenomeSettings + ?Sized>(
+        &mut self,
+        meta: &mut GenomeMeta,
+        count: Option<usize>,
+        rng: &mut Rng,
+        s: &S,
+        factor: &MutationFactor,
+    ) {
+        if s.allow_easter_eggs() {
+            let period = s.easter_eggs_period().max(1) as f32;
+            if rng.f32() < 1.0 / period {
+                match rng.usize_below(4) {
+                    0 => meta.is_rad = true,
+                    1 => meta.is_rain = true,
+                    2 => meta.is_source = true,
+                    _ => meta.is_killer = true,
+                }
+            }
+        }
+        let count = count.unwrap_or_else(|| {
+            let lambda = self.gene(Gene::AverageMutationNumber)
+                + s.background_mutation_chance()
+                + factor.probability_increase;
+            poisson(rng, f64::from(lambda.max(0.0))) as usize
+        });
+        self.mutate_times(count, rng, s, factor);
+    }
+
     /// `BibiteGenes.OneMutation` `count` times (the game's `Mutate(n)`): a uniform gene moves by a drawn delta and is clamped to its range;
     /// the sigma is read again for each (the sigma gene itself may mutate first).
-    pub fn mutate_times<S: GenomeSettings + ?Sized>(&mut self, count: usize, rng: &mut Rng, s: &S, factor: &MutationFactor) {
+    pub fn mutate_times<S: GenomeSettings + ?Sized>(
+        &mut self,
+        count: usize,
+        rng: &mut Rng,
+        s: &S,
+        factor: &MutationFactor,
+    ) {
         for _ in 0..count {
             mutation_counters::add_gene_mutation(1);
             let index = rng.usize_below(N_GENES);
             let gene = ALL_GENES[index];
             let def = gene.def();
-            let sigma = self.gene(Gene::MutationAmountSigma) + s.background_mutation_variance() + factor.intensity_increase;
-            let delta = next_mutation_value(rng, self.genes[index], sigma, def.span(), def.purely_relative, s.relative_mutation_share());
+            let sigma = self.gene(Gene::MutationAmountSigma)
+                + s.background_mutation_variance()
+                + factor.intensity_increase;
+            let delta = next_mutation_value(
+                rng,
+                self.genes[index],
+                sigma,
+                def.span(),
+                def.purely_relative,
+                s.relative_mutation_share(),
+            );
             self.genes[index] = clamp(self.genes[index] + delta, def.min, def.max);
         }
     }

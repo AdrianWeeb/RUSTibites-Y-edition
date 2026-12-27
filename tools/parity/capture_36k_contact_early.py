@@ -2,6 +2,7 @@
 """capture_36k_contact_early.py - 1x early-window per-bibite contact samples (ticks 0-600)."""
 from __future__ import annotations
 
+import os
 import json
 import sys
 import time
@@ -28,7 +29,7 @@ def build_args(ns):
 
 def main():
     RAW.mkdir(parents=True, exist_ok=True)
-    B, _, Lo, La = cap.import_api(Path(r"C:\Users\Storme\Desktop\Projects\BibitesInfo\BibitesAPI"))
+    B, _, Lo, La = cap.import_api(Path(os.environ.get("BIBITES_API_HOME", str(Path.home() / "BibitesAPI"))))
     s = cap.WorldSession(build_args(__import__("argparse").Namespace()), B, Lo, La)
     rows = []
     try:

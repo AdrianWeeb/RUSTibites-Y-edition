@@ -6,15 +6,21 @@
 
 use std::time::Instant;
 
-use bibites_core::body::{BibiteSpawn, SpawnVitals};
+use bibites_core::body::{BibiteSpawn, CorpseSleepStats, SpawnVitals};
 use bibites_core::brain::Brain;
 use bibites_core::genome::{Genome, GenomeMeta};
 use bibites_core::math::Vec2;
+use bibites_core::pellet::MaterialKind;
 use bibites_core::settings::SimSettings;
 use bibites_core::world::{ScenarioData, TemplateSource, World};
 
-use crate::args::{BenchArgs, CalibrateArgs, RunArgs, StatsFormat};
-use crate::report::RunReport;
+use crate::args::{BenchArgs, BenchPreset, CalibrateArgs, CorpseShare, RunArgs, StatsFormat};
+use crate::report::{BenchDetail, RepeatSpread, RunReport, TickModes, TickTimes};
+use crate::windows::{
+    TickSample, TickSampler, attribute, largest_differences, summarize_windows, tps_variation_pct,
+    window_csv_header, window_csv_row,
+};
+use bibites_core::settings::{SettingBase, SettingsChanger, SplinePoint};
 
 /// Runs a world/scenario/genome and prints statistics.
 pub fn run(args: &RunArgs) -> Result<(), String> {
@@ -84,6 +90,7 @@ pub fn run(args: &RunArgs) -> Result<(), String> {
         );
     }
 
+    let start_counts = Counts::of(&prepared.world);
     let start = Instant::now();
     if let Some(capture_dir) = &args.capture {
         crate::capture::write_world_capture(
@@ -104,13 +111,17 @@ pub fn run(args: &RunArgs) -> Result<(), String> {
     let report = RunReport {
         label: prepared.label.clone(),
         ticks: args.ticks,
-        bibites_start: prepared.spawned,
+        bibites_start: start_counts.bibites,
         bibites_end: stats.counts.bibites as usize,
+        corpses_start: start_counts.corpses,
+        corpses_end: stats.counts.corpses as usize,
+        warmup_ticks: 0,
         wall_secs,
         sim_secs: args.ticks as f64 * f64::from(prepared.world.settings.fixed_dt()),
         threads: prepared.world.threads(),
-        peak_bytes: None,
+        peak_bytes: crate::memory::peak_bytes(),
         state_fingerprint: Some(state_fingerprint),
+        detail: None,
     };
 
     match args.stats {
@@ -168,14 +179,28 @@ pub fn run(args: &RunArgs) -> Result<(), String> {
 
 /// Runs the benchmark harness.
 pub fn bench(args: &BenchArgs) -> Result<(), String> {
-    let mut best: Option<RunReport> = None;
+    let mut reports: Vec<RunReport> = Vec::new();
     for repetition in 0..args.repeat {
-        let seed = 0x5255_5354_0000_0000 ^ u64::from(repetition);
+        // Every repetition runs the same world unless `--vary-seed`: the same work, so the spread is timing noise (SPEC-054 D4).
+        let seed = bench_seed(repetition, args.vary_seed);
         let prepared = match &args.scenario {
             Some(path) => prepare_zip(path, seed, None, None)?,
-            None => prepare_synthetic(args.bibites, seed)?,
+            None => prepare_synthetic_with(
+                SyntheticSpec {
+                    count: args.bibites,
+                    pellets: args.pellets,
+                    corpses: args.corpses,
+                    corpse_decay: args.corpse_decay,
+                    preset: args.preset,
+                },
+                seed,
+            )?,
         };
         let mut world = prepared.world;
+        // `--start-time`: a long game is a world whose clock, and with it every animator, is already hours along (SPEC-054 D7).
+        if let Some(hours) = args.start_hours {
+            world.set_simulated_time(hours * 3600.0);
+        }
         // Propagates the thread count to the sensing pool and brain-tick path.
         world.set_threads(args.threads);
         // `RUSTIBITES_GATES` picks how the tick uses the pool: `scaled` (what a world starts with: it times its own ticks inline
@@ -185,80 +210,331 @@ pub fn bench(args: &BenchArgs) -> Result<(), String> {
         // measuring: what a level costs on this machine), `always` (every stage on the pool from one item, whatever the work: the
         // reference for what that costs a small world, = `pooled:3`), `eager` (also the resting-pellet layer from one pellet),
         // `nosleep` (`scaled` with resting pellets kept in the physics step: the reference the sleeping layer is checked against).
+        // Any of them takes sizes by stage after a comma (`scaled,sensing=2000`, `fixed,sorts=max`; `max` = never on the pool) (SPEC-050).
         if let Ok(mode) = std::env::var("RUSTIBITES_GATES") {
             match bibites_core::sim::ParallelGates::from_mode(&mode) {
                 Some(gates) => world.set_parallel_gates(gates),
                 None => eprintln!(
-                    "warning: RUSTIBITES_GATES={mode} is not scaled, scaled:<percent>, fixed, pooled:<level>, always, eager, nosleep, exact or sleep:<pellets>: ignored"
+                    "warning: RUSTIBITES_GATES={mode} is not scaled, scaled:<percent>, fixed, pooled:<level>, always, eager, nosleep, exact or sleep:<pellets>, optionally followed by ,<stage>=<size|max> sizes: ignored"
                 ),
             }
         }
+        // `--warmup`: ticks the figures do not include (the first ticks run cold and settle the world; SPEC-054 D3).
+        for _ in 0..args.warmup {
+            world.tick();
+        }
+        let start_counts = Counts::of(&world);
         world.reset_phase_timings();
-        let start = Instant::now();
-        world.run(args.ticks);
-        let wall_secs = start.elapsed().as_secs_f64();
+        let corpses_before = world.corpse_bridge_stats();
+        // The bench times every tick from outside the world (SPEC-037 D2): `World::run` is this same loop.
+        let mut tick_nanos =
+            Vec::with_capacity(usize::try_from(args.ticks).unwrap_or(0).min(1 << 20));
+        // `--window`: the counters are read after each tick, outside its clock (SPEC-042).
+        let mut sampler = (args.window > 0).then(|| TickSampler::new(&world));
+        let mut samples: Vec<TickSample> = Vec::new();
+        for _ in 0..args.ticks {
+            let incumbent = TickSampler::incumbent(&world);
+            let started = Instant::now();
+            world.tick();
+            let nanos = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+            tick_nanos.push(nanos);
+            if let Some(sampler) = sampler.as_mut() {
+                samples.push(sampler.after_tick(&world, nanos, incumbent));
+            }
+        }
+        // The time inside the ticks, not the loop around them: the counters read between ticks do not count (SPEC-054 D1).
+        let wall_secs = wall_seconds(&tick_nanos);
         let state_fingerprint = bibites_core::sim::state_fingerprint(&world);
         let stats = world.sample_stats();
         let report = RunReport {
             label: format!("{} [rep {}]", prepared.label, repetition + 1),
             ticks: args.ticks,
-            bibites_start: prepared.spawned,
+            bibites_start: start_counts.bibites,
             bibites_end: stats.counts.bibites as usize,
+            corpses_start: start_counts.corpses,
+            corpses_end: stats.counts.corpses as usize,
+            warmup_ticks: args.warmup,
             wall_secs,
             sim_secs: args.ticks as f64 * f64::from(world.settings.fixed_dt()),
             threads: world.threads(),
-            peak_bytes: None,
+            peak_bytes: crate::memory::peak_bytes(),
             state_fingerprint: Some(state_fingerprint),
+            detail: Some(bench_detail(&world, &tick_nanos)),
         };
         if args.json {
             println!("{}", report.to_json());
         } else {
             println!("{}", report.summary());
-            print_phase_table(&world);
+            if let Some(times) = report.detail.as_ref().and_then(|detail| detail.tick_times) {
+                println!("{}", times.summary());
+            }
+            if let Some(modes) = report.detail.as_ref().and_then(|detail| detail.tick_modes) {
+                println!("{}", modes.summary());
+            }
+            if let Some(peak) = report.peak_bytes {
+                println!("peak memory of the process: {:.1} MB", peak as f64 / 1e6);
+            }
+            print_phase_table(&world, corpses_before);
         }
-        if best
-            .as_ref()
-            .is_none_or(|current| report.wall_secs < current.wall_secs)
-        {
-            best = Some(report);
+        if args.window > 0 {
+            report_windows(args, repetition, &samples)?;
+        }
+        reports.push(report);
+    }
+    if let Some(spread) = RepeatSpread::of(&reports) {
+        if args.json {
+            println!("{}", spread.to_json());
+        } else {
+            println!("{}", spread.summary());
         }
     }
-    if !args.json {
-        if let Some(best) = best {
-            println!("best: {}", best.summary());
-        }
+    // The same seed means the same world, so every repetition must end in the same state (SPEC-054 D4).
+    if !args.vary_seed && !same_fingerprints(&reports) {
+        eprintln!(
+            "DETERMINISM FAILURE: repetitions with the same seed ended in different states (see state_fingerprint of each)"
+        );
+    }
+    // The headline is the median repetition, never the fastest one (SPEC-054 D5).
+    if !args.json
+        && let Some(index) = RepeatSpread::median_index(&reports)
+        && reports.len() > 1
+    {
+        println!("median repetition: {}", reports[index].summary());
     }
     Ok(())
+}
+
+/// The seed of repetition `repetition` of a bench: the same for all of them unless `vary` (SPEC-054 D4).
+fn bench_seed(repetition: u32, vary: bool) -> u64 {
+    0x5255_5354_0000_0000 ^ if vary { u64::from(repetition) } else { 0 }
+}
+
+/// Seconds spent inside the ticks of `tick_nanos` (SPEC-054 D1).
+fn wall_seconds(tick_nanos: &[u64]) -> f64 {
+    tick_nanos
+        .iter()
+        .map(|&nanos| u128::from(nanos))
+        .sum::<u128>() as f64
+        / 1e9
+}
+
+/// Whether every report ended in the state of the first one.
+fn same_fingerprints(reports: &[RunReport]) -> bool {
+    reports
+        .windows(2)
+        .all(|pair| pair[0].state_fingerprint == pair[1].state_fingerprint)
+}
+
+/// The living bibites and the corpses of a world (corpses are bodies of `world.bibites` that are not bibites; SPEC-054 D2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Counts {
+    bibites: usize,
+    corpses: usize,
+}
+
+impl Counts {
+    /// Counted without `World::sample_stats`, which records a statistics sample in the world: reading the counts must not change it.
+    fn of(world: &World) -> Self {
+        let corpses = world
+            .bibites
+            .iter()
+            .filter(|(_, record)| record.body.dead)
+            .count();
+        Self {
+            bibites: world.bibites.len() - corpses,
+            corpses,
+        }
+    }
+}
+
+/// Prints the windows of one repetition (a line per window and the attribution), and appends them to `--window-csv`.
+fn report_windows(args: &BenchArgs, repetition: u32, samples: &[TickSample]) -> Result<(), String> {
+    use std::io::Write;
+    let per_window = usize::try_from(args.window).unwrap_or(usize::MAX);
+    let windows = summarize_windows(samples, per_window);
+    if let Some(path) = &args.window_csv {
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .map_err(|error| format!("could not open {}: {error}", path.display()))?;
+        if repetition == 0 && file.metadata().map_or(true, |meta| meta.len() == 0) {
+            writeln!(file, "rep,{}", window_csv_header())
+                .map_err(|error| format!("could not write {}: {error}", path.display()))?;
+        }
+        for window in &windows {
+            writeln!(file, "{},{}", repetition + 1, window_csv_row(window))
+                .map_err(|error| format!("could not write {}: {error}", path.display()))?;
+        }
+    }
+    let out = |line: String| {
+        // With `--json` stdout stays one JSON object per line, so the window log goes to stderr.
+        if args.json {
+            eprintln!("{line}");
+        } else {
+            println!("{line}");
+        }
+    };
+    out(format!(
+        "windows of {} ticks, repetition {}: window  tps  mean/p95/max ms  promoted slept woken per tick  inline/pool/probe ticks  island bodies, largest island, awake pellets, corpses",
+        args.window,
+        repetition + 1
+    ));
+    for window in &windows {
+        out(format!(
+            "  w{:<4} {:>7.1} tps  {:>7.2}/{:>7.2}/{:>7.2} ms  {:>7.1} {:>6.1} {:>6.1}  {}/{}/{}  {:>7.0} {:>6.0} {:>7.0} {:>7.0}",
+            window.index,
+            window.tps,
+            window.mean_ms,
+            window.p95_ms,
+            window.max_ms,
+            window.promoted,
+            window.slept,
+            window.woken,
+            window.inline_ticks,
+            window.pooled_ticks,
+            window.probe_ticks,
+            window.island_bodies,
+            window.largest_island,
+            window.awake,
+            window.corpses
+        ));
+    }
+    if let Some(cv) = tps_variation_pct(&windows) {
+        out(format!("tps variation between windows (CV): {cv:.1}%"));
+    }
+    let slow = windows
+        .iter()
+        .max_by(|a, b| a.mean_ms.total_cmp(&b.mean_ms));
+    let fast = windows
+        .iter()
+        .min_by(|a, b| a.mean_ms.total_cmp(&b.mean_ms));
+    if let (Some(slow), Some(fast)) = (slow, fast) {
+        out(format!(
+            "slowest window w{} ({:.1} tps, {:.2} ms/tick) vs fastest w{} ({:.1} tps, {:.2} ms/tick); where the slow one spends more (ms/tick):",
+            slow.index, slow.tps, slow.mean_ms, fast.index, fast.tps, fast.mean_ms
+        ));
+        for (name, extra) in largest_differences(slow, fast, 6) {
+            out(format!("    {name:<28} {extra:+.3}"));
+        }
+    }
+    let verdict = attribute(samples, &windows);
+    let show = |value: Option<f64>| value.map_or_else(|| "-".to_owned(), |v| format!("{v:+.2}"));
+    out(format!(
+        "attribution: corr(tick ms, promoted pellets) per tick {} / inside windows {} / between windows {}; probes {} ticks (mean {} ms vs {:.2} ms of the others); {} of the slowest {} ticks were probes",
+        show(verdict.tick_vs_promoted),
+        show(verdict.tick_vs_promoted_within),
+        show(verdict.window_vs_promoted),
+        verdict.probe_ticks,
+        verdict
+            .probe_mean_ms
+            .map_or_else(|| "-".to_owned(), |v| format!("{v:.2}")),
+        verdict.steady_mean_ms,
+        verdict.probes_in_slowest,
+        verdict.slowest
+    ));
+    Ok(())
+}
+
+/// What a repetition of the bench adds to its report: the end counts, the spread of `tick_nanos` and the mean of every phase and stage.
+fn bench_detail(world: &World, tick_nanos: &[u64]) -> BenchDetail {
+    use bibites_core::sim::{Phase, Stage};
+    let timings = world.phase_timings();
+    BenchDetail {
+        pellets_end: world.pellets.len(),
+        eggs_end: world.eggs.len(),
+        tick_times: TickTimes::from_nanos(tick_nanos),
+        tick_modes: TickModes::detect(tick_nanos),
+        phase_ms: Phase::ALL
+            .into_iter()
+            .map(|phase| (phase.name(), timings.mean_nanos(phase) / 1e6))
+            .collect(),
+        stage_ms: Stage::ALL
+            .into_iter()
+            .map(|stage| {
+                (
+                    format!("{}/{}", stage.phase().name(), stage.name()),
+                    timings.mean_stage_nanos(stage) / 1e6,
+                )
+            })
+            .collect(),
+    }
 }
 
 /// Calibrates the machine (see `bibites_core::calibration`): how many workers a tick should use, from what size of world the pool of workers pays, and at which
 /// level; prints the numbers it found and, with `--save` or `--out`, keeps them.
 pub fn calibrate(args: &CalibrateArgs) -> Result<(), String> {
     use bibites_core::calibration;
-    let threads = if args.threads == 0 { calibration::available_threads() } else { args.threads };
-    let config = if args.quick { calibration::Config::quick(threads) } else { calibration::Config::full(threads) };
+    let threads = if args.threads == 0 {
+        calibration::available_threads()
+    } else {
+        args.threads
+    };
+    let config = if args.quick {
+        calibration::Config::quick(threads)
+    } else {
+        calibration::Config::full(threads)
+    };
     let cancel = std::sync::atomic::AtomicBool::new(false);
-    println!("calibrating this machine for {threads} threads ({} test) ...", if args.quick { "quick" } else { "full" });
+    println!(
+        "calibrating this machine for {threads} threads ({} test) ...",
+        if args.quick { "quick" } else { "full" }
+    );
     let result = calibration::run(&config, &cancel, &mut |progress| {
-        eprintln!("[{}/{}] {}", progress.done + 1, progress.total, progress.what);
+        eprintln!(
+            "[{}/{}] {}",
+            progress.done + 1,
+            progress.total,
+            progress.what
+        );
     })
     .map_err(|stop| format!("the calibration did not finish: {stop:?}"))?;
-    println!("took {:.1} s; noise between blocks of the same way: {:.0} %{}", result.seconds, result.noise * 100.0, if result.noisy() { " (the machine was busy: run it again)" } else { "" });
+    println!(
+        "took {:.1} s; noise between blocks of the same way: {:.0} %{}",
+        result.seconds,
+        result.noise * 100.0,
+        if result.noisy() {
+            " (the machine was busy: run it again)"
+        } else {
+            ""
+        }
+    );
     if !result.worker_rows.is_empty() {
-        println!("\nworkers ({} bibites; the fastest level at each number of workers), ms per tick:", config.workers_bibites);
+        println!(
+            "\nworkers ({} bibites; the fastest level at each number of workers), ms per tick:",
+            config.workers_bibites
+        );
         for row in &result.worker_rows {
-            println!("  {:>3} workers: {:>8.3}  (level {})", row.workers, row.ns / 1e6, row.level);
+            println!(
+                "  {:>3} workers: {:>8.3}  (level {})",
+                row.workers,
+                row.ns / 1e6,
+                row.level
+            );
         }
     }
     if !result.rows.is_empty() {
         println!("\nsizes with {} workers, ms per tick:", result.workers);
-        println!("  {:>8} {:>8} {:>9} {:>9} {:>9} {:>9} {:>9}   best way", "bibites", "bodies", "inline", "level 0", "level 1", "level 2", "level 3");
+        println!(
+            "  {:>8} {:>8} {:>9} {:>9} {:>9} {:>9} {:>9}   best way",
+            "bibites", "bodies", "inline", "level 0", "level 1", "level 2", "level 3"
+        );
         for row in &result.rows {
             let (level, best) = row.best_pooled();
-            let way = if best < row.ns[0] { format!("level {level}, {:.2}x", row.ns[0] / best) } else { "inline".to_owned() };
+            let way = if best < row.ns[0] {
+                format!("level {level}, {:.2}x", row.ns[0] / best)
+            } else {
+                "inline".to_owned()
+            };
             println!(
                 "  {:>8} {:>8} {:>9.3} {:>9.3} {:>9.3} {:>9.3} {:>9.3}   {way}",
-                row.bibites, row.bodies, row.ns[0] / 1e6, row.ns[1] / 1e6, row.ns[2] / 1e6, row.ns[3] / 1e6, row.ns[4] / 1e6
+                row.bibites,
+                row.bodies,
+                row.ns[0] / 1e6,
+                row.ns[1] / 1e6,
+                row.ns[2] / 1e6,
+                row.ns[3] / 1e6,
+                row.ns[4] / 1e6
             );
         }
     }
@@ -269,13 +545,22 @@ pub fn calibrate(args: &CalibrateArgs) -> Result<(), String> {
     let text = result.to_text();
     let mut targets: Vec<std::path::PathBuf> = args.out.iter().cloned().collect();
     if args.save {
-        targets.push(bibites_io::storage::StoragePaths::default_local().root.join("calibration.txt"));
+        targets.push(
+            bibites_io::storage::StoragePaths::default_local()
+                .root
+                .join("calibration.txt"),
+        );
     }
     for path in targets {
-        if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent).map_err(|error| format!("could not create {}: {error}", parent.display()))?;
+        if let Some(parent) = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            std::fs::create_dir_all(parent)
+                .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
         }
-        std::fs::write(&path, &text).map_err(|error| format!("could not write {}: {error}", path.display()))?;
+        std::fs::write(&path, &text)
+            .map_err(|error| format!("could not write {}: {error}", path.display()))?;
         println!("saved: {}", path.display());
     }
     Ok(())
@@ -327,7 +612,11 @@ fn prepare_save(
         .map(std::path::Path::to_path_buf)
         .or_else(default_templates_dir)
     {
-        let rows: Vec<String> = world.bibite_spawns.iter().map(|row| row.path.clone()).collect();
+        let rows: Vec<String> = world
+            .bibite_spawns
+            .iter()
+            .map(|row| row.path.clone())
+            .collect();
         let templates = load_template_dir(&dir, &rows)?;
         if !templates.is_empty() {
             eprintln!(
@@ -381,7 +670,12 @@ fn prepare_scenario(
         .map(std::path::Path::to_path_buf)
         .or_else(default_templates_dir);
     if let Some(dir) = &external_templates_dir {
-        let rows: Vec<String> = bundle.scenario.bibite_spawns.iter().map(|row| row.path.clone()).collect();
+        let rows: Vec<String> = bundle
+            .scenario
+            .bibite_spawns
+            .iter()
+            .map(|row| row.path.clone())
+            .collect();
         let external = load_template_dir(dir, &rows)?;
         if !external.is_empty() {
             eprintln!(
@@ -445,7 +739,8 @@ fn wanted_template_files(
         .filter(|path| {
             path.file_name().is_some_and(|name| {
                 let name = name.to_string_lossy();
-                rows.iter().any(|row| World::template_name_matches(row, &name))
+                rows.iter()
+                    .any(|row| World::template_name_matches(row, &name))
             })
         })
         .collect()
@@ -499,20 +794,173 @@ fn load_template_dir(
 /// The world area scales with `sqrt(N)` so every population is benchmarked at
 /// the same density as the 2,000-bibite reference world (4,000 × 4,000 units);
 /// zone count scales with area, keeping pellet/zone density constant.
-fn prepare_synthetic(count: usize, seed: u64) -> Result<PreparedWorld, String> {
+#[cfg(test)]
+fn prepare_synthetic(
+    count: usize,
+    pellets: usize,
+    seed: u64,
+    preset: BenchPreset,
+) -> Result<PreparedWorld, String> {
+    prepare_synthetic_with(
+        SyntheticSpec {
+            count,
+            pellets,
+            corpses: CorpseShare::None,
+            corpse_decay: None,
+            preset,
+        },
+        seed,
+    )
+}
+
+/// What `bench` asks of the synthetic world.
+struct SyntheticSpec {
+    /// Total bibites, corpses included (the population is constant across `--corpses` values).
+    count: usize,
+    pellets: usize,
+    corpses: CorpseShare,
+    corpse_decay: Option<f32>,
+    preset: BenchPreset,
+}
+
+/// Builds the synthetic world of [`SyntheticSpec`] (SPEC-041: the first `corpses` bibites are killed through the game's own
+/// death path, so they become real corpses with their bodies, colliders and joints, before the first tick is timed).
+fn prepare_synthetic_with(spec: SyntheticSpec, seed: u64) -> Result<PreparedWorld, String> {
+    let SyntheticSpec {
+        count,
+        pellets,
+        corpses,
+        corpse_decay,
+        preset,
+    } = spec;
     let mut settings = SimSettings::game_defaults();
-    let scale = (count as f32 / 2_000.0).sqrt();
+    // `seasons` is a game's world: the game's size whatever the few bibites it holds.
+    let scale = if preset == BenchPreset::Seasons {
+        1.0
+    } else {
+        (count as f32 / 2_000.0).sqrt()
+    };
     settings.independents.simulation_size = (2_000.0 * scale).min(20_000.0);
-    let scenario = ScenarioData::with_default_zone_group();
+    if let Some(factor) = corpse_decay {
+        settings.scenario.corpse_decay_factor = factor;
+    }
+    let mut scenario = ScenarioData::with_default_zone_group();
+    match preset {
+        BenchPreset::Rich => scenario.zone_groups = vec![rich_zone_group()],
+        // No zone grows pellets: the thousands that lie there are the ones the long game left, and they rest.
+        BenchPreset::Seasons => scenario = ScenarioData::default(),
+        BenchPreset::Default => {}
+    }
     let mut world = World::new(settings, scenario, seed)
         .map_err(|error| format!("could not build world: {error}"))?;
     let _ = world.seed_scenario_world();
+    if preset == BenchPreset::Seasons {
+        world
+            .add_settings_changer(seasons_drag_animator())
+            .map_err(|error| format!("could not add the seasons animator: {error}"))?;
+    }
     let spawned = spawn_synthetic_bibites(&mut world, count)?;
+    spawn_synthetic_pellets(&mut world, pellets)?;
+    let dead = corpses.of(count);
+    if dead > 0 {
+        make_synthetic_corpses(&mut world, dead)?;
+    }
+    let kind = match preset {
+        BenchPreset::Default => "synthetic",
+        BenchPreset::Rich => "synthetic rich",
+        BenchPreset::Seasons => "synthetic seasons",
+    };
+    let mut label = format!("{kind} {count} bibites");
+    if pellets > 0 {
+        label.push_str(&format!(" + {pellets} pellets"));
+    }
+    if dead > 0 {
+        label.push_str(&format!(" ({dead} corpses)"));
+    }
     Ok(PreparedWorld {
         world,
         spawned,
-        label: format!("synthetic {count} bibites"),
+        label,
     })
+}
+
+/// Seconds of the ramp of [`seasons_drag_animator`].
+const SEASONS_RAMP_SECONDS: f32 = 1000.0;
+/// How much the ramp of [`seasons_drag_animator`] adds to the factor by its end (1 %).
+const SEASONS_RAMP_RISE: f32 = 0.01;
+
+/// The animator of `--preset seasons` (SPEC-054 D7): `dragCoefficient` × a ramp from 1 to 1.01 over 1,000 simulated seconds that
+/// starts over. The factor grows about 1e-6 every 0.1 s evaluation, far above one `f32` step of a drag of 5, so the stored value changes
+/// at every evaluation, at any simulated time: the case that made the resting-pellet layer wake every sleeper (SPEC-053).
+fn seasons_drag_animator() -> SettingsChanger {
+    SettingsChanger {
+        name: "seasons drag ramp".to_owned(),
+        settings_bases: vec![SettingBase {
+            key: "dragCoefficient".to_owned(),
+            base: SimSettings::game_defaults().scenario.drag_coefficient,
+        }],
+        points: vec![
+            SplinePoint::new(0.0, 1.0),
+            SplinePoint::new(SEASONS_RAMP_SECONDS, 1.0 + SEASONS_RAMP_RISE),
+        ],
+        repeat: true,
+        start: 0.0,
+    }
+}
+
+/// Kills the first `count` bibites (by id, so the choice is deterministic) with `World::kill_bibite` and resolves the deaths,
+/// which leaves them as corpses when the world has corpses enabled (the `BibiteBody.Die` path).
+fn make_synthetic_corpses(world: &mut World, count: usize) -> Result<(), String> {
+    let ids: Vec<_> = world.bibites.ids().take(count).collect();
+    for id in ids {
+        if !world.kill_bibite(id) {
+            return Err("could not kill a synthetic bibite".into());
+        }
+    }
+    world.step_death_resolution();
+    let corpses = world.sample_stats().counts.corpses as usize;
+    if corpses != count {
+        return Err(format!(
+            "asked for {count} corpses but the world has {corpses} (are corpses enabled?)"
+        ));
+    }
+    Ok(())
+}
+
+/// The zones of `--preset rich` (SPEC-037 D4): the default group's plant zones, scaled with the world and with more
+/// fertility and biomass, so the pellets are not eaten out in the ticks a bench measures.
+fn rich_zone_group() -> bibites_core::settings::ZoneGroupSettings {
+    let mut group = bibites_core::settings::ZoneGroupSettings::game_defaults();
+    group.scale_with_sim = true;
+    group.template.fertility *= RICH_ZONE_FACTOR;
+    group.template.biomass_density *= RICH_ZONE_FACTOR;
+    group.template.radius_relative *= RICH_ZONE_RADIUS_FACTOR;
+    group
+}
+
+/// How much more fertile and dense the zones of `--preset rich` are than the default group's. With the radius below, 2,000
+/// bibites end 3,000 ticks with more pellets than bibites (×4 left 98; measured in SPEC-037, stage 1).
+const RICH_ZONE_FACTOR: f32 = 10.0;
+/// How much wider the zones of `--preset rich` are than the default group's.
+const RICH_ZONE_RADIUS_FACTOR: f32 = 2.0;
+
+/// Amount in `u²` of each plant pellet of a dense synthetic world.
+const SYNTHETIC_PELLET_AMOUNT: f32 = 20.0;
+
+/// Adds `count` plant pellets at deterministic random positions inside the world bounds.
+fn spawn_synthetic_pellets(world: &mut World, count: usize) -> Result<(), String> {
+    let min = world.bounds.min();
+    let max = world.bounds.max();
+    for index in 0..count {
+        let mut rng = world
+            .rng
+            .fork(0x09E1_1E75 ^ (index as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let pos = Vec2::new(rng.f32_range(min.x, max.x), rng.f32_range(min.y, max.y));
+        world
+            .spawn_pellet_with_amount(MaterialKind::Plant, pos, SYNTHETIC_PELLET_AMOUNT)
+            .ok_or_else(|| format!("could not place synthetic pellet {index}"))?;
+    }
+    Ok(())
 }
 
 /// Builds a world containing a single bibite from a genome file.
@@ -867,8 +1315,41 @@ fn brains_structurally_equal(
     left.to_synapse_records() == right.to_synapse_records()
 }
 
+/// What the resting-corpse layer did since `before` (SPEC-059 D1): the counters are kept since the world was made, the figures of the
+/// bench are those of the measured ticks only. `asleep` is the number now.
+fn corpse_sleep_since(world: &World, before: CorpseSleepStats) -> CorpseSleepStats {
+    let now = world.corpse_bridge_stats();
+    CorpseSleepStats {
+        ticks: now.ticks - before.ticks,
+        skipped: now.skipped - before.skipped,
+        slept: now.slept - before.slept,
+        changed: now.changed - before.changed,
+        touched: now.touched - before.touched,
+        asleep: now.asleep,
+        positions: now.positions - before.positions,
+        build_visits: now.build_visits - before.build_visits,
+        after_visits: now.after_visits - before.after_visits,
+    }
+}
+
+/// The bench line of the resting-corpse layer, per tick on average.
+fn corpse_sleep_line(stats: &CorpseSleepStats) -> String {
+    let ticks = stats.ticks.max(1) as f64;
+    format!(
+        "resting corpses: {} asleep; per tick {:.1} skipped, {:.2} fell asleep, {:.2} woken by a change, {:.2} by a touch; bridge walk per tick: build {:.1}, write-back {:.1} of {:.1} bodies",
+        stats.asleep,
+        stats.skipped as f64 / ticks,
+        stats.slept as f64 / ticks,
+        stats.changed as f64 / ticks,
+        stats.touched as f64 / ticks,
+        stats.build_visits as f64 / ticks,
+        stats.after_visits as f64 / ticks,
+        stats.positions as f64 / ticks
+    )
+}
+
 /// Prints the per-phase simulation timing breakdown collected by `World`.
-fn print_phase_table(world: &World) {
+fn print_phase_table(world: &World, corpses_before: CorpseSleepStats) {
     let timings = world.phase_timings();
     println!("{:<18} {:>10} {:>8}", "phase", "ms/tick", "share");
     for phase in bibites_core::sim::Phase::ALL {
@@ -885,7 +1366,7 @@ fn print_phase_table(world: &World) {
             .filter(|stage| stage.phase() == phase)
         {
             println!(
-                "  {:<16} {:>10.3} {:>7.1}%  of {}",
+                "  {:<18} {:>10.3} {:>7.1}%  of {}",
                 stage.name(),
                 timings.mean_stage_nanos(stage) / 1e6,
                 timings.stage_nanos[stage as usize] as f64 / phase_nanos * 100.0,
@@ -909,6 +1390,37 @@ fn print_phase_table(world: &World) {
             sleep.slept as f64 / sleep.ticks as f64,
             sleep.overlapped as f64 / sleep.ticks as f64,
             sleep.woken as f64 / sleep.ticks as f64
+        );
+    }
+    let corpses = corpse_sleep_since(world, corpses_before);
+    if corpses.ticks > 0 && (corpses.asleep > 0 || corpses.slept > 0) {
+        println!("{}", corpse_sleep_line(&corpses));
+    }
+    let load = world.load_stats();
+    let ticks = timings.ticks.max(1) as f64;
+    println!("senses due per tick: {:.1}", load.sense_due as f64 / ticks);
+    if load.solver_ticks > 0 {
+        let passes = load.solver_ticks as f64;
+        println!(
+            "islands per solver pass: {:.1} holding {:.1} bodies; largest {:.1} bodies on average ({:.1}% of the held), {} at most",
+            load.islands as f64 / passes,
+            load.island_bodies as f64 / passes,
+            load.largest_island_bodies as f64 / passes,
+            load.largest_island_bodies as f64 / load.island_bodies.max(1) as f64 * 100.0,
+            load.largest_island
+        );
+    }
+    let order = load.order;
+    if order.ticks() > 0 {
+        let counted = order.ticks() as f64;
+        println!(
+            "x-order: {:.1}% repaired, {:.1}% carried through bodies entering or leaving ({:.1} swaps per carried tick); sorted from scratch {:.1}% (too few bodies kept), {:.1}% (budget spent); {:.1}% of the ticks on the pool",
+            order.repaired as f64 / counted * 100.0,
+            order.carried_changed as f64 / counted * 100.0,
+            order.swaps as f64 / (order.repaired + order.carried_changed).max(1) as f64,
+            order.scratch_changed as f64 / counted * 100.0,
+            order.scratch_budget as f64 / counted * 100.0,
+            order.pooled as f64 / counted * 100.0
         );
     }
     // Which of the bibites' pass-B turns ran on the worker pool (parallel ticks only).
@@ -974,21 +1486,48 @@ mod tests {
     #[test]
     fn only_the_template_files_a_spawn_row_can_name_are_loaded() {
         use std::path::PathBuf;
-        let files: Vec<PathBuf> = ["A.bb8template", "Basic bibite.bb8template", "Basic bibite 2.bb8template", "Z.bb8template"]
-            .iter()
-            .map(|name| PathBuf::from("T").join(name))
-            .collect();
+        let files: Vec<PathBuf> = [
+            "A.bb8template",
+            "Basic bibite.bb8template",
+            "Basic bibite 2.bb8template",
+            "Z.bb8template",
+        ]
+        .iter()
+        .map(|name| PathBuf::from("T").join(name))
+        .collect();
         let names = |wanted: Vec<PathBuf>| -> Vec<String> {
-            wanted.iter().map(|path| path.file_name().unwrap().to_string_lossy().into_owned()).collect()
+            wanted
+                .iter()
+                .map(|path| path.file_name().unwrap().to_string_lossy().into_owned())
+                .collect()
         };
-        assert_eq!(names(super::wanted_template_files(files.clone(), &[])), Vec::<String>::new());
-        assert_eq!(names(super::wanted_template_files(files.clone(), &[String::new()])), Vec::<String>::new());
         assert_eq!(
-            names(super::wanted_template_files(files.clone(), &["Basic bibite".to_owned()])),
+            names(super::wanted_template_files(files.clone(), &[])),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            names(super::wanted_template_files(
+                files.clone(),
+                &[String::new()]
+            )),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            names(super::wanted_template_files(
+                files.clone(),
+                &["Basic bibite".to_owned()]
+            )),
             vec!["Basic bibite.bb8template"]
         );
         assert_eq!(
-            names(super::wanted_template_files(files, &["C:\\x\\Z.bb8template".to_owned(), "A".to_owned(), "Q".to_owned()])),
+            names(super::wanted_template_files(
+                files,
+                &[
+                    "C:\\x\\Z.bb8template".to_owned(),
+                    "A".to_owned(),
+                    "Q".to_owned()
+                ]
+            )),
             vec!["A.bb8template", "Z.bb8template"]
         );
     }
@@ -1091,6 +1630,408 @@ mod tests {
         );
     }
 
+    /// SPEC-037 D4: the rich preset keeps pellets where the default one is eaten out, and the default preset is the world it was.
+    #[test]
+    fn rich_preset_keeps_pellets() {
+        let run = |preset| {
+            let mut prepared =
+                prepare_synthetic(500, 0, 0x5255_5354_0000_0000, preset).expect("world");
+            prepared.world.set_threads(1);
+            prepared.world.run(300);
+            (
+                prepared.world.pellets.len(),
+                prepared.world.bibites.len(),
+                prepared.label,
+            )
+        };
+        let (plain, plain_bibites, plain_label) = run(crate::args::BenchPreset::Default);
+        let (rich, rich_bibites, rich_label) = run(crate::args::BenchPreset::Rich);
+        assert_eq!(plain_label, "synthetic 500 bibites");
+        assert_eq!(rich_label, "synthetic rich 500 bibites");
+        assert_eq!((plain_bibites, rich_bibites), (500, 500));
+        // Measured: 26 and 252 pellets.
+        assert!(
+            rich >= 5 * plain.max(1),
+            "rich {rich} pellets, default {plain}"
+        );
+        assert!(
+            rich >= rich_bibites / 4,
+            "rich {rich} pellets for {rich_bibites} bibites"
+        );
+    }
+
+    /// SPEC-037 D2: timing every tick from the bench leaves the world as `World::run` leaves it.
+    #[test]
+    fn timed_ticks_match_world_run() {
+        let make = || {
+            prepare_synthetic(64, 0, 9, crate::args::BenchPreset::Rich)
+                .expect("world")
+                .world
+        };
+        let mut plain = make();
+        plain.set_threads(1);
+        plain.run(40);
+        let mut timed = make();
+        timed.set_threads(1);
+        let mut nanos = Vec::new();
+        for _ in 0..40 {
+            let started = Instant::now();
+            timed.tick();
+            nanos.push(started.elapsed().as_nanos() as u64);
+        }
+        assert_eq!(
+            bibites_core::sim::state_fingerprint(&plain),
+            bibites_core::sim::state_fingerprint(&timed)
+        );
+        let detail = bench_detail(&timed, &nanos);
+        assert!(
+            detail
+                .tick_times
+                .is_some_and(|times| times.max_ms >= times.p50_ms)
+        );
+        assert_eq!(detail.phase_ms.len(), bibites_core::sim::Phase::ALL.len());
+        assert!(
+            detail
+                .stage_ms
+                .iter()
+                .any(|(name, _)| name == "physics/solve")
+        );
+    }
+
+    /// SPEC-042 D3: sampling the counters after every tick (`bench --window`) leaves the world as `World::run` leaves it.
+    #[test]
+    fn window_sampling_does_not_change_the_world() {
+        let make = || {
+            let mut world = prepare_synthetic(64, 0, 11, crate::args::BenchPreset::Rich)
+                .expect("world")
+                .world;
+            world.set_threads(2);
+            world
+        };
+        let mut plain = make();
+        plain.run(60);
+        let mut sampled = make();
+        let mut sampler = TickSampler::new(&sampled);
+        let mut samples = Vec::new();
+        for _ in 0..60 {
+            let incumbent = TickSampler::incumbent(&sampled);
+            let started = Instant::now();
+            sampled.tick();
+            let nanos = started.elapsed().as_nanos() as u64;
+            samples.push(sampler.after_tick(&sampled, nanos, incumbent));
+        }
+        assert_eq!(
+            bibites_core::sim::state_fingerprint(&plain),
+            bibites_core::sim::state_fingerprint(&sampled)
+        );
+        // The per-tick deltas add up to what the world's own counters say.
+        let phases: u64 = samples
+            .iter()
+            .map(|tick| tick.phase.iter().sum::<u64>())
+            .sum();
+        assert_eq!(phases, sampled.phase_timings().nanos.iter().sum::<u64>());
+        let promoted: u64 = samples.iter().map(|tick| tick.promoted).sum();
+        assert_eq!(promoted, sampled.pellet_sleep_stats().promoted);
+        let windows = summarize_windows(&samples, 20);
+        assert_eq!(windows.len(), 3);
+    }
+
+    /// SPEC-041: `--corpses` leaves the asked share of the population dead through the normal death path, keeps the total, is
+    /// deterministic, and `0` corpses is the world it was.
+    /// SPEC-059 T1: the bench counters report the corpses at rest as asleep after the warm-up, and none when corpses are off.
+    #[test]
+    fn resting_corpses_show_in_the_bench_counters() {
+        let resting = |corpses_enabled: bool| {
+            let mut prepared = prepare_synthetic_with(
+                SyntheticSpec {
+                    count: 40,
+                    pellets: 0,
+                    corpses: CorpseShare::None,
+                    corpse_decay: None,
+                    // (No zone grows pellets in this preset: none lands on a corpse.)
+                    preset: BenchPreset::Seasons,
+                },
+                5,
+            )
+            .expect("world");
+            let world = &mut prepared.world;
+            world.settings.scenario.corpses_enabled = corpses_enabled;
+            world.settings.scenario.corpse_decay_factor = 0.01;
+            let ids: Vec<_> = world.bibites.ids().collect();
+            for id in ids {
+                assert!(world.kill_bibite(id));
+            }
+            world.step_death_resolution();
+            // Apart from each other and still: boxes that overlap never sleep both, and a sliding corpse takes long to come to rest.
+            let ids: Vec<_> = world.bibites.ids().collect();
+            for (index, id) in ids.into_iter().enumerate() {
+                let record = world.bibites.get_mut(id).expect("a corpse");
+                record.pos = Vec2::new(
+                    (index % 8) as f32 * 100.0 - 350.0,
+                    (index / 8) as f32 * 100.0 - 200.0,
+                );
+                record.vel = Vec2::ZERO;
+                record.ang_vel = 0.0;
+                record.rot = 0.0;
+            }
+            world.run(20);
+            let before = world.corpse_bridge_stats();
+            world.run(50);
+            (corpse_sleep_since(world, before), prepared)
+        };
+        let (on, _) = resting(true);
+        assert_eq!(on.asleep, 40, "{on:?}");
+        assert_eq!(on.ticks, 50);
+        assert_eq!(on.skipped, 40 * 50);
+        assert_eq!(on.positions, 40 * 50);
+        assert!(
+            corpse_sleep_line(&on).starts_with("resting corpses: 40 asleep; per tick 40.0 skipped")
+        );
+        let (off, _) = resting(false);
+        assert_eq!(
+            (off.asleep, off.skipped, off.positions),
+            (0, 0, 0),
+            "{off:?}"
+        );
+    }
+
+    /// SPEC-059 T2: what the bridge walks per tick follows the awake, not the sleeping corpses.
+    #[test]
+    fn sleeping_corpses_are_not_walked_by_the_bridge() {
+        let walked = |corpses: usize| {
+            const LIVING: usize = 4;
+            let mut prepared = prepare_synthetic_with(
+                SyntheticSpec {
+                    count: corpses + LIVING,
+                    pellets: 0,
+                    corpses: CorpseShare::None,
+                    corpse_decay: None,
+                    // (No zone grows pellets in this preset: none lands on a corpse.)
+                    preset: BenchPreset::Seasons,
+                },
+                5,
+            )
+            .expect("world");
+            let world = &mut prepared.world;
+            world.settings.scenario.corpses_enabled = true;
+            world.settings.scenario.corpse_decay_factor = 0.01;
+            let ids: Vec<_> = world.bibites.ids().collect();
+            for &id in &ids[..corpses] {
+                assert!(world.kill_bibite(id));
+            }
+            world.step_death_resolution();
+            for (index, id) in ids.into_iter().enumerate() {
+                let record = world.bibites.get_mut(id).expect("a bibite or its corpse");
+                // The corpses in rows, the living far below them.
+                record.pos = if index < corpses {
+                    Vec2::new(
+                        (index % 8) as f32 * 100.0 - 350.0,
+                        (index / 8) as f32 * 100.0,
+                    )
+                } else {
+                    Vec2::new((index - corpses) as f32 * 200.0 - 300.0, -900.0)
+                };
+                record.vel = Vec2::ZERO;
+                record.ang_vel = 0.0;
+                record.rot = 0.0;
+            }
+            world.run(20);
+            let before = world.corpse_bridge_stats();
+            world.run(50);
+            corpse_sleep_since(world, before)
+        };
+        let (few, many) = (walked(8), walked(40));
+        assert_eq!((few.asleep, many.asleep), (8, 40), "{few:?} {many:?}");
+        assert_eq!(many.positions, few.positions + 32 * 50);
+        assert_eq!(
+            (many.build_visits, many.after_visits),
+            (few.build_visits, few.after_visits),
+            "{few:?} {many:?}"
+        );
+    }
+
+    #[test]
+    fn synthetic_corpses_come_from_the_death_path_and_keep_the_population() {
+        let build = |corpses| {
+            prepare_synthetic_with(
+                SyntheticSpec {
+                    count: 40,
+                    pellets: 0,
+                    corpses,
+                    corpse_decay: Some(0.01),
+                    preset: BenchPreset::Default,
+                },
+                5,
+            )
+            .expect("world")
+        };
+        let mut none = build(CorpseShare::None);
+        let mut quarter = build(CorpseShare::Percent(25.0));
+        let again = build(CorpseShare::Percent(25.0));
+        let stats = quarter.world.sample_stats();
+        assert_eq!(stats.counts.corpses, 10);
+        // `counts.bibites` counts the living ones: with the corpses the total of bodies stays constant.
+        assert_eq!(stats.counts.bibites + stats.counts.corpses, 40);
+        assert_eq!(quarter.world.bibites.len(), 40);
+        assert_eq!(none.world.sample_stats().counts.corpses, 0);
+        assert_eq!(
+            bibites_core::sim::state_fingerprint(&quarter.world),
+            bibites_core::sim::state_fingerprint(&again.world)
+        );
+        let mut plain = prepare_synthetic(40, 0, 5, BenchPreset::Default).expect("world");
+        assert_eq!(plain.world.sample_stats().counts.corpses, 0);
+        // The corpses are real bodies: they keep being counted after ticks while decay is slow.
+        let mut world = quarter.world;
+        for _ in 0..5 {
+            world.tick();
+        }
+        assert_eq!(world.sample_stats().counts.corpses, 10);
+    }
+
+    /// SPEC-054 D2: the counts of a report are living bibites and corpses apart, and reading them leaves the world as it was.
+    #[test]
+    fn counts_separate_the_living_from_the_corpses_without_touching_the_world() {
+        let prepared = prepare_synthetic_with(
+            SyntheticSpec {
+                count: 40,
+                pellets: 0,
+                corpses: CorpseShare::Count(10),
+                corpse_decay: Some(0.01),
+                preset: crate::args::BenchPreset::Default,
+            },
+            3,
+        )
+        .expect("world");
+        // `prepared.spawned` is what the old report counted as the population: every body, corpses included.
+        assert_eq!(prepared.spawned, 40);
+        let before = bibites_core::sim::state_fingerprint(&prepared.world);
+        let counts = Counts::of(&prepared.world);
+        assert_eq!(
+            counts,
+            Counts {
+                bibites: 30,
+                corpses: 10
+            }
+        );
+        assert_eq!(
+            bibites_core::sim::state_fingerprint(&prepared.world),
+            before
+        );
+    }
+
+    /// SPEC-054 D1, D4, D5: the clock is the sum of the ticks, repetitions share a seed unless asked, and a differing fingerprint is seen.
+    #[test]
+    fn bench_clock_seed_and_fingerprint_rules() {
+        assert!((wall_seconds(&[1_000_000_000, 500_000_000]) - 1.5).abs() < 1e-12);
+        assert_eq!(wall_seconds(&[]), 0.0);
+        assert_eq!(bench_seed(0, false), bench_seed(7, false));
+        assert_eq!(bench_seed(0, true), 0x5255_5354_0000_0000);
+        assert_ne!(bench_seed(0, true), bench_seed(1, true));
+        let report = |fingerprint| RunReport {
+            label: String::new(),
+            ticks: 1,
+            bibites_start: 1,
+            bibites_end: 1,
+            corpses_start: 0,
+            corpses_end: 0,
+            warmup_ticks: 0,
+            wall_secs: 1.0,
+            sim_secs: 1.0,
+            threads: 1,
+            peak_bytes: None,
+            state_fingerprint: fingerprint,
+            detail: None,
+        };
+        assert!(same_fingerprints(&[report(Some(5)), report(Some(5))]));
+        assert!(!same_fingerprints(&[report(Some(5)), report(Some(6))]));
+        assert!(same_fingerprints(&[]));
+    }
+
+    /// SPEC-054 D3: a warm-up is ticks of the same world, so `warmup + ticks` ticks end in the state `World::run` gives.
+    #[test]
+    fn warm_up_ticks_are_ordinary_ticks_of_the_world() {
+        let make = || {
+            let mut world = prepare_synthetic(48, 0, 21, crate::args::BenchPreset::Default)
+                .expect("world")
+                .world;
+            world.set_threads(1);
+            world
+        };
+        let mut plain = make();
+        plain.run(30);
+        let mut warmed = make();
+        for _ in 0..10 {
+            warmed.tick();
+        }
+        warmed.reset_phase_timings();
+        for _ in 0..20 {
+            warmed.tick();
+        }
+        assert_eq!(
+            bibites_core::sim::state_fingerprint(&plain),
+            bibites_core::sim::state_fingerprint(&warmed)
+        );
+    }
+
+    /// SPEC-054 D7: the `seasons` world has few living bibites, corpses, thousands of pellets and an animated drag that changes at
+    /// every evaluation, and it is deterministic.
+    #[test]
+    fn seasons_world_is_a_long_game_with_a_drag_that_moves_every_evaluation() {
+        use crate::args::{
+            SEASONS_BIBITES, SEASONS_CORPSE_DECAY, SEASONS_CORPSES, SEASONS_PELLETS,
+        };
+        let build = || {
+            let mut prepared = prepare_synthetic_with(
+                SyntheticSpec {
+                    count: SEASONS_BIBITES,
+                    pellets: SEASONS_PELLETS,
+                    corpses: CorpseShare::Count(SEASONS_CORPSES),
+                    corpse_decay: Some(SEASONS_CORPSE_DECAY),
+                    preset: crate::args::BenchPreset::Seasons,
+                },
+                9,
+            )
+            .expect("world");
+            prepared.world.set_simulated_time(115.0 * 3600.0);
+            prepared.world.set_threads(1);
+            prepared
+        };
+        let mut a = build();
+        assert!(a.label.contains("seasons"), "{}", a.label);
+        assert_eq!(
+            Counts::of(&a.world),
+            Counts {
+                bibites: SEASONS_BIBITES - SEASONS_CORPSES,
+                corpses: SEASONS_CORPSES
+            }
+        );
+        assert_eq!(a.world.pellets.len(), SEASONS_PELLETS);
+        assert!(a.world.zones.zones.is_empty(), "no zone grows pellets");
+        assert_eq!(a.world.settings_changers.len(), 1);
+        // Over 30 ticks (ten evaluations of 0.1 s at 30 ticks/s) the stored drag takes a new value at every evaluation.
+        let mut seen = vec![a.world.settings.scenario.drag_coefficient.to_bits()];
+        for _ in 0..30 {
+            a.world.tick();
+            let bits = a.world.settings.scenario.drag_coefficient.to_bits();
+            if seen.last() != Some(&bits) {
+                seen.push(bits);
+            }
+        }
+        assert!(
+            seen.len() >= 10,
+            "the drag changed {} times in 30 ticks: {seen:?}",
+            seen.len() - 1
+        );
+        assert!(a.world.simulated_time() > 115.0 * 3600.0);
+        // The same seed gives the same world.
+        let mut b = build();
+        b.world.run(30);
+        assert_eq!(
+            bibites_core::sim::state_fingerprint(&a.world),
+            bibites_core::sim::state_fingerprint(&b.world)
+        );
+    }
+
     #[test]
     fn synthetic_spawns_use_distinct_positions() {
         let mut world = World::new(
@@ -1124,6 +2065,30 @@ mod tests {
         assert!(
             min_distance > 1.0,
             "spawn positions are clustered (min distance {min_distance})"
+        );
+    }
+}
+
+#[cfg(test)]
+mod synthetic_world_tests {
+    use super::prepare_synthetic;
+
+    /// SPEC-023 stage 1: the dense reference worlds add exactly the asked plant pellets, the same ones every time.
+    #[test]
+    fn dense_synthetic_worlds_add_the_asked_pellets_deterministically() {
+        let plain = prepare_synthetic(20, 0, 7, crate::args::BenchPreset::Default)
+            .expect("world")
+            .world;
+        let dense = prepare_synthetic(20, 500, 7, crate::args::BenchPreset::Default)
+            .expect("world")
+            .world;
+        let again = prepare_synthetic(20, 500, 7, crate::args::BenchPreset::Default)
+            .expect("world")
+            .world;
+        assert_eq!(dense.pellets.len(), plain.pellets.len() + 500);
+        assert_eq!(
+            bibites_core::sim::state_fingerprint(&dense),
+            bibites_core::sim::state_fingerprint(&again)
         );
     }
 }

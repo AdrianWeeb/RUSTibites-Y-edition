@@ -1,5 +1,6 @@
 # Captures the hidden game's Ancestral Lineage panel, tree and mesh views (overlay png + /d/ui dump in C:\Temp\lineage_out).
 # usage: capture_lineage.py <save.zip> <species id> [more ids]. Needs the ParityDump plugin in BepInEx\plugins (remove it afterwards).
+import os
 import sys, json, io, base64, time
 from pathlib import Path
 sys.path.insert(0, r'Z:\RUSTibites\tools\parity')
@@ -8,7 +9,7 @@ import capture_hud_reference as h
 from PIL import Image
 cap = h.cap
 OUT = Path(r'C:\Temp\lineage_out'); OUT.mkdir(exist_ok=True)
-BridgeClient, BridgeError, LiveRuntime, Lab = cap.import_api(Path(r'C:\Users\Storme\Desktop\Projects\BibitesInfo\BibitesAPI'))
+BridgeClient, BridgeError, LiveRuntime, Lab = cap.import_api(Path(os.environ.get("BIBITES_API_HOME", str(Path.home() / "BibitesAPI"))))
 session = cap.WorldSession(h.build_args(argparse.Namespace()), BridgeClient, LiveRuntime, Lab)
 pj = h.plugin_json
 SAVE = Path(sys.argv[1])

@@ -62,14 +62,21 @@ fn main() {
     let ticks: u64 = args.get(2).expect("ticks").parse().expect("ticks");
     let seed: u64 = args.get(3).map_or(1, |s| s.parse().expect("seed"));
     let threads: usize = args.get(4).map_or(0, |s| s.parse().expect("threads"));
-    let max_speed: f32 = args.get(5).map_or(2000.0, |s| s.parse().expect("max_speed"));
+    let max_speed: f32 = args
+        .get(5)
+        .map_or(2000.0, |s| s.parse().expect("max_speed"));
     let max_spin: f32 = args.get(6).map_or(5000.0, |s| s.parse().expect("max_spin"));
-    let max_dist: f32 = args.get(7).map_or(100_000.0, |s| s.parse().expect("max_dist"));
+    let max_dist: f32 = args
+        .get(7)
+        .map_or(100_000.0, |s| s.parse().expect("max_dist"));
     let mut contents = bibites_io::load_world_contents(&path, None).expect("load the save");
     contents.seed = seed;
     let mut world = World::from_contents(contents).expect("world");
     world.set_threads(threads);
-    eprintln!("loaded {} bibites; thresholds speed {max_speed} spin {max_spin} dist {max_dist}", world.bibites.len());
+    eprintln!(
+        "loaded {} bibites; thresholds speed {max_speed} spin {max_spin} dist {max_dist}",
+        world.bibites.len()
+    );
     let started = Instant::now();
     const KEEP: usize = 40;
     let mut history: HashMap<u64, VecDeque<Snap>> = HashMap::new();
@@ -83,6 +90,7 @@ fn main() {
             let s = snap(tick, record);
             let speed = record.vel.length();
             let dist = record.pos.length();
+            #[allow(clippy::neg_cmp_op_on_partial_ord)]
             if trigger.is_none() {
                 if !(speed <= max_speed) {
                     trigger = Some((id, "speed"));
@@ -99,19 +107,31 @@ fn main() {
             }
         }
         if tick % 6000 == 0 {
-            eprintln!("tick {tick}: {} bibites, sim time {:.0} s, {:.1} ticks/s wall", world.bibites.len(), world.simulated_time(), tick as f64 / started.elapsed().as_secs_f64());
+            eprintln!(
+                "tick {tick}: {} bibites, sim time {:.0} s, {:.1} ticks/s wall",
+                world.bibites.len(),
+                world.simulated_time(),
+                tick as f64 / started.elapsed().as_secs_f64()
+            );
             alive_keys.sort_unstable();
             history.retain(|k, _| alive_keys.binary_search(k).is_ok());
         }
         if let Some((id, what)) = trigger {
-            println!("=== tick {tick} (sim time {:.3} s): bibite slot {} gen {} broke the {what} limit ===", world.simulated_time(), id.handle().slot(), id.handle().generation());
+            println!(
+                "=== tick {tick} (sim time {:.3} s): bibite slot {} gen {} broke the {what} limit ===",
+                world.simulated_time(),
+                id.handle().slot(),
+                id.handle().generation()
+            );
             let mine = &history[&key(id)];
             println!("its last {} ticks:", mine.len());
             for s in mine.iter().rev().take(14).rev() {
                 println!("  {s:?}");
             }
             // Everything within 150 units of where it was a few ticks ago.
-            let anchor = mine.get(mine.len().saturating_sub(4)).map_or([0.0, 0.0], |s| s.pos);
+            let anchor = mine
+                .get(mine.len().saturating_sub(4))
+                .map_or([0.0, 0.0], |s| s.pos);
             let mut near: Vec<(f32, u64)> = Vec::new();
             for (id2, record) in world.bibites.iter() {
                 if key(id2) == key(id) {
@@ -119,7 +139,8 @@ fn main() {
                 }
                 if let Some(h) = history.get(&key(id2)) {
                     if let Some(s) = h.get(h.len().saturating_sub(4)) {
-                        let d = ((s.pos[0] - anchor[0]).powi(2) + (s.pos[1] - anchor[1]).powi(2)).sqrt();
+                        let d = ((s.pos[0] - anchor[0]).powi(2) + (s.pos[1] - anchor[1]).powi(2))
+                            .sqrt();
                         if d.is_finite() && d < 150.0 {
                             near.push((d, key(id2)));
                         }
@@ -128,7 +149,11 @@ fn main() {
                 let _ = record;
             }
             near.sort_by(|a, b| a.0.total_cmp(&b.0));
-            println!("{} bibites within 150 units of where it was 4 ticks before; nearest {}:", near.len(), near.len().min(4));
+            println!(
+                "{} bibites within 150 units of where it was 4 ticks before; nearest {}:",
+                near.len(),
+                near.len().min(4)
+            );
             for (d, k) in near.iter().take(4) {
                 println!(" neighbour {k:#x} at distance {d:.1}:");
                 for s in history[k].iter().rev().take(8).rev() {

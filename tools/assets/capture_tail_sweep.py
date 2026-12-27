@@ -10,6 +10,7 @@ go under assets/game/reference/default_save/tail_sweep/ and assets/game/tail/. R
 """
 from __future__ import annotations
 
+import os
 import argparse
 import json
 import math
@@ -54,7 +55,7 @@ def diff_mask(a_path, b_path, threshold=8):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--save", default=str(SAVE))
-    ap.add_argument("--api-home", default=r"C:\Users\Storme\Desktop\Projects\BibitesInfo\BibitesAPI")
+    ap.add_argument("--api-home", default=os.environ.get("BIBITES_API_HOME", str(Path.home() / "BibitesAPI")))
     args = ap.parse_args()
     RAW.mkdir(parents=True, exist_ok=True)
     (RAW / "frames").mkdir(parents=True, exist_ok=True)

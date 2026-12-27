@@ -6,8 +6,8 @@
 1 ICON "rustibites.ico"
 
 VS_VERSION_INFO VERSIONINFO
- FILEVERSION 0,2,3,0
- PRODUCTVERSION 0,2,3,0
+ FILEVERSION 0,3,0,0
+ PRODUCTVERSION 0,3,0,0
  FILEFLAGSMASK 0x3fL
  FILEFLAGS 0x0L
  FILEOS 0x40004L
@@ -20,11 +20,11 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "RUSTibites contributors\0"
             VALUE "FileDescription", "RUSTibites - Bibites simulation viewer\0"
-            VALUE "FileVersion", "0.2.3\0"
+            VALUE "FileVersion", "0.3.0\0"
             VALUE "InternalName", "rustibites-view\0"
             VALUE "OriginalFilename", "rustibites-view.exe\0"
             VALUE "ProductName", "RUSTibites\0"
-            VALUE "ProductVersion", "0.2.3\0"
+            VALUE "ProductVersion", "0.3.0\0"
         END
     END
     BLOCK "VarFileInfo"

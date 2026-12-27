@@ -103,7 +103,9 @@ The built binary is `target\release\rustibites-view.exe`.
 | `--seed N` | RNG seed for a generated world (default 12345) |
 | `--bibites N` | population of the generated fallback world (default 200) |
 | `--threads N` | simulation worker threads, `0` = automatic (default); with more than one the world **times its own ticks**, inline and on the pool at four levels of eagerness (how many of the tick's stages are worth a hand-off to the pool), keeps the fastest and looks at the others now and then (where the pool pays, and how eagerly, depends on the machine); a world under about 300 bibites is not timed and ticks on one thread; the startup `threads:` line and the `pool:` lines of `logs/last_run.log` say what it found (`RUSTIBITES_GATES=fixed` puts the switch at about 1,200 bibites with no measuring, `always` puts every stage of every world on the pool, which is slower for worlds under about 1,300 bibites on a machine with twelve threads); `1` = the serial tick |
+| `--slow-motion constant\|vanilla` | how the world runs below 1x (SPEC-035, `DEVIATIONS.md` D32): `constant` (default) keeps one full step per tick at any speed; `vanilla` runs the game's shorter steps (`fixedDeltaTime = base * speed`). Wins over *Settings > Simulation > Vanilla Slow Motion* for the whole launch |
 | `--sim-thread` | (window; also `RUSTIBITES_SIM_THREAD=1`) tick the world on a thread of its own while you only watch the camera, so the window keeps its frame rate when a tick is long; anything that needs the world (a click, a panel, a selection, the pause...) takes it back first. Off by default; see `docs/ARCHITECTURE.md` |
+| `--follow-first` | (window; SPEC-047, measurement aid) follow the first bibite from the start, to measure what following costs in tps (`scripts\play.ps1 -FollowFirst`) |
 | `--width N` / `--height N` | window/screenshot size (default 1280×800) |
 | `--fit bibites\|world` | initial camera: bibite-bbox view (default; 500-unit max extent, densest-cluster anchor) or whole simulation square |
 | `--center X,Y` | initial camera centre in world units |
@@ -146,7 +148,9 @@ before any world is loaded. It uses the exact game menu geometry/labels/sprites 
 `main_menu_title` runtime session (`Continue`, `New`, `Load`, `Bibite Library`, `Settings`,
 `Achievements`, `Additional Tools`, `Credits`, `Quit`) and the game fonts; a dark backdrop stands in
 for the menu background art that the hidden-lab capture could not expose. Functional rows are
-**Continue (latest save)**, **New Game (Default.zip)**, **Load Game** (save list), **Settings**
+**Continue (latest save)**, **New Game (Default.zip)**, **Load Game** (save list; its folder button opens the
+`Savefiles` folder the list reads, and the Scenarios and Library buttons open `Scenarios` and `Bibites`: a missing folder or
+a launch error shows in the status line), **Settings**
 (minimum overlay with Grid/Pellets/Pheromones toggles), and **Quit**; arrow keys/Enter/Esc and mouse
 clicks navigate (mouse hits use the runtime node rects). A chosen world shows a loading panel
 (software-rendered like the menu) before entering the normal viewer. `--menu --screenshot PATH`

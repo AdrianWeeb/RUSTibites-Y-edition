@@ -52,19 +52,33 @@ fn same(a: f32, b: f32) -> bool {
 /// Distance in units of the last place (u32::MAX when either is NaN or the numbers are far apart).
 fn ulps(a: f32, b: f32) -> u32 {
     if a.is_nan() || b.is_nan() {
-        return if a.to_bits() == b.to_bits() { 0 } else { u32::MAX };
+        return if a.to_bits() == b.to_bits() {
+            0
+        } else {
+            u32::MAX
+        };
     }
     let key = |x: f32| {
         let bits = x.to_bits() as i32;
-        if bits < 0 { i32::MIN.wrapping_sub(bits) } else { bits }
+        if bits < 0 {
+            i32::MIN.wrapping_sub(bits)
+        } else {
+            bits
+        }
     };
-    (i64::from(key(a)) - i64::from(key(b))).unsigned_abs().min(u64::from(u32::MAX)) as u32
+    (i64::from(key(a)) - i64::from(key(b)))
+        .unsigned_abs()
+        .min(u64::from(u32::MAX)) as u32
 }
 
 fn load(path: &PathBuf) -> BTreeMap<String, Value> {
     let text = std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     let v: Value = serde_json::from_str(&text).expect("json");
-    v.as_object().expect("object").iter().map(|(k, v)| (k.clone(), v.clone())).collect()
+    v.as_object()
+        .expect("object")
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect()
 }
 
 /// `Value` / `LastOutput` of input node `i` in a snapshot entry.
@@ -77,19 +91,31 @@ const DEG_TO_RAD: f32 = 0.017_453_292;
 
 /// The saved world `world_KKKK.zip` in the port, the game's `body.id` of each bibite, and the port's id of each (in the order of the save).
 fn load_world(dir: &Path, k: usize) -> (World, Vec<i32>, Vec<BibiteId>) {
-    let bundle = bibites_io::load_save_bundle(dir.join(format!("world_{k:04}.zip"))).expect("load the save");
+    let bundle =
+        bibites_io::load_save_bundle(dir.join(format!("world_{k:04}.zip"))).expect("load the save");
     let mut contents = bibites_io::world_contents_from_save(&bundle).expect("world contents");
     contents.seed = 1;
     let body_ids = bundle.bibite_ids.clone();
-    assert_eq!(body_ids.len(), contents.bibites.len(), "one body id per bibite");
+    assert_eq!(
+        body_ids.len(),
+        contents.bibites.len(),
+        "one body id per bibite"
+    );
     let positions: Vec<_> = contents.bibites.iter().map(|b| b.pos).collect();
     let mut world = World::from_contents(contents).expect("world");
     world.set_threads(1);
     let port_ids: Vec<_> = world.bibites.ids().collect();
-    assert_eq!(port_ids.len(), body_ids.len(), "the port's bibites in the save's order");
+    assert_eq!(
+        port_ids.len(),
+        body_ids.len(),
+        "the port's bibites in the save's order"
+    );
     for (i, id) in port_ids.iter().enumerate() {
         let record = world.bibites.get(*id).expect("record");
-        assert!(record.pos == positions[i], "bibite {i} is not where the save has it: the id order is wrong");
+        assert!(
+            record.pos == positions[i],
+            "bibite {i} is not where the save has it: the id order is wrong"
+        );
     }
     // The physics angle (`rb2d.r`, degrees, not wrapped to 0..360 like `transform.rotation`) is the closest thing to the game's own radians (`extract_rot.py` writes `rot_KKKK.json`).
     if let Ok(text) = std::fs::read_to_string(dir.join(format!("rot_{k:04}.json"))) {
@@ -111,7 +137,11 @@ fn shift_rotations(world: &mut World, ids: &[BibiteId], steps: i32) {
     for id in ids {
         let record = world.bibites.get_mut(*id).expect("record");
         let bits = i64::from(record.rot.to_bits());
-        let moved = if record.rot >= 0.0 { bits + i64::from(steps) } else { bits - i64::from(steps) };
+        let moved = if record.rot >= 0.0 {
+            bits + i64::from(steps)
+        } else {
+            bits - i64::from(steps)
+        };
         record.rot = f32::from_bits(moved as u32);
     }
 }
@@ -126,15 +156,30 @@ struct PortRow {
 
 /// Loads world `k`, moves every rotation by `steps` floats, hands over the end-of-tick values of the tick before (when `prime`), runs one tick and reads the brains.
 ///
-fn run_round(dir: &Path, k: usize, steps: i32, prime: bool, grown: bool) -> (Vec<i32>, Vec<Option<PortRow>>) {
+fn run_round(
+    dir: &Path,
+    k: usize,
+    steps: i32,
+    prime: bool,
+    grown: bool,
+) -> (Vec<i32>, Vec<Option<PortRow>>) {
     let (mut world, body_ids, port_ids) = load_world(dir, k);
     shift_rotations(&mut world, &port_ids, steps);
     if grown {
         // experiment: every bibite already has the size it has one tick later (as if the growth step ran before everybody's senses)
         let (later, later_ids, later_port) = load_world(dir, k + 1);
-        let by_body: BTreeMap<i32, BibiteId> = later_ids.iter().copied().zip(later_port.iter().copied()).collect();
+        let by_body: BTreeMap<i32, BibiteId> = later_ids
+            .iter()
+            .copied()
+            .zip(later_port.iter().copied())
+            .collect();
         for (i, id) in port_ids.iter().enumerate() {
-            let Some(from) = by_body.get(&body_ids[i]).and_then(|e| later.bibites.get(*e)) else { continue };
+            let Some(from) = by_body
+                .get(&body_ids[i])
+                .and_then(|e| later.bibites.get(*e))
+            else {
+                continue;
+            };
             let (derived, max_health) = (from.derived, from.body.geometry.max_health);
             let record = world.bibites.get_mut(*id).expect("record");
             record.derived.d1_size = derived.d1_size;
@@ -149,10 +194,23 @@ fn run_round(dir: &Path, k: usize, steps: i32, prime: bool, grown: bool) -> (Vec
         let (mut earlier, earlier_ids, earlier_port) = load_world(dir, k - 1);
         shift_rotations(&mut earlier, &earlier_port, steps);
         earlier.tick();
-        let by_body: BTreeMap<i32, BibiteId> = earlier_ids.iter().copied().zip(earlier_port.iter().copied()).collect();
+        let by_body: BTreeMap<i32, BibiteId> = earlier_ids
+            .iter()
+            .copied()
+            .zip(earlier_port.iter().copied())
+            .collect();
         for (i, id) in port_ids.iter().enumerate() {
-            let Some(from) = by_body.get(&body_ids[i]).and_then(|e| earlier.bibites.get(*e)) else { continue };
-            let (signed, angular, normalized) = (from.propulsion.signed_velocity, from.propulsion.angular_velocity, from.propulsion.normalized_velocity);
+            let Some(from) = by_body
+                .get(&body_ids[i])
+                .and_then(|e| earlier.bibites.get(*e))
+            else {
+                continue;
+            };
+            let (signed, angular, normalized) = (
+                from.propulsion.signed_velocity,
+                from.propulsion.angular_velocity,
+                from.propulsion.normalized_velocity,
+            );
             let pending = from.senses.pending_phero;
             let record = world.bibites.get_mut(*id).expect("record");
             // the pheromone sense the tick before computed (the game computes it at the end of every tick and the next brain tick reads it)
@@ -168,7 +226,15 @@ fn run_round(dir: &Path, k: usize, steps: i32, prime: bool, grown: bool) -> (Vec
         .map(|id| {
             let record = world.bibites.get(*id)?;
             let throttle = world.bibites.sense_throttle(*id)?;
-            let mut row = PortRow { value: [0.0; N_INPUTS], last_output: [0.0; N_INPUTS], counters: [throttle.brain_counter, throttle.lookup_counter, throttle.sense_counter] };
+            let mut row = PortRow {
+                value: [0.0; N_INPUTS],
+                last_output: [0.0; N_INPUTS],
+                counters: [
+                    throttle.brain_counter,
+                    throttle.lookup_counter,
+                    throttle.sense_counter,
+                ],
+            };
             for n in 0..N_INPUTS {
                 let state = record.brain.node_state(n)?;
                 row.value[n] = state.value;
@@ -211,7 +277,10 @@ impl Tally {
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
-    let dir = PathBuf::from(args.get(1).expect("directory with game_NNNN.json, world_NNNN.zip, manifest.json"));
+    let dir = PathBuf::from(
+        args.get(1)
+            .expect("directory with game_NNNN.json, world_NNNN.zip, manifest.json"),
+    );
     let mut show = 12_usize;
     let mut warm_up = 5_usize;
     let mut first: Option<usize> = None;
@@ -236,23 +305,40 @@ fn main() {
                 let names = it.next().expect("names");
                 let list: Vec<usize> = names
                     .split(',')
-                    .map(|n| (0..N_INPUTS).find(|i| Input::from_index(*i).is_some_and(|x| x.name().eq_ignore_ascii_case(n))).unwrap_or_else(|| panic!("no input named {n}")))
+                    .map(|n| {
+                        (0..N_INPUTS)
+                            .find(|i| {
+                                Input::from_index(*i)
+                                    .is_some_and(|x| x.name().eq_ignore_ascii_case(n))
+                            })
+                            .unwrap_or_else(|| panic!("no input named {n}"))
+                    })
                     .collect();
                 only = Some(list);
             }
             other => panic!("unknown argument {other}"),
         }
     }
-    let manifest: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("manifest.json")).expect("manifest.json")).expect("manifest json");
+    let manifest: Value = serde_json::from_str(
+        &std::fs::read_to_string(dir.join("manifest.json")).expect("manifest.json"),
+    )
+    .expect("manifest json");
     let sim_tps = manifest["simTPS"].as_f64().expect("simTPS");
     let brain_tps = manifest["brainTPS"].as_f64().unwrap_or(2.0) as f32;
-    let lookup_factor = manifest["visionLookupUpdateFactor"].as_f64().unwrap_or(10.0) as f32;
+    let lookup_factor = manifest["visionLookupUpdateFactor"]
+        .as_f64()
+        .unwrap_or(10.0) as f32;
     let sense_factor = manifest["visionSenseUpdateFactor"].as_f64().unwrap_or(5.0) as f32;
     let mut n_snaps = 0;
-    while dir.join(format!("game_{n_snaps:04}.json")).exists() && dir.join(format!("world_{n_snaps:04}.zip")).exists() {
+    while dir.join(format!("game_{n_snaps:04}.json")).exists()
+        && dir.join(format!("world_{n_snaps:04}.zip")).exists()
+    {
         n_snaps += 1;
     }
-    assert!(n_snaps >= 2, "need game_0000.json + world_0000.zip and the next tick");
+    assert!(
+        n_snaps >= 2,
+        "need game_0000.json + world_0000.zip and the next tick"
+    );
     println!(
         "{n_snaps} ticks, simTPS {sim_tps}, brainTPS {brain_tps}, vision lookup every {lookup_factor} / sensing every {sense_factor} brain ticks, warm-up {warm_up}, rotation search +-{search}"
     );
@@ -262,7 +348,14 @@ fn main() {
     let mut searched: Vec<Tally> = vec![Tally::default(); N_INPUTS];
     let mut kept: Vec<Tally> = vec![Tally::default(); N_INPUTS];
     let mut last_output = Tally::default();
-    let (mut brain_ticks, mut idle_ticks, mut stale_skipped, mut multi_step, mut gone, mut dead_skipped) = (0_u64, 0_u64, 0_u64, 0_u64, 0_u64, 0_u64);
+    let (
+        mut brain_ticks,
+        mut idle_ticks,
+        mut stale_skipped,
+        mut multi_step,
+        mut gone,
+        mut dead_skipped,
+    ) = (0_u64, 0_u64, 0_u64, 0_u64, 0_u64, 0_u64);
     let mut counters = [Tally::default(), Tally::default(), Tally::default()];
     // rows (a brain tick of a bibite) whose rotation-dependent inputs all match: with the rotation as saved, with the best step; and how often each step wins
     let (mut rows_total, mut rows_plain_exact, mut rows_searched_exact) = (0_u64, 0_u64, 0_u64);
@@ -308,7 +401,11 @@ fn main() {
                 continue;
             };
             let count = |e: &Value, name: &str| -> f32 { num(&e[name]) };
-            let (bc, lc, sc) = (count(b, "brainTicksCount"), count(b, "visionLookupCount"), count(b, "visionSensingCount"));
+            let (bc, lc, sc) = (
+                count(b, "brainTicksCount"),
+                count(b, "visionLookupCount"),
+                count(b, "visionSensingCount"),
+            );
             let thinks = bc + 1.0 >= brain_tps;
             let lookup_due = thinks && lc + 1.0 >= lookup_factor;
             let sense_due = thinks && sc + 1.0 >= sense_factor;
@@ -328,7 +425,11 @@ fn main() {
             let wanted = |n: usize| only.as_ref().is_none_or(|list| list.contains(&n));
             if thinks && !stale {
                 // which rotation step matches the most rotation-dependent inputs
-                let mismatches = |row: &PortRow| (0..N_INPUTS).filter(|&n| fov_input(n) && wanted(n) && !same(game[n], row.value[n])).count();
+                let mismatches = |row: &PortRow| {
+                    (0..N_INPUTS)
+                        .filter(|&n| fov_input(n) && wanted(n) && !same(game[n], row.value[n]))
+                        .count()
+                };
                 let mut best = (usize::MAX, 0_i32, plain_row);
                 for (s, rows) in &rounds {
                     let Some(row) = rows[i] else { continue };
@@ -344,13 +445,28 @@ fn main() {
                 if best.0 == 0 {
                     rows_searched_exact += 1;
                 }
-                *step_wins.entry(if best.0 == 0 { best.1 } else { i32::MAX }).or_insert(0) += 1;
+                *step_wins
+                    .entry(if best.0 == 0 { best.1 } else { i32::MAX })
+                    .or_insert(0) += 1;
                 let chosen = best.2;
                 if csv_path.is_some() {
                     use std::fmt::Write as _;
-                    let _ = write!(csv, "{k},{key},{},{},{},{}", best.1, u8::from(lookup_due), u8::from(sense_due), best.0);
+                    let _ = write!(
+                        csv,
+                        "{k},{key},{},{},{},{}",
+                        best.1,
+                        u8::from(lookup_due),
+                        u8::from(sense_due),
+                        best.0
+                    );
                     for n in 0..N_INPUTS {
-                        let _ = write!(csv, ",{:08x},{:08x},{:08x}", game[n].to_bits(), chosen.value[n].to_bits(), node(b, n, "Value").to_bits());
+                        let _ = write!(
+                            csv,
+                            ",{:08x},{:08x},{:08x}",
+                            game[n].to_bits(),
+                            chosen.value[n].to_bits(),
+                            node(b, n, "Value").to_bits()
+                        );
                     }
                     csv.push('\n');
                 }
@@ -360,7 +476,11 @@ fn main() {
                     }
                     plain[n].add(game[n], plain_row.value[n]);
                     // the rotation-dependent inputs come from the best step; the others (body state, clock) are independent of it
-                    let port = if rotation_input(n) { chosen.value[n] } else { plain_row.value[n] };
+                    let port = if rotation_input(n) {
+                        chosen.value[n]
+                    } else {
+                        plain_row.value[n]
+                    };
                     let ok = searched[n].add(game[n], port);
                     last_output.add(node(a, n, "LastOutput"), plain_row.last_output[n]);
                     if !ok && shown < show {
@@ -397,10 +517,31 @@ fn main() {
         (0..N_INPUTS).filter(|&n| fov_input(n)).count()
     );
     if search > 0 {
-        let wins: Vec<String> = step_wins.iter().map(|(s, c)| if *s == i32::MAX { format!("no step: {c}") } else { format!("step {s:+}: {c}") }).collect();
+        let wins: Vec<String> = step_wins
+            .iter()
+            .map(|(s, c)| {
+                if *s == i32::MAX {
+                    format!("no step: {c}")
+                } else {
+                    format!("step {s:+}: {c}")
+                }
+            })
+            .collect();
         println!("winning rotation step per brain tick: {}", wins.join(", "));
     }
-    println!("\n{:<18} {:>8} {:>8} {:>6}   {:>8} {:>8} {:>6}   {:>8} {:>8} {:>6}", "input", "thinking", "plain", "ulps", "searched", "differ", "ulps", "kept", "differ", "ulps");
+    println!(
+        "\n{:<18} {:>8} {:>8} {:>6}   {:>8} {:>8} {:>6}   {:>8} {:>8} {:>6}",
+        "input",
+        "thinking",
+        "plain",
+        "ulps",
+        "searched",
+        "differ",
+        "ulps",
+        "kept",
+        "differ",
+        "ulps"
+    );
     let mut total_differ = 0_u64;
     for n in 0..N_INPUTS {
         let (p, s, kp) = (&plain[n], &searched[n], &kept[n]);
@@ -423,11 +564,17 @@ fn main() {
         );
     }
     total_differ += last_output.differing;
-    println!("LastOutput of the inputs (the previous Value): {} compared, {} differ", last_output.compared, last_output.differing);
+    println!(
+        "LastOutput of the inputs (the previous Value): {} compared, {} differ",
+        last_output.compared, last_output.differing
+    );
     let names = ["brainTicksCount", "visionLookupCount", "visionSensingCount"];
     for (t, name) in counters.iter().zip(names) {
         total_differ += t.differing;
-        println!("counter {name}: {} compared, {} differ", t.compared, t.differing);
+        println!(
+            "counter {name}: {} compared, {} differ",
+            t.compared, t.differing
+        );
     }
     if total_differ == 0 {
         println!("\nEXACT: every compared input and counter is bit-identical to the game's");
