@@ -52,7 +52,7 @@
 //! not allocate once warm.
 
 use crate::math::{Vec2, clamp};
-use crate::sim::{LoadStats, Stage, StageClock};
+use crate::sim::{LoadStats, PhysicsWork, Stage, StageClock};
 use rayon::prelude::*;
 use std::time::Instant;
 
@@ -1118,8 +1118,8 @@ struct SweepColumns {
 
 impl SweepColumns {
     /// Copies the boxes of `entries` (on the pool when there are two stretches of `min_parallel` entries: a worker for each, at
-    /// most `threads`).
-    fn fill(&mut self, entries: &[BodyEntry], threads: usize, min_parallel: usize) {
+    /// most `threads`). Returns whether the pool did it.
+    fn fill(&mut self, entries: &[BodyEntry], threads: usize, min_parallel: usize) -> bool {
         let count = entries.len();
         for column in [
             &mut self.min_x,
@@ -1159,6 +1159,7 @@ impl SweepColumns {
                 self.max_y[at] = entry.aabb.max.y;
             }
         }
+        workers > 1
     }
 }
 
@@ -1612,6 +1613,8 @@ pub struct PhysicsScratch {
     pub clock: StageClock,
     /// Island sizes of the step's solver (observational only; drained with the clock).
     pub load: LoadStats,
+    /// Copies of bodies and hand-offs to the pool, the physics bridge's included (observational only).
+    pub work: PhysicsWork,
 }
 
 impl PhysicsScratch {
@@ -1680,6 +1683,7 @@ impl PhysicsScratch {
             min_island_constraints: 0,
             clock: StageClock::default(),
             load: LoadStats::default(),
+            work: PhysicsWork::default(),
             welds_in: Vec::new(),
             joint_carried: Vec::new(),
             broken_welds: Vec::new(),
@@ -1910,7 +1914,9 @@ pub fn step(
     if !rest_bodies.is_empty() {
         let mirror_threads = scratch.effective_threads(rest_bodies.len());
         let rest_solver = &mut scratch.solver[known_solver..];
+        scratch.work.copies += rest_bodies.len() as u64;
         if mirror_threads > 1 {
+            scratch.work.hand_offs += 1;
             let chunk_len = rest_bodies.len().div_ceil(mirror_threads).max(1);
             rayon::scope(|scope| {
                 for (body_chunk, solver_chunk) in rest_bodies
@@ -1960,6 +1966,7 @@ pub fn step(
         let rest = &bodies[known..];
         let workers = sort_workers(rest.len(), min_sort);
         if workers > 1 {
+            scratch.work.hand_offs += 1;
             let min_len = crate::sim::ParallelGates::chunk_len(rest.len(), min_sort, workers, 4);
             scratch
                 .body_boxes
@@ -1968,6 +1975,7 @@ pub fn step(
             scratch.body_boxes.extend(rest.iter().map(BodyBox::of));
         }
     } else if threads > 1 {
+        scratch.work.hand_offs += 1;
         let min_len = bodies.len().div_ceil(threads).max(1);
         bodies
             .par_iter()
@@ -1992,6 +2000,7 @@ pub fn step(
     }
     // Deterministic pair order independent of insertion history (the tags travel in the pair: no lookup per comparison).
     if sort_workers(scratch.pairs.len(), min_sort.saturating_mul(2)) > 1 {
+        scratch.work.hand_offs += 1;
         scratch
             .pairs
             .par_sort_unstable_by_key(|pair| (pair.tag_a, pair.tag_b, pair.body_a, pair.body_b));
@@ -2026,6 +2035,7 @@ pub fn step(
     }
     let named = &scratch.pair_bodies;
     if threads > 1 {
+        scratch.work.hand_offs += 1;
         let chunk_len = bodies.len().div_ceil(threads).max(1);
         rayon::scope(|scope| {
             for (((body_chunk, named_chunk), pose_chunk), aabb_chunk) in bodies
@@ -2082,6 +2092,7 @@ pub fn step(
             scratch.threads,
         );
         if chunk_count > 1 {
+            scratch.work.hand_offs += 1;
             let bodies_shared: &[PhysicsBody] = bodies;
             let chunk_size = pairs.len().div_ceil(chunk_count);
             let runs = pairs.len().div_ceil(chunk_size);
@@ -2256,6 +2267,7 @@ pub fn step(
                     .saturating_mul(GRAB_SCAN_PER_BROADPHASE)
                     .max(1)
         {
+            scratch.work.hand_offs += 1;
             let run = scratch.pairs.len().div_ceil(threads * 4);
             let parts: Vec<Vec<GrabPair>> = scratch
                 .pairs
@@ -2320,6 +2332,7 @@ pub fn step(
             free_motion(body);
         }
     } else if threads > 1 {
+        scratch.work.hand_offs += 1;
         let chunk_len = scratch.solver.len().div_ceil(threads * 4).max(64);
         scratch.solver.par_chunks_mut(chunk_len).for_each(|chunk| {
             for body in chunk {
@@ -2408,7 +2421,9 @@ pub fn step(
             scratch.effective_threads(written.len())
         };
         let written_solved = &mut scratch.solver[skip..];
+        scratch.work.copies += written.len() as u64;
         if wb_threads > 1 {
+            scratch.work.hand_offs += 1;
             let chunk_len = written.len().div_ceil(wb_threads).max(1);
             rayon::scope(|scope| {
                 for (body_chunk, solved_chunk) in written

@@ -1,6 +1,6 @@
 # SPEC-078 — EggRigidBodyInSaves
 
-- **Status:** borrador (drafted 2026-12-27)
+- **Status:** en curso (drafted and approved by the user on 2026-12-27)
 - **Branch:** `fix/spec-078-egg-rigid-body` (from `develop`; D8 says what it needs before stage 1)
 - **Item:** — (found while building the safety net of `SPEC-077`, stage 2)
 
@@ -78,3 +78,4 @@ No performance criterion: it adds one short section per egg to the file and does
   - **An egg saved with `hatchProgress` 0 never hatches after loading.** `parse_egg` marks an egg as incubating only when its progress is above zero, and `EggStore::tick` skips the others. The original's `ResumeHatch` always resumes.
   - **Birth direction.** The original does not save `birthOrientation`, so a loaded egg hatches facing a random direction (`EggHatching.Hatch`). `parse_egg` always gives it (0, -1).
   - **Pellets.** The original writes a pellet's `rb2d` but `LoadPellet` reads only its position, so its pellets stop on loading. Ours keep their velocity and rotation.
+- 2026-12-27: approved by the user as drafted. Commit `9b6e9f1` taken by a merge (D8).

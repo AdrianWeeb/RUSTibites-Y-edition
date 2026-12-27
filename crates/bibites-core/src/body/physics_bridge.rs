@@ -1047,6 +1047,7 @@ impl BibiteStore {
         corpse_state.resize(self.dense.len(), corpse_sleep::AWAKE);
         // The bodies are built straight into place in dense order (each one reads only its own 64-byte pose),
         // pre-filling both `body_boxes` and `solver` with a single `(sin, cos)` and cached `centre_of_mass`.
+        scratch.physics.work.hand_offs += u64::from(parallel);
         let (boxes, solver) = scratch.physics.boxes_and_solver_for_next_step();
         // The bibites that hold something, as dense positions, found by the build, which looks at every record anyway.
         let held_dense: Option<Vec<u32>>;
@@ -1401,6 +1402,7 @@ impl BibiteStore {
                 executor.map_or(1, |executor| executor.threads()),
             );
             if awake_workers > 1 {
+                scratch.physics.work.hand_offs += 1;
                 pellet_ids.extend(
                     awake
                         .iter()
@@ -1430,6 +1432,7 @@ impl BibiteStore {
                 }
             }
         } else if pellet_workers > 1 {
+            scratch.physics.work.hand_offs += 1;
             // Each body reads only its own pellet: filled in place in id order by the pool.
             let pellets_ref: &PelletStore = pellets;
             pellet_ids.extend(pellets_ref.ids());
@@ -1494,6 +1497,7 @@ impl BibiteStore {
                 executor.map_or(1, |executor| executor.threads()),
             );
             if promotion_workers > 1 {
+                scratch.physics.work.hand_offs += 1;
                 // The boxes cost a sin/cos pair for the body and one for each collider (13 ms for 100,000 bibites in a
                 // row), and asking the grid reads it only: the pool takes the bodies in stretches, and the sleepers are
                 // marked afterwards in the order of the stretches, which is the order the plain loop marks them in.
@@ -1569,6 +1573,7 @@ impl BibiteStore {
                 let mut promoted: Vec<(u32, PelletId, phys::PhysicsBody)> = if promotion_workers > 1
                     && sleep.promoted().len() >= self.gates.records.max(1)
                 {
+                    scratch.physics.work.hand_offs += 1;
                     sleep
                         .promoted()
                         .par_iter()
@@ -1748,6 +1753,7 @@ impl BibiteStore {
         let weld_workers = executor.map_or(1, |executor| executor.threads());
         let mut held_welds: Vec<HeldWeld> = Vec::new();
         if weld_workers > 1 && holders_now.len() >= (self.gates.records / 4).max(1) {
+            scratch.physics.work.hand_offs += 1;
             let run = holders_now.len().div_ceil(weld_workers * 4).max(16);
             let parts: Vec<Vec<HeldWeld>> = holders_now
                 .par_chunks(run)
@@ -1997,6 +2003,7 @@ impl BibiteStore {
         let bridge_workers =
             crate::sim::ParallelGates::workers_for(self.records.len(), self.gates.bodies, threads);
         if parallel && bridge_workers > 1 {
+            scratch.physics.work.hand_offs += 1;
             self.copy_dense_ranks(&mut scratch.bridge.rank);
             let after = AfterStep {
                 asleep: &corpse_state,
@@ -2403,6 +2410,13 @@ impl BibiteStore {
         );
         corpse.put_parked(parked);
         corpse.count_walk(bibite_count, build_visits, after_visits);
+        let others = bodies.len() - bibite_count;
+        let work = &mut scratch.physics.work;
+        work.steps += 1;
+        work.bodies += (build_visits + others) as u64;
+        // (A bibite: its body and the solver's copy on the way in, its record and its pose on the way out. A pellet or an egg: its body
+        // on the way in, its store on the way out; the step counts the solver's copies of these.)
+        work.copies += (2 * (build_visits + after_visits) + 2 * others) as u64;
         scratch.corpse_sleep = corpse;
         scratch.corpse_state = corpse_state;
         scratch.bibite_ids = bibite_ids;

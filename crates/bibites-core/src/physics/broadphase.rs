@@ -184,6 +184,7 @@ pub(super) fn sweep_broadphase(
     let boxes = &scratch.body_boxes;
     if carried {
         if order_workers > 1 {
+            scratch.work.hand_offs += 1;
             let min_len =
                 crate::sim::ParallelGates::chunk_len(boxes.len(), min_sort, order_workers, 4);
             scratch
@@ -217,6 +218,8 @@ pub(super) fn sweep_broadphase(
                 }));
         }
     } else if order_workers > 1 {
+        // (The keys, their sort and the entries.)
+        scratch.work.hand_offs += 3;
         // On the pool the order is sorted from scratch as plain integers: the box's start in total order over the body index
         // (equal starts then go by body index, as the order wants), so a comparison looks nothing up.
         let min_len = crate::sim::ParallelGates::chunk_len(boxes.len(), min_sort, order_workers, 4);
@@ -549,6 +552,10 @@ pub(super) fn grid_broadphase(scratch: &mut PhysicsScratch, from: usize) -> bool
     } else {
         count.max(1)
     };
+    if workers > 1 {
+        // (The look at the boxes; the stripes' lists and the stripes count below.)
+        scratch.work.hand_offs += 1;
+    }
     let boxes = &scratch.body_boxes;
     // 1. One look at every box: they must be finite boxes, and the world must be one the sweep would not call dense (by a margin that
     // makes the order the areas are added in, which differs here, irrelevant).
@@ -661,6 +668,7 @@ pub(super) fn grid_broadphase(scratch: &mut PhysicsScratch, from: usize) -> bool
         large
     };
     let larges: Vec<Vec<u32>> = if workers > 1 {
+        scratch.work.hand_offs += 1;
         boxes
             .par_chunks(chunk_len)
             .zip(lists.par_chunks_mut(stripes))
@@ -813,6 +821,7 @@ pub(super) fn grid_broadphase(scratch: &mut PhysicsScratch, from: usize) -> bool
         }
     };
     if workers > 1 {
+        scratch.work.hand_offs += 1;
         grid.par_iter_mut()
             .enumerate()
             .for_each(|(index, stripe)| run_stripe(index, stripe));
@@ -898,9 +907,10 @@ pub(super) fn build_broadphase(scratch: &mut PhysicsScratch) {
         scratch.min_broadphase,
         scratch.threads,
     );
-    scratch
+    let pooled = scratch
         .sweep_columns
         .fill(&scratch.entries, scratch.threads, scratch.min_sort);
+    scratch.work.hand_offs += u64::from(pooled) + u64::from(threads > 1);
     let entries = &scratch.entries;
     let columns = &scratch.sweep_columns;
     let cut_len = if threads > 1 {

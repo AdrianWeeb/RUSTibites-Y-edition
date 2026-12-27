@@ -2,7 +2,7 @@
 
 Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`template/SPEC-000-Template.md`](template/SPEC-000-Template.md).
 
-**Current focus:** none in progress.
+**Current focus:** `SPEC-077` (single owner and regional physics). Stage 1 is measured and stage 2 (the safety net) is done; stage 3 is next.
 
 **Previous focus (2026-12-19 to 2026-12-21):** `SPEC-053` to `SPEC-060`: the long-run TPS collapse (an animated drag woke resting pellets and corpses), reliable benchmarks, save version stamps, tester reports and the cost of resting corpses in crowded worlds; all closed and integrated in `develop`.
 
@@ -85,7 +85,8 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-074](SPEC-074-ModCommands.md) | ModCommands | borrador | — (user request: modding framework, [M2](../modding/README.md)) |
 | [SPEC-075](SPEC-075-ModTestingAndReference.md) | ModTestingAndReference | borrador | — (user request: modding framework, [M2](../modding/README.md)) |
 | [SPEC-076](SPEC-076-Rust1101.md) | Rust1101 | aprobada | — (user request: modding framework, [M1](../modding/README.md)) |
-| [SPEC-078](SPEC-078-EggRigidBodyInSaves.md) | EggRigidBodyInSaves | borrador | — (save parity gap found by `SPEC-077`: a moving egg stops after saving and loading) |
+| [SPEC-077](SPEC-077-SingleOwnerRegionalPhysics.md) | SingleOwnerRegionalPhysics | en curso | — (user request: change the data architecture for speed, physics first) |
+| [SPEC-078](SPEC-078-EggRigidBodyInSaves.md) | EggRigidBodyInSaves | en curso | — (save parity gap found by `SPEC-077`: a moving egg stops after saving and loading) |
 
 UI-P1-4 (informes de testers sin reproducir) sigue sin spec propia: SPEC-022 no encontró datos de reproducción; se abre cuando los haya.
 

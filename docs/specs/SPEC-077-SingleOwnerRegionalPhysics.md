@@ -1,0 +1,187 @@
+# SPEC-077: SingleOwnerRegionalPhysics
+
+- **Status:** en curso (drafted and approved by the user 2026-12-27)
+- **Branch:** `perf/spec-077-single-owner-regional-physics` (from `develop`); prototype on `spike/spec-077-physics-prototype`, never merged
+- **Item:** none (user request 2026-12-27: change how data is handled to get maximum speed, physics first)
+
+## 1. Goal and scope
+
+Make the physics phase cheaper by changing where its data lives (part A) and how its work is split among threads (part B), without changing a bit of the result. The user's two invariants: saves load both ways between RUSTibites and the original game, and the simulation is deterministic.
+
+**Where the time goes.** `bench --scenario <copy of the user's "Drifting Scenario"> --warmup 150 --ticks 600 --repeat 3`, `perf` build of `5f5c9b1`, i7-13620H, 1,056 living bibites, 2,596 corpses and about 3,250 pellets. The machine had other load. These figures locate the cost; stage 1 takes the real baseline.
+
+| | 1 thread (`steady`) | automatic, 16 threads (`NOISY`) |
+|---|---|---|
+| ticks/s, median | 155 | 182 |
+| tick (repetition 3) | 6.71 ms | 5.48 ms |
+| `physics` | 2.61 ms | 2.97 ms |
+
+- Threads do not help the physics of this world. It has about 1,400 awake bibite bodies; most physics stages use the pool only from about 3,000 bodies, because each of some twenty stages would pay its own hand-off.
+- At 1 thread, 52 % of `physics` prepares bodies and hands results back (`build-*`, `held/promote`, `mirror`, `write-back`, `bridge-after`), 23 % finds contacts and 24 % solves them.
+- Islands are small: 176 per pass, 4 bodies at most. Almost all the work is independent.
+- Ceiling: with physics at zero cost, the automatic run would take about 2.5 ms per tick (about 400 ticks/s).
+
+**What exists today.** The motion of an awake bibite is held in up to four places: `BibiteRecord`, `BibitePose` (`body/store.rs`, a 64-byte column kept equal to the record by `sync_pose_from_record`), `PhysicsBody` (`physics/mod.rs`) and `SolverBody`. A bibite in an island is copied once more (`fine_steps`). SPEC-037 to SPEC-060 already made each copy cheap; this spec removes copies.
+
+**Part A, one owner.** The column is the only home of a body's motion and rigid-body values, and the physics works on it.
+
+**Part B, regions.** The world is cut into regions; one worker does all the physics of a region in one hand-off.
+
+**Out of scope:**
+- A new solver (graph colouring, wide SIMD): it changes trajectories. The GPU. Any approximation or `--fast-math` change.
+- Turning the organs, genome or brain into columns: `docs/archive/BENCHMARKS.md` ("second round") estimated 0.5-0.9 ms of 29.5 for about a thousand use sites.
+- `sensing` and `body`, except reading the new column where they read the old fields.
+- The save format and the checkpoint format.
+
+## 2. Contracts
+
+Common:
+- **D1 (bit-exact):** `state_fingerprint` is the same as before this spec for every reference world, at 1, 4 and automatic threads. A change that moves it is discarded, never re-pinned.
+- **D2 (saves):** files are converted at the same boundary as today (`bibites-io`, `world/io_surface.rs`). A world saved after N ticks has the same contents before and after this spec, field order and entity order included.
+- **D3 (gain):** the rule of SPEC-023. Each kept stage gains at least 10 % in the phase stages it touches and loses no more than 3 % of the whole tick in any reference world. A stage that only prepares the next one says so and is judged together with it.
+- **D4 (order):** slot numbers and the dense order stay as they are, because the serial turns and the saves depend on them. Regions keep lists of slots; they never reorder the store.
+
+Part A:
+- **D5 (single owner):** position, velocity, rotation, angular velocity, pending force and torque, mass, inertia and damping live only in the per-slot column. `BibiteRecord` loses those fields, and `sync_pose_from_record` / `sync_pose_slot` disappear. Code that needs a record and its motion receives both.
+- **D6 (one working copy):** free bodies are integrated from the column without a `PhysicsBody` or a stored `SolverBody`. Only bodies in an island are copied, once, into that island's contiguous scratch. Colliders and centre of mass sit in a separate column, written only when the bibite's size changes.
+- **D7 (pellets and eggs):** the bodies of awake pellets persist between ticks as the bibites' do; eggs follow only if stage 1 shows a cost.
+- **D8 (kept neighbours):** each awake body keeps the list of what overlaps its box enlarged by a margin, sleeping pellets and corpses included. The list is remade when the box leaves the enlarged one, or when something enters, leaves, wakes, sleeps or changes size nearby. The exact box test still runs every tick, so the candidate pairs are the same set as today.
+
+Part B:
+- **D9 (independence):** the result does not depend on the number, size or position of the regions, nor on the number of threads. Regions are chosen for speed only.
+- **D10 (borders):** a body belongs to the region of its position. One whose box reaches another region is a *crosser*: its island always goes to the join pass, and the body is listed in every region it reaches as a visitor. In each region, an island with a crosser, a visitor, a resting body that is not wholly inside the region, or a weld or grab naming a body of another region goes to the join pass; the region solves the others. The join pass runs the same function on what was set aside, as one region without borders. (Two crossers can meet inside a third region, where neither of their own regions sees the pair: that is why every crosser is set aside.)
+- **D11 (order of effects):** contacts, triggers, broken welds and new welds are published in today's order (contacts by the pair's tags). Whatever touches several bodies or draws random numbers (collision damage, deaths, pellet merges, grabs) stays serial, in that order.
+- **D12 (dense and slow worlds):** the pair caps of the dense broadphase depend on the whole world's candidate order. A tick that would reach them (`SWEEP_ABORT_PAIRS` or the coverage rule in `build_broadphase`, both evaluated for the whole world) takes today's path. So does slow motion (`fine_steps` above 1). Today's path stays in the code for these cases and as the tests' oracle.
+- **D13 (small worlds):** a world too small for regions to pay runs as one region on the calling thread. The existing pool tuner decides, from measured tick times.
+
+Code:
+- **D14:** new files `body/motion.rs` (the column) and `physics/regions.rs`. `body/store.rs` has 3,423 lines and must end smaller. No new `unsafe`.
+
+## 3. Tests
+
+All synthetic, without `testdata/`.
+
+- **T1 (fingerprints):** before any engine change, pin the fingerprint of worlds with resting and moving pellets, eggs, corpses, grabs across bibites and pellets, giant pellets, births and deaths, pellet merges and world wrapping, at 1 and 4 threads. The existing golden fingerprints stay unchanged.
+- **T2 (saves):** the same worlds, saved after N ticks, give the same contents as before the spec. A world written, read and written again is unchanged. The existing save tests stay green.
+- **T3 (kept neighbours):** test builds compare the kept lists' candidate pairs with a full search every tick, including bodies that spawn, die, grow, teleport, wake and sleep beside a resting one.
+- **T4 (regions):** the same world with 1, 2, 3, 7 and 64 regions, at 1, 4 and 8 threads, gives equal checkpoints byte for byte. Cases: a visitor touching a body that does not reach the border, an island across two borders, a corner of four regions, a giant pellet over many regions, a weld across a border, a body crossing a border in the tick, everything in one region, positions outside the world.
+- **T5 (order of effects):** contact, trigger and weld lists equal those of today's path, item by item, and so does the random generator's state after a tick with collision deaths.
+- **T6 (fallback):** a pile above the caps and a slow-motion world take today's path and give its result. The ticks just below and just above the limit are both covered.
+- **T7 (work, not time):** counters with upper bounds (`docs/TESTING_POLICY.md`, rule 7): bodies copied per tick, neighbour lists remade in a resting world, pool hand-offs per physics step, bodies sent to the join pass.
+
+**Measurement.** Protocol of `docs/PROFILING.md`: quiet machine, before and after interleaved, 5 runs each, median and range, at 1, 6 and automatic threads. `NOISY` runs are repeated. Worlds:
+1. A copy of the user's "Drifting Scenario" save (the reported case, local only).
+2. `--preset rich --bibites 2000 --pellets 10000`
+3. `--bibites 20000 --pellets 20000`
+4. `--preset seasons`
+5. The cluster world of `tools/bench/run_cluster.ps1` (must not get slower)
+
+## 4. Stages
+
+| Stage | Description | Commit |
+|---|---|---|
+| 1 | **Prototype, measured, then a decision.** Quiet-machine baseline. On the spike branch, the engine gets switchable paths for part A and for parts A + B, the world really evolves with each, and `state_fingerprint` is compared with today's path. No engine file on the working branch changes. Figures go to section 6 | - |
+| 2 | Safety net: T1 and T2 pinned on the current engine, counters of T7 | - |
+| 3 | A: the column is the only owner of the bibites' motion (D5) | - |
+| 4 | A: the step works on the column, one copy per island body (D6), awake pellets persist (D7) | - |
+| 5 | A: kept neighbours (D8, T3) | - |
+| 6 | B: regions on one thread, with the join pass and the fallback (D9-D12, T4-T6) | - |
+| 7 | B: regions on the pool, chosen by the tuner (D13) | - |
+| 8 | Close: final figures, `docs/ARCHITECTURE.md`, `docs/PROFILING.md`, changelog, index | - |
+
+**Decision after stage 1**, on world 1 at automatic threads, taken with the user:
+- `physics` of A + B at least 25 % below the baseline, with equal bits: go on to stage 2.
+- Less than 25 %, or bits that cannot be made equal: stop. The spec closes with the measurements and the engine stays as it is.
+- A alone under 10 % while A + B passes: stages 3-5 keep only what B needs.
+- A alone reaches 25 % and B adds under 10 %: stages 6 and 7 are dropped.
+
+If part B gets stuck later, it moves to its own spec and this one closes with part A.
+
+**Expected gain (estimates, to be replaced by stage 1):** A, 15-20 % more ticks/s on world 1; A + B, 50-70 %. The estimate for A is the less certain one, because the current copies are already cheap.
+
+**Risks:** the join pass is serial, so many islands on borders would eat the gain; D8 may cost more than it saves where most bodies move; stage 3 touches about 150 places in `bibites-core` and about 90 in the other crates (text search, approximate).
+
+**Order with other work:** `SPEC-073` (mods read the world) should wait for stage 4 or for the decision to stop. `SPEC-069` to `SPEC-072` and `SPEC-076` do not depend on this spec.
+
+## 5. Closing criteria
+
+- [ ] Stage 1 figures and the decision in section 6
+- [ ] Tests of section 3 pass; no pinned value or threshold changed
+- [ ] `state_fingerprint` equal before and after on the five worlds, at 1, 6 and automatic threads
+- [ ] Before/after figures of the reported save in section 6, `steady`
+- [ ] A save written by the final build opens in the original game (local check by the user, optional)
+- [ ] `scripts\check.ps1` exit 0
+- [ ] `AGENTS.md` invariants audited
+- [ ] `docs/ARCHITECTURE.md`, `docs/PROFILING.md` and `docs/CHANGELOG.md` updated
+- [ ] Status `cerrada` and focus rotated in `docs/specs/README.md`
+
+## 6. Log
+
+- 2026-12-27: drafted. The user chose A and then B over A alone and over A + B + a new solver (which would change how an existing world evolves), with a measured prototype before the engine is touched.
+- 2026-12-27: approved. Stage 1 changes method: the paths run inside the engine of the spike branch, not on recorded inputs, because a replay would find every body in the cache and flatter the figures. D10 corrected: the draft missed two bodies of different regions that meet inside a third.
+- 2026-12-27, stage 1 measured (prototype: `55afef2` on `spike/spec-077-physics-prototype`). Median `physics` in ms per tick (whole tick in brackets), today's path and prototype interleaved:
+
+| World | Threads | Runs | Today | A | A + B | A + B, `physics` |
+|---|---|---|---|---|---|---|
+| 1, user's save | automatic | 4 | 2.64 (4.78) | 2.17 (4.37) | 1.47 (3.46) | -44 % |
+| 1, user's save | automatic | 4 | 2.51 (4.40) | 2.06 (4.01) | 1.38 (3.33) | -45 % |
+| 1, user's save | automatic | 5 | 2.66 (4.76) | - | 1.56 (3.68) | -42 % |
+| 1, user's save | 6 | 5 | 2.69 (4.89) | 2.36 (4.57) | 1.61 (3.70) | -40 % |
+| 1, user's save | 1 | 4 | 2.15 (5.59) | 1.78 (4.74) | - | - |
+| 1, user's save | 1 | 4 | 2.04 (5.34) | 1.92 (5.09) | - | - |
+| `rich`, 2,000 | automatic | 3 | 3.72 (5.37) | 4.45 (6.01) | 3.00 (4.37) | -19 % |
+| `rich`, 2,000 | automatic | 5 | 3.64 (5.37) | - | 3.17 (4.65) | -13 % |
+| `rich`, 2,000 | 6 | 5 | 3.47 (4.93) | 4.29 (5.89) | 2.57 (3.97) | -26 % |
+| 20,000 bibites | automatic | 3 | 6.15 (11.03) | 17.28 (22.06) | 7.05 (11.47) | +15 % |
+| 20,000 bibites | automatic | 5 | 5.03 (9.01) | - | 6.87 (10.95) | +37 % |
+| 20,000 bibites | 6 | 5 | 5.15 (9.38) | 14.07 (18.21) | 7.07 (10.97) | +37 % |
+
+- Bits: `state_fingerprint` equal to today's path on world 1 (up to 1,500 ticks), `rich`, `seasons`, 3,000 bibites with 40 % corpses, 8,000 and 20,000 bibites, not every pairing of world and setting: A at 1 thread, A + B at 1, 4 and automatic threads, 7 and 23 forced regions. No tick was handed back to today's path. Of the core's tests with A + B on, 816 pass and 6 fail; the six assert counters, stage times or solver scratch the prototype does not fill.
+- `physics` includes the prototype's copy of the motion to the records, timed as `write-back`: 0.02 ms on world 1, 0.4 ms with 20,000. D5 removes it.
+- Where A + B loses: with 20,000 bibites the serial parts weigh, by stage about 0.8 ms sharing the bodies out, 0.6 the join pass and up to 1.3 publishing. In `rich` the join pass is the largest known cost: 800 of 3,300 bodies per tick end there, about 1.4 ms. A alone has no pool, so it loses in both worlds. As it stands A + B breaks D3 with 20,000 bibites.
+- Limits: the computer was not fully idle (other programs open, and another project compiling around some runs), the runs are fewer than the protocol's 5 where the table says so, and A + B was not timed at 1 thread. Slow outliers in the first series are runs where the thread tuner stayed inline.
+- By the rule above, world 1 passes with equal bits, and A alone falls between 10 % and 25 %: stages 2-7 stand. The decision is the user's.
+- 2026-12-27, stage 1, second prototype (`00b1014`, same spike branch), asked by the user to fix the loss with 20,000 bibites before deciding. A + B only; 5 interleaved runs each, medians in ms per tick, whole tick in brackets:
+
+| World | Threads | Today | A + B | `physics` | Tick |
+|---|---|---|---|---|---|
+| 1, user's save | automatic | 2.65 (4.79) | 1.68 (3.93) | -37 % | -18 % |
+| 1, user's save | 6 | 2.49 (4.35) | 1.57 (3.49) | -37 % | -20 % |
+| 1, user's save | 1 | 1.83 (4.74) | 1.73 (4.64) | -6 % | -2 % |
+| `rich`, 2,000 | automatic | 3.43 (4.97) | 2.13 (3.37) | -38 % | -32 % |
+| `rich`, 2,000 | 6 | 3.32 (4.71) | 2.14 (3.35) | -36 % | -29 % |
+| `rich`, 2,000 | 1 | 3.59 (5.55) | 4.15 (6.04) | +16 % | **+9 %** |
+| 20,000 bibites | automatic | 4.90 (9.09) | 4.65 (8.78) | -5 % | -3 % |
+| 20,000 bibites | 6 | 4.99 (9.11) | 5.07 (8.98) | +2 % | -1 % |
+| 20,000 bibites | 1 | 11.12 (25.09) | 11.66 (24.41) | +5 % | -3 % |
+
+- A series of 4 runs just before gave, at automatic threads, 1.39 against 2.51 on world 1 (-45 %) and 1.90 against 3.03 in `rich` (-37 %). In both series another project was compiling during part of the time.
+- What fixed it, in order of what it showed: (1) sharing the bodies out and publishing run on the pool; (2) the cuts that no group of bodies joins are independent borders, each solved apart, so D10's join pass is one per border; (3) boxes are computed in the first pass along the columns, and bodies nothing touches never enter a region's results: a second pass along the columns moves them. A region that visits the columns body by body waits for memory; (4) minimum sizes before handing work to the pool, without which world 1 went from about 1.4 to 1.8 ms.
+- Bits: equal to today's path on the same six worlds with 7 and 23 forced regions, and on world 1, `rich`, 8,000 and 20,000 bibites at 6 and automatic threads. The one-thread region rule came after that; with it, world 1, `rich` and 20,000 were compared again at 1 thread, equal. The core's tests gave the same 816 passes and the same six failures (before that last rule).
+- Open: `rich` at 1 thread breaks D3 (+9 %). Both paths give the same bits, so the engine may keep today's path for one thread, at the price of keeping both; that is a decision for stage 6. With 20,000 bibites the gain is small: today's step already uses the pool well there.
+- 2026-12-27, stage 1, third prototype (`3acd019`, same spike branch), asked by the user to remove the loss of `rich` at 1 thread (+9 % above). Medians in ms per tick, whole tick in brackets:
+
+| World | Threads | Runs | Today | A + B | `physics` | Tick |
+|---|---|---|---|---|---|---|
+| `rich`, 2,000 | 1 | 8 | 3.12 (4.76) | 3.23 (4.82) | +3 % | +1 % |
+| `rich`, 2,000 | automatic | 5 | 3.19 (4.62) | 2.06 (3.30) | -35 % | -29 % |
+| `rich`, 2,000 | 6 | 5 | 3.20 (4.55) | 2.08 (3.29) | -35 % | -28 % |
+| 1, user's save | automatic | 5 | 2.73 (4.84) | 1.47 (3.62) | -46 % | -25 % |
+| 1, user's save | 6 | 5 | 2.70 (5.43) | 1.64 (3.84) | -39 % | -29 % |
+| 1, user's save | 1 | 5 | 2.25 (5.86) | 2.21 (5.73) | -2 % | -2 % |
+| 20,000 bibites | automatic | 5 | 5.05 (9.18) | 4.59 (8.58) | -9 % | -7 % |
+| 20,000 bibites | 6 | 5 | 5.01 (8.87) | 4.92 (8.80) | -2 % | -1 % |
+| 20,000 bibites | 1 | 5 | 10.16 (22.48) | 10.87 (21.89) | +7 % | -3 % |
+
+- Only the first row is the final code. The others were taken just before its last change (two copies skipped when there is one region), when `rich` at 1 thread gave +3 % in 5 runs. Another project was compiling at the start of that series, and the runs of world 1 spread widely.
+- What removed it: no cuts at 1 thread below 8,000 bodies; the sweep compares eight boxes at a time over columns; the grouped bodies are listed in the step's order, so there is little to sort; with one region nothing is shared out and no reach of the pellets is worked out.
+- Tried and discarded: leaving pellet-pellet pairs out. Pellets are layer 9 and the pair (9, 9) collides; the tick looked 11 % faster than today's and every fingerprint was different. A figure counts only after its bits are compared.
+- Bits of the final code: equal on the six worlds with 7 and 23 forced regions; on world 1, `rich` and 20,000 bibites at 1 thread; on world 1 and `rich` at 6 and automatic threads. The core's tests, with 1 and with 5 forced regions: 816 pass, and the same six fail.
+- By D3 no measured world loses more than 3 % of the tick any more, at 1, 6 or automatic threads. At 1 thread A + B gains almost nothing: its gain is the pool's.
+- 2026-12-27, stage 2, approved by the user after the third prototype. Nothing the engine computes changes; it only counts.
+  - **T1:** nine synthetic worlds in `bibites-core/tests/physics_worlds/mod.rs` (resting and moving pellets, eggs, corpses, grabs of pellets and of bibites, giant pellets, births and deaths, pellet merges, wrapping, and one with all of it). Each fails if what it is for did not happen. `physics_safety_net.rs` pins their `state_fingerprint` and compares the whole checkpoint, byte for byte, between 1 and 4 threads. The numbers were taken before the counters below were added.
+  - **T2:** `bibites-io/tests/physics_saves.rs` pins the unpacked files of the same worlds' saves, names and order included. A save read and written again is identical. Through a world, the motion of every body is what the file says; the rest is not compared there, because loading works out the brains' outputs again and these worlds set them by hand.
+  - **T7:** `World::physics_work` counts steps, bodies, copies of a body's motion and hand-offs to the pool. Bounds, as the engine is today: 4 copies per body and step plus 3 per body in an island (reached exactly in `grabs`), and 18 hand-offs per step with every stage on the pool. Stages 3-7 lower them. The other two counters of T7 (neighbour lists remade, bodies sent to the join pass) have nothing to count yet; they come with stages 5 and 6.
+  - Three planted errors were caught and removed: an egg turned by 1e-6, a speed changed on wrapping, one copy more per body.
+  - Found, out of scope: the game writes the rigid body of an egg (`SaveSystem.SerializeEgg` calls `SerializePosition`, `rb2d` included) and reads it back; `bibites-io` neither writes nor reads it, so a moving egg stops when a world is saved and loaded. A spec that mends it changes the digests of T2 on purpose, and only the eggs' files.
+  - Cost of the counters, 300 ticks, 2,000 bibites, 10 interleaved pairs of whole runs against the engine before this stage: median +0.6 % both plain and `rich`; the fastest runs differ by -1.5 % and +1.1 %. That is within the noise of the measurement. `scripts\check.ps1`: exit 0.
