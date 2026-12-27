@@ -141,3 +141,22 @@ If part B gets stuck later, it moves to its own spec and this one closes with pa
 - Where A + B loses: with 20,000 bibites the serial parts weigh, by stage about 0.8 ms sharing the bodies out, 0.6 the join pass and up to 1.3 publishing. In `rich` the join pass is the largest known cost: 800 of 3,300 bodies per tick end there, about 1.4 ms. A alone has no pool, so it loses in both worlds. As it stands A + B breaks D3 with 20,000 bibites.
 - Limits: the computer was not fully idle (other programs open, and another project compiling around some runs), the runs are fewer than the protocol's 5 where the table says so, and A + B was not timed at 1 thread. Slow outliers in the first series are runs where the thread tuner stayed inline.
 - By the rule above, world 1 passes with equal bits, and A alone falls between 10 % and 25 %: stages 2-7 stand. The decision is the user's.
+- 2026-12-27, stage 1, second prototype (`00b1014`, same spike branch), asked by the user to fix the loss with 20,000 bibites before deciding. A + B only; 5 interleaved runs each, medians in ms per tick, whole tick in brackets:
+
+| World | Threads | Today | A + B | `physics` | Tick |
+|---|---|---|---|---|---|
+| 1, user's save | automatic | 2.65 (4.79) | 1.68 (3.93) | -37 % | -18 % |
+| 1, user's save | 6 | 2.49 (4.35) | 1.57 (3.49) | -37 % | -20 % |
+| 1, user's save | 1 | 1.83 (4.74) | 1.73 (4.64) | -6 % | -2 % |
+| `rich`, 2,000 | automatic | 3.43 (4.97) | 2.13 (3.37) | -38 % | -32 % |
+| `rich`, 2,000 | 6 | 3.32 (4.71) | 2.14 (3.35) | -36 % | -29 % |
+| `rich`, 2,000 | 1 | 3.59 (5.55) | 4.15 (6.04) | +16 % | **+9 %** |
+| 20,000 bibites | automatic | 4.90 (9.09) | 4.65 (8.78) | -5 % | -3 % |
+| 20,000 bibites | 6 | 4.99 (9.11) | 5.07 (8.98) | +2 % | -1 % |
+| 20,000 bibites | 1 | 11.12 (25.09) | 11.66 (24.41) | +5 % | -3 % |
+
+- A series of 4 runs just before gave, at automatic threads, 1.39 against 2.51 on world 1 (-45 %) and 1.90 against 3.03 in `rich` (-37 %). In both series another project was compiling during part of the time.
+- What fixed it, in order of what it showed: (1) sharing the bodies out and publishing run on the pool; (2) the cuts that no group of bodies joins are independent borders, each solved apart, so D10's join pass is one per border; (3) boxes are computed in the first pass along the columns, and bodies nothing touches never enter a region's results: a second pass along the columns moves them. A region that visits the columns body by body waits for memory; (4) minimum sizes before handing work to the pool, without which world 1 went from about 1.4 to 1.8 ms.
+- Bits: equal to today's path on the same six worlds with 7 and 23 forced regions, and on world 1, `rich`, 8,000 and 20,000 bibites at 6 and automatic threads. The one-thread region rule came after that; with it, world 1, `rich` and 20,000 were compared again at 1 thread, equal. The core's tests gave the same 816 passes and the same six failures (before that last rule).
+- Open: `rich` at 1 thread breaks D3 (+9 %). Both paths give the same bits, so the engine may keep today's path for one thread, at the price of keeping both; that is a decision for stage 6. With 20,000 bibites the gain is small: today's step already uses the pool well there.
+
