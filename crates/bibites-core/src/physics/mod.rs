@@ -1713,6 +1713,11 @@ pub struct PhysicsScratch {
     #[cfg(test)]
     pub(crate) make_all: bool,
     solver: Vec<SolverBody>,
+    regions: regions::Regions,
+    /// In a region: where what names its bodies comes in the step, its islands, and how many of its triggers come from pairs.
+    origins: regions::Origins,
+    marks: Vec<regions::IslandMark>,
+    paired_triggers: usize,
     /// Reusable global->local body index map for `fine_steps` (`u32::MAX` for bodies not held by any contact/weld/grab).
     island_place: Vec<u32>,
     /// The arrays of the soft step, kept between ticks (see [`solver::SoftStepBuffers`]).
@@ -1750,6 +1755,10 @@ pub struct PhysicsScratch {
     pub min_island_bodies: usize,
     /// Contact constraints from which the islands of the soft step use the pool (with sixteen islands or more).
     pub min_island_constraints: usize,
+    /// Candidate pairs each region gets at least, on a pool (see [`regions`]).
+    pub min_region_pairs: usize,
+    /// How many regions there are, whatever the threads and the pairs (0: the two decide).
+    pub forced_regions: usize,
     /// Wall time of the step's stages (observational only; the world drains it into its phase timings).
     pub clock: StageClock,
     /// Island sizes of the step's solver (observational only; drained with the clock).
@@ -1811,6 +1820,10 @@ impl PhysicsScratch {
             #[cfg(test)]
             make_all: false,
             solver: Vec::with_capacity(bodies),
+            regions: regions::Regions::default(),
+            origins: regions::Origins::default(),
+            marks: Vec::new(),
+            paired_triggers: 0,
             island_place: Vec::new(),
             soft_step: solver::SoftStepBuffers::default(),
             narrow_chunks: Vec::new(),
@@ -1827,6 +1840,8 @@ impl PhysicsScratch {
             min_sort: 0,
             min_island_bodies: 0,
             min_island_constraints: 0,
+            min_region_pairs: 0,
+            forced_regions: 0,
             clock: StageClock::default(),
             load: LoadStats::default(),
             work: PhysicsWork::default(),
@@ -2063,7 +2078,6 @@ pub(crate) fn step_making(
     };
     let sort_workers =
         |items: usize, from: usize| crate::sim::ParallelGates::workers_for(items, from, pool);
-    let max_angular = config.max_rotation_speed.to_radians();
     let mirror = mirror_body;
     let known_solver = known_solver.min(bodies.len()).min(scratch.solver.len());
     let trace = physics_trace_enabled();
@@ -2240,6 +2254,30 @@ pub(crate) fn step_making(
         );
     }
     scratch.clock.lap(Stage::PhysPairSort, &mut lap);
+    // The mouths that want to grab, and what their triggers may meet during the ten steps: those pairs are stepped (the game's mouth sees a trigger enter at
+    // some physics step and grabs in the next `FixedUpdate`). The mouths that hold something are followed too (what leaves the trigger is let go).
+    // With one step per tick the plain solver below knows no joints: a tick with a weld, or a mouth that wants to grab, goes through the island solver (one step).
+    let any_grab = known_any_grab
+        || bodies[known_solver..]
+            .iter()
+            .any(|body| body.grab_slots > 0);
+    #[cfg(test)]
+    debug_assert_eq!(
+        any_grab,
+        made_bodies.iter().any(|body| body.grab_slots > 0),
+        "known_any_grab hint disagrees with bodies"
+    );
+    let island_mode = config.fine_steps > 1 || !welds.is_empty() || any_grab;
+    // What the whole world decides stays with the whole world (D12): a dense world whose pairs were capped, slow motion.
+    let by_regions = config.fine_steps <= 1
+        && !(island_mode && config.catch_fast_approach)
+        && !trace
+        && !scratch.dense_cap_hit;
+    let wanted = if by_regions {
+        regions::share_out(scratch, bodies.len(), &welds)
+    } else {
+        0
+    };
     // Cache each collider's world pose/AABB once; the pair loop otherwise recomputes them per candidate pair (a dense-cluster
     // hotspot). Only the bodies a candidate pair names are looked at later (a seventh of them at 100,000 bibites), so only
     // theirs are computed, and the arrays keep whatever they held for the rest (nothing reads it).
@@ -2307,6 +2345,9 @@ pub(crate) fn step_making(
                                 &mut solver_chunk[offset],
                             );
                         }
+                        if wanted > 0 {
+                            continue;
+                        }
                         let slots = offset * MAX_COLLIDERS..(offset + 1) * MAX_COLLIDERS;
                         place_colliders(
                             body,
@@ -2325,6 +2366,9 @@ pub(crate) fn step_making(
             let unmade = &mut scratch.unmade[index];
             if std::mem::take(&mut unmade.pending) {
                 make(index, unmade.turn, body, &mut scratch.solver[index]);
+            }
+            if wanted > 0 {
+                continue;
             }
             let slots = index * MAX_COLLIDERS..(index + 1) * MAX_COLLIDERS;
             place_colliders(
@@ -2353,6 +2397,162 @@ pub(crate) fn step_making(
     scratch.work.copies += 2 * made;
 
     scratch.clock.lap(Stage::PhysPoses, &mut lap);
+    #[cfg(test)]
+    let other = by_regions.then(|| scratch.clone());
+    if wanted > 0 {
+        regions::solve_by_regions(bodies, scratch, config, dt, island_mode);
+    } else {
+        contacts_and_solver(
+            bodies,
+            scratch,
+            config,
+            dt,
+            threads,
+            trace,
+            &welds,
+            island_mode,
+            None,
+            &mut lap,
+        );
+    }
+    if !island_mode && wanted == 0 {
+        // (The fine steps carry their own, and so do the regions.)
+        carry_impulses(scratch);
+    }
+    if trace {
+        trace_scratch("position-solve", scratch);
+    }
+    scratch.clock.lap(Stage::PhysSolve, &mut lap);
+    // 8. Publish impulse stats, restore body origins from centre of mass, and write solver state back in one pass.
+    if !island_mode && wanted == 0 {
+        publish_impulses(scratch);
+    }
+    #[cfg(test)]
+    if let Some(other) = other {
+        regions::assert_same_either_way(
+            bodies,
+            scratch,
+            other,
+            config,
+            dt,
+            &welds,
+            island_mode,
+            wanted,
+        );
+    }
+    let to_own_position = |body: &mut SolverBody| {
+        if body.com != Vec2::ZERO {
+            body.pos -= body.com.rotate(body.rot);
+        }
+    };
+    let skip = skip_write_back.min(bodies.len());
+    // (The bodies nobody made have nothing to write.)
+    // Bodies `0..skip` (bibites) are read by `bridge-after` directly via `SolverBody::own_position()`,
+    // avoiding an entire pass over `solver[..skip]` + a Rayon barrier here.
+    let written = &mut bodies[skip..];
+    if !written.is_empty() {
+        let wb_threads = if trace {
+            1
+        } else {
+            scratch.effective_threads(written.len())
+        };
+        let written_solved = &mut scratch.solver[skip..];
+        let written_unmade = &scratch.unmade[skip..];
+        scratch.work.copies += written_unmade
+            .iter()
+            .filter(|unmade| !unmade.pending)
+            .count() as u64;
+        let write_back = |body: &mut PhysicsBody, solved: &mut SolverBody, unmade: &Unmade| {
+            if unmade.pending {
+                return;
+            }
+            to_own_position(solved);
+            if !body.active || body.is_static {
+                return;
+            }
+            body.pos = solved.pos;
+            body.rot = solved.rot;
+            body.vel = solved.vel;
+            body.ang_vel = solved.ang_vel;
+        };
+        if wb_threads > 1 {
+            scratch.work.hand_offs += 1;
+            let chunk_len = written.len().div_ceil(wb_threads).max(1);
+            rayon::scope(|scope| {
+                for ((body_chunk, solved_chunk), unmade_chunk) in written
+                    .chunks_mut(chunk_len)
+                    .zip(written_solved.chunks_mut(chunk_len))
+                    .zip(written_unmade.chunks(chunk_len))
+                {
+                    let write_back = &write_back;
+                    scope.spawn(move |_| {
+                        for ((body, solved), unmade) in
+                            body_chunk.iter_mut().zip(solved_chunk).zip(unmade_chunk)
+                        {
+                            write_back(body, solved, unmade);
+                        }
+                    });
+                }
+            });
+        } else {
+            for ((body, solved), unmade) in
+                written.iter_mut().zip(written_solved).zip(written_unmade)
+            {
+                write_back(body, solved, unmade);
+            }
+        }
+    }
+    scratch.clock.lap(Stage::PhysWriteBack, &mut lap);
+}
+
+/// What the contacts ended with is what the next step warm starts from (a contact that is gone loses its impulses).
+fn carry_impulses(scratch: &mut PhysicsScratch) {
+    scratch.carried_next.clear();
+    for constraint in &scratch.constraints {
+        if constraint.normal_mass == 0.0 {
+            continue;
+        }
+        scratch.carried_next.push(CarriedImpulse {
+            key: constraint.key,
+            normal: constraint.normal_impulse,
+            tangent: if constraint.flipped {
+                -constraint.tangent_impulse
+            } else {
+                constraint.tangent_impulse
+            },
+        });
+    }
+    scratch.carried_next.sort_unstable_by_key(|a| a.key);
+    scratch.carried_next.dedup_by(|a, b| a.key == b.key);
+    std::mem::swap(&mut scratch.carried, &mut scratch.carried_next);
+}
+
+/// Adds the impulses of the solved constraints to their contacts' events.
+fn publish_impulses(scratch: &mut PhysicsScratch) {
+    for constraint in &scratch.constraints {
+        if let Some(event) = scratch.contacts.get_mut(constraint.event as usize) {
+            event.normal_impulse += constraint.total_normal_impulse;
+            event.tangent_impulse += constraint.tangent_impulse;
+        }
+    }
+}
+
+/// The exact contacts of the candidate pairs, the motion of the bodies nothing touches and the solver for the others, on the `bodies` whose
+/// boxes, poses and solver copies are in `scratch`: the whole world of a step, or one region of it (`warm`, see [`regions`]).
+#[allow(clippy::too_many_arguments)]
+fn contacts_and_solver(
+    bodies: &[PhysicsBody],
+    scratch: &mut PhysicsScratch,
+    config: &PhysicsConfig,
+    dt: f32,
+    threads: usize,
+    trace: bool,
+    welds: &[WeldDef],
+    island_mode: bool,
+    warm: Option<regions::Warm<'_>>,
+    lap: &mut Instant,
+) {
+    let max_angular = config.max_rotation_speed.to_radians();
     // 4. Narrowphase: contacts and trigger overlaps. Dense contact piles run
     // independent pair chunks in parallel; chunks are merged back in pair order
     // so contacts/constraints/triggers are bit-identical to the serial loop.
@@ -2440,21 +2640,7 @@ pub(crate) fn step_making(
     if trace {
         trace_scratch("narrowphase", scratch);
     }
-    scratch.clock.lap(Stage::PhysNarrow, &mut lap);
-    // The mouths that want to grab, and what their triggers may meet during the ten steps: those pairs are stepped (the game's mouth sees a trigger enter at
-    // some physics step and grabs in the next `FixedUpdate`). The mouths that hold something are followed too (what leaves the trigger is let go).
-    // With one step per tick the plain solver below knows no joints: a tick with a weld, or a mouth that wants to grab, goes through the island solver (one step).
-    let any_grab = known_any_grab
-        || bodies[known_solver..]
-            .iter()
-            .any(|body| body.grab_slots > 0);
-    #[cfg(test)]
-    debug_assert_eq!(
-        any_grab,
-        made_bodies.iter().any(|body| body.grab_slots > 0),
-        "known_any_grab hint disagrees with bodies"
-    );
-    let island_mode = config.fine_steps > 1 || !welds.is_empty() || any_grab;
+    scratch.clock.lap(Stage::PhysNarrow, lap);
     let mut grabs: Vec<GrabPair> = Vec::new();
     if island_mode {
         let sensor_of = |body: &PhysicsBody| {
@@ -2465,7 +2651,7 @@ pub(crate) fn step_making(
         let mut welded: Vec<(u32, u32)> =
             welds.iter().map(|weld| (weld.holder, weld.held)).collect();
         welded.sort_unstable();
-        for weld in &welds {
+        for weld in welds {
             if let Some(sensor) = sensor_of(&bodies[weld.holder as usize]) {
                 grabs.push(GrabPair {
                     holder: weld.holder,
@@ -2587,7 +2773,7 @@ pub(crate) fn step_making(
         scratch.solver[constraint.body_b as usize].touched = true;
     }
     if island_mode {
-        for weld in &welds {
+        for weld in welds {
             scratch.solver[weld.held as usize].touched = true;
             scratch.solver[weld.holder as usize].touched = true;
         }
@@ -2629,6 +2815,7 @@ pub(crate) fn step_making(
                 dt,
                 max_angular,
                 if trace { 1 } else { threads },
+                warm,
             );
         }
     } else if !scratch.constraints.is_empty() || !welds.is_empty() || !grabs.is_empty() {
@@ -2639,112 +2826,13 @@ pub(crate) fn step_making(
             dt,
             max_angular,
             if trace { 1 } else { threads },
-            &welds,
+            welds,
             &grabs,
+            warm,
         );
-    }
-    // What the contacts ended with is what the next step warm starts from (a contact that is gone loses its impulses).
-    if island_mode {
-        // (The fine steps carry their own.)
-        if scratch.constraints.is_empty() && welds.is_empty() && grabs.is_empty() {
-            scratch.carried.clear();
-        }
     } else {
-        scratch.carried_next.clear();
-        for constraint in &scratch.constraints {
-            if constraint.normal_mass == 0.0 {
-                continue;
-            }
-            scratch.carried_next.push(CarriedImpulse {
-                key: constraint.key,
-                normal: constraint.normal_impulse,
-                tangent: if constraint.flipped {
-                    -constraint.tangent_impulse
-                } else {
-                    constraint.tangent_impulse
-                },
-            });
-        }
-        scratch.carried_next.sort_unstable_by_key(|a| a.key);
-        scratch.carried_next.dedup_by(|a, b| a.key == b.key);
-        std::mem::swap(&mut scratch.carried, &mut scratch.carried_next);
+        scratch.carried.clear();
     }
-    if trace {
-        trace_scratch("position-solve", scratch);
-    }
-    scratch.clock.lap(Stage::PhysSolve, &mut lap);
-    // 8. Publish impulse stats, restore body origins from centre of mass, and write solver state back in one pass.
-    if !island_mode {
-        for constraint in &scratch.constraints {
-            if let Some(event) = scratch.contacts.get_mut(constraint.event as usize) {
-                event.normal_impulse += constraint.total_normal_impulse;
-                event.tangent_impulse += constraint.tangent_impulse;
-            }
-        }
-    }
-    let to_own_position = |body: &mut SolverBody| {
-        if body.com != Vec2::ZERO {
-            body.pos -= body.com.rotate(body.rot);
-        }
-    };
-    let skip = skip_write_back.min(bodies.len());
-    // (The bodies nobody made have nothing to write.)
-    // Bodies `0..skip` (bibites) are read by `bridge-after` directly via `SolverBody::own_position()`,
-    // avoiding an entire pass over `solver[..skip]` + a Rayon barrier here.
-    let written = &mut bodies[skip..];
-    if !written.is_empty() {
-        let wb_threads = if trace {
-            1
-        } else {
-            scratch.effective_threads(written.len())
-        };
-        let written_solved = &mut scratch.solver[skip..];
-        let written_unmade = &scratch.unmade[skip..];
-        scratch.work.copies += written_unmade
-            .iter()
-            .filter(|unmade| !unmade.pending)
-            .count() as u64;
-        let write_back = |body: &mut PhysicsBody, solved: &mut SolverBody, unmade: &Unmade| {
-            if unmade.pending {
-                return;
-            }
-            to_own_position(solved);
-            if !body.active || body.is_static {
-                return;
-            }
-            body.pos = solved.pos;
-            body.rot = solved.rot;
-            body.vel = solved.vel;
-            body.ang_vel = solved.ang_vel;
-        };
-        if wb_threads > 1 {
-            scratch.work.hand_offs += 1;
-            let chunk_len = written.len().div_ceil(wb_threads).max(1);
-            rayon::scope(|scope| {
-                for ((body_chunk, solved_chunk), unmade_chunk) in written
-                    .chunks_mut(chunk_len)
-                    .zip(written_solved.chunks_mut(chunk_len))
-                    .zip(written_unmade.chunks(chunk_len))
-                {
-                    let write_back = &write_back;
-                    scope.spawn(move |_| {
-                        for ((body, solved), unmade) in
-                            body_chunk.iter_mut().zip(solved_chunk).zip(unmade_chunk)
-                        {
-                            write_back(body, solved, unmade);
-                        }
-                    });
-                }
-            });
-        } else {
-            for ((body, solved), unmade) in
-                written.iter_mut().zip(written_solved).zip(written_unmade)
-            {
-                write_back(body, solved, unmade);
-            }
-        }
-    }
-    scratch.clock.lap(Stage::PhysWriteBack, &mut lap);
 }
 
 /// The world poses and boxes of a body's colliders, into its places of the step's arrays.
@@ -2844,6 +2932,7 @@ mod islands;
 mod narrowphase;
 mod neighbours;
 mod parts;
+mod regions;
 mod solver;
 #[cfg(test)]
 mod tests;

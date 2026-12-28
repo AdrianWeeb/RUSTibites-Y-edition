@@ -16,6 +16,7 @@ pub(super) fn fine_steps(
     threads: usize,
     welds: &[WeldDef],
     grabs: &[GrabPair],
+    warm: Option<regions::Warm<'_>>,
 ) {
     let mut sub = Instant::now();
     let min_island_bodies = scratch.min_island_bodies.max(1);
@@ -67,7 +68,20 @@ pub(super) fn fine_steps(
         place.resize(global.len(), u32::MAX);
     }
     let mut held: Vec<u32> = Vec::new();
+    // In a region: by held body, the place in the whole step of what named it first.
+    let mut keys: Vec<u64> = Vec::new();
+    let origins = &scratch.origins;
+    let mut cursor = origins.cursor(&scratch.pairs);
     for constraint in constraints.iter().filter(|constraint| holds(constraint)) {
+        if warm.is_some() {
+            let key =
+                regions::Origins::contact_key(cursor.place(constraint.body_a, constraint.body_b));
+            for body in [constraint.body_a, constraint.body_b] {
+                if place[body as usize] == u32::MAX {
+                    keys.push(key);
+                }
+            }
+        }
         for body in [constraint.body_a, constraint.body_b] {
             if place[body as usize] == u32::MAX {
                 place[body as usize] = held.len() as u32;
@@ -75,16 +89,29 @@ pub(super) fn fine_steps(
             }
         }
     }
-    for weld in welds {
+    for (index, weld) in welds.iter().enumerate() {
         for body in [weld.holder, weld.held] {
+            if warm.is_some() && place[body as usize] == u32::MAX {
+                keys.push(origins.weld_key(index));
+            }
             if place[body as usize] == u32::MAX {
                 place[body as usize] = held.len() as u32;
                 held.push(body);
             }
         }
     }
+    let mut cursor = origins.cursor(&scratch.pairs);
     for grab in grabs {
+        // (The bodies of a welded one are in already.)
+        let key = if warm.is_some() && !grab.welded {
+            regions::Origins::grab_key(cursor.place(grab.holder, grab.target))
+        } else {
+            0
+        };
         for body in [grab.holder, grab.target] {
+            if warm.is_some() && place[body as usize] == u32::MAX {
+                keys.push(key);
+            }
             if place[body as usize] == u32::MAX {
                 place[body as usize] = held.len() as u32;
                 held.push(body);
@@ -132,17 +159,23 @@ pub(super) fn fine_steps(
     let mut island_of_root = vec![u32::MAX; held.len()];
     let mut island_of_place = vec![0u32; held.len()];
     let mut island_bodies: Vec<u32> = Vec::new();
+    let mut island_keys: Vec<u64> = Vec::new();
     for (p, island_slot) in island_of_place.iter_mut().enumerate() {
         let root = find(&mut parent, p as u32) as usize;
         if island_of_root[root] == u32::MAX {
             island_of_root[root] = island_bodies.len() as u32;
             island_bodies.push(0);
+            if warm.is_some() {
+                island_keys.push(keys[p]);
+            }
         }
         *island_slot = island_of_root[root];
         island_bodies[island_of_root[root] as usize] += 1;
     }
     let island_count = island_bodies.len();
-    scratch.load.record_islands(&island_bodies);
+    if warm.is_none() {
+        scratch.load.record_islands(&island_bodies);
+    }
     // (The solver's copy and the body in, the solver's copy out.)
     scratch.work.copies += 3 * held.len() as u64;
     let mut body_start = vec![0u32; island_count + 1];
@@ -253,11 +286,10 @@ pub(super) fn fine_steps(
         let tag = local_bodies[new_place[pb] as usize].tag;
         let holder_tag = local_bodies[new_place[pa] as usize].tag;
         let (mut linear, mut angular) = (Vec2::ZERO, 0.0);
-        if let Ok(at) = scratch
-            .joint_carried
-            .binary_search_by_key(&(tag, holder_tag), |entry| (entry.0, entry.1))
+        let joints = warm.map_or(&scratch.joint_carried[..], |warm| warm.joints);
+        if let Ok(at) = joints.binary_search_by_key(&(tag, holder_tag), |entry| (entry.0, entry.1))
         {
-            (linear, angular) = (scratch.joint_carried[at].2, scratch.joint_carried[at].3);
+            (linear, angular) = (joints[at].2, joints[at].3);
         }
         weld_items.push((
             island as u32,
@@ -512,6 +544,8 @@ pub(super) fn fine_steps(
     scratch.island_place = place;
     scratch.clock.lap(Stage::PhysSolveSetup, &mut sub);
     let carried_global = std::mem::take(&mut scratch.carried);
+    // (In a region: where each island's results end.)
+    let mut ends: Vec<(usize, usize, usize)> = Vec::new();
     let outputs: Vec<IslandOutput> = {
         let mut pieces: Vec<IslandPiece<'_>> = Vec::with_capacity(island_count);
         let (mut solver_rest, mut bodies_rest, mut index_rest, mut grabs_rest) = (
@@ -553,7 +587,7 @@ pub(super) fn fine_steps(
                 grabs: grab_part,
             });
         }
-        let carried = &carried_global[..];
+        let carried = warm.map_or(&carried_global[..], |warm| warm.contacts);
         let global_poses = &scratch.collider_poses[..];
         let global_aabbs = &scratch.collider_aabbs[..];
         let pair_bodies = &scratch.pair_bodies[..];
@@ -619,6 +653,9 @@ pub(super) fn fine_steps(
                     reuse_narrow,
                     &mut out,
                 );
+                if warm.is_some() {
+                    ends.push((out.events.len(), out.new_welds.len(), out.welds.len()));
+                }
             }
             vec![out]
         }
@@ -633,6 +670,7 @@ pub(super) fn fine_steps(
         scratch.new_welds.extend_from_slice(&out.new_welds);
         finals.extend_from_slice(&out.overlaps);
     }
+    scratch.paired_triggers = scratch.triggers.len();
     if !finals.is_empty() {
         finals.sort_unstable_by_key(|entry| (entry.0, entry.1));
         let known = |holder: usize, target: usize| {
@@ -651,6 +689,7 @@ pub(super) fn fine_steps(
         scratch
             .triggers
             .retain(|trigger| trigger.sensor_a || trigger.sensor_b);
+        scratch.paired_triggers = scratch.triggers.len();
         for &(holder, target, inside) in &finals {
             if inside {
                 scratch.triggers.push(TriggerEvent {
@@ -691,6 +730,22 @@ pub(super) fn fine_steps(
     scratch
         .joint_carried
         .sort_unstable_by_key(|entry| (entry.0, entry.1));
+    if warm.is_some() {
+        // (A region works in one output.)
+        let welds = &outputs[0].welds;
+        let (mut from, mut broken) = (0, 0);
+        for (island, &(events, new_welds, end)) in ends.iter().enumerate() {
+            broken += welds[from..end].iter().filter(|weld| weld.broken).count();
+            from = end;
+            scratch.marks.push(regions::IslandMark {
+                key: island_keys[island],
+                bodies: island_bodies[island],
+                events: events as u32,
+                new_welds: new_welds as u32,
+                welds: broken as u32,
+            });
+        }
+    }
     // The contacts of the tick are those the steps found (a contact the tick's motion was thought to bring about, and did not, is none).
     scratch.contacts.clear();
     for out in &outputs {

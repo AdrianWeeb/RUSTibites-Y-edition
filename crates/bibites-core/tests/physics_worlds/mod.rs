@@ -136,16 +136,25 @@ pub const CASES: [Case; 9] = [
 ];
 
 /// The world of `case` before its first tick. With more than one thread every stage that can use the pool does.
-pub fn build(case: &Case, threads: usize) -> World {
+/// Its physics is cut into `regions` regions (0: as the threads and the work ask).
+fn build_in_regions(case: &Case, threads: usize, regions: usize) -> World {
     let mut world = (case.build)();
-    world.set_parallel_gates(ParallelGates::EAGER);
+    world.set_parallel_gates(ParallelGates {
+        regions,
+        ..ParallelGates::EAGER
+    });
     world.set_threads(threads);
     world
 }
 
 /// Runs `case` to its end and checks that what it is for happened.
 pub fn run(case: &Case, threads: usize) -> World {
-    let mut world = build(case, threads);
+    run_in_regions(case, threads, 0)
+}
+
+/// [`run`], its physics cut into `regions` regions.
+pub fn run_in_regions(case: &Case, threads: usize, regions: usize) -> World {
+    let mut world = build_in_regions(case, threads, regions);
     let mut seen = Seen::default();
     for tick in 0..case.ticks {
         (case.drive)(&mut world, tick);

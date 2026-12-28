@@ -2126,6 +2126,8 @@ impl BibiteStore {
         scratch.physics.min_sort = self.gates.sorts;
         scratch.physics.min_island_bodies = self.gates.island_bodies;
         scratch.physics.min_island_constraints = self.gates.island_constraints;
+        scratch.physics.min_region_pairs = self.gates.region_pairs;
+        scratch.physics.forced_regions = self.gates.regions;
         scratch.physics.min_grid = self.gates.grid_bodies;
         if corpse.any() {
             for &at in &joint_bodies {

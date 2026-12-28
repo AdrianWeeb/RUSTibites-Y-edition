@@ -147,6 +147,7 @@ pub(super) fn solve_soft_step(
     dt: f32,
     max_angular: f32,
     threads: usize,
+    warm: Option<regions::Warm<'_>>,
 ) {
     let min_island_constraints = scratch.min_island_constraints.max(1);
     let substeps = config.substeps.max(1);
@@ -251,7 +252,16 @@ pub(super) fn solve_soft_step(
         island_bodies[island as usize] += 1;
     }
     let island_count = island_bodies.len();
-    scratch.load.record_islands(island_bodies);
+    if warm.is_some() {
+        scratch
+            .marks
+            .extend(island_bodies.iter().map(|&bodies| regions::IslandMark {
+                bodies,
+                ..regions::IslandMark::default()
+            }));
+    } else {
+        scratch.load.record_islands(island_bodies);
+    }
     // (In and out.)
     scratch.work.copies += 2 * held.len() as u64;
     reset(body_start, island_count + 1, 0);
@@ -301,7 +311,7 @@ pub(super) fn solve_soft_step(
         origin[at] = index as u32;
     }
     {
-        let carried = &scratch.carried[..];
+        let carried = warm.map_or(&scratch.carried[..], |warm| warm.contacts);
         let mut pieces: Vec<(&mut [SolverBody], &mut [ContactConstraint])> =
             Vec::with_capacity(island_count);
         let (mut bodies_rest, mut cons_rest) = (&mut local[..], &mut sorted[..]);

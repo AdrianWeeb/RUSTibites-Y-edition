@@ -5,7 +5,7 @@ mod physics_worlds;
 
 use bibites_core::sim::{PhysicsWork, state_fingerprint};
 use bibites_core::world::World;
-use physics_worlds::{CASES, run};
+use physics_worlds::{CASES, run, run_in_regions};
 
 /// [`state_fingerprint`] of each world at its end.
 const PINNED: [(&str, u64); CASES.len()] = [
@@ -20,8 +20,8 @@ const PINNED: [(&str, u64); CASES.len()] = [
     ("everything", 6_150_098_803_046_298_197),
 ];
 
-/// Most hand-offs to the pool of a step when every stage uses it, on average (12.3 in the busiest world, `everything`).
-const HAND_OFFS_PER_STEP: u64 = 13;
+/// Most hand-offs to the pool of a step when every stage uses it, on average (11.2 in the busiest world, `everything`).
+const HAND_OFFS_PER_STEP: u64 = 12;
 
 /// Most physics bodies each world may ask for in its whole run: those that a candidate pair or a weld names, the resting corpses and the eggs.
 const MADE_BODIES: [u64; CASES.len()] = [
@@ -57,6 +57,28 @@ fn the_worlds_of_the_safety_net_keep_their_fingerprints_serial_and_pooled() {
         }
     }
     assert!(wrong.is_empty(), "moved fingerprints: {wrong:#?}");
+}
+
+/// T4: how the bodies are shared out among regions, and who works on them, changes nothing.
+#[test]
+fn the_worlds_are_the_same_however_many_regions_and_threads() {
+    for case in &CASES {
+        let whole = run(case, 1);
+        assert_eq!(whole.physics_work().region_bodies, 0, "{}", case.name);
+        let whole = checkpoint(&whole);
+        for regions in [1, 2, 3, 7, 64] {
+            for threads in [1, 4, 8] {
+                let world = run_in_regions(case, threads, regions);
+                let work = world.physics_work();
+                assert!(work.region_bodies > 0, "{}: no regions", case.name);
+                assert!(
+                    checkpoint(&world) == whole,
+                    "{}: {regions} regions on {threads} threads differ from the whole world",
+                    case.name
+                );
+            }
+        }
+    }
 }
 
 /// T7: how much work a step may be, not how long it takes. The bounds are what the engine did before the spec; its stages lower them as
@@ -97,6 +119,12 @@ fn a_physics_step_copies_and_hands_off_no_more_than_before() {
         assert!(
             work.copies <= 4 * work.bodies - work.bibites - 3 * work.free + 3 * island_bodies,
             "{name}: {work:?}, {island_bodies} bodies in islands"
+        );
+        // Only what a pair or a weld names goes to a region, and only for the pool.
+        assert_eq!(work.region_bodies, 0, "{name}: {work:?}");
+        assert!(
+            shared.region_bodies <= shared.bodies - shared.free,
+            "{name}: {shared:?}"
         );
         assert!(shared.hand_offs > 0, "{name}: the pool was never used");
         assert!(

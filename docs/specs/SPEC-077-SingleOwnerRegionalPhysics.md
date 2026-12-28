@@ -57,9 +57,10 @@ Part A:
 Part B:
 - **D9 (independence):** the result does not depend on the number, size or position of the regions, nor on the number of threads. Regions are chosen for speed only.
 - **D10 (borders):** a body belongs to the region of its position. One whose box reaches another region is a *crosser*: its island always goes to the join pass, and the body is listed in every region it reaches as a visitor. In each region, an island with a crosser, a visitor, a resting body that is not wholly inside the region, or a weld or grab naming a body of another region goes to the join pass; the region solves the others. The join pass runs the same function on what was set aside, as one region without borders. (Two crossers can meet inside a third region, where neither of their own regions sees the pair: that is why every crosser is set aside.)
+- **D10b (groups instead of borders; approved by the user 2026-12-28, after a measured trial):** replaces D10 and the map regions of D9. The candidate pairs of the whole step are known before any contact is worked out (D8). Bodies joined by a candidate pair, a weld or a grab form a *group*. Nothing in the exact contact tests or the solver of one group reads or writes another, so a region is a set of whole groups, with no crossers, visitors or join pass. One hand-off does the poses, contacts and solving of a region's groups; the walks along the columns before and after are handed off apart. A group too big for one region runs alone. D9, D11, D12 and D13 stand; the cases of T4 about borders become groups of every size and one group that holds everybody.
 - **D11 (order of effects):** contacts, triggers, broken welds and new welds are published in today's order (contacts by the pair's tags). Whatever touches several bodies or draws random numbers (collision damage, deaths, pellet merges, grabs) stays serial, in that order.
 - **D12 (dense and slow worlds):** the pair caps of the dense broadphase depend on the whole world's candidate order. A tick that would reach them (`SWEEP_ABORT_PAIRS` or the coverage rule in `build_broadphase`, both evaluated for the whole world) takes today's path. So does slow motion (`fine_steps` above 1). Today's path stays in the code for these cases and as the tests' oracle.
-- **D13 (small worlds):** a world too small for regions to pay runs as one region on the calling thread. The existing pool tuner decides, from measured tick times.
+- **D13 (small worlds; clarified while doing stage 6, 2026-12-28: the sizes of `ParallelGates`, which the tuner's levels scale, decide; besides, a step where one group has more than an eighth of the pairs is solved as a whole):** a world too small for regions to pay runs as one region on the calling thread. The existing pool tuner decides, from measured tick times.
 
 Code:
 - **D14:** new files `body/motion.rs` (the column) and `physics/regions.rs`. `body/store.rs` has 3,423 lines and must end smaller. No new `unsafe`.
@@ -71,10 +72,10 @@ All synthetic, without `testdata/`.
 - **T1 (fingerprints):** before any engine change, pin the fingerprint of worlds with resting and moving pellets, eggs, corpses, grabs across bibites and pellets, giant pellets, births and deaths, pellet merges and world wrapping, at 1 and 4 threads. The existing golden fingerprints stay unchanged.
 - **T2 (saves):** the same worlds, saved after N ticks, give the same contents as before the spec. A world written, read and written again is unchanged. The existing save tests stay green.
 - **T3 (kept neighbours):** test builds compare the kept lists' candidate pairs with a full search every tick, including bodies that spawn, die, grow, teleport, wake and sleep beside a resting one.
-- **T4 (regions):** the same world with 1, 2, 3, 7 and 64 regions, at 1, 4 and 8 threads, gives equal checkpoints byte for byte. Cases: a visitor touching a body that does not reach the border, an island across two borders, a corner of four regions, a giant pellet over many regions, a weld across a border, a body crossing a border in the tick, everything in one region, positions outside the world.
+- **T4 (regions; with D10b the cases about borders are groups of every size, up to one that holds everybody):** the same world with 1, 2, 3, 7 and 64 regions, at 1, 4 and 8 threads, gives equal checkpoints byte for byte. Cases: a visitor touching a body that does not reach the border, an island across two borders, a corner of four regions, a giant pellet over many regions, a weld across a border, a body crossing a border in the tick, everything in one region, positions outside the world.
 - **T5 (order of effects):** contact, trigger and weld lists equal those of today's path, item by item, and so does the random generator's state after a tick with collision deaths.
 - **T6 (fallback):** a pile above the caps and a slow-motion world take today's path and give its result. The ticks just below and just above the limit are both covered.
-- **T7 (work, not time):** counters with upper bounds (`docs/TESTING_POLICY.md`, rule 7): bodies copied per tick, neighbour lists remade in a resting world, pool hand-offs per physics step, bodies sent to the join pass.
+- **T7 (work, not time):** counters with upper bounds (`docs/TESTING_POLICY.md`, rule 7): bodies copied per tick, neighbour lists remade in a resting world, pool hand-offs per physics step, bodies sent to the join pass (with D10b, bodies handed to a region).
 
 **Measurement.** Protocol of `docs/PROFILING.md`: quiet machine, before and after interleaved, 5 runs each, median and range, at 1, 6 and automatic threads. `NOISY` runs are repeated. Worlds:
 1. A copy of the user's "Drifting Scenario" save (the reported case, local only).
@@ -92,8 +93,8 @@ All synthetic, without `testdata/`.
 | 3 | A: the column is the only owner of the bibites' motion (D5) | - |
 | 4 | A: the step works on the column, one copy per island body (D6), awake pellets persist (D7) | - |
 | 5 | A: kept neighbours (D8, T3) | - |
-| 6 | B: regions on one thread, with the join pass and the fallback (D9-D12, T4-T6) | - |
-| 7 | B: regions on the pool, chosen by the tuner (D13) | - |
+| 6 | B: regions of groups, on one thread and on the pool, and the fallback (D9, D10b, D11-D13, T4-T7) | - |
+| 7 | Done with stage 6: on one thread regions gain nothing, so only the pool shows whether they pay | - |
 | 8 | Close: final figures, `docs/ARCHITECTURE.md`, `docs/PROFILING.md`, changelog, index | - |
 
 **Decision after stage 1**, on world 1 at automatic threads, taken with the user:
@@ -262,3 +263,40 @@ If part B gets stuck later, it moves to its own spec and this one closes with pa
   - Tried and discarded: smaller cells in the sleepers' grid (16 and 32 units instead of 64), no difference. The promotion stage hardly falls on world 1 and in `rich`, where many bodies do have a sleeper near.
   - Limits: a simulation of another project held about 2 threads during all of it, and `rich` at automatic and at 1 thread ran while the machine was slowed (about 1.7 times its usual ticks). The pairs are interleaved, so the comparison holds; read differences under about 2 % as noise.
   - `scripts\check.ps1`: exit 0.
+- 2026-12-28, stage 6, studied before any code. Medians of `physics` in ms per tick, three engines interleaved: before stage 3, after stage 5, and the third prototype (A + B); fingerprints equal in every row:
+
+| World | Threads | Runs | Before stage 3 | Stage 5 | Prototype | Prototype against stage 5 |
+|---|---|---|---|---|---|---|
+| 1, user's save | automatic | 4 | 5.93 | 4.50 | 3.34 | -26 % |
+| 1, user's save | 6 | 4 | 4.41 | 4.05 | 3.32 | -18 % |
+| 1, user's save | 1 | 4 | 5.08 | 4.71 | 4.85 | +3 % |
+| `rich`, 2,000 | automatic | 4 | 6.78 | 5.48 | 4.98 | -9 % |
+| `rich`, 2,000 | 6 | 4 | 5.84 | 4.82 | 4.25 | -12 % |
+| `rich`, 2,000 | 1 | 4 | 7.11 | 5.83 | 7.35 | +26 % |
+| 20,000 bibites | 1 | 3 | 24.50 | 16.53 | 23.83 | +44 % |
+
+  - The machine ran at about half its usual speed, so only the comparison counts. With 20,000 bibites on several threads the runs spread up to threefold and say nothing.
+  - What is left for part B is the pool's gain. On one thread the prototype's regions lose to stage 5, so one thread must keep today's path.
+  - Groups of bodies joined by candidate pairs (welds not counted), sampled in three worlds: world 1 has about 300, the biggest of 3 to 6 pairs out of 320; `rich` about 920, the biggest 7 % of 2,900 pairs; 20,000 bibites about 2,400, the biggest of 6. That is small enough to share out, and is what D10b proposes. Its gain has not been measured.
+- 2026-12-28, stage 6. Regions of groups (D10b, `physics/regions.rs`), on the pool from the start, so stage 7 is included: on one thread regions gain nothing and the step keeps today's path.
+  - What decides: about one region a thread, with at least `region_pairs` (64) candidate pairs each. A step where one group has more than an eighth of the pairs is solved as a whole, and the groups are not looked at again for 64 steps. The trial had no such rule, and the cluster (one giant group) lost about 40 % of its tick.
+  - Tests: T4 with 1, 2, 3, 7 and 64 regions at 1, 4 and 8 threads, whole checkpoints; T5 is every step of every in-crate test, solved both ways and compared item by item; T6 `a_dense_pile_and_slow_motion_are_not_cut_into_regions`; T7 has the bodies handed to a region, and its bound of hand-offs a step went from 13 to 12.
+  - Time against stage 5, whole tick and, in brackets, the stages it touches (poses, narrowphase, solver, write-back); median of the ratios of interleaved runs. *Control* is a copy of the stage 5 program measured in the same rounds, so it shows the noise:
+
+| World | Threads | Rounds | Stage 6 | Control |
+|---|---|---|---|---|
+| 1, user's save | automatic | 9 | -7.4 % (-37.1 %) | -0.9 % (+0.2 %) |
+| 1, user's save | 6 | 9 | -7.0 % (-35.3 %) | -0.6 % (+0.4 %) |
+| `rich`, 2,000 | automatic | 10 | -6.6 % (-25.9 %) | +1.6 % (+1.9 %) |
+| `rich`, 2,000 | 6 | 9 | -6.3 % (-20.5 %) | -0.6 % (-0.3 %) |
+| 20,000 bibites | automatic | 4 | +0.3 % (-12.2 %) | -1.7 % (-1.1 %) |
+| 20,000 bibites | 6 | 4 | -1.3 % (-8.7 %) | -1.6 % (-0.8 %) |
+| `seasons` | automatic | 10 | +0.9 % (+2.3 %) | -0.9 % (-0.1 %) |
+| `seasons` | 6 | 10 | +0.0 % (+2.4 %) | -1.2 % (-1.8 %) |
+| cluster, 2,000 in 100 x 100 | 1 | 12 | -0.5 % (not kept) | -0.5 % (not kept) |
+
+  - Against D3: the 10 % is reached on world 1 and in `rich`, and with 20,000 bibites at automatic threads; at 6 threads those stop at 8.7 %, and their whole tick does not change beyond the noise. No tick loses more than 3 %.
+  - Bits: `state_fingerprint` equal to stage 5 in every run of the five worlds.
+  - Series before this table, on a slowed machine and without a control, said other things: cluster at 1 thread +3.4 % and +3.8 %, at 6 threads +8.9 % and then -0.1 %; `seasons` up to +3.2 %; `rich` -9 % and, in another series, -0.4 %. The 12 rounds of the cluster were decided beforehand, with 3 % as the limit, to settle it.
+  - Limits: the table's programs were built with the `perf` profile and one codegen unit, closer to the release than its usual sixteen. The cluster at 6 threads, and the other worlds at 1 thread, have only the series of 2 to 4 rounds on the slowed machine; no loss over 3 % stood in them. In a step by regions the poses, contacts and solver are all timed as `physics/solve`.
+  - `scripts\check.ps1`: exit 0 (2,266 passed, 0 failed, 41 ignored).

@@ -2101,6 +2101,7 @@ mod holder_tests {
                     physics.min_sort,
                     physics.min_island_bodies,
                     physics.min_island_constraints,
+                    physics.min_region_pairs,
                 ],
                 [
                     gates.bodies,
@@ -2109,6 +2110,7 @@ mod holder_tests {
                     gates.sorts,
                     gates.island_bodies,
                     gates.island_constraints,
+                    gates.region_pairs,
                 ],
                 "{name}: the gates the physics step was given"
             );

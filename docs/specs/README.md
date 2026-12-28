@@ -2,7 +2,7 @@
 
 Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`template/SPEC-000-Template.md`](template/SPEC-000-Template.md).
 
-**Current focus:** `SPEC-077` (single owner and regional physics). Stages 1 (prototype), 2 (safety net), 3 (one owner of the motion), 4 (a body that touches nothing is not made) and 5 (kept neighbours) are done; stage 6 (regions on one thread) is next.
+**Current focus:** `SPEC-077` (single owner and regional physics). Stages 1 (prototype), 2 (safety net), 3 (one owner of the motion), 4 (a body that touches nothing is not made), 5 (kept neighbours) and 6 (regions of groups on the pool, stage 7 included) are done; stage 8 (close) is next.
 
 **Previous focus (2026-12-19 to 2026-12-21):** `SPEC-053` to `SPEC-060`: the long-run TPS collapse (an animated drag woke resting pellets and corpses), reliable benchmarks, save version stamps, tester reports and the cost of resting corpses in crowded worlds; all closed and integrated in `develop`.
 

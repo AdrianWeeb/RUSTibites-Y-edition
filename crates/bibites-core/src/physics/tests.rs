@@ -2759,6 +2759,55 @@ mod trigger_completeness_tests {
         }
     }
 
+    /// SPEC-077 T6: what the whole world decides is never cut into regions. A pile grown until its pairs are capped, one body at a time around the
+    /// limit, and slow motion: the regions work just below the limit, the whole-world path answers from it on, and both leave the same bodies.
+    #[test]
+    fn a_dense_pile_and_slow_motion_are_not_cut_into_regions() {
+        let run = |count: usize, regions: usize, fine_steps: u32| {
+            let mut bodies: Vec<PhysicsBody> = (0..count)
+                .map(|i| {
+                    let mut pellet =
+                        PhysicsBody::new_dynamic(i as u64 + 1, LAYER_PELLETS, 1.0, 1.0);
+                    pellet.pos = Vec2::new((i % 10) as f32 * 0.05, (i / 10) as f32 * 0.01);
+                    let _ = pellet.add_collider(Collider::solid(Shape::circle(4.0)));
+                    pellet
+                })
+                .collect();
+            let config = PhysicsConfig {
+                fine_steps,
+                ..PhysicsConfig::default()
+            };
+            let mut scratch = PhysicsScratch {
+                forced_regions: regions,
+                ..Default::default()
+            };
+            step(&mut bodies, &config, 1.0 / 30.0, &mut scratch);
+            let capped = scratch.dense_cap_hit;
+            (format!("{bodies:?}"), capped, scratch.work.region_bodies)
+        };
+        // The first size whose pairs are capped.
+        let (mut below, mut above) = (2, 700);
+        assert!(!run(below, 0, 1).1 && run(above, 0, 1).1);
+        while above - below > 1 {
+            let middle = (below + above) / 2;
+            if run(middle, 0, 1).1 {
+                above = middle;
+            } else {
+                below = middle;
+            }
+        }
+        for count in [below - 1, below, above, above + 1] {
+            let (whole, regions) = (run(count, 0, 1), run(count, 5, 1));
+            assert_eq!(whole.0, regions.0, "{count} bodies");
+            // (One group holds everybody.)
+            let cut = if count < above { count as u64 } else { 0 };
+            assert_eq!((whole.2, regions.2), (0, cut), "{count} bodies");
+        }
+        let (whole, regions) = (run(40, 0, 10), run(40, 5, 10));
+        assert_eq!(whole.0, regions.0, "slow motion");
+        assert_eq!(regions.2, 0, "slow motion");
+    }
+
     #[test]
     fn dense_world_above_sweep_abort_preserves_all_bibite_pellet_contacts_and_determinism() {
         // SPEC-026 A: > 512 bodies and > 50_000 AABB overlaps force the grid broadphase.

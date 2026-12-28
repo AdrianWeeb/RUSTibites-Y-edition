@@ -496,6 +496,12 @@ a hashed grid of them. The pairs are the sweep's, whatever the margins and the p
 the bridge which bodies have nothing asleep near (`Neighbours::alone`), so that these do not ask for resting pellets and corpses; the two resting layers list what fell asleep (`fresh`) and `note_resting` tells the boxes it touches. Test
 builds compare the pairs with a full search in every step.
 
+**Regions of groups (2026-12-28, `SPEC-077` stage 6).** Candidate pairs and welds join the bodies of a step in groups, and nothing the contact tests or the solver work out in one group reads or writes a body of another. On a pool,
+`physics/regions.rs` shares whole groups out in regions, about one a thread with at least `region_pairs` pairs each (`ParallelGates`), and hands them over once: each region is a small world with its own `PhysicsScratch` on which a worker runs
+`contacts_and_solver`, the function the step runs on the whole world. What the regions leave is put back in the order of the whole step: triggers and contacts by pair, islands by what first names one of their bodies (`Origins`). There are no
+borders and no join pass. One thread, slow motion, a world whose pairs were capped and a world where one group has more than an eighth of the work are solved as a whole, stage by stage; neither the choice nor the number of regions
+changes a result. In a region's step the poses, contacts and solver are timed together as `physics/solve`. Test builds solve every step both ways and compare what they leave, item by item.
+
 **The physics bridge and the lines of a record (2026-11-05, late night).** At 100,000 bibites the tick is limited by the cache lines each pass pulls through memory (27 GB/s), so the passes over the records are written for the lines
 they touch: `BibiteRecord`'s first three lines and the bibite's row of the motion column are what the bridge needs (line 0: `derived`, id, contact counters and flags, lines 1-2: the colliders), and the bridge is built on one
 invariant, the physics cache. The end of a bibite's turn (`pass_b_live`, light or dense-order) calls `BibiteRecord::refresh_physics_cache`: the rigid body (computed from the organs the turn has just been through) goes to the motion and the geometry
