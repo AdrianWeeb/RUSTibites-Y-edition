@@ -1,6 +1,6 @@
 # SPEC-077: SingleOwnerRegionalPhysics
 
-- **Status:** en curso (drafted and approved by the user 2026-12-27)
+- **Status:** cerrada (drafted and approved by the user 2026-12-27, closed 2026-12-28)
 - **Branch:** `perf/spec-077-single-owner-regional-physics` (from `develop`); prototype on `spike/spec-077-physics-prototype`, never merged
 - **Item:** none (user request 2026-12-27: change how data is handled to get maximum speed, physics first)
 
@@ -88,14 +88,14 @@ All synthetic, without `testdata/`.
 
 | Stage | Description | Commit |
 |---|---|---|
-| 1 | **Prototype, measured, then a decision.** Quiet-machine baseline. On the spike branch, the engine gets switchable paths for part A and for parts A + B, the world really evolves with each, and `state_fingerprint` is compared with today's path. No engine file on the working branch changes. Figures go to section 6 | - |
-| 2 | Safety net: T1 and T2 pinned on the current engine, counters of T7 | - |
-| 3 | A: the column is the only owner of the bibites' motion (D5) | - |
-| 4 | A: the step works on the column, one copy per island body (D6), awake pellets persist (D7) | - |
-| 5 | A: kept neighbours (D8, T3) | - |
-| 6 | B: regions of groups, on one thread and on the pool, and the fallback (D9, D10b, D11-D13, T4-T7) | - |
-| 7 | Done with stage 6: on one thread regions gain nothing, so only the pool shows whether they pay | - |
-| 8 | Close: final figures, `docs/ARCHITECTURE.md`, `docs/PROFILING.md`, changelog, index | - |
+| 1 | **Prototype, measured, then a decision.** Quiet-machine baseline. On the spike branch, the engine gets switchable paths for part A and for parts A + B, the world really evolves with each, and `state_fingerprint` is compared with today's path. No engine file on the working branch changes. Figures go to section 6 | `3acd019` (spike branch) |
+| 2 | Safety net: T1 and T2 pinned on the current engine, counters of T7 | `9b6e9f1` |
+| 3 | A: the column is the only owner of the bibites' motion (D5) | `fc7c184` |
+| 4 | A: the step works on the column, one copy per island body (D6), awake pellets persist (D7) | `2455c63` |
+| 5 | A: kept neighbours (D8, T3) | `3ca9ee5` |
+| 6 | B: regions of groups, on one thread and on the pool, and the fallback (D9, D10b, D11-D13, T4-T7) | `bf30af5` |
+| 7 | Done with stage 6: on one thread regions gain nothing, so only the pool shows whether they pay | `bf30af5` |
+| 8 | Close: final figures, `docs/ARCHITECTURE.md`, `docs/PROFILING.md`, changelog, index | the one that closes this spec |
 
 **Decision after stage 1**, on world 1 at automatic threads, taken with the user:
 - `physics` of A + B at least 25 % below the baseline, with equal bits: go on to stage 2.
@@ -113,15 +113,15 @@ If part B gets stuck later, it moves to its own spec and this one closes with pa
 
 ## 5. Closing criteria
 
-- [ ] Stage 1 figures and the decision in section 6
-- [ ] Tests of section 3 pass; no pinned value or threshold changed
-- [ ] `state_fingerprint` equal before and after on the five worlds, at 1, 6 and automatic threads
-- [ ] Before/after figures of the reported save in section 6, `steady`
-- [ ] A save written by the final build opens in the original game (local check by the user, optional)
-- [ ] `scripts\check.ps1` exit 0
-- [ ] `AGENTS.md` invariants audited
-- [ ] `docs/ARCHITECTURE.md`, `docs/PROFILING.md` and `docs/CHANGELOG.md` updated
-- [ ] Status `cerrada` and focus rotated in `docs/specs/README.md`
+- [x] Stage 1 figures and the decision in section 6
+- [x] Tests of section 3 pass; no pinned value or threshold changed
+- [x] `state_fingerprint` equal before and after on the five worlds, at 1, 6 and automatic threads
+- [ ] Before/after figures of the reported save in section 6, `steady`: the figures are there, but not from `steady` runs (see the log, stage 8); closed without it by the user (2026-12-28)
+- [ ] A save written by the final build opens in the original game (local check by the user, optional): not done
+- [x] `scripts\check.ps1` exit 0
+- [x] `AGENTS.md` invariants audited
+- [x] `docs/ARCHITECTURE.md`, `docs/PROFILING.md` and `docs/CHANGELOG.md` updated
+- [x] Status `cerrada` and focus rotated in `docs/specs/README.md`
 
 ## 6. Log
 
@@ -295,8 +295,35 @@ If part B gets stuck later, it moves to its own spec and this one closes with pa
 | `seasons` | 6 | 10 | +0.0 % (+2.4 %) | -1.2 % (-1.8 %) |
 | cluster, 2,000 in 100 x 100 | 1 | 12 | -0.5 % (not kept) | -0.5 % (not kept) |
 
-  - Against D3: the 10 % is reached on world 1 and in `rich`, and with 20,000 bibites at automatic threads; at 6 threads those stop at 8.7 %, and their whole tick does not change beyond the noise. No tick loses more than 3 %.
+  - Against D3: the 10 % is reached on world 1 and in `rich`, and with 20,000 bibites at automatic threads; at 6 threads those stop at 8.7 %, and their whole tick does not change beyond the noise. No tick loses more than 3 %. The user accepted the stage as it is, with that cell below the 10 % (2026-12-28).
   - Bits: `state_fingerprint` equal to stage 5 in every run of the five worlds.
   - Series before this table, on a slowed machine and without a control, said other things: cluster at 1 thread +3.4 % and +3.8 %, at 6 threads +8.9 % and then -0.1 %; `seasons` up to +3.2 %; `rich` -9 % and, in another series, -0.4 %. The 12 rounds of the cluster were decided beforehand, with 3 % as the limit, to settle it.
   - Limits: the table's programs were built with the `perf` profile and one codegen unit, closer to the release than its usual sixteen. The cluster at 6 threads, and the other worlds at 1 thread, have only the series of 2 to 4 rounds on the slowed machine; no loss over 3 % stood in them. In a step by regions the poses, contacts and solver are all timed as `physics/solve`.
+  - `scripts\check.ps1`: exit 0 (2,266 passed, 0 failed, 41 ignored).
+- 2026-12-28, stage 8, close. No engine file changes. Final figures of the whole spec, the engine of `develop` (`5f5c9b1`) against `bf30af5`: 5 interleaved rounds, both built with the `perf` profile and one codegen unit, i7-13620H. Medians in ms per tick (seasons: microseconds); the changes are the median of the pairs' ratios (in brackets, change of the fastest run):
+
+| World | Threads | Tick | Change | `physics` | Change |
+|---|---|---|---|---|---|
+| 1, user's save | automatic | 4.30 -> 3.65 | -14.8 % (-13.4 %) | 2.45 -> 1.88 | -23.0 % |
+| 1, user's save | 6 | 4.13 -> 3.57 | -14.2 % (-14.2 %) | 2.38 -> 1.88 | -23.1 % |
+| 1, user's save | 1 | 4.76 -> 4.19 | -11.3 % (-11.5 %) | 1.86 -> 1.62 | -13.1 % |
+| `rich`, 2,000 | automatic | 5.81 -> 4.82 | -16.6 % (-15.7 %) | 4.25 -> 3.21 | -23.7 % |
+| `rich`, 2,000 | 6 | 5.75 -> 4.82 | -16.1 % (-15.7 %) | 4.18 -> 3.31 | -20.8 % |
+| `rich`, 2,000 | 1 | 6.87 -> 5.97 | -13.0 % (-13.3 %) | 4.40 -> 3.60 | -17.7 % |
+| 20,000 bibites | automatic | 10.73 -> 10.20 | -5.2 % (-5.6 %) | 5.98 -> 5.58 | -6.7 % |
+| 20,000 bibites | 6 | 10.64 -> 10.28 | -3.2 % (-4.6 %) | 5.98 -> 5.73 | -4.0 % |
+| 20,000 bibites | 1 | 28.66 -> 23.69 | -17.3 % (-16.9 %) | 12.92 -> 9.45 | -26.8 % |
+| `seasons` | automatic | 47.0 -> 45.2 us | -5.2 % (-4.9 %) | 25.3 -> 24.1 us | -5.0 % |
+| `seasons` | 6 | 45.5 -> 43.9 us | -5.5 % (-3.0 %) | 24.2 -> 23.2 us | -7.3 % |
+| `seasons` | 1 | 33.4 -> 31.9 us | -5.3 % (-3.8 %) | 19.1 -> 17.8 us | -7.6 % |
+| cluster, 2,000 in 100 x 100 | automatic | 155.5 -> 156.9 | -0.4 % (-0.2 %) | 153.9 -> 155.2 | -0.4 % |
+| cluster, 2,000 in 100 x 100 | 6 | 163.4 -> 158.7 | -2.1 % (-0.2 %) | 161.6 -> 157.1 | -2.1 % |
+| cluster, 2,000 in 100 x 100 | 1 | 207.3 -> 207.5 | 0.0 % (0.0 %) | 205.4 -> 205.6 | 0.0 % |
+
+  - Bits: `state_fingerprint` equal in every run of the 15 cells.
+  - Not met: before/after figures of world 1 from runs that `bench` calls `steady` (`--repeat 3`). Another project kept compiling and testing on the machine, and in six tries at automatic threads the two engines were never both steady (1 thread was not reached). The user chose to close without them (2026-12-28). The table above stands in: single-repetition runs, interleaved, to which `bench` gives no such verdict. The fingerprints of those six tries are equal too.
+  - Against section 1 and the estimates of section 4: the reported world gains about 17 % more ticks/s at automatic threads, not the 50-70 % estimated, and less than the 42-46 % of `physics` the prototype measured. No world is slower. The decision rule of stage 1 (25 %) was applied to the prototype; the finished engine stops at 23 %.
+  - Limits: another project's tests used all the processor at times. The script waited for a quiet machine before each pair, and a few runs were still caught (the wide ranges are in the cluster); medians of ratios and fastest runs agree. A save of the final build was not opened in the original game.
+  - Audit: no new `unsafe`; new files only in `body/` and `physics/`; `body/store.rs` 3,199 lines (3,423 before); no pinned value of an existing test changed (the bounds of T7, new in this spec, only went down).
+  - `docs/ARCHITECTURE.md` was brought up to date with stages 3 to 6 and needed nothing more.
   - `scripts\check.ps1`: exit 0 (2,266 passed, 0 failed, 41 ignored).

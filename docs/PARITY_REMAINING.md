@@ -13,6 +13,9 @@ Single prioritized tracking board for remaining simulation, format, and viewer/U
 > `SPEC-078` (closed 2026-12-27) closes a gap that was not on this board: the rigid body of an egg (`rb2d`) is written to the saves and read back, as in `SaveSystem.SerializeEgg` and `LoadEgg`. Three differences found nearby are listed in section 6 of the spec, without a fix yet.
 
 > [!NOTE]
+> `SPEC-077` (closed 2026-12-28) changes no parity item and no `state_fingerprint`.
+
+> [!NOTE]
 > `SPEC-053` (closed 2026-12-21) changes no parity item and no `state_fingerprint`.
 
 > Version `0.3.0` (2026-12-19): `SPEC-044` to `SPEC-052` change no parity item and no `state_fingerprint` (`10830611088511835643` in `bench` `rich` 2000 bibites + 10000 pellets, 300 ticks). The board below is unchanged.
