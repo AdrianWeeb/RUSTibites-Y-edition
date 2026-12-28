@@ -513,7 +513,17 @@ impl MenuState {
                     editor.description = editor.save_description.clone();
                 }
             }
-            Err(error) => self.status = format!("Could not save the scenario: {error}"),
+            Err(error) => {
+                self.status = format!("Could not save the scenario: {error}");
+                self.errors.push((
+                    "Save Scenario".to_owned(),
+                    crate::scenario_saver::failed_text(&error),
+                ));
+                // The form stays with what was typed.
+                if let Some(editor) = self.editor.as_deref_mut() {
+                    editor.popup = Some(EditorPopup::Save { focus: 0 });
+                }
+            }
         }
     }
 
@@ -797,6 +807,24 @@ mod tests {
         menu.open_dropdown_list(Target::Zone(99, DISTRIBUTION), anchor);
         assert!(menu.dropdown_list().is_none());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// SPEC-079 B (D3): the draft's base scenario is gone, so the bundle cannot be made.
+    #[test]
+    fn a_scenario_that_cannot_be_written_raises_the_popup_and_keeps_the_form() {
+        let mut menu = MenuState::blank_save_form_for_test(Path::new("no-saves"));
+        let name = format!("rustibites test never written {}", std::process::id());
+        menu.editor.as_deref_mut().expect("the editor").save_name = name.clone();
+        menu.menu_command(MenuCommand::EditorAnswer(true));
+        let (source, text) = menu.error_popup().expect("a popup");
+        assert_eq!(source, "Save Scenario");
+        assert!(
+            text.starts_with("The scenario could not be saved:"),
+            "{text}"
+        );
+        let editor = menu.editor().expect("the editor");
+        assert!(matches!(editor.popup, Some(EditorPopup::Save { .. })));
+        assert_eq!(editor.save_name, name);
     }
 
     #[test]

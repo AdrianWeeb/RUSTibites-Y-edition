@@ -495,6 +495,63 @@ fn the_save_form_is_centred_and_answers_clicks_where_it_is_drawn() {
     assert!(problems.is_empty(), "{problems:#?}");
 }
 
+/// SPEC-079 A (D1, D2): the form has the places of the original's. The numbers were measured in a 1536 x 864 picture of the game with the name of a
+/// shipped scenario typed, whose warning makes the form taller.
+#[test]
+fn the_save_form_has_the_places_of_the_original() {
+    let runtime = native_runtime();
+    let assets = blank_sprites();
+    ui::set_ui_scale_settings(true, 1.0, 1.0);
+    let (w, h) = (1536.0_f32, 864.0_f32);
+    let mut app = idle_app();
+    app.apply_ui_actions(&[ui::UiAction::DynSaveScenario]);
+    let build = |app: &App| {
+        let mut frame = ui::UiFrame::new(ui::UiFrame::scaler(w, h));
+        runtime.emit_scenario_saver(&mut frame, app, &assets, None, w, h);
+        frame
+    };
+    let near = |a: [f32; 4], b: [f32; 4]| a.iter().zip(&b).all(|(a, b)| (a - b).abs() <= 1.5);
+    let area = |frame: &ui::UiFrame, id: ui::UiId| {
+        frame
+            .hits
+            .iter()
+            .find(|hit| hit.0 == id)
+            .map(|(_, pos, size)| [pos.x, pos.y, size.x, size.y])
+    };
+    // Measured (x, y, width, height). The buttons are 72 high, the last 8 under the panel.
+    let back = [344.0, 183.0, 72.0, 72.0];
+    let save = [1120.0, 183.0, 72.0, 72.0];
+    let panel = [328.0, 247.0, 880.0, 399.0];
+
+    let saver = app.scenario_saver.as_mut().expect("the form");
+    saver.name = "Default".to_owned();
+    saver.official = vec!["default".to_owned()];
+    let frame = build(&app);
+    let drawn = rects(&frame);
+    for (what, wanted) in [
+        ("Cancel", back),
+        ("Save", save),
+        ("the panel", panel),
+        ("the refresh", [873.6, 295.6, 28.0, 28.0]),
+        ("the description", [348.0, 378.0, 480.0, 249.0]),
+    ] {
+        assert!(
+            drawn.iter().any(|rect| near(*rect, wanted)),
+            "{what} is not at {wanted:?}: {drawn:?}"
+        );
+    }
+    assert!(near(area(&frame, 45_013).expect("Cancel answers"), back));
+    assert_eq!(area(&frame, 45_012), None, "Save is disabled");
+
+    // A free name: the form is shorter around the same centre, and Save answers on the right.
+    app.scenario_saver.as_mut().expect("the form").name = "My desert".to_owned();
+    let frame = build(&app);
+    let save_at = area(&frame, 45_012).expect("Save answers");
+    let back_at = area(&frame, 45_013).expect("Cancel answers");
+    assert!(near(save_at, [1120.0, 191.6, 72.0, 72.0]), "{save_at:?}");
+    assert!(near(back_at, [344.0, 191.6, 72.0, 72.0]), "{back_at:?}");
+}
+
 /// SPEC-064 G (D7): the HUD's time panel is as wide as its text and grows to the left.
 #[test]
 fn the_time_panel_grows_to_the_left_with_its_text() {

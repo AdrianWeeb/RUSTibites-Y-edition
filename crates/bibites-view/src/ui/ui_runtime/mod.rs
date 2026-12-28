@@ -2144,10 +2144,26 @@ impl RuntimeUi {
         let mut root = template.clone();
         set_active(&mut root, true);
         root.images.clear();
-        // Panel anatomy (reference px, y down): the 1100 x 558 container is centred; the button
-        // row is 70 px tall, then the 478 px framed panel with the two columns inside.
-        let (px, py) = (410.0_f32, 239.5_f32);
-        let (panel_top, panel_bottom) = (py + 80.0, py + 558.1);
+        // Panel anatomy (reference px, y down), from the capture's layout groups: the 1100 wide container is centred 21.5 above the middle of
+        // the canvas. Its button row is 80 high (the 90 px buttons go 10 under the panel); the framed panel below it holds the two columns
+        // inside a padding of 25. The warning under the name pushes the description down, and the panel grows when the details no longer fit
+        // beside the picture.
+        let official = form.problem == Some("official");
+        let warning_h = if official {
+            26.1
+        } else if form.exists {
+            47.2
+        } else {
+            0.0
+        };
+        let description_y = 63.5 + warning_h + 20.0;
+        let content_h = (description_y + 28.1 + 311.2_f32).max(428.1);
+        let panel_h = content_h + 50.0;
+        let (px, py) = (410.0_f32, 518.5 - (80.0 + panel_h) * 0.5);
+        let (panel_top, panel_bottom) = (py + 80.0, py + 80.0 + panel_h);
+        // `Buttons` has `reverse_arrangement`: Cancel is on the left, Save on the right.
+        let back_rect = [px + 20.0, py, 90.0, 90.0];
+        let save_rect = [px + 990.0, py, 90.0, 90.0];
         let (details_x, details_w) = (px + 25.0, 600.0);
         let (preview_x, content_top) = (px + 675.0, panel_top + 25.0);
         let place = |root: &mut Node, suffix: &str, rect: [f32; 4]| {
@@ -2159,12 +2175,22 @@ impl RuntimeUi {
         place(
             &mut root,
             "/button holder/ Buttons/SaveSettings",
-            [px, py, px + 70.0, py + 70.0],
+            [
+                save_rect[0],
+                save_rect[1],
+                save_rect[0] + save_rect[2],
+                save_rect[1] + save_rect[3],
+            ],
         );
         place(
             &mut root,
             "/button holder/ Buttons/BackButton",
-            [px + 1030.0, py, px + 1100.0, py + 70.0],
+            [
+                back_rect[0],
+                back_rect[1],
+                back_rect[0] + back_rect[2],
+                back_rect[1] + back_rect[3],
+            ],
         );
         place(
             &mut root,
@@ -2216,9 +2242,9 @@ impl RuntimeUi {
             "/Description Section/Name (1)",
             [
                 details_x,
-                content_top + 110.0,
+                content_top + description_y,
                 details_x + details_w,
-                content_top + 138.1,
+                content_top + description_y + 28.1,
             ],
         );
         place(
@@ -2226,7 +2252,7 @@ impl RuntimeUi {
             "/DescriptionItem/Description",
             [
                 details_x,
-                content_top + 138.1,
+                content_top + description_y + 28.1,
                 details_x + details_w,
                 panel_bottom - 25.0,
             ],
@@ -2282,13 +2308,9 @@ impl RuntimeUi {
         if let Some(node) = find_mut(&mut root, &|n: &Node| n.name == "Upload new image") {
             set_active(node, false);
         }
-        // Top-right corner of the picture (SPEC-047 D1): the picture is drawn after the form, so the button is drawn again over it below.
-        let refresh_rect = [
-            preview_x + 400.0 - 40.0,
-            content_top + 28.1 + 14.0,
-            26.0,
-            26.0,
-        ];
+        // Top-left corner of the picture's frame, where the capture has it: the picture is drawn after the form, so the button is drawn again
+        // over it below (SPEC-047 D1).
+        let refresh_rect = [preview_x + 7.0, content_top + 28.1 + 7.0, 35.0, 35.0];
         if let Some(node) = find_mut(&mut root, &|n: &Node| n.name == "ResetToPreview") {
             if form.refresh.is_some() {
                 set_rect(
@@ -2310,7 +2332,6 @@ impl RuntimeUi {
             set_active(node, false);
         }
         // Warnings under the name.
-        let official = form.problem == Some("official");
         let exists = form.exists;
         if let Some(node) = find_mut(&mut root, &|n: &Node| n.name == "ExistingBasicScenario") {
             set_active(node, official);
@@ -2318,11 +2339,15 @@ impl RuntimeUi {
         if let Some(node) = find_mut(&mut root, &|n: &Node| n.name == "ExistingScenario") {
             set_active(node, exists);
         }
-        // The Save button greys out while the name is unusable.
+        // The Save button greys out while the name is unusable (`ColorBlock.disabledColor`, Unity's default: 200, 200, 200, 128).
         if !valid && let Some(node) = find_mut(&mut root, &|n: &Node| n.name == "SaveSettings") {
             for image in &mut node.images {
                 if let Some(color) = image.color.as_mut() {
-                    color.a = 0.5;
+                    let grey = 200.0 / 255.0;
+                    color.r *= grey;
+                    color.g *= grey;
+                    color.b *= grey;
+                    color.a *= 128.0 / 255.0;
                 }
             }
         }
@@ -2405,8 +2430,8 @@ impl RuntimeUi {
         if let Some(button) = button_layer {
             refresh_drawn = button.draws.iter().find_map(|draw| match draw {
                 UiDraw::NineSlice { pos, size, .. } | UiDraw::Image { pos, size, .. }
-                    if (size.x - 26.0 * scale).abs() <= 2.0 * scale
-                        && (size.y - 26.0 * scale).abs() <= 2.0 * scale =>
+                    if (size.x - refresh_rect[2] * scale).abs() <= 2.0 * scale
+                        && (size.y - refresh_rect[3] * scale).abs() <= 2.0 * scale =>
                 {
                     Some((*pos, *size))
                 }
@@ -2434,21 +2459,16 @@ impl RuntimeUi {
             first + 1,
             [
                 details_x,
-                content_top + 138.1,
+                content_top + description_y + 28.1,
                 details_w,
-                panel_bottom - 25.0 - content_top - 138.1,
+                panel_bottom - 25.0 - content_top - description_y - 28.1,
             ],
             form.actions[1],
         );
         if valid {
-            hit(frame, first + 2, [px, py, 70.0, 70.0], form.actions[2]);
+            hit(frame, first + 2, save_rect, form.actions[2]);
         }
-        hit(
-            frame,
-            first + 3,
-            [px + 1030.0, py, 70.0, 70.0],
-            form.actions[3],
-        );
+        hit(frame, first + 3, back_rect, form.actions[3]);
         if let Some(refresh) = form.refresh {
             match refresh_drawn {
                 Some((pos, size)) => frame.hit(first + 4, pos, size, refresh),

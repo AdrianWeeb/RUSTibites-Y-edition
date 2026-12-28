@@ -279,13 +279,13 @@ pub(super) fn build_ui_frame_from(
                 }
                 hud::draw_extra_panels(&mut frame, app, assets, sdf, width, height, true);
             }
+            // The Zones tab's Preview panel hangs left of the dynamic panel.
+            zone_preview::emit(&mut frame, app, assets, sdf, width, height);
             // The scenario saver (a form over the whole screen); the overwrite question goes over it.
             runtime.emit_scenario_saver(&mut frame, app, assets, sdf, width, height);
             // The confirmation popup (game wording and look) goes over everything.
             runtime.emit_confirm_dialog(&mut frame, app, assets, sdf, width, height);
             error_popup::emit_world(&mut frame, app, assets, sdf, width, height);
-            // The Zones tab's Preview panel hangs left of the dynamic panel.
-            zone_preview::emit(&mut frame, app, assets, sdf, width, height);
             // An open dropdown list hangs over the panels (its blocker covers the screen).
             if let Some(open) = app.dropdown_open.as_ref() {
                 dropdown::emit(

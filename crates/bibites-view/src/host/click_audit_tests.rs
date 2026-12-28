@@ -403,3 +403,76 @@ fn no_title_screen_answers_under_what_it_draws() {
         assert!(found.is_empty(), "{view:?}: {found:#?}");
     }
 }
+
+/// SPEC-079 C (D4): a press and a release on the Save button that is drawn write the scenario, in windows of several shapes and with the Zones tab's
+/// Preview panel open behind the form.
+#[test]
+fn a_click_on_save_writes_the_scenario_through_the_window() {
+    let runtime = native_runtime();
+    let assets = ui::UiAssets::empty();
+    let dir = std::env::temp_dir().join(format!("rustibites-saver-click-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    for (index, (scale, w, h)) in [
+        (1.0_f32, 1920.0_f32, 1080.0_f32),
+        (0.75, 1920.0, 1057.0),
+        (1.36, 1206.0, 703.0),
+        (1.0, 2560.0, 1080.0),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        ui::set_ui_scale_settings(true, 1.0, scale);
+        let mut app = App::new(
+            LoadedWorld::load(None, 45, 4, 1).expect("fallback world"),
+            Vec2::new(w, h),
+            None,
+        );
+        app.storage = bibites_io::storage::StoragePaths::new(dir.clone());
+        app.refresh_overlay(0.0);
+        app.panels.open(PanelKind::WorldDynamics);
+        app.dyn_panel.tab = 1;
+        app.zone_preview_open = true;
+        app.apply_ui_actions(&[UiAction::DynSaveScenario]);
+        let name = format!("click {index}");
+        app.scenario_saver.as_mut().expect("the form").name = name.clone();
+        let build =
+            |app: &App| window::build_ui_frame_from(app, Some(&runtime), &assets, None, w, h);
+        let frame = build(&app);
+        for id in 45_010..=45_014 {
+            let (_, pos, size) = frame
+                .hits
+                .iter()
+                .find(|hit| hit.0 == id)
+                .expect("a control");
+            for part in [0.1, 0.5, 0.9] {
+                assert_eq!(
+                    frame.widget_at(*pos + *size * part),
+                    Some(id),
+                    "scale {scale}, {w} x {h}: control {id} is covered"
+                );
+            }
+        }
+        let (_, pos, size) = *frame.hits.iter().find(|hit| hit.0 == 45_012).expect("Save");
+        for (pressed, down, released) in [(true, true, false), (false, false, true)] {
+            let input = FrameInput {
+                cursor: pos + size * 0.5,
+                primary_pressed: pressed,
+                primary_down: down,
+                primary_released: released,
+                dt: 0.016,
+                ..FrameInput::default()
+            };
+            let frame = build(&app);
+            let routed = route_ui_frame(&mut app, &frame, input, Some(&runtime), w, h);
+            app.handle_input(&routed);
+        }
+        assert!(
+            app.scenario_saver.is_none()
+                && dir.join("Scenarios").join(format!("{name}.zip")).is_file(),
+            "scale {scale}, {w} x {h}: {}",
+            app.last_action
+        );
+    }
+    ui::set_ui_scale_settings(true, 1.0, 1.0);
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -2,7 +2,7 @@
 
 Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`template/SPEC-000-Template.md`](template/SPEC-000-Template.md).
 
-**Current focus:** none in progress. `SPEC-077` (single owner and regional physics) closed on 2026-12-28. Approved and waiting: `SPEC-069` (WASM prototype) and `SPEC-076` (Rust 1.101), milestone M1 of the [modding framework](../modding/README.md).
+**Current focus:** none in progress. `SPEC-077` (single owner and regional physics) and `SPEC-079` (Save Scenario form) closed on 2026-12-28. Approved and waiting: `SPEC-069` (WASM prototype) and `SPEC-076` (Rust 1.101), milestone M1 of the [modding framework](../modding/README.md).
 
 **Previous focus (2026-12-19 to 2026-12-21):** `SPEC-053` to `SPEC-060`: the long-run TPS collapse (an animated drag woke resting pellets and corpses), reliable benchmarks, save version stamps, tester reports and the cost of resting corpses in crowded worlds; all closed and integrated in `develop`.
 
@@ -87,6 +87,7 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-076](SPEC-076-Rust1101.md) | Rust1101 | aprobada | — (user request: modding framework, [M1](../modding/README.md)) |
 | [SPEC-077](SPEC-077-SingleOwnerRegionalPhysics.md) | SingleOwnerRegionalPhysics | cerrada | — (user request: change the data architecture for speed, physics first) |
 | [SPEC-078](SPEC-078-EggRigidBodyInSaves.md) | EggRigidBodyInSaves | cerrada | — (save parity gap found by `SPEC-077`: a moving egg stops after saving and loading) |
+| [SPEC-079](SPEC-079-ScenarioSaverForm.md) | ScenarioSaverForm | cerrada | — (tester report: the Save button of the Save Scenario form does nothing) |
 
 UI-P1-4 (informes de testers sin reproducir) sigue sin spec propia: SPEC-022 no encontró datos de reproducción; se abre cuando los haya.
 
