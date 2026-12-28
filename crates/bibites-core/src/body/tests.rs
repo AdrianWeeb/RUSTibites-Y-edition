@@ -25,10 +25,6 @@ mod record_layout_tests {
         }
         let mut fields = vec![
             field!(id),
-            field!(pos),
-            field!(vel),
-            field!(rot),
-            field!(ang_vel),
             field!(genome),
             field!(meta),
             field!(brain),
@@ -49,7 +45,6 @@ mod record_layout_tests {
             field!(derived),
             field!(colliders),
             field!(senses),
-            field!(throttle),
             field!(steering),
             field!(fov_seen),
             field!(last_contact_count),
@@ -71,8 +66,6 @@ mod record_layout_tests {
             field!(is_corpse),
             field!(death_cause),
             field!(children),
-            field!(pending_force),
-            field!(pending_torque),
             field!(mouth_targets),
             field!(n_mouth_targets),
             field!(mouth_target_ages),
@@ -170,11 +163,11 @@ mod b2b_tests {
             let mut ctx = services.ctx(&settings);
             store.tick(&mut ctx);
         }
-        let record = store.get(id).unwrap();
+        let (record, motion) = store.get_with_motion(id).unwrap();
         assert!(record.body.energy.amount < before);
         assert!(record.clock.time_alive > 0.0);
-        assert_eq!(record.throttle.brain_counter, 1);
-        assert!(record.pos.is_finite());
+        assert_eq!(store.sense_throttle(id).unwrap().brain_counter, 1);
+        assert!(motion.pos.is_finite());
     }
 
     #[test]
@@ -205,7 +198,7 @@ mod b2b_tests {
             5.0,
             Vec2::new(1.0, 0.0),
         ));
-        let record = store.get_mut(id).unwrap();
+        let (record, motion) = store.get_with_motion_mut(id).unwrap();
         record.mouth.can_swallow = true;
         record.mouth.desire_eat = 1.0;
         record.mouth.desire_attack = 0.0;
@@ -223,7 +216,7 @@ mod b2b_tests {
         };
         {
             let mut ctx = services.ctx(&settings);
-            tick_mouth_pellet(record, &mut ctx, snapshot, bite_period);
+            tick_mouth_pellet(record, motion, &mut ctx, snapshot, bite_period);
         }
         assert!(services.pellets.get(pellet).is_none());
         assert!((record.stomach.total_amount() - 5.0).abs() < 1e-4);
@@ -367,9 +360,9 @@ mod b2b_tests {
         let mut services = Services::new();
         for _ in 0..40 {
             {
-                let record = store.get_mut(id_a).unwrap();
-                record.pending_force = Vec2::new(1.25, -0.75);
-                record.pending_torque = 0.125;
+                let motion = store.motion_mut(id_a).unwrap();
+                motion.pending_force = Vec2::new(1.25, -0.75);
+                motion.pending_torque = 0.125;
             }
             let mut events = Vec::new();
             store.step_physics(
@@ -385,15 +378,15 @@ mod b2b_tests {
         }
         // A radian value that is not exactly representable through the game's
         // degree-serialized `BibiteSave.rot`; the checkpoint must keep raw bits.
-        store.get_mut(id_a).unwrap().rot = f32::from_bits(0x3ff6_b7dd);
+        store.motion_mut(id_a).unwrap().rot = f32::from_bits(0x3ff6_b7dd);
         let checkpoint = store.capture_checkpoint();
         let decoded = BibiteCheckpointArena::decode(&checkpoint.encode()).expect("decode");
         let mut restored = BibiteStore::with_settings(settings.clone());
         restored.restore_checkpoint(decoded).expect("restore");
         assert_eq!(restored.capture_checkpoint(), checkpoint);
         assert_eq!(
-            restored.get(id_a).unwrap().rot.to_bits(),
-            store.get(id_a).unwrap().rot.to_bits(),
+            restored.motion(id_a).unwrap().rot.to_bits(),
+            store.motion(id_a).unwrap().rot.to_bits(),
             "raw radians not restored bit-exactly"
         );
 
@@ -462,8 +455,8 @@ mod b2b_tests {
         let mut events = Vec::new();
         let mut step_at = |store: &mut BibiteStore, services: &mut Services, pos: Vec2| {
             {
-                let record = store.get_mut(id).unwrap();
-                let tip = record.pos + (pos - mouth).rotate(record.rot);
+                let motion = store.motion_mut(id).unwrap();
+                let tip = motion.pos + (pos - mouth).rotate(motion.rot);
                 let _ = services.pellets.set_pose(
                     pellet,
                     crate::pellet::PelletPose {
@@ -484,8 +477,8 @@ mod b2b_tests {
             );
         };
         // Fresh overlap: target present at age 0.
-        let record = store.get(id).unwrap();
-        let tip = record.pos + mouth.rotate(record.rot);
+        let motion = store.motion(id).unwrap();
+        let tip = motion.pos + mouth.rotate(motion.rot);
         step_at(&mut store, &mut services, tip);
         assert_eq!(store.get(id).unwrap().n_mouth_targets, 1);
         // The game at 1x runs one physics step per tick and Unity's exit event comes with the step that ends the overlap: no grace by default
@@ -526,8 +519,8 @@ mod b2b_tests {
         let mut events = Vec::new();
         for tick in 0..20 {
             {
-                let record = store.get_mut(id).unwrap();
-                let tip = record.pos + mouth.rotate(record.rot);
+                let motion = store.motion_mut(id).unwrap();
+                let tip = motion.pos + mouth.rotate(motion.rot);
                 let _ = services.pellets.set_pose(
                     pellet,
                     crate::pellet::PelletPose {
@@ -562,9 +555,9 @@ mod b2b_tests {
     fn checkpoint_round_trip_preserves_body_arena_and_runtime() {
         let (mut store, settings, genome, brain) = fixture();
         let id = spawn_adult(&mut store, &genome, &brain);
+        store.sense_throttle_mut(id).unwrap().brain_counter = 7;
         {
-            let record = store.get_mut(id).unwrap();
-            record.throttle.brain_counter = 7;
+            let (record, motion) = store.get_with_motion_mut(id).unwrap();
             record.senses.bibite_closeness = 0.5;
             record.senses.has_herd = true;
             record.senses.herd_sum_direction = -22.28796;
@@ -574,8 +567,8 @@ mod b2b_tests {
                 pellets: vec![PelletId::from_handle(Handle::new(3, 2))],
                 bibites: vec![BibiteId::from_handle(Handle::new(7, 1))],
             };
-            record.pending_force = Vec2::new(1.5, -2.0);
-            record.pending_torque = 0.25;
+            motion.pending_force = Vec2::new(1.5, -2.0);
+            motion.pending_torque = 0.25;
             record.mouth_targets[0] = 0x1234;
             record.n_mouth_targets = 1;
             record.held_targets[0] = 0x5678;
@@ -593,8 +586,12 @@ mod b2b_tests {
             .expect("restore");
         assert_eq!(restored.len(), store.len());
         assert_eq!(restored.capture_checkpoint(), checkpoint);
-        let record = restored.get(restored.ids().next().unwrap()).unwrap();
-        assert_eq!(record.throttle.brain_counter, 7);
+        let restored_id = restored.ids().next().unwrap();
+        let (record, motion) = restored.get_with_motion(restored_id).unwrap();
+        assert_eq!(
+            restored.sense_throttle(restored_id).unwrap().brain_counter,
+            7
+        );
         assert_eq!(record.senses.bibite_closeness, 0.5);
         assert!(record.senses.has_herd);
         assert_eq!(record.senses.herd_sum_direction, -22.28796);
@@ -608,8 +605,8 @@ mod b2b_tests {
             record.fov_seen.bibites,
             vec![BibiteId::from_handle(Handle::new(7, 1))]
         );
-        assert_eq!(record.pending_force, Vec2::new(1.5, -2.0));
-        assert_eq!(record.pending_torque, 0.25);
+        assert_eq!(motion.pending_force, Vec2::new(1.5, -2.0));
+        assert_eq!(motion.pending_torque, 0.25);
         assert_eq!(record.mouth_targets[0], 0x1234);
         assert_eq!(record.n_mouth_targets, 1);
         assert_eq!(record.held_targets[0], 0x5678);
@@ -847,11 +844,11 @@ mod b2b_tests {
             record.meta.species_tag = Some("lineage".to_string());
             record.meta.is_mutant = true;
         }
-        let record = store.get_mut(id).unwrap();
+        let (record, motion) = store.get_with_motion_mut(id).unwrap();
         let mut services = Services::new();
         let laid = {
             let mut ctx = services.ctx(&settings);
-            lay_eggs(record, &mut ctx, 1)
+            lay_eggs(record, motion, &mut ctx, 1)
         };
         assert_eq!(laid, 1);
         let egg_id = services.eggs.ids().next().unwrap();
@@ -875,13 +872,13 @@ mod b2b_tests {
     fn an_egg_gets_a_brain_with_fresh_nodes() {
         let (mut store, settings, genome, brain) = fixture();
         let id = spawn_adult(&mut store, &genome, &brain);
-        let record = store.get_mut(id).unwrap();
+        let (record, motion) = store.get_with_motion_mut(id).unwrap();
         record.brain.set_output_value(Output::Accelerate, 1.0);
         record.brain.set_output_value(Output::PhereOut1, 7.0);
         let mut services = Services::new();
         let laid = {
             let mut ctx = services.ctx(&settings);
-            lay_eggs(record, &mut ctx, 1)
+            lay_eggs(record, motion, &mut ctx, 1)
         };
         assert_eq!(laid, 1);
         let egg_id = services.eggs.ids().next().unwrap();
@@ -920,7 +917,7 @@ mod b2b_tests {
             let mut ctx = services.ctx(&settings);
             store.tick(&mut ctx);
         }
-        let pending = store.get(id).unwrap().pending_force;
+        let pending = store.motion(id).unwrap().pending_force;
         assert!(
             pending.length() > 0.0,
             "first tick did not read the brain's live Accelerate value"
@@ -938,7 +935,7 @@ mod b2b_tests {
             &mut scratch,
             &mut events,
         );
-        assert!(store.get(id).unwrap().vel.length() > 0.0);
+        assert!(store.motion(id).unwrap().vel.length() > 0.0);
     }
 
     #[test]
@@ -957,7 +954,7 @@ mod b2b_tests {
             loaded.tick(&mut ctx);
         }
         assert!(
-            loaded.get(loaded_id).unwrap().pending_force.length() > 0.0,
+            loaded.motion(loaded_id).unwrap().pending_force.length() > 0.0,
             "loaded bibite ignored saved brain node values on its first tick"
         );
     }
@@ -1058,15 +1055,22 @@ mod b2b2_tests {
             is_rect: false,
             half_extents: Vec2::ZERO,
         });
-        let record = store.get_mut(id).unwrap();
+        let (record, motion) = store.get_with_motion_mut(id).unwrap();
         let command = organs::MovementCommand {
             force: Vec2::Y,
             torque: 0.0,
             movement_cost: 0.0,
         };
         let ctx = services.ctx(&settings);
-        let steered =
-            apply_environment_steering(record, ctx.settings, ctx.zones, command, Vec2::Y, 1.0);
+        let steered = apply_environment_steering(
+            record,
+            motion,
+            ctx.settings,
+            ctx.zones,
+            command,
+            Vec2::Y,
+            1.0,
+        );
         assert!(steered.torque < 0.0);
     }
 
@@ -1094,8 +1098,9 @@ mod b2b2_tests {
             let mut settings = settings.clone();
             settings.scenario.void_avoidance = true;
             let id = spawn_adult(&mut store, &genome, &brain, position);
-            let record = store.get_mut(id).unwrap();
-            apply_environment_steering(record, &settings, zones, command, Vec2::Y, 1.0).torque
+            let (record, motion) = store.get_with_motion_mut(id).unwrap();
+            apply_environment_steering(record, motion, &settings, zones, command, Vec2::Y, 1.0)
+                .torque
         };
         // Inside the first zone (centre 0, radius 100) and far outside the second (centre 5000): no steering.
         assert_eq!(
@@ -1210,20 +1215,20 @@ mod b2b2_tests {
         let plant = organ_material(&defaults.materials.plant);
         let meat = organ_material(&defaults.materials.meat);
         {
-            let record = store.get_mut(id).unwrap();
+            let (record, motion) = store.get_with_motion_mut(id).unwrap();
             record
                 .stomach
                 .add_matter(StomachMaterial::Meat, 8.0, &plant, &meat);
             let _ = record.stomach.update(1.0 / 30.0, 0.5, 1.0, &plant, &meat);
-            record.recompute_derived(&defaults);
+            record.recompute_derived(motion, &defaults);
         }
-        let base_mass = store.get(id).unwrap().derived.mass;
+        let base_mass = store.motion(id).unwrap().mass;
         let base_flow = store.get(id).unwrap().energy_flow_rate(&defaults);
         let mut changed = defaults.clone();
         changed.materials.meat.mass_density *= 4.0;
         changed.materials.meat.energy_density *= 2.0;
         let live_meat = organ_material(&changed.materials.meat);
-        let record = store.get_mut(id).unwrap();
+        let (record, motion) = store.get_with_motion_mut(id).unwrap();
         let content = record.stomach.content(0).unwrap();
         assert_eq!(
             record.stomach.mass(&plant, &live_meat).to_bits(),
@@ -1240,10 +1245,10 @@ mod b2b2_tests {
                 .to_bits()
         );
         assert!(record.energy_flow_rate(&changed) > base_flow);
-        record.recompute_derived(&changed);
-        assert!(record.derived.mass > base_mass);
-        record.recompute_derived(&defaults);
-        assert_eq!(record.derived.mass.to_bits(), base_mass.to_bits());
+        record.recompute_derived(motion, &changed);
+        assert!(motion.mass > base_mass);
+        record.recompute_derived(motion, &defaults);
+        assert_eq!(motion.mass.to_bits(), base_mass.to_bits());
     }
 
     #[test]
@@ -1255,13 +1260,13 @@ mod b2b2_tests {
         let snapshot = store
             .snapshot_target(bibite_tag(prey), &services.pellets, &settings)
             .unwrap();
-        let record = store.get_mut(predator).unwrap();
+        let (record, motion) = store.get_with_motion_mut(predator).unwrap();
         record.mouth.desire_grab = 1.0;
         record.mouth.desire_eat = 0.0;
         record.mouth.desire_attack = 0.0;
         record.mouth.can_swallow = false;
         let mut ctx = services.ctx(&settings);
-        tick_mouth(record, &mut ctx, &[snapshot]);
+        tick_mouth(record, motion, &mut ctx, &[snapshot]);
         assert_eq!(record.n_held_targets, 1);
     }
 
@@ -1273,7 +1278,7 @@ mod b2b2_tests {
         let kept = spawn_adult(&mut store, &genome, &brain, Vec2::new(1.0, 0.0));
         let gone = spawn_adult(&mut store, &genome, &brain, Vec2::new(2.0, 0.0));
         let mut services = Services::new();
-        let record = store.get_mut(predator).unwrap();
+        let (record, motion) = store.get_with_motion_mut(predator).unwrap();
         record.held_targets[0] = bibite_tag(kept);
         record.held_targets[1] = bibite_tag(gone);
         record.n_held_targets = 2;
@@ -1282,7 +1287,7 @@ mod b2b2_tests {
         record.n_mouth_targets = 1;
         record.mouth.desire_grab = 0.5;
         let mut ctx = services.ctx(&settings);
-        tick_mouth(record, &mut ctx, &[]);
+        tick_mouth(record, motion, &mut ctx, &[]);
         assert_eq!(record.n_held_targets, 1);
         assert_eq!(record.held_targets[0], bibite_tag(kept));
     }
@@ -1315,7 +1320,7 @@ mod b2b2_tests {
             Vec2::new(0.0, 6.0),
         ));
         let before = pellets.pose(pellet).unwrap();
-        store.get_mut(prey).unwrap().vel = Vec2::new(1.0, 0.0);
+        store.motion_mut(prey).unwrap().vel = Vec2::new(1.0, 0.0);
         let prey_mass = store.get(prey).unwrap().current_mass(&settings).max(0.001);
         let pellet_mass =
             (30.0 * pellets.materials().get(MaterialKind::Plant).mass_density).max(0.000_1);
@@ -1345,11 +1350,14 @@ mod b2b2_tests {
             (after.velocity.y - before.velocity.y - force / 2.0 / pellet_mass).abs()
                 < 1e-3 * (1.0 + after.velocity.y.abs())
         );
-        let thrown = store.get(prey).unwrap();
-        assert!((thrown.vel.y - force / 2.0 / prey_mass).abs() < 1e-3 * (1.0 + thrown.vel.y.abs()));
-        assert_eq!(thrown.vel.x, 1.0, "the velocity it had is kept");
+        let thrown_motion = store.motion(prey).unwrap();
         assert!(
-            (store.get(holder).unwrap().vel.y + force / holder_mass).abs()
+            (thrown_motion.vel.y - force / 2.0 / prey_mass).abs()
+                < 1e-3 * (1.0 + thrown_motion.vel.y.abs())
+        );
+        assert_eq!(thrown_motion.vel.x, 1.0, "the velocity it had is kept");
+        assert!(
+            (store.motion(holder).unwrap().vel.y + force / holder_mass).abs()
                 < 1e-3 * (1.0 + (force / holder_mass).abs())
         );
     }
@@ -1371,7 +1379,7 @@ mod b2b2_tests {
             Vec2::new(0.0, 6.0),
         ));
         let before = pellets.pose(wall).unwrap();
-        store.get_mut(holder).unwrap().vel = Vec2::new(2.0, 1.0);
+        store.motion_mut(holder).unwrap().vel = Vec2::new(2.0, 1.0);
         let throw = PendingThrow {
             holder,
             prey: Vec::new(),
@@ -1385,7 +1393,7 @@ mod b2b2_tests {
         };
         store.resolve_throw(&throw, &mut pellets, &settings);
         assert_eq!(
-            store.get(holder).unwrap().vel,
+            store.motion(holder).unwrap().vel,
             Vec2::new(2.0, 1.0),
             "the holder is not pushed by a force that is not a number"
         );
@@ -1436,7 +1444,7 @@ mod b2b2_tests {
                 .snapshot_target(pellet_tag(second), &services.pellets, &settings)
                 .unwrap(),
         ];
-        let record = store.get_mut(holder).unwrap();
+        let (record, motion) = store.get_with_motion_mut(holder).unwrap();
         record.mouth.desire_grab = 1.0;
         record.mouth.desire_eat = 0.0;
         record.mouth.desire_attack = 0.0;
@@ -1450,7 +1458,7 @@ mod b2b2_tests {
         record.n_mouth_targets = 9;
         {
             let mut ctx = services.ctx(&settings);
-            tick_mouth(record, &mut ctx, &targets);
+            tick_mouth(record, motion, &mut ctx, &targets);
         }
         assert_eq!(record.n_held_targets, 10);
         assert!(record.is_held(pellet_tag(first)) && !record.is_held(pellet_tag(second)));
@@ -1474,7 +1482,7 @@ mod b2b2_tests {
             .snapshot_target(prey_tag, &PelletStore::default(), settings)
             .unwrap();
         let mut services = Services::new();
-        let b = store.get_mut(biter).unwrap();
+        let (b, motion) = store.get_with_motion_mut(biter).unwrap();
         b.mouth.desire_attack = 1.0;
         b.mouth.desire_eat = 0.0;
         b.mouth.desire_grab = 0.0;
@@ -1486,7 +1494,7 @@ mod b2b2_tests {
         b.mouth_target_ages[0] = 0;
         b.n_mouth_targets = 1;
         let mut ctx = services.ctx(settings);
-        tick_mouth(b, &mut ctx, &[target]);
+        tick_mouth(b, motion, &mut ctx, &[target]);
         let bites = std::mem::take(&mut services.scratch.bites);
         assert_eq!(bites.len(), 1, "expected one bite");
         bites[0].damage
@@ -1521,9 +1529,9 @@ mod b2b2_tests {
             let prey = spawn_adult(&mut store, &genome, &brain, Vec2::new(10.0, 0.0));
             let prey_tag = bibite_tag(prey);
             {
-                let p = store.get_mut(prey).unwrap();
+                let (p, p_motion) = store.get_with_motion_mut(prey).unwrap();
                 p.body.health.amount = prey_health;
-                p.vel = Vec2::ZERO;
+                p_motion.vel = Vec2::ZERO;
             }
             let target = store
                 .snapshot_target(prey_tag, &PelletStore::default(), &settings)
@@ -1531,7 +1539,7 @@ mod b2b2_tests {
             let mut services = Services::new();
             let mut eggs = EggStore::default();
             {
-                let b = store.get_mut(biter).unwrap();
+                let (b, motion) = store.get_with_motion_mut(biter).unwrap();
                 b.mouth.desire_attack = 1.0;
                 b.mouth.desire_eat = 0.0;
                 b.mouth.desire_grab = desire_grab;
@@ -1546,7 +1554,7 @@ mod b2b2_tests {
                     b.add_held(prey_tag);
                 }
                 let mut ctx = services.ctx(&settings);
-                tick_mouth(b, &mut ctx, &[target]);
+                tick_mouth(b, motion, &mut ctx, &[target]);
             }
             let bites = std::mem::take(&mut services.scratch.bites);
             assert_eq!(bites.len(), 1, "expected one bite");
@@ -1561,7 +1569,9 @@ mod b2b2_tests {
                     &mut services.events,
                 );
             }
-            store.get(prey).map_or(Vec2::ZERO, |p| p.vel)
+            store
+                .motion(prey)
+                .map_or(Vec2::ZERO, |p_motion| p_motion.vel)
         };
 
         // Held prey with desire_grab > 0 -> no knockback.
@@ -1607,8 +1617,8 @@ mod b2b2_tests {
         let id = spawn_adult(&mut store, &genome, &brain, Vec2::ZERO);
         let bs = BodySettings::from_sim_settings(&settings);
         let sensors = |store: &BibiteStore| {
-            let record = store.get(id).expect("record");
-            let body = build_bibite_physics_body(record, &settings, &bs, 1.0 / 30.0, 0);
+            let (record, motion) = store.get_with_motion(id).expect("record");
+            let body = build_bibite_physics_body(record, motion, &settings, &bs, 1.0 / 30.0, 0);
             (
                 body.colliders().len(),
                 body.colliders()
@@ -1692,8 +1702,8 @@ mod b2b_physics_tests {
             (first, Vec2::new(200.0, 0.0)),
             (second, Vec2::new(-200.0, 0.0)),
         ] {
-            if let Some(record) = store.get_mut(id) {
-                record.vel = vel;
+            if let Some((record, motion)) = store.get_with_motion_mut(id) {
+                motion.vel = vel;
                 record.body.health.amount = max_health;
             }
         }
@@ -1709,11 +1719,11 @@ mod b2b_physics_tests {
                 &mut events,
             );
         }
-        let a = store.get(first).unwrap();
-        let b = store.get(second).unwrap();
+        let (a, a_motion) = store.get_with_motion(first).unwrap();
+        let (b, motion) = store.get_with_motion(second).unwrap();
         assert!(a.body.health.amount < max_health, "first took no damage");
         assert!(b.body.health.amount < max_health, "second took no damage");
-        assert!(a.pos.is_finite() && b.pos.is_finite());
+        assert!(a_motion.pos.is_finite() && motion.pos.is_finite());
     }
 
     #[test]
@@ -1796,6 +1806,74 @@ mod b2b_physics_tests {
         assert_eq!(frozen.inv_inertia, 0.0);
         assert_eq!(frozen.rot, 0.0);
         assert_eq!(frozen.ang_vel, 0.0);
+    }
+
+    /// SPEC-077 D7: what is kept of a pellet is what a fresh body has, whatever changed since: the pellet (amount, hold, rotation, death and
+    /// a new one in its slot), the settings, its material or the whole store. [`PelletRows::check`] compares them bit for bit.
+    #[test]
+    fn what_is_kept_of_a_pellet_follows_every_change_of_its_body() {
+        use crate::pellet::PelletSpawn;
+        let config = phys::PhysicsConfig::default();
+        let mut settings = SimSettings::game_defaults();
+        settings.scenario.disable_drag_on_held_pellet = true;
+        let (mut pellets, _, _, _) = services();
+        let spawn = |kind, amount, x| {
+            let mut spawn = PelletSpawn::new(kind, amount, Vec2::new(x, 3.0));
+            spawn.velocity = Vec2::new(4.0, -2.0);
+            spawn.angular_velocity = 1.5;
+            spawn
+        };
+        let kinds = [MaterialKind::Plant, MaterialKind::Meat];
+        let mut ids: Vec<PelletId> = (0..30)
+            .map(|index| pellets.spawn(spawn(kinds[index % 2], 5.0 + index as f32, index as f32)))
+            .collect();
+        let mut rows = super::super::pellet_rows::PelletRows::default();
+        let mut written = Vec::new();
+        for change in 0..12 {
+            match change {
+                1 => assert!(pellets.add_amount(ids[0], 9.0) > 0.0),
+                2 => assert!(pellets.set_held(ids[1], true)),
+                3 => assert!(pellets.set_held(ids[1], false)),
+                4 => pellets.apply_pellet_rotation(false),
+                5 => pellets.apply_pellet_rotation(true),
+                6 => settings.scenario.drag_coefficient *= 2.0,
+                7 => settings.scenario.pellet_collision = false,
+                8 => settings.scenario.disable_drag_on_held_pellet = false,
+                9 => {
+                    pellets
+                        .materials_mut()
+                        .get_mut(MaterialKind::Meat)
+                        .mass_density *= 3.0;
+                }
+                10 => {
+                    pellets.despawn(ids[4]);
+                    ids[4] = pellets.spawn(spawn(MaterialKind::Meat, 77.0, 4.0));
+                }
+                11 => {
+                    pellets = PelletStore::default();
+                    for (index, id) in ids.iter_mut().enumerate() {
+                        *id = pellets.spawn(spawn(MaterialKind::Plant, 60.0, index as f32));
+                    }
+                }
+                _ => {}
+            }
+            pellets.take_phys_dirty(&mut written);
+            rows.begin_tick(&pellets, &settings, Some(&written));
+            for &id in &ids {
+                rows.refresh(&pellets, id, &settings);
+                rows.check(&pellets, id, &settings, &config, 1.0 / 30.0);
+                let pose = pellets.pose(id).expect("a live pellet");
+                // (These compare with a fresh body too.)
+                let _ = rows.boxed(&pellets, id, &pose, &settings);
+                rows.make(
+                    &pellets,
+                    (id, &pose),
+                    &settings,
+                    &mut phys::PhysicsBody::new_static(0, phys::LAYER_BIBITE),
+                    &mut phys::SolverBody::default(),
+                );
+            }
+        }
     }
 
     #[test]
@@ -1887,19 +1965,25 @@ mod b2b_physics_tests {
         };
         let (mut first, a1, b1) = build();
         let (mut second, a2, b2) = build();
-        if let Some(record) = first.get_mut(a1) {
-            record.vel = Vec2::new(10.0, 3.0);
+        if let Some(motion) = first.motion_mut(a1) {
+            motion.vel = Vec2::new(10.0, 3.0);
         }
-        if let Some(record) = second.get_mut(a2) {
-            record.vel = Vec2::new(10.0, 3.0);
+        if let Some(motion) = second.motion_mut(a2) {
+            motion.vel = Vec2::new(10.0, 3.0);
         }
         let (mut p1, mut e1, mut r1, mut s1) = services();
         let (mut p2, mut e2, mut r2, mut s2) = services();
         let mut events = Vec::new();
         first.step_physics(&mut p1, &mut e1, &settings, &mut r1, &mut s1, &mut events);
         second.step_physics(&mut p2, &mut e2, &settings, &mut r2, &mut s2, &mut events);
-        assert_eq!(first.get(a1).unwrap().pos, second.get(a2).unwrap().pos);
-        assert_eq!(first.get(b1).unwrap().pos, second.get(b2).unwrap().pos);
+        assert_eq!(
+            first.motion(a1).unwrap().pos,
+            second.motion(a2).unwrap().pos
+        );
+        assert_eq!(
+            first.motion(b1).unwrap().pos,
+            second.motion(b2).unwrap().pos
+        );
     }
 }
 
@@ -2017,6 +2101,7 @@ mod holder_tests {
                     physics.min_sort,
                     physics.min_island_bodies,
                     physics.min_island_constraints,
+                    physics.min_region_pairs,
                 ],
                 [
                     gates.bodies,
@@ -2025,6 +2110,7 @@ mod holder_tests {
                     gates.sorts,
                     gates.island_bodies,
                     gates.island_constraints,
+                    gates.region_pairs,
                 ],
                 "{name}: the gates the physics step was given"
             );
@@ -2080,17 +2166,17 @@ mod holder_tests {
                 "the newcomer takes the slot of the prey"
             );
             assert_ne!(newcomer, prey, "and is another bibite");
-            let before = store.get(newcomer).unwrap().pos;
+            let before = store.motion(newcomer).unwrap().pos;
             step(&mut store, 6);
-            let moved = (store.get(newcomer).unwrap().pos - before).length();
+            let moved = (store.motion(newcomer).unwrap().pos - before).length();
             assert!(
                 moved < 50.0,
                 "{threads} threads: the newcomer was pulled {moved} units by a hold on the bibite that was in its slot"
             );
             assert!(
-                (store.get(holder).unwrap().pos.length()) < 50.0,
+                (store.motion(holder).unwrap().pos.length()) < 50.0,
                 "{threads} threads: the holder was pulled to {:?}",
-                store.get(holder).unwrap().pos
+                store.motion(holder).unwrap().pos
             );
         }
     }
@@ -2408,7 +2494,7 @@ mod holder_tests {
             "the pair is joined"
         );
         // The holder is moved (the weld keeps the frame): 6,000 units away from the pellet.
-        store.get_mut(holder).unwrap().pos = Vec2::new(6000.0, 0.0);
+        store.motion_mut(holder).unwrap().pos = Vec2::new(6000.0, 0.0);
         physics_steps(
             &mut store,
             &mut pellets,
@@ -2424,9 +2510,9 @@ mod holder_tests {
             "the pellet was pulled to {pellet_at:?}"
         );
         assert!(
-            store.get(holder).unwrap().pos.x > 5900.0,
+            store.motion(holder).unwrap().pos.x > 5900.0,
             "the holder was pulled to {:?}",
-            store.get(holder).unwrap().pos
+            store.motion(holder).unwrap().pos
         );
         assert!(
             !store.get(holder).unwrap().is_held(pellet_tag(pellet)),
@@ -2451,7 +2537,7 @@ mod holder_tests {
             let pool = (threads > 1).then(|| ThreadPool::new(threads));
             let bad = spawn_adult_at(&mut store, Vec2::new(100.0, 50.0));
             let fine = spawn_adult_at(&mut store, Vec2::new(-900.0, 50.0));
-            store.get_mut(bad).unwrap().vel = Vec2::new(f32::NAN, f32::NAN);
+            store.motion_mut(bad).unwrap().vel = Vec2::new(f32::NAN, f32::NAN);
             let mut events = Vec::new();
             for _ in 0..3 {
                 store.step_physics_with_executor(
@@ -2464,27 +2550,27 @@ mod holder_tests {
                     ParallelExecutor::new(pool.as_ref()),
                 );
             }
-            if let Some(record) = store.get(bad) {
+            if let Some((record, motion)) = store.get_with_motion(bad) {
                 assert!(
                     record.body.dead,
                     "{threads} threads: the bibite with a NaN pose is alive"
                 );
                 assert!(
-                    record.pos.is_finite() && record.vel.is_finite() && record.rot.is_finite(),
+                    motion.pos.is_finite() && motion.vel.is_finite() && motion.rot.is_finite(),
                     "{threads} threads: its pose is {:?} {:?} {}",
-                    record.pos,
-                    record.vel,
-                    record.rot
+                    motion.pos,
+                    motion.vel,
+                    motion.rot
                 );
                 assert_eq!(
-                    record.pos,
+                    motion.pos,
                     Vec2::new(100.0, 50.0),
                     "it keeps the last position it had"
                 );
             }
-            let fine = store.get(fine).unwrap();
+            let (fine, fine_motion) = store.get_with_motion(fine).unwrap();
             assert!(
-                !fine.body.dead && fine.pos.is_finite(),
+                !fine.body.dead && fine_motion.pos.is_finite(),
                 "{threads} threads: the others are untouched"
             );
             assert!(
@@ -2574,7 +2660,10 @@ mod holder_tests {
             }
             let mut held = Vec::new();
             for index in (0..ids.len() - 1).step_by(2) {
-                let neighbour_mouth = mouth_tip(store.get(ids[index + 1]).unwrap());
+                let neighbour_mouth = {
+                    let (record, motion) = store.get_with_motion(ids[index + 1]).unwrap();
+                    mouth_tip(record, motion)
+                };
                 let pellet =
                     pellets.spawn(PelletSpawn::new(MaterialKind::Plant, 30.0, neighbour_mouth));
                 let record = store.get_mut(ids[index]).unwrap();
@@ -2599,11 +2688,11 @@ mod holder_tests {
             let bibites: Vec<_> = ids
                 .iter()
                 .map(|id| {
-                    let record = store.get(*id).unwrap();
+                    let (record, motion) = store.get_with_motion(*id).unwrap();
                     (
-                        record.pos,
-                        record.vel,
-                        record.rot,
+                        motion.pos,
+                        motion.vel,
+                        motion.rot,
                         record.n_mouth_targets,
                         record.mouth_targets,
                     )
@@ -2630,14 +2719,17 @@ mod holder_tests {
             let mut scratch = BibiteScratch::new();
             let holder = spawn_adult_at(&mut store, Vec2::ZERO);
             if holding {
-                let mouth = mouth_tip(store.get(holder).unwrap());
+                let mouth = {
+                    let (record, motion) = store.get_with_motion(holder).unwrap();
+                    mouth_tip(record, motion)
+                };
                 let pellet = pellets.spawn(PelletSpawn::new(MaterialKind::Plant, 400.0, mouth));
                 let record = store.get_mut(holder).unwrap();
                 record.held_targets[0] = pellet_tag(pellet);
                 record.n_held_targets = 1;
             }
             let mut events = Vec::new();
-            store.get_mut(holder).unwrap().pending_force = Vec2::new(0.0, 80.0);
+            store.motion_mut(holder).unwrap().pending_force = Vec2::new(0.0, 80.0);
             store.step_physics_with_executor(
                 &mut pellets,
                 &mut eggs,
@@ -2647,7 +2739,7 @@ mod holder_tests {
                 &mut events,
                 ParallelExecutor::Serial,
             );
-            store.get(holder).unwrap().vel.length()
+            store.motion(holder).unwrap().vel.length()
         };
         let (free, loaded) = (speed_after(false), speed_after(true));
         assert!(
@@ -2683,9 +2775,9 @@ mod holder_tests {
         pellets.set_held(pellet, true);
         let mut events = Vec::new();
         for _ in 0..40 {
-            let record = store.get_mut(holder).unwrap();
-            record.pending_force = Vec2::Y.rotate(record.rot) * 60.0;
-            record.pending_torque = 400.0;
+            let motion = store.motion_mut(holder).unwrap();
+            motion.pending_force = Vec2::Y.rotate(motion.rot) * 60.0;
+            motion.pending_torque = 400.0;
             store.step_physics_with_executor(
                 &mut pellets,
                 &mut eggs,
@@ -2696,14 +2788,14 @@ mod holder_tests {
                 ParallelExecutor::Serial,
             );
         }
-        let record = store.get(holder).unwrap();
+        let (record, motion) = store.get_with_motion(holder).unwrap();
         assert!(
-            record.pos.length() > 3.0 && record.rot.abs() > 0.2,
+            motion.pos.length() > 3.0 && motion.rot.abs() > 0.2,
             "the holder moved to {:?}, turned {}",
-            record.pos,
-            record.rot
+            motion.pos,
+            motion.rot
         );
-        let offset = (pellets.pos(pellet).unwrap() - record.pos).rotate(-record.rot);
+        let offset = (pellets.pos(pellet).unwrap() - motion.pos).rotate(-motion.rot);
         assert!(
             (offset - Vec2::new(0.0, 6.0)).length() < 0.1,
             "the pellet is at {offset:?} in the holder's frame"
@@ -2730,8 +2822,8 @@ mod holder_tests {
         for tick in 0..90 {
             let record = store.get_mut(holder).unwrap();
             record.mouth.desire_grab = 1.0;
-            let record = store.get_mut(prey).unwrap();
-            record.pending_force = Vec2::Y.rotate(record.rot) * 30.0;
+            let motion = store.motion_mut(prey).unwrap();
+            motion.pending_force = Vec2::Y.rotate(motion.rot) * 30.0;
             store.step_physics_with_executor(
                 &mut pellets,
                 &mut eggs,
@@ -2741,11 +2833,11 @@ mod holder_tests {
                 &mut events,
                 ParallelExecutor::Serial,
             );
-            let record = store.get(holder).unwrap();
+            let motion = store.motion(holder).unwrap();
             if tick >= 10 {
-                worst = worst.max((record.vel - last).length());
+                worst = worst.max((motion.vel - last).length());
             }
-            last = record.vel;
+            last = motion.vel;
         }
         assert!(
             store.get(holder).unwrap().is_held(bibite_tag(prey)),
@@ -2779,9 +2871,9 @@ mod holder_tests {
         let mut held_at = None;
         let mut offsets: Vec<f32> = Vec::new();
         for tick in 0..60 {
-            let record = store.get_mut(holder).unwrap();
+            let (record, motion) = store.get_with_motion_mut(holder).unwrap();
             record.mouth.desire_grab = 1.0;
-            record.pending_force = Vec2::Y.rotate(record.rot) * 40.0;
+            motion.pending_force = Vec2::Y.rotate(motion.rot) * 40.0;
             store.step_physics_with_executor(
                 &mut pellets,
                 &mut eggs,
@@ -2795,7 +2887,7 @@ mod holder_tests {
                 held_at = Some(tick);
             }
             if held_at.is_some_and(|at| tick > at + 1) {
-                offsets.push(pellets.pos(pellet).unwrap().y - store.get(holder).unwrap().pos.y);
+                offsets.push(pellets.pos(pellet).unwrap().y - store.motion(holder).unwrap().pos.y);
             }
         }
         assert!(held_at.is_some(), "the pellet was not held");
@@ -2835,10 +2927,10 @@ mod holder_tests {
         let mut events = Vec::new();
         let mut fastest = 0.0f32;
         for tick in 0..90 {
-            let record = store.get_mut(holder).unwrap();
+            let (record, motion) = store.get_with_motion_mut(holder).unwrap();
             record.mouth.desire_grab = 1.0;
-            record.pending_force = Vec2::Y.rotate(record.rot) * 25.0;
-            record.pending_torque = 15.0;
+            motion.pending_force = Vec2::Y.rotate(motion.rot) * 25.0;
+            motion.pending_torque = 15.0;
             store.step_physics_with_executor(
                 &mut pellets,
                 &mut eggs,
@@ -2849,7 +2941,7 @@ mod holder_tests {
                 ParallelExecutor::Serial,
             );
             if tick >= 15 {
-                fastest = fastest.max(store.get(holder).unwrap().vel.length());
+                fastest = fastest.max(store.motion(holder).unwrap().vel.length());
             }
         }
         assert!(
@@ -2891,10 +2983,10 @@ mod holder_tests {
             let (mut fastest, mut spin) = (0.0f32, 0.0f32);
             let mut held_both_at = None;
             for tick in 0..150 {
-                let record = store.get_mut(holder).unwrap();
+                let (record, motion) = store.get_with_motion_mut(holder).unwrap();
                 record.mouth.desire_grab = 1.0;
-                record.pending_force = Vec2::Y.rotate(record.rot) * 30.0;
-                record.pending_torque = if tick % 40 < 20 { 6.0 } else { -6.0 };
+                motion.pending_force = Vec2::Y.rotate(motion.rot) * 30.0;
+                motion.pending_torque = if tick % 40 < 20 { 6.0 } else { -6.0 };
                 store.step_physics_with_executor(
                     &mut pellets,
                     &mut eggs,
@@ -2904,9 +2996,9 @@ mod holder_tests {
                     &mut events,
                     ParallelExecutor::Serial,
                 );
-                let record = store.get(holder).unwrap();
-                fastest = fastest.max(record.vel.length());
-                spin = spin.max(record.ang_vel.abs());
+                let (record, motion) = store.get_with_motion(holder).unwrap();
+                fastest = fastest.max(motion.vel.length());
+                spin = spin.max(motion.ang_vel.abs());
                 if held_both_at.is_none()
                     && record.is_held(pellet_tag(wall))
                     && record.is_held(pellet_tag(meat))
@@ -2957,10 +3049,10 @@ mod holder_tests {
         let mut worst = 0.0f32;
         for tick in 0..90 {
             for (k, id) in [left, right].iter().enumerate() {
-                let record = store.get_mut(*id).unwrap();
+                let (record, motion) = store.get_with_motion_mut(*id).unwrap();
                 record.mouth.desire_grab = 0.5;
-                record.pending_force = Vec2::Y.rotate(record.rot) * 20.0;
-                record.pending_torque = if k == 0 { 8.0 } else { -8.0 };
+                motion.pending_force = Vec2::Y.rotate(motion.rot) * 20.0;
+                motion.pending_torque = if k == 0 { 8.0 } else { -8.0 };
             }
             store.step_physics_with_executor(
                 &mut pellets,
@@ -2972,11 +3064,11 @@ mod holder_tests {
                 ParallelExecutor::Serial,
             );
             for (k, id) in [left, right].iter().enumerate() {
-                let record = store.get(*id).unwrap();
+                let motion = store.motion(*id).unwrap();
                 if tick >= 20 {
-                    worst = worst.max((record.vel - last[k]).length());
+                    worst = worst.max((motion.vel - last[k]).length());
                 }
-                last[k] = record.vel;
+                last[k] = motion.vel;
             }
         }
         let holding = [left, right]
@@ -3010,9 +3102,9 @@ mod holder_tests {
         let mut events = Vec::new();
         let mut grabbed_at = None;
         for tick in 0..60 {
-            let record = store.get_mut(holder).unwrap();
+            let (record, motion) = store.get_with_motion_mut(holder).unwrap();
             record.mouth.desire_grab = 1.0;
-            record.pending_force = Vec2::Y.rotate(record.rot) * 60.0;
+            motion.pending_force = Vec2::Y.rotate(motion.rot) * 60.0;
             store.step_physics_with_executor(
                 &mut pellets,
                 &mut eggs,
@@ -3027,15 +3119,15 @@ mod holder_tests {
                 assert!(pellets.is_held(pellet), "the pellet is marked held");
             }
         }
-        let record = store.get(holder).unwrap();
+        let (record, motion) = store.get_with_motion(holder).unwrap();
         assert!(
             grabbed_at.is_some(),
             "the pellet was never grabbed (holder at {:?}, pellet at {:?})",
-            record.pos,
+            motion.pos,
             pellets.pos(pellet)
         );
         assert!(record.is_held(pellet_tag(pellet)), "still held at the end");
-        let offset = (pellets.pos(pellet).unwrap() - record.pos).rotate(-record.rot);
+        let offset = (pellets.pos(pellet).unwrap() - motion.pos).rotate(-motion.rot);
         assert!(
             offset.length() < 20.0 && pellets.pos(pellet).unwrap().y > 14.0,
             "the pellet rides with the holder: {offset:?}"
@@ -3056,7 +3148,10 @@ mod holder_tests {
             let holder = spawn_adult_at(&mut store, Vec2::ZERO);
             match scenario {
                 "pellet held" => {
-                    let mouth = mouth_tip(store.get(holder).unwrap());
+                    let mouth = {
+                        let (record, motion) = store.get_with_motion(holder).unwrap();
+                        mouth_tip(record, motion)
+                    };
                     let pellet = pellets.spawn(PelletSpawn::new(MaterialKind::Plant, 30.0, mouth));
                     let record = store.get_mut(holder).unwrap();
                     record.held_targets[0] = pellet_tag(pellet);
@@ -3088,21 +3183,21 @@ mod holder_tests {
                     ParallelExecutor::Serial,
                 );
                 if step % 8 == 0 {
-                    let record = store.get(holder).unwrap();
+                    let motion = store.motion(holder).unwrap();
                     line += &format!(
                         " [{step}: pos {:.2},{:.2} vel {:.2},{:.2}]",
-                        record.pos.x, record.pos.y, record.vel.x, record.vel.y
+                        motion.pos.x, motion.pos.y, motion.vel.x, motion.vel.y
                     );
                 }
             }
             println!("PROBE {scenario}:{line}");
             if scenario.contains("held") {
                 // The game joins held things with a joint (the pair still collides): the holder is not pushed away by what it holds.
-                let record = store.get(holder).unwrap();
+                let motion = store.motion(holder).unwrap();
                 assert!(
-                    record.pos.length() < 0.5,
+                    motion.pos.length() < 0.5,
                     "{scenario}: the holder drifted to {:?}",
-                    record.pos
+                    motion.pos
                 );
             }
         }
@@ -3137,8 +3232,8 @@ mod holder_tests {
                 for &(holder, prey) in &pairs {
                     store.get_mut(holder).unwrap().mouth.desire_grab = 1.0;
                     // Away from the holder: along its own forward axis, where the prey is.
-                    let record = store.get_mut(prey).unwrap();
-                    record.pending_force = Vec2::Y.rotate(record.rot) * pull;
+                    let motion = store.motion_mut(prey).unwrap();
+                    motion.pending_force = Vec2::Y.rotate(motion.rot) * pull;
                 }
                 store.step_physics_with_executor(
                     &mut pellets,
@@ -3158,9 +3253,9 @@ mod holder_tests {
                 .iter()
                 .flat_map(|&(holder, prey)| [holder, prey])
                 .map(|id| {
-                    let record = store.get(id).unwrap();
-                    assert!(record.vel.x.is_finite() && record.vel.y.is_finite());
-                    (record.pos, record.vel, record.rot, record.n_held_targets)
+                    let (record, motion) = store.get_with_motion(id).unwrap();
+                    assert!(motion.vel.x.is_finite() && motion.vel.y.is_finite());
+                    (motion.pos, motion.vel, motion.rot, record.n_held_targets)
                 })
                 .collect();
             (held, state)
@@ -3277,8 +3372,8 @@ mod rot_units_tests {
         save.vel = Vec2::ZERO;
         save.ang_vel = 0.0;
         let loaded_id = store.spawn_loaded(save).unwrap();
-        let record = store.get(loaded_id).unwrap();
-        assert!((record.rot - core::f32::consts::FRAC_PI_2).abs() < 1e-5);
+        let motion = store.motion(loaded_id).unwrap();
+        assert!((motion.rot - core::f32::consts::FRAC_PI_2).abs() < 1e-5);
         let round = store.to_save(loaded_id).unwrap();
         assert!((round.rot - 90.0).abs() < 1e-3);
     }
@@ -3429,13 +3524,13 @@ mod parallel_brain_tests {
         ];
         let mut state = Vec::new();
         for id in store.ids() {
-            let record = store.get(id).unwrap();
-            state.push(record.pos.x.to_bits() as u64);
-            state.push(record.pos.y.to_bits() as u64);
-            state.push(record.vel.x.to_bits() as u64);
-            state.push(record.vel.y.to_bits() as u64);
-            state.push(record.rot.to_bits() as u64);
-            state.push(record.ang_vel.to_bits() as u64);
+            let (record, motion) = store.get_with_motion(id).unwrap();
+            state.push(motion.pos.x.to_bits() as u64);
+            state.push(motion.pos.y.to_bits() as u64);
+            state.push(motion.vel.x.to_bits() as u64);
+            state.push(motion.vel.y.to_bits() as u64);
+            state.push(motion.rot.to_bits() as u64);
+            state.push(motion.ang_vel.to_bits() as u64);
             state.push(record.body.energy.amount.to_bits() as u64);
             state.push(record.body.health.amount.to_bits() as u64);
             state.push(record.clock.time_alive.to_bits() as u64);
@@ -3618,7 +3713,7 @@ mod b2a_tests {
         let bs = BodySettings::from_sim_settings(&settings);
         let initial_d2 = store.get(id).unwrap().body.geometry.d2_size;
         for _ in 0..10_000 {
-            let record = store.get_mut(id).unwrap();
+            let (record, motion) = store.get_with_motion_mut(id).unwrap();
             record.body.energy.amount = record.body.geometry.max_energy;
             let genes = record.growth_genes;
             let mut growth = record.growth.clone();
@@ -3627,7 +3722,7 @@ mod b2a_tests {
                 record.refresh_organs(&settings);
                 let _ = record.body.apply_growth_step(&step, 0.0, &bs);
                 record.refresh_colliders();
-                record.update_derived_rigid_body(&settings);
+                record.update_derived_rigid_body(motion, &settings);
                 if record.body.geometry.d2_size > initial_d2 * 1.01 {
                     break;
                 }
@@ -3635,7 +3730,7 @@ mod b2a_tests {
                 record.growth = growth;
             }
         }
-        let record = store.get(id).unwrap();
+        let (record, motion) = store.get_with_motion(id).unwrap();
         assert!(record.body.geometry.d2_size > initial_d2 * 1.01);
         close(record.derived.d1_size, record.body.geometry.d1_size);
         close(record.derived.d2_size, record.body.geometry.d2_size);
@@ -3655,8 +3750,8 @@ mod b2a_tests {
             ),
         };
         let rb = record.body.rigid_body(organ_masses, &bs);
-        close(record.derived.mass, rb.mass);
-        close(record.derived.inertia, rb.inertia);
+        close(motion.mass, rb.mass);
+        close(motion.inertia, rb.inertia);
     }
 
     #[test]
@@ -3693,7 +3788,7 @@ mod b2a_tests {
     fn derived_cache_matches_formulas() {
         let (mut store, settings, genome, brain) = starter_store();
         let id = spawn_with(&mut store, &genome, &brain, SpawnVitals::Adult, None);
-        let record = store.get(id).unwrap();
+        let (record, motion) = store.get_with_motion(id).unwrap();
         let derived = record.derived;
         let geometry = record.body.geometry;
         close(derived.d1_size, geometry.d1_size);
@@ -3703,16 +3798,16 @@ mod b2a_tests {
         let base_mass = settings.scenario.bibite_mass_density * geometry.base_body_area;
         let armor_mass =
             geometry.base_body_area * record.armor.portion * settings.materials.armor.mass_density;
-        close(derived.mass, base_mass + armor_mass);
+        close(motion.mass, base_mass + armor_mass);
         close(
-            derived.inertia,
-            derived.mass / 2.0 * geometry.real_body_area / PI,
+            motion.inertia,
+            motion.mass / 2.0 * geometry.real_body_area / PI,
         );
         close(
-            derived.linear_damping,
-            settings.scenario.drag_coefficient * geometry.d1_size / derived.mass,
+            motion.linear_damping,
+            settings.scenario.drag_coefficient * geometry.d1_size / motion.mass,
         );
-        close(derived.angular_damping, derived.linear_damping);
+        close(motion.angular_damping, motion.linear_damping);
         let upkeep = brain.upkeep();
         close(
             derived.brain_upkeep,
@@ -3759,12 +3854,12 @@ mod b2a_tests {
             throttle.lookup_counter = 2;
             throttle.sense_counter = 4;
         }
+        let mut throttle = store.sense_throttle(id).expect("throttle");
         let record = store.get_mut(id).expect("record");
         record.born = true;
         record.is_ready = true;
-        let (due, _) = BibiteStore::tick_brain_pre_record(record, &settings);
+        let (due, _) = BibiteStore::tick_brain_pre_record(record, &mut throttle, &settings);
         assert!(due, "the brain counter reached its period");
-        let throttle = store.sense_throttle(id).expect("throttle");
         assert_eq!(
             (
                 throttle.brain_counter,
@@ -3782,10 +3877,10 @@ mod b2a_tests {
             throttle.lookup_counter = 9;
             throttle.sense_counter = 4;
         }
+        let mut throttle = store.sense_throttle(id).expect("throttle");
         let record = store.get_mut(id).expect("record");
-        let (due, _) = BibiteStore::tick_brain_pre_record(record, &settings);
+        let (due, _) = BibiteStore::tick_brain_pre_record(record, &mut throttle, &settings);
         assert!(due);
-        let throttle = store.sense_throttle(id).expect("throttle");
         assert_eq!(
             (
                 throttle.brain_counter,
@@ -4729,7 +4824,10 @@ mod spec_027_tests {
         }
 
         // 2. End-to-end choking check: 20 x 1E plant pellets clustered at the mouth tip.
-        let tip = mouth_tip(store.get(id).unwrap());
+        let tip = {
+            let (record, motion) = store.get_with_motion(id).unwrap();
+            mouth_tip(record, motion)
+        };
         let mut pellets = PelletStore::default();
         for i in 0..20 {
             let angle = (i as f32) * (std::f32::consts::TAU / 20.0);

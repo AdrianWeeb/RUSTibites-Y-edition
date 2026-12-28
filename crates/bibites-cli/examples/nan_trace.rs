@@ -8,7 +8,7 @@ use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::time::Instant;
 
-use bibites_core::body::BibiteRecord;
+use bibites_core::body::{BibiteRecord, BodyMotion};
 use bibites_core::world::World;
 
 /// (Most fields are only read by the `Debug` print.)
@@ -32,16 +32,16 @@ struct Snap {
     d2: f32,
 }
 
-fn snap(tick: u64, record: &BibiteRecord) -> Snap {
+fn snap(tick: u64, record: &BibiteRecord, motion: &BodyMotion) -> Snap {
     Snap {
         tick,
-        pos: [record.pos.x, record.pos.y],
-        vel: [record.vel.x, record.vel.y],
-        rot: record.rot,
-        ang_vel: record.ang_vel,
+        pos: [motion.pos.x, motion.pos.y],
+        vel: [motion.vel.x, motion.vel.y],
+        rot: motion.rot,
+        ang_vel: motion.ang_vel,
         health: record.body.health.amount,
         energy: record.body.energy.amount,
-        mass: record.derived.mass,
+        mass: motion.mass,
         held: record.n_held_targets,
         mouth: record.n_mouth_targets,
         contacts: record.last_contact_count,
@@ -84,17 +84,17 @@ fn main() {
         world.tick();
         let mut trigger: Option<(bibites_core::ids::BibiteId, &'static str)> = None;
         let mut alive_keys: Vec<u64> = Vec::with_capacity(world.bibites.len());
-        for (id, record) in world.bibites.iter() {
+        for (id, record, motion) in world.bibites.iter_with_motion() {
             let k = key(id);
             alive_keys.push(k);
-            let s = snap(tick, record);
-            let speed = record.vel.length();
-            let dist = record.pos.length();
+            let s = snap(tick, record, motion);
+            let speed = motion.vel.length();
+            let dist = motion.pos.length();
             #[allow(clippy::neg_cmp_op_on_partial_ord)]
             if trigger.is_none() {
                 if !(speed <= max_speed) {
                     trigger = Some((id, "speed"));
-                } else if !(record.ang_vel.abs() <= max_spin) {
+                } else if !(motion.ang_vel.abs() <= max_spin) {
                     trigger = Some((id, "spin"));
                 } else if !(dist <= max_dist) {
                     trigger = Some((id, "distance"));

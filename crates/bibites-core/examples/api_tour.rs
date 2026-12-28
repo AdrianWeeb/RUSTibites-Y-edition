@@ -156,8 +156,8 @@ fn world_tour() {
             RandomizeGenes::No,
         )
         .expect("spawn a bibite");
-    if let Some(record) = world.bibites.get_mut(id) {
-        record.vel = Vec2::new(10.0, 0.0);
+    if let Some(motion) = world.bibites.motion_mut(id) {
+        motion.vel = Vec2::new(10.0, 0.0);
     }
 
     // Run the fixed-timestep pipeline (17 phases, spec 03 §9.2).

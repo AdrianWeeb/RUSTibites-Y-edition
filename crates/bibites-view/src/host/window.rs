@@ -162,15 +162,15 @@ pub(super) fn dump_layer_bboxes(app: &App) {
         eprintln!("dump-layer-bbox: no live bibite");
         return;
     };
-    let Some(record) = app.world.bibites.get(id) else {
+    let Some((record, motion)) = app.world.bibites.get_with_motion(id) else {
         eprintln!("dump-layer-bbox: missing record");
         return;
     };
     eprintln!(
         "dump-layer-bbox bibite {} pos ({:.3}, {:.3}) rot {:.3}",
-        id, record.pos.x, record.pos.y, record.rot,
+        id, motion.pos.x, motion.pos.y, motion.rot,
     );
-    for (index, sprite) in sprites::bibite_sprites(assets, record, None)
+    for (index, sprite) in sprites::bibite_sprites(assets, record, motion, None)
         .iter()
         .enumerate()
     {

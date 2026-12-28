@@ -26,7 +26,7 @@ fn probe(app: &mut App, runtime: &RuntimeUi, atlas: &UiAssets, follow: bool) -> 
         if follow
             && let Some(pos) = app
                 .selected
-                .and_then(|id| app.world.bibites.get(id).map(|record| record.pos))
+                .and_then(|id| app.world.bibites.motion(id).map(|motion| motion.pos))
         {
             app.camera.center = pos;
         }

@@ -276,14 +276,6 @@ impl SteeringInputs {
 /// Derived per-bibite cache (recomputed on spawn/load/growth).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BibiteDerived {
-    /// `body.mass` including mass-bearing organs (g).
-    pub mass: f32,
-    /// `rb2d.inertia` (mass·u²).
-    pub inertia: f32,
-    /// `rb2d.linearDamping`.
-    pub linear_damping: f32,
-    /// `rb2d.angularDamping`.
-    pub angular_damping: f32,
     /// 1-D size.
     pub d1_size: f32,
     /// 2-D size.
@@ -696,35 +688,22 @@ pub enum SlotMarker {
 /// own), hot ones first, because the passes over the records
 /// (the organs' turns, the physics bridge's build and sweep, the scans) are limited by the cache lines they pull through the
 /// cores, not by arithmetic, and the compiler's own order scattered the fields of one pass over twenty lines of a 33-line
-/// record. Lines 0-1 are what the physics bridge reads and writes for every bibite every tick (the sweep after the step of a
-/// bibite with no contacts touches nothing else), lines 2-3 what the build of the physics body also reads, then come the
-/// organs and the body, the lists of contacts and targets (touched when there are any), and last what nothing touches per
+/// record. Where a bibite is and how it moves is not here but in the store's motion column ([`BodyMotion`]). Line 0 is what the
+/// sweep after the step reads and writes for every bibite every tick (that of a bibite with no contacts touches nothing else),
+/// lines 1-2 what the build of the physics body reads when the size changed, then come the organs and the body, the lists of
+/// contacts and targets (touched when there are any), and last what nothing touches per
 /// tick. `print_the_layout_of_a_bibite_record` prints the map.
 #[derive(Clone, Debug)]
 #[repr(C, align(64))]
 pub struct BibiteRecord {
-    // ---- Line 0: the pose and the rigid body the physics body is made of.
-    /// Derived mass/inertia/drag/size/brain-upkeep cache.
+    // ---- Line 0: the sizes, the id, the last step's contact counters and the counts of the lists below.
+    /// Derived size/brain-upkeep cache.
     pub derived: BibiteDerived,
-    /// Position.
-    pub pos: Vec2,
-    /// Velocity.
-    pub vel: Vec2,
-    /// Rotation (radians).
-    pub rot: f32,
-    /// Angular velocity (rad/s).
-    pub ang_vel: f32,
-    /// The epoch of the body tick whose turn left `derived` (mass, inertia, drag, sizes) as the physics body and the sweep after
-    /// the step want it; `0`, or an older epoch, when anything may have touched the record since (see
-    /// [`BibiteRecord::refresh_physics_cache`]).
-    pub(crate) phys_stamp: u32,
-    // ---- Line 1: the forces, the id, the last step's contact counters and the counts of the lists below.
-    /// Pending force accumulated by the B2b movement organ.
-    pub pending_force: Vec2,
+    /// Which set of colliders `colliders` holds: a new number from [`next_collider_generation`] each time they are made again. A
+    /// physics body that has this number has these colliders (see `step_physics_inner`).
+    pub(crate) colliders_gen: u32,
     /// Makes `None` of an `Option<BibiteRecord>` live here (see [`SlotMarker`]).
     pub(crate) slot_marker: SlotMarker,
-    /// Pending torque accumulated by the B2b movement organ.
-    pub pending_torque: f32,
     /// Typed id.
     pub id: BibiteId,
     /// Solid contacts touching this bibite in the last physics step (debug trace).
@@ -756,24 +735,14 @@ pub struct BibiteRecord {
     pub rad_zone: bool,
     /// Death cause once [`BibiteStore::kill`] was called (`None` while alive).
     pub death_cause: Option<DeathCause>,
-    /// Sense throttle counters (the sensing prefilter reads them with the flags above).
-    pub throttle: SenseThrottle,
-    /// Which set of colliders `colliders` holds: a new number from [`next_collider_generation`] each time they are made again. A
-    /// physics body that has this number has these colliders (see `step_physics_inner`).
-    pub(crate) colliders_gen: u32,
-    /// Per-target missed-physics-tick ages for mouth contact grace retention.
-    pub mouth_target_ages: [u8; 10],
-    /// Cached `mouth.desire_grab >= MOUTH_DEAD_ZONE`, stamped with `phys_stamp` so `build-bibites`
-    /// stays on lines 0-1 instead of pulling `mouth` from a cold cache line.
-    pub(crate) cached_wants_grab: bool,
-    // ---- Lines 2-3: what the physics body is built from besides the pose.
+    // ---- Lines 1-2: what the physics body is built from besides the motion.
     /// Cached local collider shapes (scaled by the current `d1Size`), refreshed
     /// when the body size changes; hot path for the physics bridge mirror.
     pub colliders: [phys::Collider; 3],
     /// Eye hue offset. Cold; it fills the four bytes up to the line boundary where the run of the organs' turn starts.
     pub eye_offset: f32,
     // ---- The organs' turn: everything that the turn of a bibite touches every tick lies in one run of 640 bytes, from the
-    // fourth to the last of `feeding`'s lines (line 6) to line 15, ten lines in all, instead of the twenty-two lines the organs
+    // fourth to the last of `feeding`'s lines (line 5) to line 14, ten lines in all, instead of the twenty-two lines the organs
     // were spread over. What the turn writes every tick comes first (the last 48 bytes of `feeding`, the clock, the propulsion,
     // the pheromone emitter, the growth, the womb, the fat, and the start of the body), so that it dirties five lines, not ten.
     /// Runtime-only feeding/energy counters (the first 128 bytes are counters that only a bibite with something in its mouth
@@ -811,6 +780,9 @@ pub struct BibiteRecord {
     pub(crate) cached_outputs: [f32; N_OUTPUTS],
     /// Whether `cached_outputs` matches `brain.output_values_copy()` (invalidated by `get_mut`/`for_each_mut`).
     pub(crate) cached_outputs_valid: bool,
+    /// Cached `mouth.desire_grab >= MOUTH_DEAD_ZONE`, good while the motion's `phys_stamp` is current, so that `build-bibites`
+    /// does not pull `mouth` from a cold cache line.
+    pub(crate) cached_wants_grab: bool,
     // ---- Touched on the ticks a bibite senses or thinks, or by an event.
     /// World senses (written by the world sensing phase in B2b).
     pub senses: SenseOutputs,
@@ -821,6 +793,8 @@ pub struct BibiteRecord {
     pub mouth_targets: [u64; 10],
     /// Tags currently held by the mouth.
     pub held_targets: [u64; 10],
+    /// Per-target missed-physics-tick ages for mouth contact grace retention.
+    pub mouth_target_ages: [u8; 10],
     /// Sum of |normal impulse| of the contacts counted in `last_contact_count` (debug trace; zero when none was counted).
     pub last_contact_impulse: f32,
     /// Sum of |normal impulse| of new solid contacts this step (zero when none was counted).
@@ -856,7 +830,7 @@ impl BibiteRecord {
     }
 
     /// Recomputes every derived cache from the body/organs and settings.
-    pub fn recompute_derived(&mut self, settings: &SimSettings) {
+    pub fn recompute_derived(&mut self, motion: &mut BodyMotion, settings: &SimSettings) {
         let bs = BodySettings::from_sim_settings(settings);
         let genome = self.genome.clone();
         let area = self.body.geometry.base_body_area;
@@ -913,11 +887,7 @@ impl BibiteRecord {
                 &organ_material(&settings.materials.armor),
             ),
         };
-        let rb = self.body.rigid_body(organ_masses, &bs);
-        self.derived.mass = rb.mass;
-        self.derived.inertia = rb.inertia;
-        self.derived.linear_damping = rb.linear_damping;
-        self.derived.angular_damping = rb.angular_damping;
+        motion.set_rigid_body(self.body.rigid_body(organ_masses, &bs));
         self.derived.d1_size = self.body.geometry.d1_size;
         self.derived.d2_size = self.body.geometry.d2_size;
         self.derived.base_body_area = area;
@@ -929,7 +899,7 @@ impl BibiteRecord {
     /// organ masses. The game overwrites `rb2d.mass/inertia/damping` every
     /// FixedUpdate; keeping this in sync is required for collision damage,
     /// bite knockback, stats and sensing after growth/fat/stomach changes.
-    pub fn update_derived_rigid_body(&mut self, settings: &SimSettings) {
+    pub fn update_derived_rigid_body(&mut self, motion: &mut BodyMotion, settings: &SimSettings) {
         let bs = BodySettings::from_sim_settings(settings);
         let area = self.body.geometry.base_body_area;
         let organ_masses = OrganMasses {
@@ -946,11 +916,7 @@ impl BibiteRecord {
                 &organ_material(&settings.materials.armor),
             ),
         };
-        let rb = self.body.rigid_body(organ_masses, &bs);
-        self.derived.mass = rb.mass;
-        self.derived.inertia = rb.inertia;
-        self.derived.linear_damping = rb.linear_damping;
-        self.derived.angular_damping = rb.angular_damping;
+        motion.set_rigid_body(self.body.rigid_body(organ_masses, &bs));
         self.derived.d1_size = self.body.geometry.d1_size;
         self.derived.d2_size = self.body.geometry.d2_size;
         self.derived.base_body_area = area;
@@ -1003,23 +969,24 @@ impl BibiteRecord {
         self.cached_outputs
     }
 
-    /// Leaves in `derived` what the physics body will be built from and what the sweep after the step would write there (the
-    /// rigid body, as the body gets it, and the copies of the geometry), and stamps the record with the epoch. It runs at the
+    /// Leaves in `motion` the rigid body the physics body will be built from, as the body gets it, and in `derived` the copies of
+    /// the geometry the sweep after the step would write there, and stamps the row with the epoch. It runs at the
     /// end of the bibite's turn, with the organs in the cache, so that the build does not have to pull nine lines of every
     /// record through memory again to do the same arithmetic.
     ///
     /// The stamp is only believed while nothing could have changed the record since: every mutable access that is not a turn
     /// ([`BibiteStore::get_mut`], [`BibiteStore::for_each_mut`], a change of settings) clears it, and the next epoch needs a
-    /// new turn. A record without a current stamp is handled the old way.
-    pub(super) fn refresh_physics_cache(&mut self, env: &OrganEnv<'_>) {
+    /// new turn. A bibite without a current stamp is handled the old way.
+    pub(super) fn refresh_physics_cache(&mut self, motion: &mut BodyMotion, env: &OrganEnv<'_>) {
         let rb = self.rigid_body_now(env.settings, env.bs, env.fat_params, env.armor_params);
-        self.derived.mass = rb.mass.max(0.000_1);
-        self.derived.inertia = rb.inertia.max(0.000_1);
-        self.derived.linear_damping = rb.linear_damping;
-        self.derived.angular_damping = rb.angular_damping;
+        motion.set_rigid_body(RigidBodyProperties {
+            mass: rb.mass.max(0.000_1),
+            inertia: rb.inertia.max(0.000_1),
+            ..rb
+        });
         self.sync_derived_geometry();
         self.cached_wants_grab = self.mouth.desire_grab >= MOUTH_DEAD_ZONE;
-        self.phys_stamp = env.epoch;
+        motion.phys_stamp = env.epoch;
     }
 
     /// `BibiteMouth.OnDeathStatusChange` on death: `mouthTrigger.enabled = alive` and `nInMouth = 0`. The physics body is made again
@@ -1069,8 +1036,8 @@ impl BibiteRecord {
 
     /// `Physics2D.OverlapCircleNonAlloc`: whether a circle touches any collider of the bibite (body, tail, mouth box, ...), triggers included.
     #[must_use]
-    pub fn touches_circle(&self, center: Vec2, radius: f32) -> bool {
-        let pose = phys::Pose::new(self.pos, self.rot);
+    pub fn touches_circle(&self, motion: &BodyMotion, center: Vec2, radius: f32) -> bool {
+        let pose = phys::Pose::new(motion.pos, motion.rot);
         let circle = phys::Shape::circle(radius.max(1e-4));
         let at = phys::Pose::new(center, 0.0);
         self.colliders().iter().any(|collider| {
@@ -1080,12 +1047,12 @@ impl BibiteRecord {
 
     /// Read-only snapshot of the game's Bibite Stats panel fields.
     #[must_use]
-    pub fn stats_view(&self) -> BibiteStatsView {
+    pub fn stats_view(&self, motion: &BodyMotion) -> BibiteStatsView {
         BibiteStatsView {
             generation: self.meta.generation,
             body_length: self.body.geometry.body_length,
             real_body_area: self.body.geometry.real_body_area,
-            mass: self.derived.mass,
+            mass: motion.mass,
             speed: self.propulsion.signed_velocity,
             time_alive: self.clock.time_alive,
             travelled: self.propulsion.total_travel,
@@ -1308,7 +1275,9 @@ pub struct BibiteCheckpointRecord {
     pub body_params: BodyParams,
     /// Live base metabolism (E/s).
     pub body_metabolism: f32,
-    /// Live derived mass/inertia/drag/size cache.
+    /// Live rigid body (mass, inertia, damping).
+    pub rigid_body: RigidBodyProperties,
+    /// Live derived size/brain-upkeep cache.
     pub derived: BibiteDerived,
     /// Live cached collider shapes (physics mirror input).
     pub colliders: [phys::Collider; 3],
@@ -1406,107 +1375,17 @@ pub(super) const BLOOD_LOG_CAP: usize = 256;
 
 pub(super) static BLOOD_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
-/// Maximum number of targets a bibite mouth can hold simultaneously (matches `BibiteRecord::held_targets`).
-pub(super) const MAX_HELD_TARGETS: u8 = 10;
-
-/// Bitmask for `n_held_targets` (0..=10) inside [`BibiteStore::pose_flags`].
-pub(super) const POSE_HELD_MASK: u16 = 0x00FF;
-/// Bit flag for `BibiteRecord::cached_wants_grab` inside [`BibiteStore::pose_flags`].
-pub(super) const POSE_WANTS_GRAB: u16 = 1 << 8;
-/// Bit flag for `BibiteRecord::is_corpse` inside [`BibiteStore::pose_flags`].
-pub(super) const POSE_IS_CORPSE: u16 = 1 << 9;
-/// Bit flag meaning `poses[slot].{pos, rot, d1_size}` and `throttles[slot]` match `records[slot]`
-/// (cleared by any external mutable borrow so hot readers fall back to `records[slot]`).
-pub(super) const POSE_POSE_VALID: u16 = 1 << 10;
-
-/// Hot 64-byte pose + physics-body mirror stored per slot in [`BibiteStore`].
-///
-/// Fits in a single cache line (`64 B`, 1.28 MB at 20k bibites, 6.4 MB at 100k bibites) so
-/// `build-bibites`, `refresh_bibite_hash`, and `bibites-view` culling scan contiguous 64-byte
-/// entries instead of touching 2.3 KB [`BibiteRecord`]s.
-///
-/// Validity invariants:
-/// - `pose_flags[slot] & POSE_POSE_VALID != 0`: `pos`, `rot`, `d1_size`, and `throttles[slot]`
-///   match `records[slot]` bit-for-bit.
-/// - `pose.phys_stamp == store.epoch`: every field of `BibitePose` and `pose_flags[slot]`
-///   matches `records[slot]` for `build-bibites`.
-#[derive(Clone, Copy, Debug, Default)]
-#[repr(C, align(64))]
-pub struct BibitePose {
-    /// Position.
-    pub pos: Vec2,
-    /// Velocity.
-    pub vel: Vec2,
-    /// Rotation (radians).
-    pub rot: f32,
-    /// Angular velocity (rad/s).
-    pub ang_vel: f32,
-    /// Pending movement force for the next physics step.
-    pub pending_force: Vec2,
-    /// Pending movement torque for the next physics step.
-    pub pending_torque: f32,
-    /// Cached rigid-body mass.
-    pub mass: f32,
-    /// Cached rigid-body moment of inertia.
-    pub inertia: f32,
-    /// Cached linear damping.
-    pub linear_damping: f32,
-    /// Cached angular damping.
-    pub angular_damping: f32,
-    /// Cached `derived.d1_size` (for spatial-hash radius and viewer frustum culling).
-    pub d1_size: f32,
-    /// Epoch when the rigid-body cache was stamped (`0` = invalidated).
-    pub phys_stamp: u32,
-    /// Collider generation matching `records[slot].colliders_gen`.
-    pub colliders_gen: u32,
-}
-
-const _: () = assert!(std::mem::size_of::<BibitePose>() == 64);
-
-#[inline(always)]
-pub(super) fn sync_pose_from_record(
-    pose: &mut BibitePose,
-    flags: &mut u16,
-    throttle: &mut SenseThrottle,
-    record: &BibiteRecord,
-) {
-    *pose = BibitePose {
-        pos: record.pos,
-        vel: record.vel,
-        rot: record.rot,
-        ang_vel: record.ang_vel,
-        pending_force: record.pending_force,
-        pending_torque: record.pending_torque,
-        mass: record.derived.mass,
-        inertia: record.derived.inertia,
-        linear_damping: record.derived.linear_damping,
-        angular_damping: record.derived.angular_damping,
-        d1_size: record.derived.d1_size,
-        phys_stamp: record.phys_stamp,
-        colliders_gen: record.colliders_gen,
-    };
-    let mut f = POSE_POSE_VALID | (u16::from(record.n_held_targets) & POSE_HELD_MASK);
-    if record.cached_wants_grab {
-        f |= POSE_WANTS_GRAB;
-    }
-    if record.is_corpse {
-        f |= POSE_IS_CORPSE;
-    }
-    *flags = f;
-    *throttle = record.throttle;
-}
-
 /// The bibite store: a generational slot vector with a dense iteration list.
 #[derive(Clone, Debug)]
 pub struct BibiteStore {
     /// The blood bursts of the bodies that exploded, each with a number that only grows (across stores too), for the viewer's particles.
     pub(super) blood: Vec<(u64, BloodBurst)>,
     pub(super) records: Vec<Option<BibiteRecord>>,
-    /// Hot 64-byte pose + physics mirror indexed by slot (always same length as `records`).
-    pub(super) poses: Vec<BibitePose>,
-    /// Compact per-slot flags (`n_held_targets`, `cached_wants_grab`, `is_corpse`, `POSE_POSE_VALID`), indexed by slot.
+    /// The motion column, indexed by slot (always same length as `records`): the only home of the bibites' motion.
+    pub(super) motions: Vec<BodyMotion>,
+    /// Compact per-slot flags (`n_held_targets`, `cached_wants_grab`, `is_corpse`, `POSE_SUMMARY_VALID`), indexed by slot.
     pub(super) pose_flags: Vec<u16>,
-    /// Compact 12-byte sense throttle mirror indexed by slot (for `step_sensing` prefilter).
+    /// The sense throttle counters, indexed by slot (their only home; the sensing prefilter reads them without the records).
     pub(super) throttles: Vec<SenseThrottle>,
     pub(super) generations: Vec<u32>,
     pub(super) free: Vec<u32>,
@@ -1525,7 +1404,7 @@ pub struct BibiteStore {
     /// A death was queued ([`BibiteStore::kill`]), or may have been (a restored checkpoint), since the pending kills were last
     /// looked for: without it the scan over every record finds nothing and is skipped.
     pub(super) kills_queued: bool,
-    /// The number of the body tick under way or last run (it starts at 1): a record's `phys_stamp` is current if it equals it.
+    /// The number of the body tick under way or last run (it starts at 1): a row's `phys_stamp` is current if it equals it.
     pub(super) epoch: u32,
     /// The slots of the bibites that had mouth targets when the sweep after the last physics step ended, in slot order, if
     /// `mouth_candidates_valid`: the next body tick looks at these records instead of at every record. Only that sweep gives a
@@ -1574,7 +1453,7 @@ pub(super) fn next_collider_generation() -> u32 {
     }
 }
 
-/// The lines of a record that a bibite's turn reads: the pose and the forces (lines 0 and 1), the organs' run, and the first
+/// The lines of a record that a bibite's turn reads: line 0, the organs' run, and the first
 /// lines of the brain (the headers a read of its output values goes through).
 #[cfg(feature = "prefetch")]
 pub(super) const RUN_FIRST_LINE: usize = (std::mem::offset_of!(BibiteRecord, feeding) + 128) / 64;
@@ -1584,13 +1463,14 @@ pub(super) const RUN_LAST_LINE: usize =
 #[cfg(feature = "prefetch")]
 pub(super) const BRAIN_FIRST_LINE: usize = std::mem::offset_of!(BibiteRecord, brain) / 64;
 
-/// Asks the caches for the lines of the record at `record` that the turn of its bibite touches. A hint: it changes nothing a
+/// Asks the caches for the lines of the record at `record` that the turn of its bibite touches, and for its row of motion. A hint: it changes nothing a
 /// program can observe (with the `prefetch` feature off it does nothing at all).
 #[inline(always)]
-pub(super) fn prefetch_turn(record: *const u8) {
+pub(super) fn prefetch_turn(record: *const u8, motion: *const u8) {
     #[cfg(feature = "prefetch")]
     {
-        let lines = [0, 1, BRAIN_FIRST_LINE, BRAIN_FIRST_LINE + 1]
+        bibites_prefetch::read_l2(motion);
+        let lines = [0, BRAIN_FIRST_LINE, BRAIN_FIRST_LINE + 1]
             .into_iter()
             .chain(RUN_FIRST_LINE..=RUN_LAST_LINE);
         for line in lines {
@@ -1598,7 +1478,7 @@ pub(super) fn prefetch_turn(record: *const u8) {
         }
     }
     #[cfg(not(feature = "prefetch"))]
-    let _ = record;
+    let _ = (record, motion);
 }
 
 impl BibiteStore {
@@ -1611,7 +1491,7 @@ impl BibiteStore {
     pub fn with_settings(settings: SimSettings) -> Self {
         Self {
             records: Vec::new(),
-            poses: Vec::new(),
+            motions: Vec::new(),
             pose_flags: Vec::new(),
             throttles: Vec::new(),
             generations: Vec::new(),
@@ -1695,26 +1575,8 @@ impl BibiteStore {
             return;
         }
         if !body_params_changed {
-            if self.records.len() >= 512 {
-                use rayon::prelude::*;
-                self.records
-                    .par_chunks_mut(256)
-                    .zip(self.poses.par_chunks_mut(256))
-                    .for_each(|(chunk, poses)| {
-                        for (entry, pose) in chunk.iter_mut().zip(poses.iter_mut()) {
-                            if let Some(record) = entry.as_mut() {
-                                record.phys_stamp = 0;
-                                pose.phys_stamp = 0;
-                            }
-                        }
-                    });
-            } else {
-                for (entry, pose) in self.records.iter_mut().zip(self.poses.iter_mut()) {
-                    if let Some(record) = entry.as_mut() {
-                        record.phys_stamp = 0;
-                        pose.phys_stamp = 0;
-                    }
-                }
+            for motion in &mut self.motions {
+                motion.phys_stamp = 0;
             }
             return;
         }
@@ -1724,9 +1586,8 @@ impl BibiteStore {
         // (`BibiteGenes.cs:119-123`), so existing bibites follow settings
         // edits. `baseEnergyDensity` stays cached, as in the game.
         let settings_ref = &self.settings;
-        let update_one = |record: &mut BibiteRecord, pose: &mut BibitePose| {
-            record.phys_stamp = 0;
-            pose.phys_stamp = 0;
+        let update_one = |record: &mut BibiteRecord, motion: &mut BodyMotion| {
+            motion.phys_stamp = 0;
             if metabolism_changed {
                 record
                     .body
@@ -1743,18 +1604,18 @@ impl BibiteStore {
             use rayon::prelude::*;
             self.records
                 .par_chunks_mut(256)
-                .zip(self.poses.par_chunks_mut(256))
-                .for_each(|(chunk, poses)| {
-                    for (entry, pose) in chunk.iter_mut().zip(poses.iter_mut()) {
+                .zip(self.motions.par_chunks_mut(256))
+                .for_each(|(chunk, motions)| {
+                    for (entry, motion) in chunk.iter_mut().zip(motions.iter_mut()) {
                         if let Some(record) = entry.as_mut() {
-                            update_one(record, pose);
+                            update_one(record, motion);
                         }
                     }
                 });
         } else {
-            for (entry, pose) in self.records.iter_mut().zip(self.poses.iter_mut()) {
+            for (entry, motion) in self.records.iter_mut().zip(self.motions.iter_mut()) {
                 if let Some(record) = entry.as_mut() {
-                    update_one(record, pose);
+                    update_one(record, motion);
                 }
             }
         }
@@ -1838,29 +1699,15 @@ impl BibiteStore {
 
     /// Mutable record access.
     pub fn get_mut(&mut self, id: BibiteId) -> Option<&mut BibiteRecord> {
-        let slot = self.slot_of(id)?;
-        self.touch_summary(slot);
-        self.poses[slot].phys_stamp = 0;
-        self.pose_flags[slot] = 0;
-        let record = self.records[slot].as_mut()?;
-        // Whatever the caller does, the physics cache is not known to hold afterwards (see `refresh_physics_cache`).
-        record.phys_stamp = 0;
-        record.cached_outputs_valid = false;
-        Some(record)
+        self.get_with_motion_mut(id).map(|(record, _)| record)
     }
 
-    /// Syncs the hot SoA pose/flags/throttle mirror for `slot` from `self.records[slot]`.
-    #[inline(always)]
-    pub(super) fn sync_pose_slot(&mut self, slot: usize) {
+    /// Brings the row's summary of the record in `slot` up to date (see [`BodyMotion::describe`]).
+    pub(super) fn describe_slot(&mut self, slot: usize) {
         if let Some(record) = self.records[slot].as_ref() {
-            sync_pose_from_record(
-                &mut self.poses[slot],
-                &mut self.pose_flags[slot],
-                &mut self.throttles[slot],
-                record,
-            );
+            self.motions[slot].describe(&mut self.pose_flags[slot], record);
         } else {
-            self.poses[slot].phys_stamp = 0;
+            self.motions[slot].phys_stamp = 0;
             self.pose_flags[slot] = 0;
         }
     }
@@ -1876,13 +1723,13 @@ impl BibiteStore {
     /// the LAY button / Insert key): one egg is created for a living, ready
     /// bibite without consuming egg progress or energy; only `nEggsLaid` grows.
     pub fn lay_single_egg(&mut self, id: BibiteId, ctx: &mut BibiteTickCtx<'_>) -> u32 {
-        let Some(record) = self.get_mut(id) else {
+        let Some((record, motion)) = self.get_with_motion_mut(id) else {
             return 0;
         };
         if !record.born || !record.is_ready || record.body.dead {
             return 0;
         }
-        let laid = lay_eggs(record, ctx, 1);
+        let laid = lay_eggs(record, motion, ctx, 1);
         record.egg_layer.n_laid += laid;
         laid
     }
@@ -1890,7 +1737,7 @@ impl BibiteStore {
     /// Forces every completed egg in a bibite's womb to be laid now.
     /// Returns the number laid.
     pub fn force_lay_eggs(&mut self, id: BibiteId, ctx: &mut BibiteTickCtx<'_>) -> u32 {
-        let Some(record) = self.get_mut(id) else {
+        let Some((record, motion)) = self.get_with_motion_mut(id) else {
             return 0;
         };
         if !record.born || !record.is_ready || record.body.dead {
@@ -1900,7 +1747,7 @@ impl BibiteStore {
         if count == 0 {
             return 0;
         }
-        let laid = lay_eggs(record, ctx, count);
+        let laid = lay_eggs(record, motion, ctx, count);
         if laid > 0 {
             record.egg_layer.on_eggs_laid(laid);
         }
@@ -1967,14 +1814,14 @@ impl BibiteStore {
     /// Nearest live bibite to a world position (`SelectClosestEntity` subset).
     #[must_use]
     pub fn nearest_live_bibite(&self, position: Vec2) -> Option<BibiteId> {
-        self.iter()
-            .filter(|(_, record)| !record.body.dead)
-            .min_by(|(_, a), (_, b)| {
+        self.iter_with_motion()
+            .filter(|(_, record, _)| !record.body.dead)
+            .min_by(|(_, _, a), (_, _, b)| {
                 a.pos
                     .distance_sq(position)
                     .total_cmp(&b.pos.distance_sq(position))
             })
-            .map(|(id, _)| id)
+            .map(|(id, _, _)| id)
     }
 
     /// Dense iteration over `(id, record)` pairs.
@@ -1991,10 +1838,9 @@ impl BibiteStore {
         for index in 0..self.dense.len() {
             let slot = self.dense[index] as usize;
             let id = self.id_at_slot(slot);
-            self.poses[slot].phys_stamp = 0;
+            self.motions[slot].phys_stamp = 0;
             self.pose_flags[slot] = 0;
             if let Some(record) = self.records[slot].as_mut() {
-                record.phys_stamp = 0;
                 record.cached_outputs_valid = false;
                 f(id, record);
             }
@@ -2003,12 +1849,12 @@ impl BibiteStore {
 
     /// Cheap view for sensing/tools.
     pub fn view(&self, id: BibiteId) -> Option<BibiteView> {
-        self.get(id).map(|r| BibiteView {
+        self.get_with_motion(id).map(|(r, motion)| BibiteView {
             id: r.id,
-            pos: r.pos,
-            vel: r.vel,
-            rot: r.rot,
-            ang_vel: r.ang_vel,
+            pos: motion.pos,
+            vel: motion.vel,
+            rot: motion.rot,
+            ang_vel: motion.ang_vel,
             d1_size: r.derived.d1_size,
             d2_size: r.derived.d2_size,
             base_body_area: r.derived.base_body_area,
@@ -2215,10 +2061,10 @@ impl BibiteStore {
         let chunks_ref: &[Vec<crate::world::SensingOutcome>] = chunks;
         self.records
             .par_chunks_mut(chunk_len)
-            .zip(self.poses.par_chunks_mut(chunk_len))
+            .zip(self.motions.par_chunks_mut(chunk_len))
             .zip(self.pose_flags.par_chunks_mut(chunk_len))
             .enumerate()
-            .for_each(|(stretch, ((records, poses), flags))| {
+            .for_each(|(stretch, ((records, motions), flags))| {
                 for (job, results) in chunks_ref.iter().enumerate() {
                     for &index in &buckets[job][stretch] {
                         let (id, senses, cache) = &results[index as usize];
@@ -2229,8 +2075,7 @@ impl BibiteStore {
                         if record.id != *id {
                             continue;
                         }
-                        record.phys_stamp = 0;
-                        poses[offset].phys_stamp = 0;
+                        motions[offset].phys_stamp = 0;
                         flags[offset] = 0;
                         if let Some((senses, steering)) = senses {
                             record.senses = *senses;
@@ -2249,12 +2094,12 @@ impl BibiteStore {
 
     /// Sense throttle counters.
     pub fn sense_throttle(&self, id: BibiteId) -> Option<SenseThrottle> {
-        self.get(id).map(|r| r.throttle)
+        self.slot_of(id).map(|slot| self.throttles[slot])
     }
 
     /// Mutable sense throttle counters.
     pub fn sense_throttle_mut(&mut self, id: BibiteId) -> Option<&mut SenseThrottle> {
-        self.get_mut(id).map(|r| &mut r.throttle)
+        self.slot_of(id).map(|slot| &mut self.throttles[slot])
     }
 
     /// Writes the steering inputs for a bibite (world FOV/zone phase).
@@ -2298,7 +2143,11 @@ impl BibiteStore {
         }
     }
 
-    pub(super) fn insert_record(&mut self, mut record: BibiteRecord) -> BibiteId {
+    pub(super) fn insert_record(
+        &mut self,
+        mut record: BibiteRecord,
+        motion: BodyMotion,
+    ) -> BibiteId {
         let slot = match self.free.pop() {
             Some(slot) => {
                 let slot = slot as usize;
@@ -2308,7 +2157,7 @@ impl BibiteStore {
             None => {
                 let slot = self.records.len();
                 self.records.push(None);
-                self.poses.push(BibitePose::default());
+                self.motions.push(BodyMotion::default());
                 self.pose_flags.push(0);
                 self.throttles.push(SenseThrottle::default());
                 self.generations.push(0);
@@ -2320,12 +2169,9 @@ impl BibiteStore {
         if record.n_mouth_targets > 0 {
             self.mouth_candidates_valid = false;
         }
-        sync_pose_from_record(
-            &mut self.poses[slot],
-            &mut self.pose_flags[slot],
-            &mut self.throttles[slot],
-            &record,
-        );
+        self.motions[slot] = motion;
+        self.motions[slot].describe(&mut self.pose_flags[slot], &record);
+        self.throttles[slot] = SenseThrottle::default();
         self.records[slot] = Some(record);
         self.dense.push(slot as u32);
         if self.dense_pos.len() <= slot {
@@ -2354,7 +2200,7 @@ impl BibiteStore {
     pub fn remove(&mut self, id: BibiteId) -> Option<BibiteRecord> {
         let slot = self.slot_of(id)?;
         self.touch_summary(slot);
-        self.poses[slot].phys_stamp = 0;
+        self.motions[slot].phys_stamp = 0;
         self.pose_flags[slot] = 0;
         let record = self.records[slot].take();
         let index = self.dense_pos.get(slot).copied().unwrap_or(u32::MAX) as usize;
@@ -2402,7 +2248,7 @@ impl BibiteStore {
         f: F,
     ) where
         R: Send,
-        F: Fn(BibiteId, &BibiteRecord) -> Option<R> + Sync,
+        F: Fn(BibiteId, &BibiteRecord, &BodyMotion) -> Option<R> + Sync,
     {
         let workers = crate::sim::ParallelGates::workers_for(
             self.dense.len(),
@@ -2410,10 +2256,14 @@ impl BibiteStore {
             executor.threads(),
         );
         if workers <= 1 {
-            out.extend(self.iter().filter_map(|(id, record)| f(id, record)));
+            out.extend(
+                self.iter_with_motion()
+                    .filter_map(|(id, record, motion)| f(id, record, motion)),
+            );
             return;
         }
         let records = &self.records;
+        let motions = &self.motions;
         let generations = &self.generations;
         let min_len =
             crate::sim::ParallelGates::chunk_len(self.dense.len(), self.gates.records, workers, 4);
@@ -2427,6 +2277,7 @@ impl BibiteStore {
                     f(
                         BibiteId::from_handle(Handle::new(slot as u32, generations[slot])),
                         record,
+                        &motions[slot],
                     )
                 }),
         );
@@ -2636,46 +2487,8 @@ impl BibiteStore {
         );
     }
 
-    /// Visits every live bibite's `(id, pos, 4.5 * d1_size)` in dense order from the compact 64-byte
-    /// [`BibitePose`] mirror (falling back to `records[slot]` only when invalidated), avoiding 2.3 KB
-    /// record cache misses during [`crate::world::World::refresh_bibite_hash`].
-    pub(crate) fn for_each_hash_place(&self, mut f: impl FnMut(BibiteId, Vec2, f32)) {
-        for &slot in &self.dense {
-            let slot = slot as usize;
-            let id = self.id_at_slot(slot);
-            if self.pose_flags[slot] & POSE_POSE_VALID != 0 {
-                let pose = &self.poses[slot];
-                #[cfg(test)]
-                {
-                    let record = self.records[slot]
-                        .as_ref()
-                        .expect("every dense slot holds a record");
-                    assert_eq!(
-                        pose.pos.x.to_bits(),
-                        record.pos.x.to_bits(),
-                        "BibitePose.pos.x drifted from BibiteRecord at slot {slot}"
-                    );
-                    assert_eq!(
-                        pose.pos.y.to_bits(),
-                        record.pos.y.to_bits(),
-                        "BibitePose.pos.y drifted from BibiteRecord at slot {slot}"
-                    );
-                    assert_eq!(
-                        pose.d1_size.to_bits(),
-                        record.derived.d1_size.to_bits(),
-                        "BibitePose.d1_size drifted from BibiteRecord at slot {slot}"
-                    );
-                }
-                f(id, pose.pos, 4.5 * pose.d1_size);
-            } else if let Some(record) = self.records[slot].as_ref() {
-                f(id, record.pos, 4.5 * record.derived.d1_size);
-            }
-        }
-    }
-
     /// Collects the ids of live bibites due for sensing in dense order, reading only the compact
-    /// `summaries` (8 B), `pose_flags` (2 B), and `throttles` (12 B) slices when valid instead of
-    /// touching 2.3 KB [`BibiteRecord`]s. Needs [`BibiteStore::refresh_summaries`] first.
+    /// `summaries` (8 B) and `throttles` (12 B) slices, never the records. Needs [`BibiteStore::refresh_summaries`] first.
     pub(crate) fn collect_due_senses_into<F>(
         &self,
         executor: crate::sim::ParallelExecutor<'_>,
@@ -2691,9 +2504,7 @@ impl BibiteStore {
             "the summaries are read before they were refreshed"
         );
         let pool = executor.threads();
-        let records = &self.records[..];
         let summaries = &self.summaries;
-        let pose_flags = &self.pose_flags;
         let throttles = &self.throttles;
         let generations = &self.generations;
         let ask = |slot: u32| -> Option<BibiteId> {
@@ -2703,13 +2514,8 @@ impl BibiteStore {
                 return None;
             }
             let has_phero = summary.bits & SlotSummary::PHERO != 0;
-            let due = if pose_flags[slot] & POSE_POSE_VALID != 0 {
-                pred(&throttles[slot], has_phero)
-            } else {
-                let record = records[slot].as_ref()?;
-                pred(&record.throttle, has_phero)
-            };
-            due.then(|| BibiteId::from_handle(Handle::new(slot as u32, generations[slot])))
+            pred(&throttles[slot], has_phero)
+                .then(|| BibiteId::from_handle(Handle::new(slot as u32, generations[slot])))
         };
         let workers =
             crate::sim::ParallelGates::workers_for(self.dense.len(), self.gates.scans, pool);
@@ -2727,46 +2533,13 @@ impl BibiteStore {
         );
     }
 
-    /// Visits every live bibite whose conservative bounding box overlaps `[view_min, view_max]`
-    /// in dense order. Off-screen bibites are rejected using the compact 64-byte [`BibitePose`]
-    /// slice without touching their 2.3 KB [`BibiteRecord`].
-    pub fn for_each_visible_render(
-        &self,
-        view_min: Vec2,
-        view_max: Vec2,
-        radius_scale: f32,
-        mut f: impl FnMut(BibiteId, &BibiteRecord),
-    ) {
-        for &slot in &self.dense {
-            let slot = slot as usize;
-            if self.pose_flags[slot] & POSE_POSE_VALID != 0 {
-                let pose = &self.poses[slot];
-                let d1 = pose.d1_size;
-                if !d1.is_finite() || d1 <= 0.0 {
-                    continue;
-                }
-                let r = d1 * radius_scale;
-                if pose.pos.x + r < view_min.x
-                    || pose.pos.x - r > view_max.x
-                    || pose.pos.y + r < view_min.y
-                    || pose.pos.y - r > view_max.y
-                {
-                    continue;
-                }
-            }
-            if let Some(record) = self.records[slot].as_ref() {
-                f(self.id_at_slot(slot), record);
-            }
-        }
-    }
-
     /// The bibites that hold something, in dense order: the physics step pins what they hold to their mouths.
     ///
     /// Telling takes one line of every record, a cache miss each: 17 ms for 100,000 bibites on one thread, where the pool takes
     /// them in parallel.
     pub(crate) fn holders(&self, executor: crate::sim::ParallelExecutor<'_>) -> Vec<BibiteId> {
         let mut holders = Vec::new();
-        self.filter_map_dense_into(executor, &mut holders, |id, record| {
+        self.filter_map_dense_into(executor, &mut holders, |id, record, _| {
             (record.n_held_targets > 0).then_some(id)
         });
         holders
@@ -2778,8 +2551,8 @@ impl BibiteStore {
     ///
     /// Returns an error for a non-positive/non-finite spawn size.
     pub fn spawn(&mut self, spawn: BibiteSpawn) -> crate::error::Result<BibiteId> {
-        let record = Self::build_record(spawn, &self.settings, None)?;
-        Ok(self.insert_record(record))
+        let (record, motion) = Self::build_record(spawn, &self.settings, None)?;
+        Ok(self.insert_record(record, motion))
     }
 
     /// [`Self::spawn`] for a template spawn: the size a growth mode asks for is read from `basis`, the TEMPLATE's genes, not from the genes the
@@ -2794,8 +2567,8 @@ impl BibiteStore {
         spawn: BibiteSpawn,
         basis: &Genome,
     ) -> crate::error::Result<BibiteId> {
-        let record = Self::build_record(spawn, &self.settings, Some(basis))?;
-        Ok(self.insert_record(record))
+        let (record, motion) = Self::build_record(spawn, &self.settings, Some(basis))?;
+        Ok(self.insert_record(record, motion))
     }
 
     /// Spawns a bibite from serialized body/organ state.
@@ -2826,14 +2599,21 @@ impl BibiteStore {
         };
         let id = self.spawn(spawn)?;
         let bs = BodySettings::from_sim_settings(&settings);
-        if let Some(record) = self.get_mut(id) {
+        if let Some(throttle) = self.sense_throttle_mut(id) {
+            *throttle = SenseThrottle {
+                brain_counter: save.brain_ticks as u32,
+                lookup_counter: save.vision_lookup as u32,
+                sense_counter: save.vision_sensing as u32,
+            };
+        }
+        if let Some((record, motion)) = self.get_with_motion_mut(id) {
             record.body.set_2d_size(save.d2_size, true, 0.0, &bs);
             // Organs are derived from the saved body size, not the birth size
             // used by build_record; refresh their areas/caps before restoring
             // saved amounts (fat/womb/armor/mouth/propulsion).
             record.refresh_organs(&settings);
             record.refresh_colliders();
-            record.update_derived_rigid_body(&settings);
+            record.update_derived_rigid_body(motion, &settings);
             record.body.energy.amount = save.energy;
             record.body.health.amount = save.health;
             record.body.dying = save.dying;
@@ -2842,11 +2622,6 @@ impl BibiteStore {
             record.body.times_attacked = save.times_attacked;
             record.body.total_damage_suffered = save.total_damage_suffered;
             record.body.corpse_energy_offset = save.corpse_energy_offset;
-            record.throttle = SenseThrottle {
-                brain_counter: save.brain_ticks as u32,
-                lookup_counter: save.vision_lookup as u32,
-                sense_counter: save.vision_sensing as u32,
-            };
             record.growth.growth = save.growth;
             record.growth.applied_growth = save.growth;
             record.growth.mature = save.growth >= record.growth_genes.growth_at_mature;
@@ -2906,7 +2681,7 @@ impl BibiteStore {
                 .collect();
             stomach.restore_contents(&slots);
             record.stomach = stomach;
-            record.recompute_derived(&settings);
+            record.recompute_derived(motion, &settings);
         }
         Ok(id)
     }
@@ -2985,7 +2760,9 @@ impl BibiteStore {
 
     /// Reads serialized body/organ/clock state for io.
     pub fn to_save(&self, id: BibiteId) -> Option<BibiteSave> {
-        let r = self.get(id)?;
+        let slot = self.slot_of(id)?;
+        let (r, motion) = self.get_with_motion(id)?;
+        let throttle = self.throttles[slot];
         let mut stomach = [StomachContentSave::default(); STOMACH_SLOTS];
         for (index, content) in r.stomach.contents().enumerate() {
             stomach[index] = StomachContentSave {
@@ -2998,10 +2775,10 @@ impl BibiteStore {
             };
         }
         Some(BibiteSave {
-            pos: r.pos,
-            vel: r.vel,
-            rot: r.rot.to_degrees(),
-            ang_vel: r.ang_vel,
+            pos: motion.pos,
+            vel: motion.vel,
+            rot: motion.rot.to_degrees(),
+            ang_vel: motion.ang_vel,
             genome: r.genome.clone(),
             meta: r.meta.clone(),
             brain: r.brain.clone(),
@@ -3013,9 +2790,9 @@ impl BibiteStore {
             attacked_dmg: r.body.attacked_dmg,
             times_attacked: r.body.times_attacked,
             total_damage_suffered: r.body.total_damage_suffered,
-            brain_ticks: r.throttle.brain_counter as f32,
-            vision_lookup: r.throttle.lookup_counter as f32,
-            vision_sensing: r.throttle.sense_counter as f32,
+            brain_ticks: throttle.brain_counter as f32,
+            vision_lookup: throttle.lookup_counter as f32,
+            vision_sensing: throttle.sense_counter as f32,
             corpse_energy_offset: r.body.corpse_energy_offset,
             growth: r.growth.growth,
             stomach,
@@ -3043,7 +2820,7 @@ impl BibiteStore {
         spawn: BibiteSpawn,
         settings: &SimSettings,
         growth_basis: Option<&Genome>,
-    ) -> crate::error::Result<BibiteRecord> {
+    ) -> crate::error::Result<(BibiteRecord, BodyMotion)> {
         let bs = BodySettings::from_sim_settings(settings);
         let genome = spawn.genome;
         let metabolic_rate = genome.metabolic_rate();
@@ -3098,12 +2875,15 @@ impl BibiteStore {
             armor_params.cohesiveness,
         );
         body.set_armor_thickness(armor.thickness);
-        let mut record = BibiteRecord {
-            id: BibiteId::from_handle(Handle::new(0, 0)),
+        let mut motion = BodyMotion {
             pos: spawn.pos,
             vel: spawn.vel,
             rot: spawn.rot,
             ang_vel: spawn.ang_vel,
+            ..BodyMotion::default()
+        };
+        let mut record = BibiteRecord {
+            id: BibiteId::from_handle(Handle::new(0, 0)),
             meta: spawn.meta,
             brain: spawn.brain,
             body,
@@ -3145,7 +2925,6 @@ impl BibiteStore {
             ],
             colliders_gen: next_collider_generation(),
             senses: SenseOutputs::zeroed(),
-            throttle: SenseThrottle::default(),
             steering: SteeringInputs::default(),
             fov_seen: FovSeenCache::default(),
             last_contact_count: 0,
@@ -3167,8 +2946,6 @@ impl BibiteStore {
             is_corpse: false,
             death_cause: None,
             children: Vec::new(),
-            pending_force: Vec2::ZERO,
-            pending_torque: 0.0,
             mouth_targets: [0; 10],
             n_mouth_targets: 0,
             mouth_target_ages: [0; 10],
@@ -3177,12 +2954,11 @@ impl BibiteStore {
             cached_outputs_valid: false,
             held_targets: [0; 10],
             n_held_targets: 0,
-            phys_stamp: 0,
             slot_marker: SlotMarker::Occupied,
             genome,
         };
-        record.recompute_derived(settings);
-        Ok(record)
+        record.recompute_derived(&mut motion, settings);
+        Ok((record, motion))
     }
 }
 
@@ -3194,18 +2970,19 @@ impl BibiteStore {
         let mut records = Vec::with_capacity(self.records.len());
         for slot in 0..self.records.len() {
             records.push(self.records[slot].as_ref().map(|record| {
+                let motion = &self.motions[slot];
                 let save = self
                     .to_save(record.id)
                     .expect("live record has a save representation");
                 BibiteCheckpointRecord {
                     save,
-                    rot_radians: record.rot,
-                    throttle: record.throttle,
+                    rot_radians: motion.rot,
+                    throttle: self.throttles[slot],
                     senses: record.senses,
                     steering: record.steering,
                     fov_seen: record.fov_seen.clone(),
-                    pending_force: record.pending_force,
-                    pending_torque: record.pending_torque,
+                    pending_force: motion.pending_force,
+                    pending_torque: motion.pending_torque,
                     mouth_targets: record.mouth_targets,
                     n_mouth_targets: record.n_mouth_targets,
                     mouth_target_ages: record.mouth_target_ages,
@@ -3221,6 +2998,7 @@ impl BibiteStore {
                     body_geometry: record.body.geometry,
                     body_params: record.body.params,
                     body_metabolism: record.body.metabolism,
+                    rigid_body: motion.rigid_body(),
                     derived: record.derived,
                     colliders: record.colliders(),
                     propulsion_derived: record.propulsion_derived,
@@ -3276,38 +3054,35 @@ impl BibiteStore {
             &checkpoint.dense,
             &checkpoint.free,
         )?;
-        let mut rebuilt: Vec<Option<BibiteRecord>> = vec![None; checkpoint.records.len()];
+        let slot_count = checkpoint.records.len();
+        let mut rebuilt: Vec<Option<BibiteRecord>> = vec![None; slot_count];
+        let mut motions = vec![BodyMotion::default(); slot_count];
+        let mut pose_flags = vec![0; slot_count];
+        let mut throttles = vec![SenseThrottle::default(); slot_count];
         for (slot, entry) in checkpoint.records.iter().enumerate() {
             let Some(entry) = entry else {
                 continue;
             };
             let mut temp = BibiteStore::with_settings(self.settings.clone());
             let temp_id = temp.spawn_loaded(entry.save.clone())?;
-            let Some(mut record) = temp.remove(temp_id) else {
+            let motion = temp.motion(temp_id).copied();
+            let (Some(mut record), Some(mut motion)) = (temp.remove(temp_id), motion) else {
                 return Err(crate::error::Error::invalid_data(
                     "checkpoint record vanished while rebuilding",
                 ));
             };
             record.id =
                 BibiteId::from_handle(Handle::new(slot as u32, checkpoint.generations[slot]));
-            apply_bibite_checkpoint(&mut record, entry);
+            apply_bibite_checkpoint(&mut record, &mut motion, entry);
+            motion.describe(&mut pose_flags[slot], &record);
+            motions[slot] = motion;
+            throttles[slot] = entry.throttle;
             rebuilt[slot] = Some(record);
         }
         self.records = rebuilt;
-        let slot_count = self.records.len();
-        self.poses = vec![BibitePose::default(); slot_count];
-        self.pose_flags = vec![0; slot_count];
-        self.throttles = vec![SenseThrottle::default(); slot_count];
-        for (slot, entry) in self.records.iter().enumerate() {
-            if let Some(record) = entry.as_ref() {
-                sync_pose_from_record(
-                    &mut self.poses[slot],
-                    &mut self.pose_flags[slot],
-                    &mut self.throttles[slot],
-                    record,
-                );
-            }
-        }
+        self.motions = motions;
+        self.pose_flags = pose_flags;
+        self.throttles = throttles;
         self.summaries = vec![SlotSummary::default(); slot_count];
         self.summary_listed = vec![false; slot_count];
         self.summary_touched.clear();
@@ -3329,14 +3104,14 @@ impl BibiteStore {
 
 pub(super) fn apply_bibite_checkpoint(
     record: &mut BibiteRecord,
+    motion: &mut BodyMotion,
     checkpoint: &BibiteCheckpointRecord,
 ) {
-    record.throttle = checkpoint.throttle;
     record.senses = checkpoint.senses;
     record.steering = checkpoint.steering;
     record.fov_seen = checkpoint.fov_seen.clone();
-    record.pending_force = checkpoint.pending_force;
-    record.pending_torque = checkpoint.pending_torque;
+    motion.pending_force = checkpoint.pending_force;
+    motion.pending_torque = checkpoint.pending_torque;
     record.mouth_targets = checkpoint.mouth_targets;
     record.n_mouth_targets = checkpoint.n_mouth_targets;
     record.mouth_target_ages = checkpoint.mouth_target_ages;
@@ -3354,6 +3129,7 @@ pub(super) fn apply_bibite_checkpoint(
     record.body.geometry = checkpoint.body_geometry;
     record.body.params = checkpoint.body_params;
     record.body.metabolism = checkpoint.body_metabolism;
+    motion.set_rigid_body(checkpoint.rigid_body);
     record.derived = checkpoint.derived;
     record.colliders = checkpoint.colliders;
     record.colliders_gen = next_collider_generation();
@@ -3377,7 +3153,7 @@ pub(super) fn apply_bibite_checkpoint(
     record.stomach.total_content = checkpoint.stomach_total_content;
     record.pheromone.progress = checkpoint.pheromone_progress;
     record.mouth = checkpoint.mouth;
-    record.rot = checkpoint.rot_radians;
+    motion.rot = checkpoint.rot_radians;
     record.body = checkpoint.body.clone();
     record.color = checkpoint.color;
     record.eye_offset = checkpoint.eye_offset;

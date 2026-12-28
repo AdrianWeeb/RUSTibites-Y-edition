@@ -1710,24 +1710,24 @@ mod tests {
         ];
         let start: Vec<Vec2> = ids
             .iter()
-            .map(|id| world.bibites.get(*id).expect("bibite").pos)
+            .map(|id| world.bibites.motion(*id).expect("bibite").pos)
             .collect();
         world.run(400);
         let mut moved = 0.0_f32;
         for (id, from) in ids.iter().zip(&start) {
-            let Some(record) = world.bibites.get(*id) else {
+            let Some(motion) = world.bibites.motion(*id) else {
                 continue;
             };
-            moved = moved.max((record.pos - *from).length());
+            moved = moved.max((motion.pos - *from).length());
             let entry = world
                 .hash
                 .pos_of(id.handle(), SpatialClass::Bibite)
                 .expect("an entry");
             // (The entries are refreshed when the senses are due, a few ticks apart.)
             assert!(
-                (entry - record.pos).length() < 60.0,
+                (entry - motion.pos).length() < 60.0,
                 "entry {entry:?} but the bibite is at {:?}",
-                record.pos
+                motion.pos
             );
         }
         assert!(moved > 200.0, "the bibites moved ({moved})");
@@ -1771,9 +1771,9 @@ mod tests {
             assert!(world.hash.contains(id.handle(), SpatialClass::Pellet));
         }
         // No NaN in any live bibite's core state.
-        for (_, record) in world.bibites.iter() {
-            assert!(record.pos.is_finite());
-            assert!(record.vel.is_finite());
+        for (_, record, motion) in world.bibites.iter_with_motion() {
+            assert!(motion.pos.is_finite());
+            assert!(motion.vel.is_finite());
             assert!(record.body.energy.amount.is_finite());
             assert!(record.body.health.amount.is_finite());
         }
@@ -1958,9 +1958,9 @@ mod tests {
             world.add_color_killer(killer);
             let touches = world
                 .bibites
-                .get(blue)
-                .unwrap()
-                .touches_circle(Vec2::ZERO, radius);
+                .get_with_motion(blue)
+                .map(|(record, motion)| record.touches_circle(motion, Vec2::ZERO, radius))
+                .unwrap();
             world.step_tools(0.1);
             world.run(3);
             let dead = world
@@ -2175,9 +2175,9 @@ mod tests {
             assert_eq!(health(&world), after_first, "and no hit after it");
         }
         // Leaving and entering again is a new `OnTriggerEnter2D`.
-        world.bibites.get_mut(corpse).unwrap().pos = Vec2::ZERO;
+        world.bibites.motion_mut(corpse).unwrap().pos = Vec2::ZERO;
         world.step_red_death_phase(0.5);
-        world.bibites.get_mut(corpse).unwrap().pos = Vec2::new(2500.0, 0.0);
+        world.bibites.motion_mut(corpse).unwrap().pos = Vec2::new(2500.0, 0.0);
         world.step_red_death_phase(0.5);
         assert!(health(&world) < after_first, "a new entry is hit again");
     }
@@ -3600,10 +3600,10 @@ mod tests {
         // Sense phase due (5th brain update), lookup phase not due (1/10):
         // the game's first senses come from the empty loaded cache.
         {
-            let record = world.bibites.get_mut(id).expect("record");
-            record.throttle.brain_counter = world.settings.brain_tps - 1;
-            record.throttle.lookup_counter = 0;
-            record.throttle.sense_counter = world.settings.vision_sense_updates - 1;
+            let throttle = world.bibites.sense_throttle_mut(id).expect("throttle");
+            throttle.brain_counter = world.settings.brain_tps - 1;
+            throttle.lookup_counter = 0;
+            throttle.sense_counter = world.settings.vision_sense_updates - 1;
         }
         world.step_sensing();
         let senses = world.bibites.senses(id).copied().unwrap_or_default();
@@ -3611,9 +3611,9 @@ mod tests {
         assert!(world.bibites.get(id).unwrap().fov_seen.pellets.is_empty());
         // Now make both due: lookup fills the cache, then senses use it.
         {
-            let record = world.bibites.get_mut(id).expect("record");
-            record.throttle.lookup_counter = world.settings.vision_lookup_updates - 1;
-            record.throttle.sense_counter = world.settings.vision_sense_updates - 1;
+            let throttle = world.bibites.sense_throttle_mut(id).expect("throttle");
+            throttle.lookup_counter = world.settings.vision_lookup_updates - 1;
+            throttle.sense_counter = world.settings.vision_sense_updates - 1;
         }
         world.step_sensing();
         let record = world.bibites.get(id).expect("record");
@@ -3742,7 +3742,7 @@ mod tests {
             // Death and birth churn in front of every viewer: a bibite dies there, a newborn far away takes its slot
             // before the hashes are synced (body phase, then egg phase, then the end-of-tick sync).
             for &viewer in &viewers {
-                let at = world.bibites.get(viewer).unwrap().pos;
+                let at = world.bibites.motion(viewer).unwrap().pos;
                 for k in 0..200 {
                     let spot = at + Vec2::new(-1.0 + 0.01 * k as f32, 3.0);
                     let doomed = world.bibites.spawn(adult(spot, 0.0)).expect("doomed");
@@ -3756,7 +3756,7 @@ mod tests {
             world.sync_all_hashes();
             let mut plants = Vec::new();
             for &viewer in &viewers {
-                let at = world.bibites.get(viewer).unwrap().pos;
+                let at = world.bibites.motion(viewer).unwrap().pos;
                 let plant = world
                     .pellets
                     .spawn_with_energy(MaterialKind::Plant, 200.0, at + Vec2::Y * 6.0)
@@ -3767,10 +3767,10 @@ mod tests {
             // One lookup period: each viewer's lookup comes due once, at a different brain tick.
             for t in 0..5_u32 {
                 for (n, &viewer) in viewers.iter().enumerate() {
-                    let record = world.bibites.get_mut(viewer).expect("viewer");
-                    record.throttle.brain_counter = world.settings.brain_tps - 1;
-                    record.throttle.lookup_counter = (t + n as u32) % 5;
-                    record.throttle.sense_counter = world.settings.vision_sense_updates - 1;
+                    let throttle = world.bibites.sense_throttle_mut(viewer).expect("throttle");
+                    throttle.brain_counter = world.settings.brain_tps - 1;
+                    throttle.lookup_counter = (t + n as u32) % 5;
+                    throttle.sense_counter = world.settings.vision_sense_updates - 1;
                 }
                 world.step_sensing();
             }
@@ -3828,10 +3828,10 @@ mod tests {
             .expect("pellet");
         world.sync_pellet_hash();
         {
-            let record = world.bibites.get_mut(id).expect("record");
-            record.throttle.brain_counter = world.settings.brain_tps - 1;
-            record.throttle.lookup_counter = world.settings.vision_lookup_updates - 1;
-            record.throttle.sense_counter = world.settings.vision_sense_updates - 1;
+            let throttle = world.bibites.sense_throttle_mut(id).expect("throttle");
+            throttle.brain_counter = world.settings.brain_tps - 1;
+            throttle.lookup_counter = world.settings.vision_lookup_updates - 1;
+            throttle.sense_counter = world.settings.vision_sense_updates - 1;
         }
         world.step_sensing();
         let record = world.bibites.get(id).expect("record");
@@ -4176,11 +4176,11 @@ mod tests {
             world.step_spawner(1.0);
         }
         assert_eq!(world.bibites.len(), 10);
-        for (_, record) in world.bibites.iter() {
+        for (_, _, motion) in world.bibites.iter_with_motion() {
             assert!(
-                world.zones.zones[0].contains(record.pos),
+                world.zones.zones[0].contains(motion.pos),
                 "spawn outside zone: {:?}",
-                record.pos
+                motion.pos
             );
         }
 
@@ -4188,11 +4188,11 @@ mod tests {
         let mut world = World::new(default_settings(), scenario, 46).expect("world");
         world.set_templates(vec![template]);
         assert_eq!(world.spawn_initial_population(), 10);
-        for (_, record) in world.bibites.iter() {
+        for (_, _, motion) in world.bibites.iter_with_motion() {
             assert!(
-                world.zones.zones[0].contains(record.pos),
+                world.zones.zones[0].contains(motion.pos),
                 "initial spawn outside zone: {:?}",
-                record.pos
+                motion.pos
             );
         }
     }
@@ -4275,11 +4275,11 @@ mod tests {
         while world.bibites.len() < 6 {
             world.step_spawner(1.0);
         }
-        for (_, record) in world.bibites.iter() {
+        for (_, _, motion) in world.bibites.iter_with_motion() {
             assert!(
-                world.zones.zones[1].contains(record.pos),
+                world.zones.zones[1].contains(motion.pos),
                 "spawn_zone=1 but spawn landed outside target zone: {:?}",
-                record.pos
+                motion.pos
             );
         }
     }
@@ -4312,8 +4312,16 @@ mod tests {
         };
         let a = build();
         let b = build();
-        let positions_a: Vec<Vec2> = a.bibites.iter().map(|(_, record)| record.pos).collect();
-        let positions_b: Vec<Vec2> = b.bibites.iter().map(|(_, record)| record.pos).collect();
+        let positions_a: Vec<Vec2> = a
+            .bibites
+            .iter_with_motion()
+            .map(|(_, _, motion)| motion.pos)
+            .collect();
+        let positions_b: Vec<Vec2> = b
+            .bibites
+            .iter_with_motion()
+            .map(|(_, _, motion)| motion.pos)
+            .collect();
         assert_eq!(positions_a, positions_b);
         assert_eq!(a.bibites.len(), b.bibites.len());
 
@@ -4354,8 +4362,16 @@ mod tests {
         let mut b = World::new(default_settings(), scenario, 31).expect("world b");
         b.set_templates(vec![template]);
         b.spawn_initial_population();
-        let positions_a: Vec<Vec2> = a.bibites.iter().map(|(_, record)| record.pos).collect();
-        let positions_b: Vec<Vec2> = b.bibites.iter().map(|(_, record)| record.pos).collect();
+        let positions_a: Vec<Vec2> = a
+            .bibites
+            .iter_with_motion()
+            .map(|(_, _, motion)| motion.pos)
+            .collect();
+        let positions_b: Vec<Vec2> = b
+            .bibites
+            .iter_with_motion()
+            .map(|(_, _, motion)| motion.pos)
+            .collect();
         assert_eq!(positions_a, positions_b);
     }
 
@@ -4683,10 +4699,10 @@ mod tests {
             if let Ok(id) = world.bibites.spawn(spawn) {
                 // Worst-case sensing cadence: next body tick is a brain tick and
                 // a sense refresh is due.
-                if let Some(record) = world.bibites.get_mut(id) {
-                    record.throttle.brain_counter = settings.brain_tps.saturating_sub(1);
-                    record.throttle.lookup_counter = settings.vision_lookup_updates;
-                    record.throttle.sense_counter = settings.vision_sense_updates;
+                if let Some(throttle) = world.bibites.sense_throttle_mut(id) {
+                    throttle.brain_counter = settings.brain_tps.saturating_sub(1);
+                    throttle.lookup_counter = settings.vision_lookup_updates;
+                    throttle.sense_counter = settings.vision_sense_updates;
                 }
                 world.register_bibite(id);
             }
@@ -6224,11 +6240,11 @@ mod tests {
             // The dead lie still at once (a corpse that slides takes a thousand ticks to come to rest).
             let ids: Vec<BibiteId> = world.bibites.ids().collect();
             for id in ids {
-                if let Some(record) = world.bibites.get_mut(id)
+                if let Some((record, motion)) = world.bibites.get_with_motion_mut(id)
                     && record.is_corpse
                 {
-                    record.vel = Vec2::ZERO;
-                    record.ang_vel = 0.0;
+                    motion.vel = Vec2::ZERO;
+                    motion.ang_vel = 0.0;
                 }
             }
             world
@@ -6245,7 +6261,7 @@ mod tests {
                 let ids: Vec<BibiteId> = world.bibites.ids().collect();
                 let mut corpse_number = 0usize;
                 for id in ids {
-                    let Some(record) = world.bibites.get_mut(id) else {
+                    let Some((record, motion)) = world.bibites.get_with_motion_mut(id) else {
                         continue;
                     };
                     if !record.is_corpse {
@@ -6256,9 +6272,9 @@ mod tests {
                     }
                     corpse_number += 1;
                     match (corpse_number + round) % 9 {
-                        0 if round % 2 == 1 => record.vel = Vec2::new(6.0, -4.0),
-                        4 if round % 3 == 2 => record.pos += Vec2::new(1.5, 0.0),
-                        7 if round % 4 == 3 => record.ang_vel = 0.8,
+                        0 if round % 2 == 1 => motion.vel = Vec2::new(6.0, -4.0),
+                        4 if round % 3 == 2 => motion.pos += Vec2::new(1.5, 0.0),
+                        7 if round % 4 == 3 => motion.ang_vel = 0.8,
                         _ => {}
                     }
                 }
@@ -6270,6 +6286,69 @@ mod tests {
             assert!(
                 stats.skipped > 5_000 && stats.slept > 50 && stats.touched > 0 && stats.changed > 0,
                 "{name}: the layer hardly did anything: {stats:?}"
+            );
+        }
+    }
+
+    /// SPEC-077 D6 and D7: a bibite or a pellet that touches nothing gets no physics body. The world must be byte for byte the one where
+    /// every body is made, serial and on the pool, while bibites cross the world's edge, die and carry what they hold.
+    #[test]
+    fn bodies_that_are_not_made_leave_the_world_as_if_all_were() {
+        let build = |threads: usize, make_all: bool| {
+            let mut settings = default_settings();
+            settings.scenario.corpses_enabled = true;
+            let mut world = audit_world_with(120, settings);
+            world.set_parallel_gates(crate::sim::ParallelGates::EAGER);
+            world.set_threads(threads);
+            world.set_make_all_bodies(make_all);
+            world
+        };
+        let worlds = run_same_checkpoints(
+            vec![
+                ("all made".to_owned(), build(1, true)),
+                ("only the touched".to_owned(), build(1, false)),
+                ("only the touched, 8 threads".to_owned(), build(8, false)),
+            ],
+            8,
+            15,
+            |world, round| {
+                let edge = world.bounds.max();
+                let ids: Vec<BibiteId> = world.bibites.ids().collect();
+                for (index, id) in ids.into_iter().enumerate() {
+                    let Some((record, motion)) = world.bibites.get_with_motion_mut(id) else {
+                        continue;
+                    };
+                    match (index + round) % 11 {
+                        // Out over the edge, where the world may wrap it.
+                        0 => {
+                            motion.pos = edge * 1.2;
+                            motion.vel = Vec2::new(60.0, 45.0);
+                        }
+                        3 if round == 4 => record.body.health.amount = -1.0,
+                        5 => motion.ang_vel = 4.0,
+                        _ => {}
+                    }
+                }
+                let pellets: Vec<PelletId> = world.pellets.ids().collect();
+                for (index, id) in pellets.into_iter().enumerate() {
+                    match (index + round) % 13 {
+                        0 => {
+                            world.pellets.set_velocity(id, Vec2::new(12.0, -7.0));
+                        }
+                        4 => {
+                            world.pellets.add_amount(id, 3.0);
+                        }
+                        _ => {}
+                    }
+                }
+            },
+        );
+        assert_eq!(worlds[0].1.physics_work().free, 0);
+        for (name, world) in &worlds[1..] {
+            let work = world.physics_work();
+            assert!(
+                work.free * 4 > work.bodies && work.free < work.bodies,
+                "{name}: {work:?}"
             );
         }
     }
@@ -6487,11 +6566,11 @@ mod tests {
         world.step_death_resolution();
         let ids: Vec<BibiteId> = world.bibites.ids().collect();
         for id in ids {
-            if let Some(record) = world.bibites.get_mut(id)
+            if let Some((record, motion)) = world.bibites.get_with_motion_mut(id)
                 && record.is_corpse
             {
-                record.vel = Vec2::ZERO;
-                record.ang_vel = 0.0;
+                motion.vel = Vec2::ZERO;
+                motion.ang_vel = 0.0;
             }
         }
         world
@@ -6528,12 +6607,13 @@ mod tests {
                         if choice > 2 {
                             continue;
                         }
-                        let record = world.bibites.get_mut(id).expect("record");
+                        let (record, motion) =
+                            world.bibites.get_with_motion_mut(id).expect("record");
                         match choice {
                             // A bite: health only.
                             0 => record.body.health.amount *= 0.8,
                             // A push.
-                            1 => record.vel = Vec2::new(5.0, -3.0),
+                            1 => motion.vel = Vec2::new(5.0, -3.0),
                             // Too little left: the next decay bursts it.
                             _ if round % 3 == 0 => {
                                 record.body.health.amount = -0.01 * record.body.health.max_amount;
@@ -6684,7 +6764,7 @@ mod tests {
                 let ids: Vec<BibiteId> = world.bibites.ids().collect();
                 let mut corpse_number = 0usize;
                 for id in ids {
-                    let Some(record) = world.bibites.get_mut(id) else {
+                    let Some((record, motion)) = world.bibites.get_with_motion_mut(id) else {
                         continue;
                     };
                     if !record.is_corpse {
@@ -6692,11 +6772,11 @@ mod tests {
                     }
                     corpse_number += 1;
                     match (corpse_number + round) % 11 {
-                        0 if round % 2 == 1 => record.vel = Vec2::new(6.0, -4.0),
-                        2 => record.vel = Vec2::new(f32::from_bits(3), -f32::from_bits(40)),
-                        4 if round % 3 == 2 => record.pos += Vec2::new(1.5, 0.0),
-                        6 => record.ang_vel = 1e-30,
-                        7 if round % 4 == 3 => record.ang_vel = 0.8,
+                        0 if round % 2 == 1 => motion.vel = Vec2::new(6.0, -4.0),
+                        2 => motion.vel = Vec2::new(f32::from_bits(3), -f32::from_bits(40)),
+                        4 if round % 3 == 2 => motion.pos += Vec2::new(1.5, 0.0),
+                        6 => motion.ang_vel = 1e-30,
+                        7 if round % 4 == 3 => motion.ang_vel = 0.8,
                         _ => {}
                     }
                 }
@@ -6737,7 +6817,7 @@ mod tests {
                     let ids: Vec<BibiteId> = world.bibites.ids().collect();
                     let mut number = 0usize;
                     for id in ids {
-                        let Some(record) = world.bibites.get_mut(id) else {
+                        let Some((record, motion)) = world.bibites.get_with_motion_mut(id) else {
                             continue;
                         };
                         if !record.is_corpse {
@@ -6752,7 +6832,7 @@ mod tests {
                             0 => record.body.health.amount = -1.0,
                             // Bitten.
                             5 => record.body.health.amount *= 0.6,
-                            9 => record.pos += Vec2::new(1.5, 0.0),
+                            9 => motion.pos += Vec2::new(1.5, 0.0),
                             _ => {}
                         }
                     }
@@ -7105,9 +7185,9 @@ mod tests {
         world.register_bibite(id);
         let settings = world.settings.clone();
         let expected = {
-            let record = world.bibites.get_mut(id).expect("record");
+            let (record, motion) = world.bibites.get_with_motion_mut(id).expect("record");
             record.clock.time_alive = 7200.0; // 2 hours
-            record.vel = Vec2::new(2.0, 0.0);
+            motion.vel = Vec2::new(2.0, 0.0);
             record.propulsion.total_travel = 3600.0; // 0.5 u/s lifetime
             record.mouth.bibites_bitten = 36;
             record.mouth.total_damage_dealt = 72.0;
@@ -7149,8 +7229,8 @@ mod tests {
             );
         }
         // Speed <= 1 counts as not moving.
-        if let Some(record) = world.bibites.get_mut(id) {
-            record.vel = Vec2::new(0.5, 0.0);
+        if let Some(motion) = world.bibites.motion_mut(id) {
+            motion.vel = Vec2::new(0.5, 0.0);
         }
         assert_eq!(world.sample_stats().behavior.moving_frac, 0.0);
     }
@@ -7170,7 +7250,11 @@ mod tests {
                 let mut due = 0u64;
                 for id in world.bibites.ids() {
                     if let Some(record) = world.bibites.get(id) {
-                        if bibite_senses_due(record, &world.settings) {
+                        if bibite_senses_due(
+                            record,
+                            &world.bibites.sense_throttle(id).expect("throttle"),
+                            &world.settings,
+                        ) {
                             due += 1;
                         }
                     }
@@ -7202,9 +7286,10 @@ mod tests {
                 world
                     .bibites
                     .get(*id)
-                    .is_some_and(|r| bibite_senses_due(r, &world.settings))
+                    .zip(world.bibites.sense_throttle(*id))
+                    .is_some_and(|(r, throttle)| bibite_senses_due(r, &throttle, &world.settings))
             }) {
-                let record = world.bibites.get(due_id).expect("record").clone();
+                let (record, motion) = world.bibites.get_with_motion(due_id).expect("record");
                 let params = FovParams {
                     view_radius: record.genome.gene(crate::genome::Gene::ViewRadius)
                         * record.derived.d1_size,
@@ -7215,14 +7300,14 @@ mod tests {
                     alignment_weight: 0.0,
                 };
                 let mask = FovMask::from_brain(&record.brain);
-                let up = Vec2::Y.rotate(record.rot);
+                let up = Vec2::Y.rotate(motion.rot);
                 let mut scratch = QueryScratch::new();
                 let rounds = 1000;
                 let start = std::time::Instant::now();
                 for _ in 0..rounds {
-                    let mut sensor = senses::FovSensor::new(record.pos, up, params, mask);
+                    let mut sensor = senses::FovSensor::new(motion.pos, up, params, mask);
                     let hits = world.hash.query_circle_unsorted(
-                        record.pos,
+                        motion.pos,
                         params.view_radius,
                         ClassMask::PELLET,
                         &mut scratch,
@@ -7264,7 +7349,11 @@ mod tests {
                 let mut due = 0u32;
                 for id in world.bibites.ids() {
                     if let Some(record) = world.bibites.get(id) {
-                        if bibite_senses_due(record, &world.settings) {
+                        if bibite_senses_due(
+                            record,
+                            &world.bibites.sense_throttle(id).expect("throttle"),
+                            &world.settings,
+                        ) {
                             due += 1;
                         }
                     }
@@ -7278,15 +7367,15 @@ mod tests {
             let mut phero_needs = 0u32;
             let mut sense_due = 0u32;
             for id in world.bibites.ids() {
-                if let Some(record) = world.bibites.get(id) {
-                    let brain_tick =
-                        record.throttle.brain_counter + 1 >= world.settings.brain_tps.max(1);
+                if let Some((record, throttle)) =
+                    world.bibites.get(id).zip(world.bibites.sense_throttle(id))
+                {
+                    let brain_tick = throttle.brain_counter + 1 >= world.settings.brain_tps.max(1);
                     if brain_tick && record.brain.needs_pheromone_sensing() {
                         phero_needs += 1;
                     }
                     if brain_tick
-                        && record.throttle.sense_counter + 1
-                            >= world.settings.vision_sense_updates.max(1)
+                        && throttle.sense_counter + 1 >= world.settings.vision_sense_updates.max(1)
                     {
                         sense_due += 1;
                     }
@@ -7300,9 +7389,9 @@ mod tests {
             let start = std::time::Instant::now();
             let mut hits_sum = 0usize;
             for id in world.bibites.ids() {
-                if let Some(record) = world.bibites.get(id) {
+                if let Some(motion) = world.bibites.motion(id) {
                     let hits = world.hash.query_circle_unsorted(
-                        record.pos,
+                        motion.pos,
                         180.0,
                         ClassMask::PELLET,
                         &mut scratch,
@@ -7328,9 +7417,9 @@ mod tests {
             let mut ids = Vec::new();
             ids.extend(world.bibites.ids());
             for id in ids {
-                if let Some(record) = world.bibites.get_mut(id) {
-                    record.throttle.brain_counter = brain_tps.saturating_sub(1);
-                    record.throttle.sense_counter = sense_updates;
+                if let Some(throttle) = world.bibites.sense_throttle_mut(id) {
+                    throttle.brain_counter = brain_tps.saturating_sub(1);
+                    throttle.sense_counter = sense_updates;
                 }
             }
         };
@@ -7390,10 +7479,10 @@ mod tests {
         world.set_threads(1);
         let mut scratch = QueryScratch::new();
         let start = std::time::Instant::now();
-        for (_, record) in world.bibites.iter() {
+        for (_, _, motion) in world.bibites.iter_with_motion() {
             let hits = world
                 .hash
-                .query_circle(record.pos, 180.0, ClassMask::PELLET, &mut scratch);
+                .query_circle(motion.pos, 180.0, ClassMask::PELLET, &mut scratch);
             std::hint::black_box(hits.len());
         }
         println!(
@@ -7618,10 +7707,10 @@ mod tests {
             TemplateSpawn::Bibite(id) => id,
             TemplateSpawn::Egg(_) => panic!("adult template spawned an egg"),
         };
-        let record = world.bibites.get(first_id).expect("record");
-        assert!((record.pos - Vec2::new(11.0, -7.0)).length() < 1e-4);
-        assert!((record.rot - 0.5).abs() < 1e-4);
-        let stats = record.stats_view();
+        let (record, motion) = world.bibites.get_with_motion(first_id).expect("record");
+        assert!((motion.pos - Vec2::new(11.0, -7.0)).length() < 1e-4);
+        assert!((motion.rot - 0.5).abs() < 1e-4);
+        let stats = record.stats_view(motion);
         assert_eq!(stats.generation, 0);
         assert!(stats.body_length > 0.0 && stats.mass > 0.0);
         assert!(!stats.dead);

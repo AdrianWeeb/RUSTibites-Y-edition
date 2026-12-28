@@ -182,6 +182,12 @@ pub struct ParallelGates {
     pub island_bodies: usize,
     /// Contact constraints from which the physics step's islands of the soft step use the pool (with sixteen islands or more).
     pub island_constraints: usize,
+    /// Candidate pairs each region of the physics step gets at least: with twice as many, a pool shares the contacts and the solver out by
+    /// groups of bodies in one hand-off, instead of going to the pool stage by stage (see `physics::regions`).
+    pub region_pairs: usize,
+    /// How many regions the physics step has, whatever the threads and the work (0: `region_pairs` decides). For the tests: no result depends
+    /// on it, and it is no size a level lowers.
+    pub regions: usize,
     /// Pellets from which resting pellets skip the physics step (`usize::MAX`: never). Unlike the other gates this one is not
     /// about the pool: it works with one thread too.
     pub sleep_pellets: usize,
@@ -218,6 +224,8 @@ impl ParallelGates {
         sorts: 1,
         island_bodies: 1,
         island_constraints: 1,
+        region_pairs: 1,
+        regions: 0,
         sleep_pellets: 1,
         // (As in SCALED: the gates of the pool never change what a world holds. The tests that compare the layer with no layer byte for byte ask for the
         // exact layer, `settle_rotation: false`, themselves.)
@@ -254,6 +262,8 @@ impl ParallelGates {
         sorts: 4_096,
         island_bodies: 512,
         island_constraints: 512,
+        region_pairs: 64,
+        regions: 0,
         // From 64 pellets (it was 2,048 until 2026-11-23): in the scenarios with a few hundred to two thousand pellets and a handful of bibites
         // (a world of pellets at rest) the physics step was most of the tick, and with the layer on those ticks run 1.6 to 9 times faster; worlds
         // with many bibites and a few pellets are kept out by the ratio rule in the bridge (pellets x 4 >= bibites).
@@ -295,8 +305,8 @@ impl ParallelGates {
     }
 
     /// These gates with the size of the stage called `name` (any case: `sweep`, `records`, `bodies`, `broadphase`, `narrow_pairs`,
-    /// `due_brains`, `brains`, `sensing`, `scans`, `sorts`, `island_bodies`, `island_constraints`, or the world's `pool_bibites` and
-    /// `pool_bodies`) set to `size` (`usize::MAX`: the stage never uses the pool). `None` for any other name.
+    /// `due_brains`, `brains`, `sensing`, `scans`, `sorts`, `island_bodies`, `island_constraints`, `region_pairs`, or the world's
+    /// `pool_bibites` and `pool_bodies`) set to `size` (`usize::MAX`: the stage never uses the pool). `None` for any other name.
     #[must_use]
     pub fn with_stage_size(mut self, name: &str, size: usize) -> Option<Self> {
         let slot = match name.to_ascii_lowercase().as_str() {
@@ -314,6 +324,7 @@ impl ParallelGates {
             "sorts" => &mut self.sorts,
             "island_bodies" => &mut self.island_bodies,
             "island_constraints" => &mut self.island_constraints,
+            "region_pairs" => &mut self.region_pairs,
             _ => return None,
         };
         *slot = size;
@@ -394,6 +405,8 @@ impl ParallelGates {
             sorts: scale(self.sorts),
             island_bodies: scale(self.island_bodies),
             island_constraints: scale(self.island_constraints),
+            region_pairs: scale(self.region_pairs),
+            regions: self.regions,
             sleep_pellets: self.sleep_pellets,
             settle_rotation: self.settle_rotation,
             grid_bodies: self.grid_bodies,
@@ -1094,6 +1107,30 @@ impl LoadStats {
     }
 }
 
+/// How much the physics phase moved bodies around and how often it went to the worker pool, summed over the physics steps since the last
+/// reset of the phase timings (SPEC-077 T7; observational only). The tests give these counters upper bounds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct PhysicsWork {
+    /// Physics steps.
+    pub steps: u64,
+    /// Bodies in the steps (bibites, pellets and eggs; the resting ones left out are not counted).
+    pub bodies: u64,
+    /// The bibites among [`PhysicsWork::bodies`].
+    pub bibites: u64,
+    /// The bibites and pellets among [`PhysicsWork::bodies`] that no candidate pair and no weld named: they had no physics body and no
+    /// solver's copy (see `physics::Unmade`).
+    pub free: u64,
+    /// Bodies that got a new enlarged box, and with it a new search for their neighbours (see `physics::neighbours`).
+    pub neighbour_lists: u64,
+    /// Times the motion of a body was written to another of the places that hold it: the bodies the bridge builds, the solver's copies,
+    /// the islands' copies, and the way back to the stores.
+    pub copies: u64,
+    /// Bodies handed to a region with their pairs (see `physics::regions`). Each is copied in and out once more. (It depends on the threads.)
+    pub region_bodies: u64,
+    /// Times a stage handed its work to the pool and waited for it. (It depends on the threads.)
+    pub hand_offs: u64,
+}
+
 /// Nanoseconds accumulated per [`Stage`] by the code that runs it; the world moves them into its [`PhaseTimings`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StageClock {
@@ -1615,7 +1652,7 @@ pub(crate) fn collect_stats(world: &World, tick: u64, t: f32) -> StatsSample {
     let mut species_counts: Vec<(u32, u32)> = Vec::new();
     let mut tag_stats: Vec<TagStats> = Vec::new();
 
-    for (_, record) in world.bibites.iter() {
+    for (_, record, motion) in world.bibites.iter_with_motion() {
         if record.body.dead {
             sample.counts.corpses += 1;
             continue;
@@ -1645,7 +1682,7 @@ pub(crate) fn collect_stats(world: &World, tick: u64, t: f32) -> StatsSample {
             + record.fat.amount * settings.materials.fat.energy_density;
         bibite_biomass += f64::from(record.body.total_energy(extra_stored_energy));
         // Behaviour definitions from the game tracker.
-        let speed = record.vel.length();
+        let speed = motion.vel.length();
         speed_sum += f64::from(speed);
         speed_max = speed_max.max(speed);
         if speed > 1.0 {
@@ -1668,7 +1705,7 @@ pub(crate) fn collect_stats(world: &World, tick: u64, t: f32) -> StatsSample {
         }
         size_sum += f64::from(record.derived.d1_size);
         area_sum += f64::from(record.body.geometry.base_body_area);
-        mass_sum += f64::from(record.derived.mass);
+        mass_sum += f64::from(motion.mass);
         max_energy_sum += f64::from(record.body.geometry.max_energy);
         max_health_sum += f64::from(record.body.geometry.max_health);
         metabolism_sum += f64::from(record.body.metabolism);
@@ -1837,13 +1874,13 @@ pub fn state_fingerprint(world: &World) -> u64 {
         hash ^= value;
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     };
-    for (id, record) in world.bibites.iter() {
+    for (id, record, motion) in world.bibites.iter_with_motion() {
         mix(u64::from(id.handle().slot()));
         mix(u64::from(id.handle().generation()));
-        mix(u64::from(record.pos.x.to_bits()));
-        mix(u64::from(record.pos.y.to_bits()));
-        mix(u64::from(record.vel.x.to_bits()));
-        mix(u64::from(record.vel.y.to_bits()));
+        mix(u64::from(motion.pos.x.to_bits()));
+        mix(u64::from(motion.pos.y.to_bits()));
+        mix(u64::from(motion.vel.x.to_bits()));
+        mix(u64::from(motion.vel.y.to_bits()));
         mix(u64::from(record.body.energy.amount.to_bits()));
         mix(u64::from(record.body.health.amount.to_bits()));
     }
@@ -1965,7 +2002,7 @@ mod tests {
     }
 
     /// The sizes of the pool-backed stages, by name.
-    fn sizes_of(gates: ParallelGates) -> [(&'static str, usize); 14] {
+    fn sizes_of(gates: ParallelGates) -> [(&'static str, usize); 15] {
         [
             ("pool_bibites", gates.pool_bibites),
             ("pool_bodies", gates.pool_bodies),
@@ -1981,6 +2018,7 @@ mod tests {
             ("sorts", gates.sorts),
             ("island_bodies", gates.island_bodies),
             ("island_constraints", gates.island_constraints),
+            ("region_pairs", gates.region_pairs),
         ]
     }
 
@@ -2108,6 +2146,7 @@ mod tests {
                 gates.sorts,
                 gates.island_bodies,
                 gates.island_constraints,
+                gates.region_pairs,
             ]
         };
         for level in 0..crate::pool_tuner::POOLED_LEVELS as u8 - 1 {
@@ -2272,6 +2311,7 @@ mod tests {
             "sorts",
             "island_bodies",
             "island_constraints",
+            "region_pairs",
         ] {
             let gates = ParallelGates::from_mode(&format!("scaled,{name}=11")).expect(name);
             assert_ne!(gates, ParallelGates::SCALED, "{name}");

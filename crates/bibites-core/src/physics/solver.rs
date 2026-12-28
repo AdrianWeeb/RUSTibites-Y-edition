@@ -147,6 +147,7 @@ pub(super) fn solve_soft_step(
     dt: f32,
     max_angular: f32,
     threads: usize,
+    warm: Option<regions::Warm<'_>>,
 ) {
     let min_island_constraints = scratch.min_island_constraints.max(1);
     let substeps = config.substeps.max(1);
@@ -251,7 +252,18 @@ pub(super) fn solve_soft_step(
         island_bodies[island as usize] += 1;
     }
     let island_count = island_bodies.len();
-    scratch.load.record_islands(island_bodies);
+    if warm.is_some() {
+        scratch
+            .marks
+            .extend(island_bodies.iter().map(|&bodies| regions::IslandMark {
+                bodies,
+                ..regions::IslandMark::default()
+            }));
+    } else {
+        scratch.load.record_islands(island_bodies);
+    }
+    // (In and out.)
+    scratch.work.copies += 2 * held.len() as u64;
     reset(body_start, island_count + 1, 0);
     for i in 0..island_count {
         body_start[i + 1] = body_start[i] + island_bodies[i];
@@ -299,7 +311,7 @@ pub(super) fn solve_soft_step(
         origin[at] = index as u32;
     }
     {
-        let carried = &scratch.carried[..];
+        let carried = warm.map_or(&scratch.carried[..], |warm| warm.contacts);
         let mut pieces: Vec<(&mut [SolverBody], &mut [ContactConstraint])> =
             Vec::with_capacity(island_count);
         let (mut bodies_rest, mut cons_rest) = (&mut local[..], &mut sorted[..]);
@@ -315,6 +327,7 @@ pub(super) fn solve_soft_step(
             && island_count >= 2 * ISLANDS_PER_CHUNK
         {
             use rayon::prelude::*;
+            scratch.work.hand_offs += 1;
             // The heaviest islands first (a big island that a worker picked up last was the step's tail). Each island writes only its own
             // bodies and constraints, so the order they run in changes nothing.
             pieces.sort_by_key(|(bodies, cons)| std::cmp::Reverse(bodies.len() + cons.len()));

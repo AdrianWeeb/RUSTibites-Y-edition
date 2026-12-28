@@ -97,8 +97,8 @@ fn track_probe() {
         let mut hp = String::new();
         let mut rows: Vec<_> = world
             .bibites
-            .iter()
-            .map(|(_, r)| (r.pos, r.vel.length(), r.body.health.amount))
+            .iter_with_motion()
+            .map(|(_, r, motion)| (motion.pos, motion.vel.length(), r.body.health.amount))
             .collect();
         rows.sort_by(|a, b| a.0.x.total_cmp(&b.0.x));
         for (pos, speed, health) in rows {
@@ -108,17 +108,17 @@ fn track_probe() {
             let _ = health;
         }
         if tick == 0 {
-            for (_, r) in world.bibites.iter() {
+            for (_, r, motion) in world.bibites.iter_with_motion() {
                 for c in r.colliders().iter() {
                     eprintln!("COLL {:?} off={:?} rot={}", c.shape, c.offset, c.rotation);
                 }
                 eprintln!(
                     "MASS d1={} mass={} base_body_area={} lin_damp={} inertia={} armor_thickness={}",
                     r.derived.d1_size,
-                    r.derived.mass,
+                    motion.mass,
                     r.derived.base_body_area,
-                    r.derived.linear_damping,
-                    r.derived.inertia,
+                    motion.linear_damping,
+                    motion.inertia,
                     r.body.geometry.armor_thickness
                 );
             }
@@ -126,15 +126,15 @@ fn track_probe() {
         let mut rots = String::new();
         let mut rr: Vec<_> = world
             .bibites
-            .iter()
-            .map(|(_, r)| {
+            .iter_with_motion()
+            .map(|(_, r, motion)| {
                 (
-                    r.pos.x,
-                    r.rot.to_degrees(),
-                    r.vel.x,
-                    r.vel.y,
-                    r.ang_vel.to_degrees(),
-                    r.pos.y,
+                    motion.pos.x,
+                    motion.rot.to_degrees(),
+                    motion.vel.x,
+                    motion.vel.y,
+                    motion.ang_vel.to_degrees(),
+                    motion.pos.y,
                     r.body.energy.amount,
                     r.n_held_targets,
                 )
@@ -182,11 +182,11 @@ fn holder_probe() {
     let (mut spikes, mut holder_ticks, mut changes) = (0u32, 0u32, 0u32);
     for tick in 0..ticks {
         let mut seen = Vec::new();
-        for (id, r) in world.bibites.iter() {
+        for (id, r, motion) in world.bibites.iter_with_motion() {
             let key = bibites_core::body::bibite_tag(id);
-            let speed = r.vel.length();
+            let speed = motion.vel.length();
             if let Some(&(vx, vy, held)) = last.get(&key) {
-                let dv = ((r.vel.x - vx).powi(2) + (r.vel.y - vy).powi(2)).sqrt();
+                let dv = ((motion.vel.x - vx).powi(2) + (motion.vel.y - vy).powi(2)).sqrt();
                 if r.n_held_targets != held {
                     changes += 1;
                 }
@@ -197,13 +197,13 @@ fn holder_probe() {
                         if spikes <= 4000 && tick >= 15 {
                             eprintln!(
                                 "SPIKE tick {tick} id {key:x} dv {dv:.1} speed {speed:.1} held {}->{} pos ({:.1},{:.1}) w {:.1}",
-                                held, r.n_held_targets, r.pos.x, r.pos.y, r.ang_vel
+                                held, r.n_held_targets, motion.pos.x, motion.pos.y, motion.ang_vel
                             );
                         }
                     }
                 }
             }
-            seen.push((key, (r.vel.x, r.vel.y, r.n_held_targets)));
+            seen.push((key, (motion.vel.x, motion.vel.y, r.n_held_targets)));
         }
         for (k, v) in seen {
             last.insert(k, v);
@@ -238,16 +238,16 @@ fn series_probe() {
     let mut file = std::fs::File::create(out).unwrap();
     for _ in 0..ticks {
         let mut line = String::from("[");
-        for (i, (id, r)) in world.bibites.iter().enumerate() {
+        for (i, (id, r, motion)) in world.bibites.iter_with_motion().enumerate() {
             if i > 0 {
                 line.push(',');
             }
             line += &format!(
                 "[{},{:.4},{:.4},{:.4},{}]",
                 bibites_core::body::bibite_tag(id) & 0xFFFF_FFFF,
-                r.pos.x,
-                r.pos.y,
-                r.vel.length(),
+                motion.pos.x,
+                motion.pos.y,
+                motion.vel.length(),
                 r.n_held_targets
             );
         }
@@ -275,7 +275,7 @@ fn one_holder_probe() {
     contents.seed = 1;
     let mut world = World::from_contents(contents).expect("world");
     for tick in 0..ticks {
-        for (id, r) in world.bibites.iter() {
+        for (id, r, motion) in world.bibites.iter_with_motion() {
             if bibites_core::body::bibite_tag(id) != want {
                 continue;
             }
@@ -292,25 +292,29 @@ fn one_holder_probe() {
                         world.pellets.velocity(pid).map_or(0.0, |v| v.y)
                     );
                 } else if let Some(bid) = bibites_core::body::bibite_id_from_tag(*t) {
-                    if let Some(o) = world.bibites.get(bid) {
+                    if let Some((o, o_motion)) = world.bibites.get_with_motion(bid) {
                         held += &format!(
                             " BIB[pos ({:.1},{:.1}) vel ({:.1},{:.1}) size {:.2}]",
-                            o.pos.x, o.pos.y, o.vel.x, o.vel.y, o.body.geometry.d1_size
+                            o_motion.pos.x,
+                            o_motion.pos.y,
+                            o_motion.vel.x,
+                            o_motion.vel.y,
+                            o.body.geometry.d1_size
                         );
                     }
                 }
             }
             eprintln!(
                 "H {tick} pos ({:.2},{:.2}) rot {:.2} vel ({:.2},{:.2}) w {:.2} grab {:.2} n_held {} mass {:.2}{held}",
-                r.pos.x,
-                r.pos.y,
-                r.rot,
-                r.vel.x,
-                r.vel.y,
-                r.ang_vel,
+                motion.pos.x,
+                motion.pos.y,
+                motion.rot,
+                motion.vel.x,
+                motion.vel.y,
+                motion.ang_vel,
                 r.mouth.desire_grab,
                 r.n_held_targets,
-                r.derived.mass
+                motion.mass
             );
         }
         world.tick();
@@ -338,14 +342,14 @@ fn newborn_vision_probe() {
     }
     let all: Vec<(Vec2, bool)> = world
         .bibites
-        .iter()
-        .filter(|(_, r)| !r.body.dead)
-        .map(|(_, r)| (r.pos, true))
+        .iter_with_motion()
+        .filter(|(_, r, _)| !r.body.dead)
+        .map(|(_, _, motion)| (motion.pos, true))
         .collect();
     for (label, want_new) in [("initial", false), ("newborn", true)] {
         let (mut n, mut in_view, mut sensed_of_in_view, mut sensed_closeness, mut cache_nonempty) =
             (0, 0, 0, 0, 0);
-        for (id, r) in world.bibites.iter() {
+        for (id, r, motion) in world.bibites.iter_with_motion() {
             if r.body.dead
                 || initial.contains(&id) == want_new
                 || (want_new && r.clock.time_alive < 15.0)
@@ -356,10 +360,10 @@ fn newborn_vision_probe() {
             n += 1;
             let radius = r.genome.gene(Gene::ViewRadius) * r.derived.d1_size;
             let half = r.genome.gene(Gene::ViewAngle) / 2.0;
-            let up = Vec2::Y.rotate(r.rot);
+            let up = Vec2::Y.rotate(motion.rot);
             let mut seen = false;
             for (pos, _) in &all {
-                let d = *pos - r.pos;
+                let d = *pos - motion.pos;
                 let dist = d.length();
                 if dist < 1.0 || dist > radius * 0.8 {
                     continue;
@@ -439,9 +443,9 @@ fn hash_staleness_probe() {
             let mut worst = 0.0_f32;
             let mut sum = 0.0_f32;
             let mut n = 0;
-            for (id, r) in world.bibites.iter() {
+            for (id, _, motion) in world.bibites.iter_with_motion() {
                 if let Some(p) = world.hash.pos_of(id.handle(), SpatialClass::Bibite) {
-                    let d = (p - r.pos).length();
+                    let d = (p - motion.pos).length();
                     worst = worst.max(d);
                     sum += d;
                     n += 1;

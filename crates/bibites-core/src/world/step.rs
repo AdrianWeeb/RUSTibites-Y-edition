@@ -201,7 +201,10 @@ impl World {
             ids,
             self.bibites
                 .iter()
-                .filter(|(_, record)| bibite_senses_due(record, &self.settings))
+                .filter(|(id, record)| {
+                    let throttle = self.bibites.sense_throttle(*id).expect("throttle");
+                    bibite_senses_due(record, &throttle, &self.settings)
+                })
                 .map(|(id, _)| id)
                 .collect::<Vec<_>>(),
             "the parallel prefilter for due senses differs from the plain one"
@@ -553,11 +556,11 @@ impl World {
         );
         let mut touched: Vec<BibiteId> = Vec::new();
         for id in rad {
-            let Some(record) = self.bibites.get(id) else {
+            let Some(motion) = self.bibites.motion(id) else {
                 continue;
             };
             let hits = self.hash.query_circle(
-                record.pos,
+                motion.pos,
                 crate::body::RAD_ZONE_RADIUS,
                 ClassMask::BIBITE,
                 &mut self.query_scratch,
@@ -639,8 +642,8 @@ impl World {
         self.ids_scratch.extend(self.bibites.ids());
         for index in 0..self.ids_scratch.len() {
             let id = self.ids_scratch[index];
-            let pos = match self.bibites.get(id) {
-                Some(record) => record.pos,
+            let pos = match self.bibites.motion(id) {
+                Some(motion) => motion.pos,
                 None => continue,
             };
             if pos.length() < safe_radius {
@@ -733,8 +736,10 @@ impl World {
                 // `OverlapCircleNonAlloc` finds colliders, not centres: the circle must touch the bibite's own colliders.
                 if !self
                     .bibites
-                    .get(id)
-                    .is_some_and(|record| record.touches_circle(killer.base.pos, killer.radius))
+                    .get_with_motion(id)
+                    .is_some_and(|(record, motion)| {
+                        record.touches_circle(motion, killer.base.pos, killer.radius)
+                    })
                 {
                     continue;
                 }
@@ -785,15 +790,15 @@ impl World {
         let plant_density = self.settings.materials.plant.energy_density;
         let mut sources: Vec<(BibiteId, f32, f32, Vec2)> = Vec::new();
         self.bibites
-            .filter_map_dense_into(self.executor(), &mut sources, |id, record| {
+            .filter_map_dense_into(self.executor(), &mut sources, |id, record, motion| {
                 if !record.meta.is_source || record.body.dead {
                     return None;
                 }
                 let period = 0.5 / record.genome.metabolic_rate().max(f32::EPSILON);
                 let pellet_size = record.body.geometry.base_body_area * 0.1;
                 let energy = pellet_size * plant_density;
-                let pos = record.pos
-                    - crate::math::unity::transform_up(record.rot) * (8.0 * record.derived.d1_size);
+                let pos = motion.pos
+                    - crate::math::unity::transform_up(motion.rot) * (8.0 * record.derived.d1_size);
                 Some((id, period, energy, pos))
             });
         let any = !sources.is_empty();
@@ -992,7 +997,7 @@ impl World {
         let fat_density = self.settings.materials.fat.energy_density;
         let mut members: std::collections::BTreeMap<crate::ids::SpeciesId, Members> =
             std::collections::BTreeMap::new();
-        for (_, record) in self.bibites.iter() {
+        for (_, record, motion) in self.bibites.iter_with_motion() {
             if record.body.dead {
                 continue;
             }
@@ -1006,7 +1011,7 @@ impl World {
                 + record.egg_layer.progress * record.egg_layer.egg_energy;
             members.entry(species).or_default().0.push(SpeciesMember {
                 energy: record.body.total_energy(extra),
-                pos: [record.pos.x, record.pos.y],
+                pos: [motion.pos.x, motion.pos.y],
             });
         }
         for id in self.eggs.ids() {
@@ -2511,8 +2516,8 @@ impl World {
 
     /// Moves every bibite's spatial-hash entry to where the bibite is now (its pose changes every physics step).
     pub fn refresh_bibite_hash(&mut self) {
-        // Read `(id, pos, 4.5 * d1_size)` from the compact 64-byte `BibitePose` SoA slice directly
-        // into the spatial hash (no 2.3 KB `BibiteRecord` cache misses, no scratch buffer copy).
+        // Read `(id, pos, 4.5 * d1_size)` from the motion column directly
+        // into the spatial hash (no `BibiteRecord` cache misses, no scratch buffer copy).
         let hash = &mut self.hash;
         self.bibites.for_each_hash_place(|id, pos, radius| {
             hash.update(id.handle(), SpatialClass::Bibite, pos, radius);

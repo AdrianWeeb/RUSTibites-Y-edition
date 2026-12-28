@@ -184,6 +184,7 @@ pub(super) fn sweep_broadphase(
     let boxes = &scratch.body_boxes;
     if carried {
         if order_workers > 1 {
+            scratch.work.hand_offs += 1;
             let min_len =
                 crate::sim::ParallelGates::chunk_len(boxes.len(), min_sort, order_workers, 4);
             scratch
@@ -217,6 +218,8 @@ pub(super) fn sweep_broadphase(
                 }));
         }
     } else if order_workers > 1 {
+        // (The keys, their sort and the entries.)
+        scratch.work.hand_offs += 3;
         // On the pool the order is sorted from scratch as plain integers: the box's start in total order over the body index
         // (equal starts then go by body index, as the order wants), so a comparison looks nothing up.
         let min_len = crate::sim::ParallelGates::chunk_len(boxes.len(), min_sort, order_workers, 4);
@@ -461,6 +464,26 @@ pub(super) fn grid_broadphase_from(min_grid: usize, threads: usize) -> usize {
     }
 }
 
+/// Whether the step may use the pairs kept from the last one: unless `RUSTIBITES_BROADPHASE` names the way to find them, or there are so many
+/// bodies ([`KEPT_MAX_POOLED_BODIES`]) that a pool of [`GRID_MIN_THREADS`] or more finds them sooner from nothing than one thread goes
+/// through the kept ones.
+pub(super) fn keeps_neighbours(bodies: usize, threads: usize) -> bool {
+    static KEEPS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if threads >= GRID_MIN_THREADS && bodies > KEPT_MAX_POOLED_BODIES {
+        return false;
+    }
+    *KEEPS.get_or_init(|| {
+        !matches!(
+            std::env::var("RUSTIBITES_BROADPHASE").ok().as_deref(),
+            Some("sweep" | "grid")
+        )
+    })
+}
+
+/// See [`keeps_neighbours`] (measured 2026-12-27 on 16 threads: the search is faster with the
+/// kept pairs up to about 12,000 bibites and as many pellets, and slower from 16,000).
+pub(super) const KEPT_MAX_POOLED_BODIES: usize = 16_000;
+
 /// The fewest bodies the grid is tried for.
 pub(super) const GRID_MIN_BODIES: usize = 8;
 /// In the default mode the grid is only for a tick on a pool of at least this many workers (below it the stripes have too few to run on).
@@ -549,6 +572,10 @@ pub(super) fn grid_broadphase(scratch: &mut PhysicsScratch, from: usize) -> bool
     } else {
         count.max(1)
     };
+    if workers > 1 {
+        // (The look at the boxes; the stripes' lists and the stripes count below.)
+        scratch.work.hand_offs += 1;
+    }
     let boxes = &scratch.body_boxes;
     // 1. One look at every box: they must be finite boxes, and the world must be one the sweep would not call dense (by a margin that
     // makes the order the areas are added in, which differs here, irrelevant).
@@ -661,6 +688,7 @@ pub(super) fn grid_broadphase(scratch: &mut PhysicsScratch, from: usize) -> bool
         large
     };
     let larges: Vec<Vec<u32>> = if workers > 1 {
+        scratch.work.hand_offs += 1;
         boxes
             .par_chunks(chunk_len)
             .zip(lists.par_chunks_mut(stripes))
@@ -813,6 +841,7 @@ pub(super) fn grid_broadphase(scratch: &mut PhysicsScratch, from: usize) -> bool
         }
     };
     if workers > 1 {
+        scratch.work.hand_offs += 1;
         grid.par_iter_mut()
             .enumerate()
             .for_each(|(index, stripe)| run_stripe(index, stripe));
@@ -898,9 +927,10 @@ pub(super) fn build_broadphase(scratch: &mut PhysicsScratch) {
         scratch.min_broadphase,
         scratch.threads,
     );
-    scratch
+    let pooled = scratch
         .sweep_columns
         .fill(&scratch.entries, scratch.threads, scratch.min_sort);
+    scratch.work.hand_offs += u64::from(pooled) + u64::from(threads > 1);
     let entries = &scratch.entries;
     let columns = &scratch.sweep_columns;
     let cut_len = if threads > 1 {

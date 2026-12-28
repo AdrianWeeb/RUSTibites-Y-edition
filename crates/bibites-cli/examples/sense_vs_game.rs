@@ -111,9 +111,9 @@ fn load_world(dir: &Path, k: usize) -> (World, Vec<i32>, Vec<BibiteId>) {
         "the port's bibites in the save's order"
     );
     for (i, id) in port_ids.iter().enumerate() {
-        let record = world.bibites.get(*id).expect("record");
+        let motion = world.bibites.motion(*id).expect("record");
         assert!(
-            record.pos == positions[i],
+            motion.pos == positions[i],
             "bibite {i} is not where the save has it: the id order is wrong"
         );
     }
@@ -122,7 +122,7 @@ fn load_world(dir: &Path, k: usize) -> (World, Vec<i32>, Vec<BibiteId>) {
         let degrees: BTreeMap<String, f64> = serde_json::from_str(&text).expect("rot json");
         for (i, id) in port_ids.iter().enumerate() {
             if let Some(r) = degrees.get(&body_ids[i].to_string()) {
-                world.bibites.get_mut(*id).expect("record").rot = (*r as f32) * DEG_TO_RAD;
+                world.bibites.motion_mut(*id).expect("record").rot = (*r as f32) * DEG_TO_RAD;
             }
         }
     }
@@ -135,14 +135,14 @@ fn shift_rotations(world: &mut World, ids: &[BibiteId], steps: i32) {
         return;
     }
     for id in ids {
-        let record = world.bibites.get_mut(*id).expect("record");
-        let bits = i64::from(record.rot.to_bits());
-        let moved = if record.rot >= 0.0 {
+        let motion = world.bibites.motion_mut(*id).expect("record");
+        let bits = i64::from(motion.rot.to_bits());
+        let moved = if motion.rot >= 0.0 {
             bits + i64::from(steps)
         } else {
             bits - i64::from(steps)
         };
-        record.rot = f32::from_bits(moved as u32);
+        motion.rot = f32::from_bits(moved as u32);
     }
 }
 

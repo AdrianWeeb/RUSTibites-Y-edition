@@ -992,13 +992,13 @@ pub(super) fn run_screenshot(
     // Print a few entity positions: handy for composing `--center`/`--zoom`
     // demo shots without opening the window.
     let mut previewed = 0;
-    for (_, record) in app.world.bibites.iter() {
+    for (_, record, motion) in app.world.bibites.iter_with_motion() {
         if record.is_corpse {
             continue;
         }
         eprintln!(
             "  bibite {} pos ({:.1}, {:.1}) d1 {:.2}",
-            record.id, record.pos.x, record.pos.y, record.body.geometry.d1_size,
+            record.id, motion.pos.x, motion.pos.y, record.body.geometry.d1_size,
         );
         previewed += 1;
         if previewed >= 5 {

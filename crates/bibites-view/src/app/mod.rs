@@ -766,7 +766,7 @@ impl SelectionPanel {
     /// Looks up a bibite and snapshots its vitals.
     #[must_use]
     pub fn collect(world: &World, id: BibiteId) -> Option<Self> {
-        let record = world.bibites.get(id)?;
+        let (record, motion) = world.bibites.get_with_motion(id)?;
         let species_id = record.meta.species;
         let species_name = species_name_of(world, species_id);
         let mut brain_outputs = [0.0; N_OUTPUTS];
@@ -801,7 +801,7 @@ impl SelectionPanel {
             is_corpse: record.is_corpse,
             is_mutant: record.meta.is_mutant,
             color: crate::assets::genes_to_color(record.color[0], record.color[1], record.color[2]),
-            mass: record.derived.mass,
+            mass: motion.mass,
             brain_upkeep: record.derived.brain_upkeep,
             metabolism: record.body.metabolism,
             body_area: record.body.geometry.base_body_area,
@@ -832,7 +832,7 @@ impl SelectionPanel {
             alive_children: alive_children(world, id),
             times_attacked: record.body.times_attacked,
             damage_received: record.body.total_damage_suffered,
-            biology: biology_rows(record),
+            biology: biology_rows(record, motion),
             internals: Some(crate::internals::params_of(record)),
             // With the world's clock: the picture digests by the simulated time that passed, as the game's does.
             stomach_info: Some(crate::internals::StomachInfo {
@@ -841,6 +841,7 @@ impl SelectionPanel {
             }),
             organs: Some(crate::biology_popups::organ_info_of(
                 record,
+                motion,
                 &world.settings,
             )),
             energy_flow: record.energy_flow_rate(&world.settings),
@@ -1067,7 +1068,10 @@ fn utc_iso8601() -> String {
 /// Organ and energy readout for the Biology tab. The game's `BiologyPanel`
 /// (cs:637-1078) shows ~90 live fields; these are the ones the core records
 /// carry, formatted with the game's `ScientificFormat`.
-fn biology_rows(record: &bibites_core::body::BibiteRecord) -> Vec<(&'static str, String)> {
+fn biology_rows(
+    record: &bibites_core::body::BibiteRecord,
+    motion: &bibites_core::body::BodyMotion,
+) -> Vec<(&'static str, String)> {
     use bibites_core::format::FloatValueFormat;
     let fmt = |units: &'static str| FloatValueFormat {
         units,
@@ -1102,7 +1106,7 @@ fn biology_rows(record: &bibites_core::body::BibiteRecord) -> Vec<(&'static str,
         ("d2 size", fmt("u").format(geometry.d2_size)),
         ("body length", fmt("u").format(geometry.body_length)),
         ("body area", fmt("u2").format(geometry.real_body_area)),
-        ("mass", fmt("g").format(record.derived.mass)),
+        ("mass", fmt("g").format(motion.mass)),
         (
             "stomach",
             format!(
@@ -2132,11 +2136,11 @@ pub struct App {
 fn initial_tail_states(world: &World) -> HashMap<BibiteId, TailState> {
     world
         .bibites
-        .iter()
-        .map(|(id, record)| {
-            let up = Vec2::Y.rotate(record.rot);
+        .iter_with_motion()
+        .map(|(id, record, motion)| {
+            let up = Vec2::Y.rotate(motion.rot);
             let d1 = record.body.geometry.d1_size;
-            (id, TailState::new(record.pos, up, d1))
+            (id, TailState::new(motion.pos, up, d1))
         })
         .collect()
 }
@@ -2150,12 +2154,12 @@ fn bibite_bounds(world: &World) -> Option<(Vec2, Vec2, f32)> {
     let mut max = Vec2::splat(f32::NEG_INFINITY);
     let mut longest_body = 0.0_f32;
     let mut found = false;
-    for (_, record) in world.bibites.iter() {
-        if record.is_corpse || !record.pos.is_finite() {
+    for (_, record, motion) in world.bibites.iter_with_motion() {
+        if record.is_corpse || !motion.pos.is_finite() {
             continue;
         }
-        min = min.min(record.pos);
-        max = max.max(record.pos);
+        min = min.min(motion.pos);
+        max = max.max(motion.pos);
         longest_body = longest_body.max(record.body.geometry.body_length);
         found = true;
     }
@@ -2197,9 +2201,9 @@ fn bibite_view_camera(world: &World, screen: Vec2) -> Camera {
 fn densest_bibite(world: &World) -> Vec2 {
     let positions: Vec<Vec2> = world
         .bibites
-        .iter()
-        .filter(|(_, record)| !record.is_corpse && record.pos.is_finite())
-        .map(|(_, record)| record.pos)
+        .iter_with_motion()
+        .filter(|(_, record, motion)| !record.is_corpse && motion.pos.is_finite())
+        .map(|(_, _, motion)| motion.pos)
         .collect();
     if positions.is_empty() {
         return Vec2::ZERO;

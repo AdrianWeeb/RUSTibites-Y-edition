@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use bibites_core::body::BibiteRecord;
+use bibites_core::body::{BibiteRecord, BodyMotion};
 use bibites_core::world::World;
 
 /// What one bibite looked like at the end of a tick.
@@ -34,19 +34,19 @@ struct Snap {
     outputs: [f32; 15],
 }
 
-fn snap(record: &BibiteRecord) -> Snap {
+fn snap(record: &BibiteRecord, motion: &BodyMotion) -> Snap {
     Snap {
-        pos: [record.pos.x, record.pos.y],
-        vel: [record.vel.x, record.vel.y],
-        rot: record.rot,
-        ang_vel: record.ang_vel,
+        pos: [motion.pos.x, motion.pos.y],
+        vel: [motion.vel.x, motion.vel.y],
+        rot: motion.rot,
+        ang_vel: motion.ang_vel,
         health: record.body.health.amount,
         energy: record.body.energy.amount,
         d2: record.body.geometry.d2_size,
-        mass: record.derived.mass,
-        inertia: record.derived.inertia,
-        force: [record.pending_force.x, record.pending_force.y],
-        torque: record.pending_torque,
+        mass: motion.mass,
+        inertia: motion.inertia,
+        force: [motion.pending_force.x, motion.pending_force.y],
+        torque: motion.pending_torque,
         held: record.n_held_targets,
         mouth: record.n_mouth_targets,
         dead: record.body.dead,
@@ -55,25 +55,25 @@ fn snap(record: &BibiteRecord) -> Snap {
     }
 }
 
-fn bad_fields(record: &BibiteRecord) -> Vec<&'static str> {
+fn bad_fields(record: &BibiteRecord, motion: &BodyMotion) -> Vec<&'static str> {
     let mut bad = Vec::new();
     let mut check = |name: &'static str, value: f32| {
         if !value.is_finite() {
             bad.push(name);
         }
     };
-    check("pos.x", record.pos.x);
-    check("pos.y", record.pos.y);
-    check("vel.x", record.vel.x);
-    check("vel.y", record.vel.y);
-    check("rot", record.rot);
-    check("ang_vel", record.ang_vel);
+    check("pos.x", motion.pos.x);
+    check("pos.y", motion.pos.y);
+    check("vel.x", motion.vel.x);
+    check("vel.y", motion.vel.y);
+    check("rot", motion.rot);
+    check("ang_vel", motion.ang_vel);
     check("health", record.body.health.amount);
     check("energy", record.body.energy.amount);
     check("d2_size", record.body.geometry.d2_size);
-    check("mass", record.derived.mass);
-    check("pending_force.x", record.pending_force.x);
-    check("pending_torque", record.pending_torque);
+    check("mass", motion.mass);
+    check("pending_force.x", motion.pending_force.x);
+    check("pending_torque", motion.pending_torque);
     bad
 }
 
@@ -100,16 +100,16 @@ fn main() {
     );
     let started = Instant::now();
     let mut previous: HashMap<u64, Snap> = HashMap::new();
-    for (id, record) in world.bibites.iter() {
-        previous.insert(key(id), snap(record));
+    for (id, record, motion) in world.bibites.iter_with_motion() {
+        previous.insert(key(id), snap(record, motion));
     }
     let mut already_bad = 0usize;
     for tick in 1..=ticks {
         world.tick();
         let mut found: Vec<(bibites_core::ids::BibiteId, Vec<&'static str>)> = Vec::new();
         let mut current: HashMap<u64, Snap> = HashMap::with_capacity(world.bibites.len());
-        for (id, record) in world.bibites.iter() {
-            let bad = bad_fields(record);
+        for (id, record, motion) in world.bibites.iter_with_motion() {
+            let bad = bad_fields(record, motion);
             if !bad.is_empty()
                 && !previous
                     .get(&key(id))
@@ -117,7 +117,7 @@ fn main() {
             {
                 found.push((id, bad));
             }
-            current.insert(key(id), snap(record));
+            current.insert(key(id), snap(record, motion));
         }
         let mut egg_bad = 0usize;
         for id in world.eggs.ids() {
@@ -153,8 +153,8 @@ fn main() {
                     Some(before) => println!("  the tick before: {before:#?}"),
                     None => println!("  (born this tick: it was not in the previous tick)"),
                 }
-                if let Some(record) = world.bibites.get(*id) {
-                    println!("  now: {:#?}", snap(record));
+                if let Some((record, motion)) = world.bibites.get_with_motion(*id) {
+                    println!("  now: {:#?}", snap(record, motion));
                     println!(
                         "  genes: size_ratio {} growth_scale {} ; brain nodes {} ; egg layer: progress {} capacity {} ; corpse {}",
                         record.growth_genes.size_ratio,

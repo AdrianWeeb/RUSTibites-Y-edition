@@ -1699,7 +1699,7 @@ mod feeding_diagnostic {
     }
 
     fn snapshot(world: &mut World, id: BibiteId, pellet: PelletId) -> String {
-        let Some(record) = world.bibites.get(id) else {
+        let Some((record, motion)) = world.bibites.get_with_motion(id) else {
             return "MISSING BIBITE".to_string();
         };
         let mut inputs = BrainInputs::new();
@@ -1723,9 +1723,9 @@ mod feeding_diagnostic {
             "pos=({:.3},{:.3}) rot={:.3} ready={} born={} energy={:.2} space={:.4} mouth_open={:.4} can_swallow={} pellet={:.3} \
              plant_in=closeness {:.4} angle {:.4} n {:.4} held_in={} n_in_mouth={} bite={:.3} \
              desire_eat={:.3} desire_grab={:.3} contacts={} held={} outputs[{}]",
-            record.pos.x,
-            record.pos.y,
-            record.rot,
+            motion.pos.x,
+            motion.pos.y,
+            motion.rot,
             record.is_ready,
             record.born,
             record.body.energy.amount,

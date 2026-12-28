@@ -2,6 +2,22 @@
 
 Una sección por hito, con sus specs y hashes. Método: `AGENTS.md`.
 
+## SPEC-077 SingleOwnerRegionalPhysics (closed, 2026-12-28)
+
+User request: change how data is handled to get maximum speed, physics first. Same results bit for bit and same saves. Details in `docs/specs/SPEC-077-SingleOwnerRegionalPhysics.md`.
+- Safety net: fingerprints and save digests of nine synthetic worlds, and counters of the physics' work (`9b6e9f1`).
+- The motion of a bibite lives in one column only (`fc7c184`), a body that touches nothing is not made (`2455c63`), and the candidate pairs of a step come from those of the last one (`3ca9ee5`).
+- On the pool, whole groups of touching bodies are shared out in regions, in one hand-off (`bf30af5`).
+- Whole tick against the engine before the spec, automatic threads: the user's 1,056-bibite save -15 %, `rich` 2,000 -17 %, 20,000 bibites -5 %, `seasons` -5 %, dense cluster unchanged. One machine only.
+- Close: `scripts\check.ps1` exit 0. A save of the final build was not opened in the original game.
+
+## SPEC-078 EggRigidBodyInSaves (closed, 2026-12-27)
+
+Save parity gap found by the safety net of `SPEC-077`: an egg that was moving stopped when the world was saved and loaded. Details in `docs/specs/SPEC-078-EggRigidBodyInSaves.md`.
+- Saves and single-egg exports write an egg's `rb2d` (position, velocity, rotation) and loading reads its velocity, as the original game does (`b5dee04`). Saves without it load as before, with the egg at rest.
+- The digests of `physics_saves.rs` are now two per world: the earlier numbers, unedited, leave the eggs' `rb2d` out (`fa2fca1`), and the new ones cover the whole save. Only the world `eggs` has a different one.
+- Close: `scripts\check.ps1` exit 0. Not checked against a save of the original game.
+
 ## SPEC-061 SimulationPagePerformanceOptions (closed, 2026-12-26)
 
 Performance options for the Simulation page, closed by the user after the measurement stage. No option was programmed and the program is unchanged. Details in `docs/specs/SPEC-061-SimulationPagePerformanceOptions.md`.

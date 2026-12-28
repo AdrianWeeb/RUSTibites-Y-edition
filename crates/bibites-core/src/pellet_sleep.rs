@@ -35,7 +35,7 @@
 //! tick is below the rounding of the position). Such a pellet is not at rest, but nothing touches it: the step moves it in closed form
 //! (`physics::integrate_free`), with no pair. So it sleeps too, as a *coaster*: it is in the grid like a sleeper (its box does not move),
 //! a body whose box overlaps it promotes it into the step like a sleeper, and every tick it is not promoted the bridge gives it the very
-//! motion the step would have given it (`physics::coast_free`: the same mirror, closed form and write-back), without the build, the
+//! motion the step would have given it (`PelletRows::free_step`: the same mirror, closed form and write-back), without the build, the
 //! boxes, the order, the sweep and the pairs of the step. Its result is the step's bit for bit. A coaster never overlaps another sleeper
 //! (it would have had a pair with it), in either mode: it only falls asleep where no sleeper's box overlaps its own, and no pellet falls
 //! asleep over it. When its velocity stops changing it is a plain sleeper. Its position and rotation cannot start changing again while the
@@ -133,6 +133,8 @@ pub(crate) struct PelletSleep {
     awake: Vec<u32>,
     awake_listed: Vec<bool>,
     dirty: Vec<u32>,
+    /// The boxes of the pellets that fell asleep since the bridge last asked (see [`Self::fresh`]).
+    fresh: Vec<Aabb>,
     promoted_mark: Vec<bool>,
     promoted: Vec<u32>,
     /// By pellet slot: whether the sleeper coasts (see the module docs), and the tick it last fell asleep or stayed asleep in a step
@@ -337,9 +339,23 @@ impl PelletSleep {
         }
     }
 
+    /// The slots the store was told about since the tick before (valid after [`Self::begin_tick`]).
+    pub(crate) fn written_slots(&self) -> &[u32] {
+        &self.dirty
+    }
+
     /// The live pellets that are not asleep (valid after [`Self::begin_tick`]).
     pub(crate) fn awake_slots(&self) -> &[u32] {
         &self.awake
+    }
+
+    /// The boxes of the pellets that fell asleep since [`Self::forget_fresh`].
+    pub(crate) fn fresh(&self) -> &[Aabb] {
+        &self.fresh
+    }
+
+    pub(crate) fn forget_fresh(&mut self) {
+        self.fresh.clear();
     }
 
     fn is_occupied(&self, cell: usize) -> bool {
@@ -552,6 +568,7 @@ impl PelletSleep {
             x1,
             y1,
         });
+        self.fresh.push(aabb);
         self.degree[slot] = overlapped_count as u8;
         for &other in &overlapped[..overlapped_count] {
             self.degree[other as usize] += 1;

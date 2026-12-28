@@ -381,12 +381,16 @@ fn lone_idle_bibite_world() -> World {
 
 /// Energy, position and velocity of the lone bibite, as bits.
 fn idle_bibite_state(world: &World) -> [u32; 4] {
-    let (_, record) = world.bibites.iter().next().expect("the bibite lives");
+    let (_, record, motion) = world
+        .bibites
+        .iter_with_motion()
+        .next()
+        .expect("the bibite lives");
     [
         record.body.energy.energy().to_bits(),
-        record.pos.x.to_bits(),
-        record.pos.y.to_bits(),
-        record.vel.y.to_bits(),
+        motion.pos.x.to_bits(),
+        motion.pos.y.to_bits(),
+        motion.vel.y.to_bits(),
     ]
 }
 

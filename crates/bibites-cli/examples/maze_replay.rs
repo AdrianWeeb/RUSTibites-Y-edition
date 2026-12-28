@@ -72,20 +72,20 @@ fn main() {
             for step in 1..=ticks {
                 world.tick();
                 println!("---- +{step} ticks:");
-                for (id, record) in world.bibites.iter() {
-                    let d = (record.pos - centre).length();
-                    let speed = record.vel.length();
-                    let spin = record.ang_vel.abs();
+                for (id, record, motion) in world.bibites.iter_with_motion() {
+                    let d = (motion.pos - centre).length();
+                    let speed = motion.vel.length();
+                    let spin = motion.ang_vel.abs();
                     if d < 60.0 || speed > 200.0 || spin > 50.0 {
                         println!(
                             "   bibite {:#x} at ({:.1}, {:.1}) vel ({:.1}, {:.1}) speed {:.1} spin {:.2} health {:.1} held {} mouth {} contacts {}",
                             bkey(id),
-                            record.pos.x,
-                            record.pos.y,
-                            record.vel.x,
-                            record.vel.y,
+                            motion.pos.x,
+                            motion.pos.y,
+                            motion.vel.x,
+                            motion.vel.y,
                             speed,
-                            record.ang_vel,
+                            motion.ang_vel,
                             record.body.health.amount,
                             record.n_held_targets,
                             record.n_mouth_targets,

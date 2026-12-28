@@ -163,10 +163,10 @@ fn sprite_mode_composes_layers_and_renders_headlessly() {
     let centre = app
         .world
         .bibites
-        .iter()
+        .iter_with_motion()
         .next()
         .expect("spawned bibite")
-        .1
+        .2
         .pos;
     app.camera = Camera::new(centre, 2.0, Vec2::new(640.0, 480.0));
     app.rebuild_scene();
@@ -260,10 +260,15 @@ fn sprite_count(scene: &Scene) -> usize {
 fn a_bibite_a_few_pixels_long_is_drawn_as_its_body_alone_and_a_tiny_one_as_a_dot() {
     let assets = build_fixture();
     let loaded = LoadedWorld::load(None, 4_242, 1, 1).expect("starter world");
-    let (id, record) = loaded.world.bibites.iter().next().expect("one bibite");
+    let (id, record, motion) = loaded
+        .world
+        .bibites
+        .iter_with_motion()
+        .next()
+        .expect("one bibite");
     let (centre, length) = (
-        record.pos,
-        crate::render::body_length(record).expect("a body"),
+        motion.pos,
+        crate::render::body_length(record, motion).expect("a body"),
     );
     let expected_colour = {
         let tint = crate::sprites::skin_tint(record);
@@ -426,7 +431,7 @@ fn tool_placement_spawns_pellets_and_kills_with_killer() {
     );
 
     let target = app.world.live_bibite_ids()[0];
-    let pos = app.world.bibites.get(target).expect("target").pos;
+    let pos = app.world.bibites.motion(target).expect("target").pos;
     let tools_before = app.world.tools.len();
     app.tool = crate::ui::ToolKind::Killer;
     app.apply_tool(pos);
@@ -597,7 +602,7 @@ fn a_click_on_a_tower_selects_it_and_a_bibite_in_reach_takes_over() {
     // AroundCursor` replaces the tower as the target.
     let mut app = App::new(synthetic(83, 4), Vec2::new(1280.0, 800.0), None);
     let bibite = app.world.live_bibite_ids()[0];
-    let near = app.world.bibites.get(bibite).unwrap().pos;
+    let near = app.world.bibites.motion(bibite).unwrap().pos;
     app.camera.center = near;
     let tower_at = near + Vec2::new(12.0, 0.0);
     app.world.place_rad_tower_at(tower_at, None);
@@ -1154,7 +1159,7 @@ fn a_quick_click_on_a_bibite_selects_it_and_a_long_press_never_pans() {
     let id = app.world.live_bibite_ids()[0];
     let at = app
         .camera
-        .world_to_screen(app.world.bibites.get(id).unwrap().pos);
+        .world_to_screen(app.world.bibites.motion(id).unwrap().pos);
     app.handle_input(&press(at, true, true, false, 0.016));
     app.handle_input(&press(at, false, false, true, 0.016));
     assert_eq!(app.selected, Some(id), "a click on a bibite selects it");
@@ -1585,8 +1590,8 @@ fn the_flow_details_pop_up_lists_the_ten_rates_the_panel_feeds_its_sliders() {
         record.fat.last_energy_sustain_rate = 0.25;
         record.pheromone.cost = 0.02;
     }
-    let record = app.world.bibites.get(id).expect("the bibite");
-    let info = crate::biology_popups::organ_info_of(record, &app.world.settings);
+    let (record, motion) = app.world.bibites.get_with_motion(id).expect("the bibite");
+    let info = crate::biology_popups::organ_info_of(record, motion, &app.world.settings);
     let efficiency = record.body.params.metabolic_efficiency;
     // Movement, metabolism, pheromones, fat conversion and fat sustainment, as the panel writes them.
     assert!((info.energy_flows[1] + 2.5 / efficiency).abs() < 1e-5);
@@ -1607,8 +1612,8 @@ fn the_flow_details_pop_up_lists_the_ten_rates_the_panel_feeds_its_sliders() {
         let record = app.world.bibites.get_mut(id).expect("the bibite");
         record.body.dead = true;
     }
-    let record = app.world.bibites.get(id).expect("the bibite");
-    let corpse = crate::biology_popups::organ_info_of(record, &app.world.settings);
+    let (record, motion) = app.world.bibites.get_with_motion(id).expect("the bibite");
+    let corpse = crate::biology_popups::organ_info_of(record, motion, &app.world.settings);
     for (index, rate) in corpse.energy_flows.iter().enumerate() {
         assert!(
             index == 3 || index == 9 || *rate == 0.0,
@@ -1649,10 +1654,14 @@ fn a_body_that_bursts_into_meat_sprays_blood_five_times_and_it_is_gone_after_hal
         .map(|(id, _)| id)
         .expect("a bibite");
     let (pos, count) = {
-        let record = app.world.bibites.get_mut(id).expect("the bibite");
+        let (record, motion) = app
+            .world
+            .bibites
+            .get_with_motion_mut(id)
+            .expect("the bibite");
         record.body.dead = true;
         (
-            record.pos,
+            motion.pos,
             (record.body.geometry.base_body_area as i32) / 20,
         )
     };
@@ -2266,33 +2275,33 @@ fn a_held_bibite_follows_the_cursor_but_the_selected_one_does_not() {
     let id = app.world.live_bibite_ids()[0];
     let at = app
         .camera
-        .world_to_screen(app.world.bibites.get(id).unwrap().pos);
+        .world_to_screen(app.world.bibites.motion(id).unwrap().pos);
     let away = at + Vec2::new(120.0, 0.0);
     // A quick press is a click, not a drag: the bibite is only selected.
     app.handle_input(&press(at, true, true, false, 0.016));
-    assert_eq!(app.world.bibites.get(id).unwrap().vel, Vec2::ZERO);
+    assert_eq!(app.world.bibites.motion(id).unwrap().vel, Vec2::ZERO);
     app.handle_input(&press(at, false, false, true, 0.016));
     assert_eq!(app.selected, Some(id));
     // The selected one never follows the cursor, however long it is held.
     app.handle_input(&press(at, true, true, false, 0.016));
     app.handle_input(&press(away, false, true, false, 0.3));
-    assert_eq!(app.world.bibites.get(id).unwrap().vel, Vec2::ZERO);
+    assert_eq!(app.world.bibites.motion(id).unwrap().vel, Vec2::ZERO);
     app.handle_input(&press(away, false, false, true, 0.016));
 
     // Another bibite, held past the click time, heads for the cursor at 10 x offset / timeScale.
     app.clear_target();
     let other = app.world.live_bibite_ids()[1];
-    let pos = app.world.bibites.get(other).unwrap().pos;
+    let pos = app.world.bibites.motion(other).unwrap().pos;
     let start = app.camera.world_to_screen(pos);
     let target_screen = start + Vec2::new(0.0, -90.0);
     app.handle_input(&press(start, true, true, false, 0.016));
     app.handle_input(&press(target_screen, false, true, false, 0.3));
-    let record = app.world.bibites.get(other).unwrap();
-    let wanted = (app.camera.screen_to_world(target_screen) - record.pos) * (10.0 / 2.0);
+    let motion = app.world.bibites.motion(other).unwrap();
+    let wanted = (app.camera.screen_to_world(target_screen) - motion.pos) * (10.0 / 2.0);
     assert!(
-        (record.vel - wanted).length() < 1e-3,
+        (motion.vel - wanted).length() < 1e-3,
         "{:?} vs {wanted:?}",
-        record.vel
+        motion.vel
     );
     app.handle_input(&press(target_screen, false, false, true, 0.016));
     assert!(app.selected.is_none(), "a held press never selects");
@@ -2302,11 +2311,11 @@ fn a_held_bibite_follows_the_cursor_but_the_selected_one_does_not() {
     let third = app.world.live_bibite_ids()[2];
     let start = app
         .camera
-        .world_to_screen(app.world.bibites.get(third).unwrap().pos);
+        .world_to_screen(app.world.bibites.motion(third).unwrap().pos);
     let there = start + Vec2::new(60.0, 40.0);
     app.handle_input(&press(start, true, true, false, 0.016));
     app.handle_input(&press(there, false, true, false, 0.3));
-    let moved = app.world.bibites.get(third).unwrap().pos;
+    let moved = app.world.bibites.motion(third).unwrap().pos;
     assert!((moved - app.camera.screen_to_world(there)).length() < 1e-3);
     app.handle_input(&press(there, false, false, true, 0.016));
 }
@@ -2419,10 +2428,10 @@ fn clicking_empty_space_keeps_the_current_target() {
     let bibites: Vec<(Vec2, f32)> = app
         .world
         .bibites
-        .iter()
-        .map(|(_, record)| {
+        .iter_with_motion()
+        .map(|(_, record, motion)| {
             (
-                app.camera.world_to_screen(record.pos),
+                app.camera.world_to_screen(motion.pos),
                 record.body.geometry.effective_radius * app.camera.zoom,
             )
         })
@@ -2638,8 +2647,8 @@ fn show_targets_labels_what_the_selected_living_bibite_sees_only_while_enabled()
     let id = app.selected.expect("selected");
     // A plant straight ahead of the bibite, then one sensing pass so the field of view has seen it.
     let (pos, rot) = {
-        let record = app.world.bibites.get(id).expect("record");
-        (record.pos, record.rot)
+        let motion = app.world.bibites.motion(id).expect("record");
+        (motion.pos, motion.rot)
     };
     let up = bibites_core::math::unity::transform_up(rot);
     app.world
@@ -2649,10 +2658,10 @@ fn show_targets_labels_what_the_selected_living_bibite_sees_only_while_enabled()
     app.world.sync_pellet_hash();
     {
         let settings = app.world.settings.clone();
-        let record = app.world.bibites.get_mut(id).expect("record");
-        record.throttle.brain_counter = settings.brain_tps - 1;
-        record.throttle.lookup_counter = settings.vision_lookup_updates - 1;
-        record.throttle.sense_counter = settings.vision_sense_updates - 1;
+        let throttle = app.world.bibites.sense_throttle_mut(id).expect("throttle");
+        throttle.brain_counter = settings.brain_tps - 1;
+        throttle.lookup_counter = settings.vision_lookup_updates - 1;
+        throttle.sense_counter = settings.vision_sense_updates - 1;
     }
     app.world.step_sensing();
     app.camera.zoom = 10.0;
@@ -3416,7 +3425,7 @@ fn clicking_the_world_confirms_the_tag_field_for_the_old_target() {
         .expect("another bibite");
     let at = app
         .camera
-        .world_to_screen(app.world.bibites.get(other).unwrap().pos);
+        .world_to_screen(app.world.bibites.motion(other).unwrap().pos);
     app.handle_input(&press(at, true, true, false, 0.016));
     app.handle_input(&press(at, false, false, true, 0.016));
     assert!(app.tag_edit.is_none());
@@ -3690,10 +3699,10 @@ fn a_press_places_a_bibite_with_the_panels_choices_and_nothing_is_selected() {
     let placed = app
         .world
         .bibites
-        .iter()
-        .map(|(_, record)| record)
-        .find(|record| record.pos.distance(at) < 1.0)
-        .expect("the placed bibite");
+        .iter_with_motion()
+        .find(|(_, _, motion)| motion.pos.distance(at) < 1.0)
+        .expect("the placed bibite")
+        .1;
     assert_eq!(placed.meta.species_tag.as_deref(), Some("wolf"));
     // It goes on: every press places another one.
     click_world(&mut app, Vec2::new(-300.0, 100.0));
@@ -3705,7 +3714,7 @@ fn a_press_places_a_bibite_with_the_panels_choices_and_nothing_is_selected() {
     assert_eq!(app.world.eggs.len(), eggs + 1);
     // Nothing gets selected while placing, neither by a click on a bibite nor by a hotkey.
     let living = app.world.live_bibite_ids()[0];
-    let pos = app.world.bibites.get(living).unwrap().pos;
+    let pos = app.world.bibites.motion(living).unwrap().pos;
     click_world(&mut app, pos);
     assert!(app.selected.is_none());
     app.handle_input(&FrameInput {
@@ -3728,7 +3737,7 @@ fn escape_ends_placement_and_selection_works_again() {
     assert!(app.placer.is_none());
     assert!(!app.panels.is_open(crate::ui::PanelKind::Escape));
     let id = app.world.live_bibite_ids()[0];
-    let pos = app.world.bibites.get(id).unwrap().pos;
+    let pos = app.world.bibites.motion(id).unwrap().pos;
     click_world(&mut app, pos);
     assert_eq!(app.selected, Some(id));
     // The close button does the same.
@@ -5369,11 +5378,11 @@ fn the_camera_locked_on_a_bibite_ends_every_frame_where_the_bibite_is_after_the_
     app.paused = false;
     app.speed = 1.0;
     // A bibite on the move: one tick of it is a step the picture can show.
-    app.world.bibites.get_mut(id).expect("the bibite").vel = Vec2::new(30.0, 0.0);
+    app.world.bibites.motion_mut(id).expect("the bibite").vel = Vec2::new(30.0, 0.0);
     let fixed = app.world.settings.fixed_dt();
     let mut moved = 0;
     for _ in 0..12 {
-        let before = app.world.bibites.get(id).expect("alive").pos;
+        let before = app.world.bibites.motion(id).expect("alive").pos;
         let ticks = app.sim_ticks;
         app.advance(fixed);
         assert_eq!(
@@ -5381,7 +5390,7 @@ fn the_camera_locked_on_a_bibite_ends_every_frame_where_the_bibite_is_after_the_
             ticks + 1,
             "a frame as long as a tick runs one tick",
         );
-        let after = app.world.bibites.get(id).expect("alive").pos;
+        let after = app.world.bibites.motion(id).expect("alive").pos;
         moved += usize::from(after != before);
         assert_eq!(
             app.camera.center, after,
@@ -5395,12 +5404,12 @@ fn the_camera_locked_on_a_bibite_ends_every_frame_where_the_bibite_is_after_the_
     // Frames that run no tick (a display faster than the ticks) keep the bibite in the middle as well.
     for _ in 0..4 {
         app.advance(fixed / 4.0);
-        let now = app.world.bibites.get(id).expect("alive").pos;
+        let now = app.world.bibites.motion(id).expect("alive").pos;
         assert_eq!(app.camera.center, now);
     }
     // And while paused: a bibite that is moved (held by the pointer, put somewhere by a tool) carries the camera.
     app.paused = true;
-    app.world.bibites.get_mut(id).expect("alive").pos = Vec2::new(123.0, -45.0);
+    app.world.bibites.motion_mut(id).expect("alive").pos = Vec2::new(123.0, -45.0);
     app.advance(fixed);
     assert_eq!(app.camera.center, Vec2::new(123.0, -45.0));
 }

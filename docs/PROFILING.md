@@ -342,6 +342,12 @@ task's scope is only `tools/profiling/` + this document.
 
 ## Current hotspots (as of the last audit)
 
+- **Single owner and regions (SPEC-077, 2026-12-28, ms/tick of the whole tick, before -> after, 5 interleaved rounds):** the user's
+  1,056-bibite save 4.30 -> 3.65 (automatic) and 4.76 -> 4.19 (1 thread); `rich` 2000 + 10000 5.81 -> 4.82 and 6.87 -> 5.97; 20,000 +
+  20,000 10.73 -> 10.20 and 28.66 -> 23.69; `seasons` about -5 %; the cluster world does not change. `state_fingerprint` unchanged.
+  Two things to know when reading a phase table since then: in a step solved by regions the poses, contacts and solver are timed
+  together as `physics/solve` (so `narrowphase` and `poses` read near zero there: compare their sum), and
+  `RUSTIBITES_GATES=scaled,region_pairs=max` switches the regions off, `RUSTIBITES_BROADPHASE=sweep` or `=grid` the kept neighbours.
 - **Per-stage pool gates (SPEC-050, `bench` `rich` 2000 + 10000 / 5000 + 10000, ticks/s, `fixed` vs a stage's gate at
   `max`, i.e. inline):** `sensing` 116.9 -> 95.1 / 135.9 -> 107.8, `bodies` -> 99.6 / 106.4, `sweep` -> 108.9 / 102.3: the pool pays
   there. Inline `brains`, `sorts`, `scans`, `due_brains` and `island_bodies` together: +4 % (6 threads, both worlds), +1.5 % / 0 %

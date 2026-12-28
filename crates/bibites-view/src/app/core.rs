@@ -889,8 +889,8 @@ impl App {
         let paused = self.paused;
         let speed = self.engine_speed().max(MIN_SPEED);
         let (pos, rot) = match grab {
-            Grab::Bibite(id) => match self.world.bibites.get(id) {
-                Some(record) => (record.pos, Some(record.rot)),
+            Grab::Bibite(id) => match self.world.bibites.motion(id) {
+                Some(motion) => (motion.pos, Some(motion.rot)),
                 None => return,
             },
             Grab::Egg(id) => match self.world.eggs.get(id) {
@@ -936,8 +936,8 @@ impl App {
                 let new_rot = (-new_up.x).atan2(new_up.y);
                 match grab {
                     Grab::Bibite(id) => {
-                        if let Some(record) = self.world.bibites.get_mut(id) {
-                            record.rot = new_rot;
+                        if let Some(motion) = self.world.bibites.motion_mut(id) {
+                            motion.rot = new_rot;
                         }
                     }
                     Grab::Egg(id) => {
@@ -967,10 +967,10 @@ impl App {
         };
         match grab {
             Grab::Bibite(id) => {
-                if let Some(record) = self.world.bibites.get_mut(id) {
-                    record.vel = velocity;
+                if let Some(motion) = self.world.bibites.motion_mut(id) {
+                    motion.vel = velocity;
                     if paused {
-                        record.pos = mouse;
+                        motion.pos = mouse;
                     }
                 }
             }

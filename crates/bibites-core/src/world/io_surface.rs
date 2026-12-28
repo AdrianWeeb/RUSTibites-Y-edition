@@ -270,8 +270,8 @@ impl WorldContents {
             slots.push(None);
             save.genome.cap();
             let id = bodies.spawn_loaded(save)?;
-            if let Some(corpse) = bodies.get(id) {
-                crate::body::leave_remains(corpse, &mut remains, &self.settings);
+            if let Some((corpse, motion)) = bodies.get_with_motion(id) {
+                crate::body::leave_remains(corpse, motion, &mut remains, &self.settings);
             }
             bodies.remove(id);
         }
@@ -820,16 +820,13 @@ pub(crate) type SensingOutcome = (
 #[cfg(test)]
 pub(super) fn bibite_senses_due(
     record: &crate::body::BibiteRecord,
+    throttle: &crate::body::SenseThrottle,
     settings: &SimSettings,
 ) -> bool {
     if record.body.dead || !record.is_ready {
         return false;
     }
-    senses_due_from(
-        &record.throttle,
-        record.brain.needs_pheromone_sensing(),
-        settings,
-    )
+    senses_due_from(throttle, record.brain.needs_pheromone_sensing(), settings)
 }
 
 /// The cadence part of [`bibite_senses_due`] for a bibite that is alive and ready: its throttle counters and whether its brain

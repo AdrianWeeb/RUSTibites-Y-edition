@@ -592,6 +592,255 @@ mod tests {
         );
     }
 
+    /// SPEC-077 D6: the box made of a body's parts, and the solver's copy made of what drives it, are those of the body, bit for bit.
+    #[test]
+    fn a_body_that_is_not_made_has_the_box_and_the_solver_copy_of_the_body() {
+        let mut rng = Rng::from_seed(770);
+        let mut turned = 0;
+        for case in 0..20_000u64 {
+            let mut body = PhysicsBody::new_dynamic(
+                case + 1,
+                LAYER_BIBITE,
+                rng.f32_range(0.001, 90.0),
+                rng.f32_range(0.001, 900.0),
+            );
+            let count = 1 + (rng.f32() * MAX_COLLIDERS as f32) as usize % MAX_COLLIDERS;
+            for _ in 0..count {
+                let (a, b) = (rng.f32_range(0.01, 9.0), rng.f32_range(0.01, 9.0));
+                let shape = match (rng.f32() * 3.0) as u32 {
+                    0 => Shape::circle(a),
+                    1 => Shape::Capsule {
+                        half_height: a,
+                        radius: b,
+                    },
+                    _ => Shape::Box {
+                        half_extents: Vec2::new(a, b),
+                    },
+                };
+                let mut collider = Collider::solid(shape).with_offset(Vec2::new(
+                    rng.f32_range(-4.0, 4.0),
+                    rng.f32_range(-4.0, 4.0),
+                ));
+                if rng.f32() < 0.4 {
+                    collider.rotation = prefab::PART_ROTATION;
+                    turned += 1;
+                }
+                let _ = body.add_collider(collider);
+            }
+            body.pos = Vec2::new(
+                rng.f32_range(-3000.0, 3000.0),
+                rng.f32_range(-3000.0, 3000.0),
+            );
+            body.rot = rng.f32_range(-60.0, 60.0);
+            let speed = if case % 3 == 0 { 200.0 } else { 5.0 };
+            body.vel = Vec2::new(rng.f32_range(-speed, speed), rng.f32_range(-speed, speed));
+            body.ang_vel = rng.f32_range(-9.0, 9.0);
+            body.force = Vec2::new(rng.f32_range(-50.0, 50.0), rng.f32_range(-50.0, 50.0));
+            body.torque = rng.f32_range(-50.0, 50.0);
+            body.linear_damping = rng.f32();
+            body.angular_damping = rng.f32();
+            body.box_margin = if case % 2 == 0 { rng.f32() } else { 0.0 };
+
+            let parts = BodyParts::of(&body, 7);
+            assert!(parts.known() && parts.generation == 7, "case {case}");
+            let turn = body.rot.sin_cos();
+            let boxed = BodyBox::of_parts(
+                &parts,
+                (body.tag, body.layer),
+                (body.pos, body.vel),
+                turn,
+                body.box_margin,
+            );
+            assert_eq!(
+                format!("{boxed:?}"),
+                format!("{:?}", BodyBox::of(&body)),
+                "case {case}: {body:?}"
+            );
+            let drive = Drive {
+                pos: body.pos,
+                rot: body.rot,
+                vel: body.vel,
+                ang_vel: body.ang_vel,
+                inv_mass: inverse(body.mass),
+                inv_inertia: inverse(body.inertia),
+                linear_damping: body.linear_damping,
+                angular_damping: body.angular_damping,
+                force: body.force,
+                torque: body.torque,
+            };
+            let mut solved = SolverBody::default();
+            mirror_body(&body, &mut solved);
+            assert_eq!(
+                format!("{:?}", SolverBody::from_drive(&drive, parts.com, turn)),
+                format!("{solved:?}"),
+                "case {case}"
+            );
+        }
+        assert!(turned > 1_000);
+
+        // A collider turned by any other angle does not fit in the parts: the body is made.
+        let mut body = PhysicsBody::new_dynamic(1, LAYER_BIBITE, 1.0, 1.0);
+        let mut collider = Collider::solid(Shape::circle(1.0));
+        collider.rotation = 0.3;
+        let _ = body.add_collider(collider);
+        assert!(!BodyParts::of(&body, 1).known());
+    }
+
+    /// SPEC-077 T3: the kept neighbours give the candidate pairs of a full search, step after step, while bodies drift, jump, grow, turn up,
+    /// leave, come back, change places in the step, sit out (an invalid box), turn into giants and gather in a pile.
+    #[test]
+    fn the_kept_neighbours_are_those_of_a_full_search() {
+        use super::super::neighbours::{Neighbours, all_pairs};
+        struct Thing {
+            pos: Vec2,
+            vel: Vec2,
+            size: f32,
+            tag: u64,
+            layer: u8,
+            out: bool,
+        }
+        let mut rng = Rng::from_seed(778);
+        let mut tag = 0u64;
+        let mut thing = |rng: &mut Rng| {
+            tag += 1;
+            Thing {
+                pos: Vec2::new(rng.f32_range(-900.0, 900.0), rng.f32_range(-900.0, 900.0)),
+                vel: Vec2::new(rng.f32_range(-3.0, 3.0), rng.f32_range(-3.0, 3.0)),
+                size: rng.f32_range(0.5, 12.0),
+                tag,
+                layer: if tag % 3 == 0 {
+                    LAYER_PELLETS
+                } else {
+                    LAYER_BIBITE
+                },
+                out: false,
+            }
+        };
+        let mut things: Vec<Thing> = (0..700).map(|_| thing(&mut rng)).collect();
+        let mut kept = Neighbours::default();
+        let (mut answered, mut found, mut lists, mut bodies) = (0, 0, 0, 0);
+        for step in 0..900 {
+            for thing in &mut things {
+                if thing.tag % 4 != 0 {
+                    thing.pos += thing.vel;
+                }
+                if rng.f32() < 0.002 {
+                    // A jump, sometimes far out of the world.
+                    let far = if rng.f32() < 0.2 { 1e6 } else { 900.0 };
+                    thing.pos = Vec2::new(rng.f32_range(-far, far), rng.f32_range(-far, far));
+                }
+                if rng.f32() < 0.003 {
+                    thing.size = rng.f32_range(0.5, 25.0);
+                }
+                if rng.f32() < 0.0003 {
+                    thing.size = 400.0;
+                }
+                if rng.f32() < 0.01 {
+                    thing.out = !thing.out;
+                }
+                if rng.f32() < 0.02 {
+                    thing.vel *= -1.0;
+                }
+            }
+            for _ in 0..3 {
+                let at = (rng.f32() * things.len() as f32) as usize % things.len();
+                if rng.f32() < 0.5 {
+                    things.remove(at);
+                } else {
+                    things.insert(at, thing(&mut rng));
+                }
+                let (a, b) = (at % things.len(), step % things.len());
+                things.swap(a, b);
+            }
+            if step == 500 {
+                // Everybody at once somewhere else.
+                for thing in &mut things {
+                    thing.pos *= 0.5;
+                }
+            }
+            let boxes: Vec<BodyBox> = things
+                .iter()
+                .map(|thing| {
+                    if thing.out {
+                        return BodyBox::INVALID;
+                    }
+                    let half = Vec2::splat(thing.size);
+                    let aabb = Aabb {
+                        min: thing.pos - half,
+                        max: thing.pos + half,
+                    };
+                    BodyBox::new(aabb, thing.tag, thing.layer)
+                })
+                .collect();
+            let mut pairs = Vec::new();
+            let mut work = PhysicsWork::default();
+            if !kept.find(&boxes, &mut pairs, &mut work) {
+                assert!(pairs.is_empty());
+                continue;
+            }
+            answered += 1;
+            found += pairs.len();
+            lists += work.neighbour_lists;
+            bodies += boxes.len() as u64;
+            let key = |pair: &BodyPair| (pair.tag_a, pair.tag_b, pair.body_a, pair.body_b);
+            pairs.sort_unstable_by_key(key);
+            assert!(
+                pairs.iter().map(key).eq(all_pairs(&boxes).iter().map(key)),
+                "step {step}: the pairs differ"
+            );
+        }
+        assert!(answered > 700, "only {answered} steps were answered");
+        assert!(found > 100_000, "{found} pairs");
+        assert!(lists * 4 < bodies, "{lists} searches for {bodies} bodies");
+    }
+
+    /// The sweep answers for what the kept neighbours decline: few bodies, a dense world, a box that is not finite, two bodies of one tag.
+    /// A world where nothing moves asks for no list after its first step (T7).
+    #[test]
+    fn the_kept_neighbours_decline_what_only_the_sweep_answers() {
+        use super::super::neighbours::Neighbours;
+        let row = |count: usize, apart: f32| -> Vec<BodyBox> {
+            (0..count)
+                .map(|index| {
+                    let x = (index % 40) as f32 * apart;
+                    let y = (index / 40) as f32 * apart;
+                    let aabb = Aabb {
+                        min: Vec2::new(x, y),
+                        max: Vec2::new(x + 5.0, y + 5.0),
+                    };
+                    BodyBox::new(aabb, index as u64 + 1, LAYER_BIBITE)
+                })
+                .collect()
+        };
+        let ask = |kept: &mut Neighbours, boxes: &[BodyBox]| {
+            let mut work = PhysicsWork::default();
+            let answered = kept.find(boxes, &mut Vec::new(), &mut work);
+            (answered, work.neighbour_lists)
+        };
+        let mut kept = Neighbours::default();
+        let spread = row(400, 6.0);
+        assert_eq!(ask(&mut kept, &spread), (true, 400));
+        for _ in 0..50 {
+            assert_eq!(ask(&mut kept, &spread), (true, 0));
+        }
+        assert!(!ask(&mut Neighbours::default(), &spread[..10]).0);
+        assert!(!ask(&mut Neighbours::default(), &row(400, 0.5)).0);
+        let mut broken = spread.clone();
+        broken[7].aabb.max.y = f32::NAN;
+        assert!(!ask(&mut Neighbours::default(), &broken).0);
+        broken[7].aabb.max.y = f32::INFINITY;
+        assert!(!ask(&mut Neighbours::default(), &broken).0);
+        let mut twice = spread.clone();
+        twice[9] = twice[8];
+        assert!(!ask(&mut Neighbours::default(), &twice).0);
+        // After a decline the sweep takes over for a while, and then the lists start afresh.
+        assert!(!ask(&mut kept, &broken).0);
+        let declined = (0..1_000)
+            .take_while(|_| !ask(&mut kept, &spread).0)
+            .count();
+        assert!((1..1_000).contains(&declined), "{declined}");
+    }
+
     #[test]
     fn layer_matrix_matches_capture() {
         assert!(collision_allowed(LAYER_UI_PHYSICS, LAYER_UI_PHYSICS));
@@ -2508,6 +2757,55 @@ mod trigger_completeness_tests {
                 "body {idx} ang_vel"
             );
         }
+    }
+
+    /// SPEC-077 T6: what the whole world decides is never cut into regions. A pile grown until its pairs are capped, one body at a time around the
+    /// limit, and slow motion: the regions work just below the limit, the whole-world path answers from it on, and both leave the same bodies.
+    #[test]
+    fn a_dense_pile_and_slow_motion_are_not_cut_into_regions() {
+        let run = |count: usize, regions: usize, fine_steps: u32| {
+            let mut bodies: Vec<PhysicsBody> = (0..count)
+                .map(|i| {
+                    let mut pellet =
+                        PhysicsBody::new_dynamic(i as u64 + 1, LAYER_PELLETS, 1.0, 1.0);
+                    pellet.pos = Vec2::new((i % 10) as f32 * 0.05, (i / 10) as f32 * 0.01);
+                    let _ = pellet.add_collider(Collider::solid(Shape::circle(4.0)));
+                    pellet
+                })
+                .collect();
+            let config = PhysicsConfig {
+                fine_steps,
+                ..PhysicsConfig::default()
+            };
+            let mut scratch = PhysicsScratch {
+                forced_regions: regions,
+                ..Default::default()
+            };
+            step(&mut bodies, &config, 1.0 / 30.0, &mut scratch);
+            let capped = scratch.dense_cap_hit;
+            (format!("{bodies:?}"), capped, scratch.work.region_bodies)
+        };
+        // The first size whose pairs are capped.
+        let (mut below, mut above) = (2, 700);
+        assert!(!run(below, 0, 1).1 && run(above, 0, 1).1);
+        while above - below > 1 {
+            let middle = (below + above) / 2;
+            if run(middle, 0, 1).1 {
+                above = middle;
+            } else {
+                below = middle;
+            }
+        }
+        for count in [below - 1, below, above, above + 1] {
+            let (whole, regions) = (run(count, 0, 1), run(count, 5, 1));
+            assert_eq!(whole.0, regions.0, "{count} bodies");
+            // (One group holds everybody.)
+            let cut = if count < above { count as u64 } else { 0 };
+            assert_eq!((whole.2, regions.2), (0, cut), "{count} bodies");
+        }
+        let (whole, regions) = (run(40, 0, 10), run(40, 5, 10));
+        assert_eq!(whole.0, regions.0, "slow motion");
+        assert_eq!(regions.2, 0, "slow motion");
     }
 
     #[test]

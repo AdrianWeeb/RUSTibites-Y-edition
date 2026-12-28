@@ -1223,18 +1223,25 @@ fn parse_egg(value: &Value, version_text: &str, settings: &SimSettings) -> Resul
             file.transform
                 .as_ref()
                 .and_then(|transform| transform.position.map(|position| position[0]))
+                .or_else(|| file.rb2d.as_ref().and_then(|body| body.px))
                 .unwrap_or(0.0),
             file.transform
                 .as_ref()
                 .and_then(|transform| transform.position.map(|position| position[1]))
+                .or_else(|| file.rb2d.as_ref().and_then(|body| body.py))
                 .unwrap_or(0.0),
         ),
-        vel: Vec2::new(0.0, 0.0),
+        // `LoadEgg` reads `rb2d` when the file has it; without it (saves of our builds before SPEC-078) the egg is at rest.
+        vel: Vec2::new(
+            file.rb2d.as_ref().and_then(|body| body.vx).unwrap_or(0.0),
+            file.rb2d.as_ref().and_then(|body| body.vy).unwrap_or(0.0),
+        ),
         // Pass-through degrees (game transform rotation); core converts rad on load.
         rot: file
             .transform
             .as_ref()
             .and_then(|transform| transform.rotation)
+            .or_else(|| file.rb2d.as_ref().and_then(|body| body.r))
             .unwrap_or(0.0),
         ang_vel: 0.0,
         genome: loaded.genome,
@@ -1408,6 +1415,11 @@ pub(crate) fn egg_to_json(
     root.insert(
         "transform".to_string(),
         serde_json::json!({"position": [f64::from(save.pos.x), f64::from(save.pos.y)], "rotation": f64::from(save.rot), "scale": 1.0}),
+    );
+    // `SerializePosition`: all five fields, zeros included, because the game casts each one without a check.
+    root.insert(
+        "rb2d".to_string(),
+        serde_json::json!({"px": f64::from(save.pos.x), "py": f64::from(save.pos.y), "vx": f64::from(save.vel.x), "vy": f64::from(save.vel.y), "r": f64::from(save.rot)}),
     );
     root.insert("genes".to_string(), Value::Object(genes));
     root.insert(

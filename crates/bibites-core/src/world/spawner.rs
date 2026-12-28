@@ -515,8 +515,8 @@ impl World {
     #[must_use]
     pub fn bibite_stats(&self, id: BibiteId) -> Option<crate::body::BibiteStatsView> {
         self.bibites
-            .get(id)
-            .map(crate::body::BibiteRecord::stats_view)
+            .get_with_motion(id)
+            .map(|(record, motion)| record.stats_view(motion))
     }
 
     /// Stats-panel snapshot for an incubating egg.
@@ -1114,10 +1114,10 @@ impl World {
         let brain_counter = self.rng.usize_below(brain) as u32;
         let sense_counter = self.rng.usize_below(sense) as u32;
         let lookup_counter = self.rng.usize_below(lookup) as u32;
-        if let Some(record) = self.bibites.get_mut(id) {
-            record.throttle.brain_counter = brain_counter;
-            record.throttle.sense_counter = sense_counter;
-            record.throttle.lookup_counter = lookup_counter;
+        if let Some(throttle) = self.bibites.sense_throttle_mut(id) {
+            throttle.brain_counter = brain_counter;
+            throttle.sense_counter = sense_counter;
+            throttle.lookup_counter = lookup_counter;
         }
     }
 
@@ -1144,8 +1144,15 @@ impl World {
         self.load_stats
     }
 
+    /// How much the physics phase copied bodies and used the pool since the last reset of the phase timings (SPEC-077 T7).
+    #[must_use]
+    pub fn physics_work(&self) -> crate::sim::PhysicsWork {
+        self.bibite_scratch.physics_work()
+    }
+
     /// Resets the phase timing accumulators and the load counters (bench harnesses).
     pub fn reset_phase_timings(&mut self) {
+        self.bibite_scratch.reset_physics_work();
         self.load_stats = crate::sim::LoadStats::default();
         self.phase_timings.reset();
     }
@@ -1172,6 +1179,12 @@ impl World {
     #[cfg(test)]
     pub(crate) fn set_corpse_sleep(&mut self, on: bool) {
         self.bibite_scratch.set_corpse_sleep(on);
+    }
+
+    /// Tests: makes the body of everything in the physics step, touched or not (SPEC-077, D6).
+    #[cfg(test)]
+    pub(crate) fn set_make_all_bodies(&mut self, on: bool) {
+        self.bibite_scratch.set_make_all_bodies(on);
     }
 
     /// Tests: lets the resting-pellet layer coast pellets or not (SPEC-041 etapa 4).

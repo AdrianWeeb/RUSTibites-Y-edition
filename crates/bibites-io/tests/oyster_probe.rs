@@ -67,7 +67,7 @@ fn oyster_probe() {
     let mut follow: Option<(bibites_core::ids::BibiteId, u64)> = None;
     for tick in 0..seconds * tps {
         if tick % step_ticks == 0 {
-            if let Some(record) = world.bibites.get(id) {
+            if let Some((record, motion)) = world.bibites.get_with_motion(id) {
                 eprintln!(
                     "t={:>7.2}s growth={:.6} d2={:.6} mature={} energy={:.6}/{:.6} health={:.5}/{:.5} laid={} eggs_in_womb={:.2} w2g={:.2} bibites={} pos=({:.3},{:.3}) vel=({:.3},{:.3}) rot={:.3}",
                     tick as f32 / tps as f32,
@@ -84,11 +84,11 @@ fn oyster_probe() {
                         .brain
                         .output_value(bibites_core::brain::Output::Want2Grow),
                     world.bibites.len(),
-                    record.pos.x,
-                    record.pos.y,
-                    record.vel.x,
-                    record.vel.y,
-                    record.rot,
+                    motion.pos.x,
+                    motion.pos.y,
+                    motion.vel.x,
+                    motion.vel.y,
+                    motion.rot,
                 );
             } else {
                 eprintln!(
@@ -198,7 +198,7 @@ fn oyster_phase_probe() {
         };
         let id = world.bibites.spawn(spawn).expect("spawn");
         world.register_bibite(id);
-        world.bibites.get_mut(id).unwrap().throttle.brain_counter = phase;
+        world.bibites.sense_throttle_mut(id).unwrap().brain_counter = phase;
         ids.push(id);
     }
     let tps = world.settings.sim_tps.max(1) as u64;
@@ -256,7 +256,7 @@ fn oyster_tick_probe() {
                 .brain
                 .output_value(bibites_core::brain::Output::Want2Grow),
             record.growth.update_period,
-            record.throttle.brain_counter,
+            world.bibites.sense_throttle(id).unwrap().brain_counter,
         );
         world.tick();
     }
@@ -298,15 +298,15 @@ fn pellet_overlap_probe() {
     let tps = world.settings.sim_tps.max(1) as u64;
     for tick in 0..=(6.0 * tps as f32) as u64 {
         if tick % 6 == 0 {
-            let r = world.bibites.get(id).unwrap();
+            let (r, motion) = world.bibites.get_with_motion(id).unwrap();
             eprintln!(
                 "PP t={:.2} pos=({:.3},{:.3}) vel=({:.3},{:.3}) speed={:.3} energy={:.2} d2={:.3} pellets={} held={}",
                 tick as f32 / tps as f32,
-                r.pos.x,
-                r.pos.y,
-                r.vel.x,
-                r.vel.y,
-                r.vel.length(),
+                motion.pos.x,
+                motion.pos.y,
+                motion.vel.x,
+                motion.vel.y,
+                motion.vel.length(),
                 r.body.energy.amount,
                 r.body.geometry.d2_size,
                 world.pellets.counts().plant_count,

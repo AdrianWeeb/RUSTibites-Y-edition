@@ -148,6 +148,7 @@ pub struct OrganInfo {
 /// Reads the numbers the pop-ups show from a bibite, as `BiologyPanel` does.
 pub fn organ_info_of(
     record: &bibites_core::body::BibiteRecord,
+    motion: &bibites_core::body::BodyMotion,
     settings: &bibites_core::settings::SimSettings,
 ) -> OrganInfo {
     use bibites_core::body::organ_material;
@@ -296,7 +297,7 @@ pub fn organ_info_of(
             0.0
         },
         meat_equivalence: meat_material.amount_of_energy(total_energy),
-        mass: record.derived.mass,
+        mass: motion.mass,
         base_mass: record.body.geometry.base_mass,
         armor_mass: record.armor.mass(armor_area, &armor_material),
         stomach_mass: record.stomach.mass(&plant_material, &meat_material),

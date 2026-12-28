@@ -477,12 +477,12 @@ pub(super) mod checkpoint_codec {
         })
     }
 
-    fn write_derived(w: &mut CkptW, derived: &BibiteDerived) {
+    fn write_derived(w: &mut CkptW, rigid: &RigidBodyProperties, derived: &BibiteDerived) {
         for value in [
-            derived.mass,
-            derived.inertia,
-            derived.linear_damping,
-            derived.angular_damping,
+            rigid.mass,
+            rigid.inertia,
+            rigid.linear_damping,
+            rigid.angular_damping,
             derived.d1_size,
             derived.d2_size,
             derived.base_body_area,
@@ -493,18 +493,23 @@ pub(super) mod checkpoint_codec {
         }
     }
 
-    fn read_derived(r: &mut CkptR<'_>) -> crate::error::Result<BibiteDerived> {
-        Ok(BibiteDerived {
+    fn read_derived(
+        r: &mut CkptR<'_>,
+    ) -> crate::error::Result<(RigidBodyProperties, BibiteDerived)> {
+        let rigid = RigidBodyProperties {
             mass: r.f32()?,
             inertia: r.f32()?,
             linear_damping: r.f32()?,
             angular_damping: r.f32()?,
+        };
+        let derived = BibiteDerived {
             d1_size: r.f32()?,
             d2_size: r.f32()?,
             base_body_area: r.f32()?,
             body_length: r.f32()?,
             brain_upkeep: r.f32()?,
-        })
+        };
+        Ok((rigid, derived))
     }
 
     fn write_collider(w: &mut CkptW, collider: &crate::physics::Collider) {
@@ -962,7 +967,7 @@ pub(super) mod checkpoint_codec {
         write_geometry(w, &record.body_geometry);
         write_params(w, &record.body_params);
         w.f32(record.body_metabolism);
-        write_derived(w, &record.derived);
+        write_derived(w, &record.rigid_body, &record.derived);
         for collider in &record.colliders {
             write_collider(w, collider);
         }
@@ -1088,7 +1093,7 @@ pub(super) mod checkpoint_codec {
         let body_geometry = read_geometry(r)?;
         let body_params = read_params(r)?;
         let body_metabolism = r.f32()?;
-        let derived = read_derived(r)?;
+        let (rigid_body, derived) = read_derived(r)?;
         let colliders = [read_collider(r)?, read_collider(r)?, read_collider(r)?];
         let propulsion_derived = organs::PropulsionDerived {
             muscle_move_strength: r.f32()?,
@@ -1175,6 +1180,7 @@ pub(super) mod checkpoint_codec {
             body_geometry,
             body_params,
             body_metabolism,
+            rigid_body,
             derived,
             colliders,
             propulsion_derived,
