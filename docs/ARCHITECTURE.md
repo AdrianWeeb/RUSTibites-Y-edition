@@ -489,6 +489,13 @@ callback, for the bodies that a pair or a weld names. The others stay pending, a
 bibites whose row does not hold are made by the build as before. Test builds compare every announced box, row and free motion with those of a freshly built body, and `set_make_all_bodies` makes them all, as the oracle of whole worlds.
 `PhysicsWork::free` counts the bodies never made.
 
+**Kept neighbours (2026-12-27, `SPEC-077` stage 5).** The candidate pairs of a step come from those of the last one (`physics/neighbours.rs`). Each body has an enlarged box (a margin of its own that grows and shrinks with use, reaching
+ahead the way the body moves), and the pairs of enlarged boxes that overlap are kept. While a body stays inside its enlarged box the step only repeats the exact box test on the kept pairs; a body that is new or left it gets another box and asks
+a hashed grid of them. The pairs are the sweep's, whatever the margins and the past were, and the state is not part of a world: it can be dropped at any step. `Neighbours::find` leaves to the sweep or the pooled grid what they alone answer
+(few bodies, dense worlds whose pairs are capped in the sweep's order, boxes that are not finite), and `keeps_neighbours` very large worlds on a pool; `RUSTIBITES_BROADPHASE=sweep` or `=grid` switches it off. The same enlarged boxes tell
+the bridge which bodies have nothing asleep near (`Neighbours::alone`), so that these do not ask for resting pellets and corpses; the two resting layers list what fell asleep (`fresh`) and `note_resting` tells the boxes it touches. Test
+builds compare the pairs with a full search in every step.
+
 **The physics bridge and the lines of a record (2026-11-05, late night).** At 100,000 bibites the tick is limited by the cache lines each pass pulls through memory (27 GB/s), so the passes over the records are written for the lines
 they touch: `BibiteRecord`'s first three lines and the bibite's row of the motion column are what the bridge needs (line 0: `derived`, id, contact counters and flags, lines 1-2: the colliders), and the bridge is built on one
 invariant, the physics cache. The end of a bibite's turn (`pass_b_live`, light or dense-order) calls `BibiteRecord::refresh_physics_cache`: the rigid body (computed from the organs the turn has just been through) goes to the motion and the geometry

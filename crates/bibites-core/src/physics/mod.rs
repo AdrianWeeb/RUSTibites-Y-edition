@@ -1703,6 +1703,8 @@ pub struct PhysicsScratch {
     known_any_grab: bool,
     /// How many of the next step's first bodies the step does not write back (the caller reads them from `solver` via `own_position`).
     skip_write_back: usize,
+    /// The pairs kept from step to step (see [`neighbours`]).
+    pub(crate) neighbours: neighbours::Neighbours,
     /// By body index: the bodies the caller of the next step did not make (see [`Unmade`]); after the step, those it did not need.
     unmade: Vec<Unmade>,
     /// How many of the first entries of `unmade` the caller filled for the next step.
@@ -1805,6 +1807,7 @@ impl PhysicsScratch {
             skip_write_back: 0,
             unmade: Vec::new(),
             known_unmade: 0,
+            neighbours: neighbours::Neighbours::default(),
             #[cfg(test)]
             make_all: false,
             solver: Vec::with_capacity(bodies),
@@ -2188,7 +2191,22 @@ pub(crate) fn step_making(
     }
     scratch.clock.lap(Stage::PhysAabb, &mut lap);
     // The grid finds the pairs of a big, spread-out world without the x order; anything else (and any world it will not answer for) takes the sweep.
-    if grid_broadphase(scratch, grid_from) {
+    // First of all, the pairs kept from the last step are asked (SPEC-077, D8). Slow motion takes the path without them (D12).
+    let kept = !scratch.sweep_only
+        && config.fine_steps <= 1
+        && keeps_neighbours(scratch.body_boxes.len(), scratch.threads)
+        && scratch
+            .neighbours
+            .find(&scratch.body_boxes, &mut scratch.pairs, &mut scratch.work);
+    if !kept {
+        scratch.neighbours.clear();
+    }
+    if kept {
+        scratch.pair_keys.clear();
+        scratch.body_order.clear();
+        scratch.dense_cap_hit = false;
+        scratch.clock.lap(Stage::PhysBroadphase, &mut lap);
+    } else if grid_broadphase(scratch, grid_from) {
         scratch.clock.lap(Stage::PhysOrder, &mut lap);
         scratch.clock.lap(Stage::PhysBroadphase, &mut lap);
     } else {
@@ -2209,6 +2227,18 @@ pub(crate) fn step_making(
             .sort_unstable_by_key(|pair| (pair.tag_a, pair.tag_b, pair.body_a, pair.body_b));
     }
 
+    #[cfg(test)]
+    if kept {
+        let key = |pair: &BodyPair| (pair.tag_a, pair.tag_b, pair.body_a, pair.body_b);
+        assert!(
+            scratch
+                .pairs
+                .iter()
+                .map(key)
+                .eq(neighbours::all_pairs(&scratch.body_boxes).iter().map(key)),
+            "the kept neighbours differ from a full search"
+        );
+    }
     scratch.clock.lap(Stage::PhysPairSort, &mut lap);
     // Cache each collider's world pose/AABB once; the pair loop otherwise recomputes them per candidate pair (a dense-cluster
     // hotspot). Only the bodies a candidate pair names are looked at later (a seventh of them at 100,000 bibites), so only
@@ -2812,6 +2842,7 @@ mod broadphase;
 mod contact_oracle;
 mod islands;
 mod narrowphase;
+mod neighbours;
 mod parts;
 mod solver;
 #[cfg(test)]

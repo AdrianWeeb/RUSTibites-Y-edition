@@ -133,6 +133,8 @@ pub(crate) struct PelletSleep {
     awake: Vec<u32>,
     awake_listed: Vec<bool>,
     dirty: Vec<u32>,
+    /// The boxes of the pellets that fell asleep since the bridge last asked (see [`Self::fresh`]).
+    fresh: Vec<Aabb>,
     promoted_mark: Vec<bool>,
     promoted: Vec<u32>,
     /// By pellet slot: whether the sleeper coasts (see the module docs), and the tick it last fell asleep or stayed asleep in a step
@@ -337,14 +339,23 @@ impl PelletSleep {
         }
     }
 
-    /// The live pellets that are not asleep (valid after [`Self::begin_tick`]).
+    /// The slots the store was told about since the tick before (valid after [`Self::begin_tick`]).
     pub(crate) fn written_slots(&self) -> &[u32] {
         &self.dirty
     }
 
-    /// The slots of the pellets that take part in the step.
+    /// The live pellets that are not asleep (valid after [`Self::begin_tick`]).
     pub(crate) fn awake_slots(&self) -> &[u32] {
         &self.awake
+    }
+
+    /// The boxes of the pellets that fell asleep since [`Self::forget_fresh`].
+    pub(crate) fn fresh(&self) -> &[Aabb] {
+        &self.fresh
+    }
+
+    pub(crate) fn forget_fresh(&mut self) {
+        self.fresh.clear();
     }
 
     fn is_occupied(&self, cell: usize) -> bool {
@@ -557,6 +568,7 @@ impl PelletSleep {
             x1,
             y1,
         });
+        self.fresh.push(aabb);
         self.degree[slot] = overlapped_count as u8;
         for &other in &overlapped[..overlapped_count] {
             self.degree[other as usize] += 1;

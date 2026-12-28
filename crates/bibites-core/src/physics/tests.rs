@@ -686,6 +686,161 @@ mod tests {
         assert!(!BodyParts::of(&body, 1).known());
     }
 
+    /// SPEC-077 T3: the kept neighbours give the candidate pairs of a full search, step after step, while bodies drift, jump, grow, turn up,
+    /// leave, come back, change places in the step, sit out (an invalid box), turn into giants and gather in a pile.
+    #[test]
+    fn the_kept_neighbours_are_those_of_a_full_search() {
+        use super::super::neighbours::{Neighbours, all_pairs};
+        struct Thing {
+            pos: Vec2,
+            vel: Vec2,
+            size: f32,
+            tag: u64,
+            layer: u8,
+            out: bool,
+        }
+        let mut rng = Rng::from_seed(778);
+        let mut tag = 0u64;
+        let mut thing = |rng: &mut Rng| {
+            tag += 1;
+            Thing {
+                pos: Vec2::new(rng.f32_range(-900.0, 900.0), rng.f32_range(-900.0, 900.0)),
+                vel: Vec2::new(rng.f32_range(-3.0, 3.0), rng.f32_range(-3.0, 3.0)),
+                size: rng.f32_range(0.5, 12.0),
+                tag,
+                layer: if tag % 3 == 0 {
+                    LAYER_PELLETS
+                } else {
+                    LAYER_BIBITE
+                },
+                out: false,
+            }
+        };
+        let mut things: Vec<Thing> = (0..700).map(|_| thing(&mut rng)).collect();
+        let mut kept = Neighbours::default();
+        let (mut answered, mut found, mut lists, mut bodies) = (0, 0, 0, 0);
+        for step in 0..900 {
+            for thing in &mut things {
+                if thing.tag % 4 != 0 {
+                    thing.pos += thing.vel;
+                }
+                if rng.f32() < 0.002 {
+                    // A jump, sometimes far out of the world.
+                    let far = if rng.f32() < 0.2 { 1e6 } else { 900.0 };
+                    thing.pos = Vec2::new(rng.f32_range(-far, far), rng.f32_range(-far, far));
+                }
+                if rng.f32() < 0.003 {
+                    thing.size = rng.f32_range(0.5, 25.0);
+                }
+                if rng.f32() < 0.0003 {
+                    thing.size = 400.0;
+                }
+                if rng.f32() < 0.01 {
+                    thing.out = !thing.out;
+                }
+                if rng.f32() < 0.02 {
+                    thing.vel *= -1.0;
+                }
+            }
+            for _ in 0..3 {
+                let at = (rng.f32() * things.len() as f32) as usize % things.len();
+                if rng.f32() < 0.5 {
+                    things.remove(at);
+                } else {
+                    things.insert(at, thing(&mut rng));
+                }
+                let (a, b) = (at % things.len(), step % things.len());
+                things.swap(a, b);
+            }
+            if step == 500 {
+                // Everybody at once somewhere else.
+                for thing in &mut things {
+                    thing.pos *= 0.5;
+                }
+            }
+            let boxes: Vec<BodyBox> = things
+                .iter()
+                .map(|thing| {
+                    if thing.out {
+                        return BodyBox::INVALID;
+                    }
+                    let half = Vec2::splat(thing.size);
+                    let aabb = Aabb {
+                        min: thing.pos - half,
+                        max: thing.pos + half,
+                    };
+                    BodyBox::new(aabb, thing.tag, thing.layer)
+                })
+                .collect();
+            let mut pairs = Vec::new();
+            let mut work = PhysicsWork::default();
+            if !kept.find(&boxes, &mut pairs, &mut work) {
+                assert!(pairs.is_empty());
+                continue;
+            }
+            answered += 1;
+            found += pairs.len();
+            lists += work.neighbour_lists;
+            bodies += boxes.len() as u64;
+            let key = |pair: &BodyPair| (pair.tag_a, pair.tag_b, pair.body_a, pair.body_b);
+            pairs.sort_unstable_by_key(key);
+            assert!(
+                pairs.iter().map(key).eq(all_pairs(&boxes).iter().map(key)),
+                "step {step}: the pairs differ"
+            );
+        }
+        assert!(answered > 700, "only {answered} steps were answered");
+        assert!(found > 100_000, "{found} pairs");
+        assert!(lists * 4 < bodies, "{lists} searches for {bodies} bodies");
+    }
+
+    /// The sweep answers for what the kept neighbours decline: few bodies, a dense world, a box that is not finite, two bodies of one tag.
+    /// A world where nothing moves asks for no list after its first step (T7).
+    #[test]
+    fn the_kept_neighbours_decline_what_only_the_sweep_answers() {
+        use super::super::neighbours::Neighbours;
+        let row = |count: usize, apart: f32| -> Vec<BodyBox> {
+            (0..count)
+                .map(|index| {
+                    let x = (index % 40) as f32 * apart;
+                    let y = (index / 40) as f32 * apart;
+                    let aabb = Aabb {
+                        min: Vec2::new(x, y),
+                        max: Vec2::new(x + 5.0, y + 5.0),
+                    };
+                    BodyBox::new(aabb, index as u64 + 1, LAYER_BIBITE)
+                })
+                .collect()
+        };
+        let ask = |kept: &mut Neighbours, boxes: &[BodyBox]| {
+            let mut work = PhysicsWork::default();
+            let answered = kept.find(boxes, &mut Vec::new(), &mut work);
+            (answered, work.neighbour_lists)
+        };
+        let mut kept = Neighbours::default();
+        let spread = row(400, 6.0);
+        assert_eq!(ask(&mut kept, &spread), (true, 400));
+        for _ in 0..50 {
+            assert_eq!(ask(&mut kept, &spread), (true, 0));
+        }
+        assert!(!ask(&mut Neighbours::default(), &spread[..10]).0);
+        assert!(!ask(&mut Neighbours::default(), &row(400, 0.5)).0);
+        let mut broken = spread.clone();
+        broken[7].aabb.max.y = f32::NAN;
+        assert!(!ask(&mut Neighbours::default(), &broken).0);
+        broken[7].aabb.max.y = f32::INFINITY;
+        assert!(!ask(&mut Neighbours::default(), &broken).0);
+        let mut twice = spread.clone();
+        twice[9] = twice[8];
+        assert!(!ask(&mut Neighbours::default(), &twice).0);
+        // After a decline the sweep takes over for a while, and then the lists start afresh.
+        assert!(!ask(&mut kept, &broken).0);
+        let declined = (0..1_000)
+            .take_while(|_| !ask(&mut kept, &spread).0)
+            .count();
+        assert!((1..1_000).contains(&declined), "{declined}");
+    }
+
     #[test]
     fn layer_matrix_matches_capture() {
         assert!(collision_allowed(LAYER_UI_PHYSICS, LAYER_UI_PHYSICS));

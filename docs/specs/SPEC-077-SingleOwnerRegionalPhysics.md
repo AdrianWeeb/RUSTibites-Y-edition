@@ -49,7 +49,10 @@ Part A:
   - A body is made when a candidate pair or a weld names it, not only when it ends in an island, because the exact contact test needs its colliders. A bibite nothing names has a box and no body.
   - The copy of an island's bodies from the solver's array into the island's own scratch and back stays until stage 6, which redoes that share-out. It costs about 0.03 ms of 6.3 ms of physics in `rich` (measured by doing it 20 times more), under what D3 asks of a change.
 - **D7 (pellets and eggs):** the bodies of awake pellets persist between ticks as the bibites' do; eggs follow only if stage 1 shows a cost. Clarified while doing stage 4 (2026-12-27): what persists of a pellet is what is costly to work out (radius, mass, drag, material: one small row per slot), not its 256-byte body, which would have to be moved every time a pellet wakes or sleeps. The body is made from the row when something names the pellet.
-- **D8 (kept neighbours):** each awake body keeps the list of what overlaps its box enlarged by a margin, sleeping pellets and corpses included. The list is remade when the box leaves the enlarged one, or when something enters, leaves, wakes, sleeps or changes size nearby. The exact box test still runs every tick, so the candidate pairs are the same set as today.
+- **D8 (kept neighbours):** each awake body keeps the list of what overlaps its box enlarged by a margin, sleeping pellets and corpses included. The list is remade when the box leaves the enlarged one, or when something enters, leaves, wakes, sleeps or changes size nearby. The exact box test still runs every tick, so the candidate pairs are the same set as today. Clarified while doing stage 5 (2026-12-27):
+  - The kept thing is one list of pairs for the step, not a list per body, and only a body that is new or left its enlarged box is searched for again. What enters, wakes or changes size nearby is such a body itself.
+  - Of what sleeps, a body keeps whether anything is near, not what: with nothing near it is not asked for, and with something near the sleepers' grid is asked every tick as before. Something that falls asleep tells the enlarged boxes it touches.
+  - Above 16,000 bodies on 4 threads or more the pooled grid of today finds the pairs, because one thread going through the kept ones is no faster there. Slow motion, dense worlds and boxes that are not finite take today's path (D12).
 
 Part B:
 - **D9 (independence):** the result does not depend on the number, size or position of the regions, nor on the number of threads. Regions are chosen for speed only.
@@ -228,8 +231,34 @@ If part B gets stuck later, it moves to its own spec and this one closes with pa
 | `rich`, 2,000 | -16.9 % | -14.5 % | -9.2 % |
 | 20,000 bibites | -10.0 % | not measured | -10.9 % |
 
-  - Against D3: the limit on losses holds everywhere. The 10 % is reached in `rich` with several threads and with 20,000 bibites, and **not on world 1**, where few pellets take part in the step and many bibites touch something. Kept for now because stages 5 and 6 are built on it; whether that is enough is the user's decision.
+  - Against D3: the limit on losses holds everywhere. The 10 % is reached in `rich` with several threads and with 20,000 bibites, and **not on world 1**, where few pellets take part in the step and many bibites touch something. Stages 5 and 6 are built on it, and it loses nowhere: the user accepted it as it is (2026-12-27).
   - The cell stage 3 left open: `rich` at automatic threads took 7.8 % (5 runs, before the fix below), 7.2 % (4) and 5.8 % (3) less than the engine before stage 3. No loss is left there, though the last two series did not have the machine to themselves (see the limits).
   - Found while measuring: an animated drag (`seasons`) remade the whole table of pellet rows every time it changed and cost 3 % of the tick at 1 thread. The rows carry a version now and stop holding without being written.
   - Limits: the machine was not quiet. A simulation of another project held about 11 cores during one series, which was thrown away (it had `rich` at automatic threads at +4.3 %), and another held about 2 of the 16 threads during both tables above. The engines were interleaved, so both had the same load, and the times were close to those of the series before it (`rich` automatic, before stage 3: 6.17 ms against 5.82). The runs are few and short; differences under about 2 % are noise.
+  - `scripts\check.ps1`: exit 0.
+- 2026-12-27, stage 5. The candidate pairs of a step come from those of the last one (D8, `physics/neighbours.rs`), and a body with nothing asleep near its enlarged box does not ask for the sleepers. The contract was clarified in section 2.
+  - Measured before writing it: with a margin of 4 units, 4 % (`rich`) to 15 % (world 1) of the bodies leave their enlarged box in a tick, and few enter the step. With a margin of each body's own that reaches ahead the way it moves, about 4 % leave on world 1 and with 20,000 bibites, 3 % in `rich`.
+  - T3: every step of every test of the core compares the kept pairs with a full search, and every body said to have nothing asleep near is asked about all the same. A synthetic world with bodies that jump, grow, turn up, leave, sit out and turn into giants is compared over 900 steps. T1 passes with its pinned numbers unedited.
+  - Found by the new tests and mended before any use: two new bodies of one tag in the same step crashed the search. It leaves such a step to the sweep now.
+  - T7: `PhysicsWork::neighbour_lists` counts the searches; each world of the safety net has its bound, and a world where nothing moves makes none after its first step. The hand-offs fall from 16 to 13 per step.
+  - Bits: `state_fingerprint` equal to stage 4 on the five worlds of section 3, at 1, 6 and automatic threads.
+  - Time against stage 4, interleaved pairs (5; cluster 3), median of the pairs' ratios (in brackets, change of the fastest run). *Touched* adds up x order, broadphase, pair sort and promotion:
+
+| World | Threads | Tick | `physics` | Touched |
+|---|---|---|---|---|
+| 1, user's save | automatic | -4.2 % (-4.8 %) | -8.3 % | -31.3 % |
+| 1, user's save | 6 | -1.3 % (-1.8 %) | -4.3 % | -27.0 % |
+| 1, user's save | 1 | -3.4 % (-3.5 %) | -8.4 % | -32.6 % |
+| `rich`, 2,000 | automatic | -3.6 % (-3.6 %) | -5.6 % | -21.4 % |
+| `rich`, 2,000 | 6 | -7.2 % (-3.7 %) | -5.3 % | -17.6 % |
+| `rich`, 2,000 | 1 | -5.9 % (+4.8 %) | -10.3 % | -32.9 % |
+| 20,000 bibites | automatic | +1.2 % (+0.9 %) | +1.4 % | +6.8 % |
+| 20,000 bibites | 6 | -0.8 % (+0.8 %) | +0.1 % | -0.7 % |
+| 20,000 bibites | 1 | -8.6 % (-9.8 %) | -22.2 % | -57.0 % |
+| `seasons` | automatic, 6, 1 | -1.2 %, +0.5 %, -0.2 % | 0.0 %, +1.5 %, +0.3 % | -0.3 %, +4.0 %, +2.6 % |
+| cluster, 2,000 in 100 x 100 | automatic, 6, 1 | -2.5 %, -1.2 %, -1.5 % | -2.6 %, -1.2 %, -1.6 % | -3.4 %, -2.2 %, -1.9 % |
+
+  - Against D3: the 10 % is reached on world 1 and in `rich` with any number of threads, and with 20,000 bibites on one. With 20,000 on several threads today's path answers and nothing is gained; no tick loses more than 3 %.
+  - Tried and discarded: smaller cells in the sleepers' grid (16 and 32 units instead of 64), no difference. The promotion stage hardly falls on world 1 and in `rich`, where many bodies do have a sleeper near.
+  - Limits: a simulation of another project held about 2 threads during all of it, and `rich` at automatic and at 1 thread ran while the machine was slowed (about 1.7 times its usual ticks). The pairs are interleaved, so the comparison holds; read differences under about 2 % as noise.
   - `scripts\check.ps1`: exit 0.

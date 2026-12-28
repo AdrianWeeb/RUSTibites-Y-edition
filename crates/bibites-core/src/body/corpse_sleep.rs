@@ -153,6 +153,8 @@ pub(crate) struct CorpseSleep {
     rests: Vec<Option<Rest>>,
     /// The slots asleep, in no particular order.
     listed: Vec<u32>,
+    /// The boxes of the corpses that fell asleep since the bridge last asked (see [`Self::fresh`]).
+    fresh: Vec<Aabb>,
     origin: f32,
     inv_cell: f32,
     side: i32,
@@ -226,6 +228,15 @@ impl CorpseSleep {
                 self.forget(slot);
             }
         }
+    }
+
+    /// The boxes of the corpses that fell asleep since [`Self::forget_fresh`].
+    pub(super) fn fresh(&self) -> &[Aabb] {
+        &self.fresh
+    }
+
+    pub(super) fn forget_fresh(&mut self) {
+        self.fresh.clear();
     }
 
     fn is_occupied(&self, cell: usize) -> bool {
@@ -397,6 +408,7 @@ impl CorpseSleep {
                 self.set_occupied(cell, true);
             }
         }
+        self.fresh.push(aabb);
         self.rests[slot] = Some(rest);
         self.listed.push(slot as u32);
         self.stats.slept += 1;

@@ -464,6 +464,26 @@ pub(super) fn grid_broadphase_from(min_grid: usize, threads: usize) -> usize {
     }
 }
 
+/// Whether the step may use the pairs kept from the last one: unless `RUSTIBITES_BROADPHASE` names the way to find them, or there are so many
+/// bodies ([`KEPT_MAX_POOLED_BODIES`]) that a pool of [`GRID_MIN_THREADS`] or more finds them sooner from nothing than one thread goes
+/// through the kept ones.
+pub(super) fn keeps_neighbours(bodies: usize, threads: usize) -> bool {
+    static KEEPS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if threads >= GRID_MIN_THREADS && bodies > KEPT_MAX_POOLED_BODIES {
+        return false;
+    }
+    *KEEPS.get_or_init(|| {
+        !matches!(
+            std::env::var("RUSTIBITES_BROADPHASE").ok().as_deref(),
+            Some("sweep" | "grid")
+        )
+    })
+}
+
+/// See [`keeps_neighbours`] (measured 2026-12-27 on 16 threads: the search is faster with the
+/// kept pairs up to about 12,000 bibites and as many pellets, and slower from 16,000).
+pub(super) const KEPT_MAX_POOLED_BODIES: usize = 16_000;
+
 /// The fewest bodies the grid is tried for.
 pub(super) const GRID_MIN_BODIES: usize = 8;
 /// In the default mode the grid is only for a tick on a pool of at least this many workers (below it the stripes have too few to run on).

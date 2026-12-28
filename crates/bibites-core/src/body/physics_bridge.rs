@@ -1101,6 +1101,22 @@ fn box_of_row(
     Some((boxed, unmade, slots))
 }
 
+/// Tests: nothing asleep touches the box of a body that was not asked about.
+#[cfg(test)]
+fn assert_alone(
+    sleep: &crate::pellet_sleep::PelletSleep,
+    corpse: &corpse_sleep::CorpseSleep,
+    aabb: &phys::Aabb,
+) {
+    let mut found = Vec::new();
+    sleep.overlapping(aabb, &mut found);
+    corpse.overlapping(aabb, &mut found);
+    assert!(
+        found.is_empty(),
+        "a body said to be alone touches {found:?}, which rest"
+    );
+}
+
 /// What one stretch of bibites leaves from the sweep after the step.
 #[derive(Default)]
 struct SweptStretch {
@@ -1708,6 +1724,21 @@ impl BibiteStore {
         scratch
             .clock
             .lap(crate::sim::Stage::PhysEggBodies, &mut sub);
+        // Most bodies have nothing asleep near, and are known not to while they stay inside their enlarged boxes (SPEC-077, D8).
+        {
+            let (sleep_grid, corpse_grid) = (&sleep, &corpse);
+            let fresh = sleep_grid.fresh().iter().chain(corpse_grid.fresh());
+            scratch.physics.neighbours.note_resting(fresh, |aabb| {
+                let mut found = Vec::new();
+                sleep_grid.overlapping(aabb, &mut found);
+                if found.is_empty() {
+                    corpse_grid.overlapping(aabb, &mut found);
+                }
+                !found.is_empty()
+            });
+            sleep.forget_fresh();
+            corpse.forget_fresh();
+        }
         if sleep_wanted {
             // The sleepers that a body of the step overlaps join it, in the place the dense order gives them (a pair needs
             // two overlapping boxes, and a sleeper nobody overlaps would not have taken part in anything).
@@ -1728,14 +1759,22 @@ impl BibiteStore {
                 );
                 let grid: &crate::pellet_sleep::PelletSleep = &sleep;
                 let corpse_grid: &corpse_sleep::CorpseSleep = &corpse;
+                let neighbours = &scratch.physics.neighbours;
                 let answers: Vec<(Vec<u32>, Vec<u32>)> = scratch
                     .physics
                     .ready_boxes()
                     .par_chunks(stretch)
-                    .map(|chunk| {
+                    .enumerate()
+                    .map(|(index, chunk)| {
                         let mut found = Vec::new();
                         let mut corpses_found = Vec::new();
+                        let mut alone = neighbours.alone(index * stretch);
                         for boxed in chunk.iter().filter(|boxed| boxed.valid) {
+                            if alone.is(boxed) {
+                                #[cfg(test)]
+                                assert_alone(grid, corpse_grid, &boxed.aabb);
+                                continue;
+                            }
                             grid.overlapping(&boxed.aabb, &mut found);
                             if corpse_query {
                                 corpse_grid.overlapping(&boxed.aabb, &mut corpses_found);
@@ -1750,7 +1789,13 @@ impl BibiteStore {
                 }
             } else {
                 let boxes = scratch.physics.ready_boxes();
+                let mut alone = scratch.physics.neighbours.alone(0);
                 for boxed in boxes.iter().filter(|boxed| boxed.valid) {
+                    if alone.is(boxed) {
+                        #[cfg(test)]
+                        assert_alone(&sleep, &corpse, &boxed.aabb);
+                        continue;
+                    }
                     sleep.promote_overlapping(&boxed.aabb);
                     if corpse_query {
                         corpse.overlapping(&boxed.aabb, &mut corpse_hits);
@@ -1843,7 +1888,13 @@ impl BibiteStore {
         }
         if corpse_query && !sleep_wanted {
             let boxes = scratch.physics.ready_boxes();
+            let mut alone = scratch.physics.neighbours.alone(0);
             for boxed in boxes.iter().filter(|boxed| boxed.valid) {
+                if alone.is(boxed) {
+                    #[cfg(test)]
+                    assert_alone(&sleep, &corpse, &boxed.aabb);
+                    continue;
+                }
                 corpse.overlapping(&boxed.aabb, &mut corpse_hits);
             }
         }

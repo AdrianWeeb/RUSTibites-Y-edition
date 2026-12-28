@@ -20,13 +20,16 @@ const PINNED: [(&str, u64); CASES.len()] = [
     ("everything", 6_150_098_803_046_298_197),
 ];
 
-/// Most hand-offs to the pool of a step when every stage uses it, on average (15.3 in the busiest world, `everything`).
-const HAND_OFFS_PER_STEP: u64 = 16;
+/// Most hand-offs to the pool of a step when every stage uses it, on average (12.3 in the busiest world, `everything`).
+const HAND_OFFS_PER_STEP: u64 = 13;
 
 /// Most physics bodies each world may ask for in its whole run: those that a candidate pair or a weld names, the resting corpses and the eggs.
 const MADE_BODIES: [u64; CASES.len()] = [
     3_212, 8_459, 7_450, 12_953, 5_904, 10_899, 2_622, 1_823, 22_455,
 ];
+
+/// Most searches for the neighbours of a body in each world's whole run (a search for every body in every step is what it was before).
+const NEIGHBOUR_LISTS: [u64; CASES.len()] = [979, 594, 703, 856, 665, 795, 477, 416, 1_508];
 
 /// The whole state, rotations, eggs, holds and random generator included, as bytes.
 fn checkpoint(world: &World) -> Vec<u8> {
@@ -60,7 +63,7 @@ fn the_worlds_of_the_safety_net_keep_their_fingerprints_serial_and_pooled() {
 /// they remove copies and hand-offs, and nothing raises them.
 #[test]
 fn a_physics_step_copies_and_hands_off_no_more_than_before() {
-    for (case, most_made) in CASES.iter().zip(MADE_BODIES) {
+    for ((case, most_made), most_lists) in CASES.iter().zip(MADE_BODIES).zip(NEIGHBOUR_LISTS) {
         let name = case.name;
         let serial = run(case, 1);
         let pooled = run(case, 4);
@@ -69,14 +72,23 @@ fn a_physics_step_copies_and_hands_off_no_more_than_before() {
         assert!(work.bodies > 0, "{name}: {work:?}");
         assert_eq!(work.hand_offs, 0, "{name}: one thread uses no pool");
         assert_eq!(
-            (work.bodies, work.bibites, work.free, work.copies),
-            (shared.bodies, shared.bibites, shared.free, shared.copies),
+            (work.bodies, work.bibites, work.free),
+            (shared.bodies, shared.bibites, shared.free),
+            "{name}: the threads change who works, not how much"
+        );
+        assert_eq!(
+            (work.copies, work.neighbour_lists),
+            (shared.copies, shared.neighbour_lists),
             "{name}: the threads change who works, not how much"
         );
         assert!(
             work.bodies - work.free <= most_made,
             "{name}: {} bodies made, {most_made} at most",
             work.bodies - work.free
+        );
+        assert!(
+            work.neighbour_lists <= most_lists,
+            "{name}: {work:?}, {most_lists} searches at most"
         );
         // Three copies on the way in and one on the way out for a pellet or an egg, one less for a bibite (its motion has one owner, D5),
         // three less for whatever touches nothing (it is not made, D6), and three more for the bodies in an island.

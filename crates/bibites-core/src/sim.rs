@@ -1107,6 +1107,8 @@ pub struct PhysicsWork {
     /// The bibites and pellets among [`PhysicsWork::bodies`] that no candidate pair and no weld named: they had no physics body and no
     /// solver's copy (see `physics::Unmade`).
     pub free: u64,
+    /// Bodies that got a new enlarged box, and with it a new search for their neighbours (see `physics::neighbours`).
+    pub neighbour_lists: u64,
     /// Times the motion of a body was written to another of the places that hold it: the bodies the bridge builds, the solver's copies,
     /// the islands' copies, and the way back to the stores.
     pub copies: u64,
