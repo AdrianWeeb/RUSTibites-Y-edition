@@ -5552,7 +5552,7 @@ fn saver_form_hides_reset_to_preview_when_refresh_is_none() {
     );
     let small_button_in_without = without.draws.iter().any(|draw| match draw {
         UiDraw::NineSlice { size, .. } | UiDraw::Image { size, .. } => {
-            (size.x - 26.0).abs() < 2.0 && (size.y - 26.0).abs() < 2.0
+            (size.x - 35.0).abs() < 2.0 && (size.y - 35.0).abs() < 2.0
         }
         _ => false,
     });
@@ -5847,14 +5847,16 @@ fn saver_form_draws_reset_to_preview_over_the_picture() {
         let UiDraw::Pixels { pos, size, .. } = &frame.draws[pixels_at] else {
             unreachable!()
         };
-        let picture_rect = (*pos, *size);
-        // The button's draws: small squares (26 reference px) drawn after the picture.
+        // The preview's frame: the picture is inset by 10 in it (the capture has the button 7 from the frame's corner, over both).
+        let inset = Vec2::new(10.0 * scale, 10.0 * scale);
+        let frame_rect = (*pos - inset, *size + inset * 2.0);
+        // The button's draws: small squares (35 reference px) drawn after the picture.
         let after: Vec<_> = frame.draws[pixels_at + 1..]
             .iter()
             .filter_map(|draw| match draw {
                 UiDraw::NineSlice { pos, size, .. } | UiDraw::Image { pos, size, .. }
-                    if (size.x - 26.0 * scale).abs() <= 2.0 * scale
-                        && (size.y - 26.0 * scale).abs() <= 2.0 * scale =>
+                    if (size.x - 35.0 * scale).abs() <= 2.0 * scale
+                        && (size.y - 35.0 * scale).abs() <= 2.0 * scale =>
                 {
                     Some((*pos, *size))
                 }
@@ -5867,10 +5869,10 @@ fn saver_form_draws_reset_to_preview_over_the_picture() {
         );
         for (bpos, bsize) in &after {
             assert!(
-                bpos.x >= picture_rect.0.x - 1.0
-                    && bpos.y >= picture_rect.0.y - 1.0
-                    && bpos.x + bsize.x <= picture_rect.0.x + picture_rect.1.x + 1.0
-                    && bpos.y + bsize.y <= picture_rect.0.y + picture_rect.1.y + 1.0,
+                bpos.x >= frame_rect.0.x - 1.0
+                    && bpos.y >= frame_rect.0.y - 1.0
+                    && bpos.x + bsize.x <= frame_rect.0.x + frame_rect.1.x + 1.0
+                    && bpos.y + bsize.y <= frame_rect.0.y + frame_rect.1.y + 1.0,
                 "scale {ui_scale} ({w}x{h}): the button is not whole inside the picture's frame"
             );
         }

@@ -130,6 +130,11 @@ impl ScenarioSaver {
     }
 }
 
+/// The text of the popup of a scenario that could not be written (in a world and in the title's scenario editor).
+pub(crate) fn failed_text(reason: &str) -> String {
+    format!("The scenario could not be saved:\n{reason}")
+}
+
 impl App {
     /// `DynamicSettingsPanel.OpenScenarioSaver`: the form opens over the world, which pauses.
     pub(crate) fn open_scenario_saver(&mut self) {
@@ -269,7 +274,7 @@ impl App {
         };
         let (description, picture) = (saver.description.clone(), saver.picture_png.clone());
         if let Err(error) = self.storage.ensure_layout() {
-            self.last_action = format!("save scenario failed: {error}");
+            self.scenario_saver_failed(&error.to_string());
             return;
         }
         let contents = self.world.to_contents();
@@ -318,8 +323,15 @@ impl App {
                 self.last_action = format!("saved scenario {}", path.display());
                 self.close_scenario_saver();
             }
-            Err(error) => self.last_action = format!("save scenario failed: {error}"),
+            Err(error) => self.scenario_saver_failed(&error.to_string()),
         }
+    }
+
+    /// The scenario could not be written: the error popup says why, and the form stays with what was typed.
+    fn scenario_saver_failed(&mut self, reason: &str) {
+        self.last_action = format!("save scenario failed: {reason}");
+        self.error_popups
+            .push(("Save Scenario".to_owned(), failed_text(reason)));
     }
 
     /// Typing into the form: characters and Backspace edit the focused field, Enter breaks a line of the description, Ctrl + V pastes.
@@ -519,6 +531,39 @@ mod tests {
         assert_eq!(saver.name_problem(), Some("official"));
         app.apply_ui_actions(&[UiAction::ScenarioSaver(ACTION_SAVE)]);
         assert!(app.scenario_saver.is_some() && app.confirm_dialog.is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// SPEC-079 B (D3).
+    #[test]
+    fn a_scenario_that_cannot_be_written_says_so_and_keeps_the_form() {
+        let (mut app, dir) = app_in("unwritable");
+        // A file where the folder should be: it cannot be made.
+        std::fs::create_dir_all(&dir).expect("dir");
+        std::fs::write(dir.join("Scenarios"), b"x").expect("a file");
+        app.apply_ui_actions(&[UiAction::DynSaveScenario]);
+        type_in(&mut app, "Lost");
+        app.apply_ui_actions(&[UiAction::ScenarioSaver(ACTION_SAVE)]);
+        assert_eq!(app.error_popups.len(), 1, "{}", app.last_action);
+        assert_eq!(app.error_popups[0].0, "Save Scenario");
+        assert!(
+            app.error_popups[0]
+                .1
+                .starts_with("The scenario could not be saved:"),
+            "{:?}",
+            app.error_popups
+        );
+        assert_eq!(app.scenario_saver.as_ref().expect("the form").name, "Lost");
+        // OK takes the popup away; with the folder in place the same button saves.
+        app.apply_ui_actions(&[UiAction::Invoke(ControlCommand::DismissError)]);
+        assert!(app.error_popups.is_empty());
+        std::fs::remove_file(dir.join("Scenarios")).expect("removed");
+        app.apply_ui_actions(&[UiAction::ScenarioSaver(ACTION_SAVE)]);
+        assert!(
+            app.scenario_saver.is_none() && dir.join("Scenarios").join("Lost.zip").is_file(),
+            "{}",
+            app.last_action
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

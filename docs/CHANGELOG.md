@@ -2,6 +2,13 @@
 
 Una sección por hito, con sus specs y hashes. Método: `AGENTS.md`.
 
+## SPEC-079 ScenarioSaverForm (closed, 2026-12-28)
+
+Tester report: the Save button of the Save Scenario form did nothing. Details in `docs/specs/SPEC-079-ScenarioSaverForm.md`.
+- The symptom matches the click areas that were off the form up to the alpha `feea3ae`, fixed by `SPEC-064` (`4334a0e`). The tester's build is not known; on the present code the click saves in every world and window shape tried.
+- A scenario that cannot be written now raises the error popup and keeps the form open; before, nothing was shown.
+- The form has the original's layout: Cancel on the left, Save on the right, both joined to the panel; the refresh button at the top left of the picture; the warning under the name pushes the description down. The Zones preview is no longer drawn over it.
+
 ## SPEC-077 SingleOwnerRegionalPhysics (closed, 2026-12-28)
 
 User request: change how data is handled to get maximum speed, physics first. Same results bit for bit and same saves. Details in `docs/specs/SPEC-077-SingleOwnerRegionalPhysics.md`.
