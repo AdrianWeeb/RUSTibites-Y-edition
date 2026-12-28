@@ -6290,6 +6290,69 @@ mod tests {
         }
     }
 
+    /// SPEC-077 D6 and D7: a bibite or a pellet that touches nothing gets no physics body. The world must be byte for byte the one where
+    /// every body is made, serial and on the pool, while bibites cross the world's edge, die and carry what they hold.
+    #[test]
+    fn bodies_that_are_not_made_leave_the_world_as_if_all_were() {
+        let build = |threads: usize, make_all: bool| {
+            let mut settings = default_settings();
+            settings.scenario.corpses_enabled = true;
+            let mut world = audit_world_with(120, settings);
+            world.set_parallel_gates(crate::sim::ParallelGates::EAGER);
+            world.set_threads(threads);
+            world.set_make_all_bodies(make_all);
+            world
+        };
+        let worlds = run_same_checkpoints(
+            vec![
+                ("all made".to_owned(), build(1, true)),
+                ("only the touched".to_owned(), build(1, false)),
+                ("only the touched, 8 threads".to_owned(), build(8, false)),
+            ],
+            8,
+            15,
+            |world, round| {
+                let edge = world.bounds.max();
+                let ids: Vec<BibiteId> = world.bibites.ids().collect();
+                for (index, id) in ids.into_iter().enumerate() {
+                    let Some((record, motion)) = world.bibites.get_with_motion_mut(id) else {
+                        continue;
+                    };
+                    match (index + round) % 11 {
+                        // Out over the edge, where the world may wrap it.
+                        0 => {
+                            motion.pos = edge * 1.2;
+                            motion.vel = Vec2::new(60.0, 45.0);
+                        }
+                        3 if round == 4 => record.body.health.amount = -1.0,
+                        5 => motion.ang_vel = 4.0,
+                        _ => {}
+                    }
+                }
+                let pellets: Vec<PelletId> = world.pellets.ids().collect();
+                for (index, id) in pellets.into_iter().enumerate() {
+                    match (index + round) % 13 {
+                        0 => {
+                            world.pellets.set_velocity(id, Vec2::new(12.0, -7.0));
+                        }
+                        4 => {
+                            world.pellets.add_amount(id, 3.0);
+                        }
+                        _ => {}
+                    }
+                }
+            },
+        );
+        assert_eq!(worlds[0].1.physics_work().free, 0);
+        for (name, world) in &worlds[1..] {
+            let work = world.physics_work();
+            assert!(
+                work.free * 4 > work.bodies && work.free < work.bodies,
+                "{name}: {work:?}"
+            );
+        }
+    }
+
     /// SPEC-041 etapa 6: the resting-pellet layer's rule (pellets against bodies) counts the living only. A world of a few pellets and many
     /// corpses kept the layer off, and every pellet in the step, for as long as the corpses lasted.
     #[test]

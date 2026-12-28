@@ -482,6 +482,13 @@ one 64-byte row per slot; the sense-throttle counters live only in a column of t
 asks for both (`get_with_motion`, `get_with_motion_mut`, `iter_with_motion`), and code that needs the motion alone asks for `motion` or `motion_mut`. A row also carries a summary of its record (size, generation of the colliders, and three
 flags) that the record's owner writes and nobody reads back into the record; it lets the scans leave the record closed, and it is ignored after any mutable borrow until the next turn writes it again.
 
+**A body that touches nothing is not made (2026-12-27, `SPEC-077` stage 4).** The bridge gives the step the box of every body, but a `PhysicsBody` and a solver's copy only of what may touch something. A bibite's box comes from its motion row
+and from `BodyParts` (`physics/parts.rs`: colliders and centre of mass, one line per bibite, written when it is given new colliders); a pellet's from its pose and its `PelletRow` (`body/pellet_rows.rs`: radius, mass, drag and material by slot,
+worked out again when the store lists the slot as written to or a setting it depends on changes). Such a body is announced as `Unmade`. `physics::step_making` finds the candidate pairs from the boxes and asks the bridge, through its `make`
+callback, for the bodies that a pair or a weld names. The others stay pending, and the sweep after the step moves them where their motion lives, with the closed form the step uses (`SolverBody::from_drive`, `free_motion`). Corpses, eggs and
+bibites whose row does not hold are made by the build as before. Test builds compare every announced box, row and free motion with those of a freshly built body, and `set_make_all_bodies` makes them all, as the oracle of whole worlds.
+`PhysicsWork::free` counts the bodies never made.
+
 **The physics bridge and the lines of a record (2026-11-05, late night).** At 100,000 bibites the tick is limited by the cache lines each pass pulls through memory (27 GB/s), so the passes over the records are written for the lines
 they touch: `BibiteRecord`'s first three lines and the bibite's row of the motion column are what the bridge needs (line 0: `derived`, id, contact counters and flags, lines 1-2: the colliders), and the bridge is built on one
 invariant, the physics cache. The end of a bibite's turn (`pass_b_live`, light or dense-order) calls `BibiteRecord::refresh_physics_cache`: the rigid body (computed from the organs the turn has just been through) goes to the motion and the geometry

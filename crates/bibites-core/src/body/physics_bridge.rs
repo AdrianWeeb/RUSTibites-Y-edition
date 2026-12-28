@@ -133,6 +133,121 @@ pub(super) struct AfterStep<'a> {
     pub(super) settings: &'a SimSettings,
     /// The epoch of the body tick: a row stamped with it has its rigid body, and the record its sizes, already.
     pub(super) epoch: u32,
+    /// By dense position: the bodies the step never made (SPEC-077, D6), which move here, and the parts of all.
+    pub(super) unmade: &'a [phys::Unmade],
+    pub(super) parts: &'a [phys::BodyParts],
+    pub(super) config: &'a phys::PhysicsConfig,
+    pub(super) dt: f32,
+    /// How far from the centre the world wraps a point (`None`: it does not).
+    pub(super) wrap_from: Option<f32>,
+}
+
+impl AfterStep<'_> {
+    /// Where the step ends for bibite body `index`: what the solver left, or the free motion of a body the step never made.
+    #[inline]
+    fn pose(&self, index: usize, motion: &BodyMotion) -> BridgePose {
+        let unmade = self.unmade[index];
+        if unmade.pending {
+            BridgePose::of(&free_step(
+                motion,
+                self.parts[index].com,
+                unmade.turn,
+                self.config,
+                self.dt,
+            ))
+        } else {
+            BridgePose::of(&self.solver[index])
+        }
+    }
+
+    /// Whether the step leaves nothing to do to the record of bibite body `index` but its motion: nothing touched it or its mouth, nothing
+    /// did before (the row's summary says so), its rigid body is in the column and `pose`, where it ends, is not one the world wraps.
+    #[inline]
+    fn motion_only(
+        &self,
+        index: usize,
+        motion: &BodyMotion,
+        flags: u16,
+        pose: &BridgePose,
+    ) -> bool {
+        motion.phys_stamp == self.epoch
+            && flags & (POSE_SUMMARY_VALID | POSE_STEP_MARKS) == POSE_SUMMARY_VALID
+            && self.rows.contact_head[index] == NO_ITEM
+            && self.rows.trigger_head[index] == NO_ITEM
+            // (A bibite wraps from the threshold on, less its own length; one of no known size is left to the record.)
+            && self
+                .wrap_from
+                .is_none_or(|from| motion.d1_size >= 0.0 && pose.pos.length() < from)
+    }
+
+    /// What the step leaves to do to bibite body `index`, in `slot`: to its motion, and to its record when there is any.
+    #[inline]
+    fn settle(
+        &self,
+        (slot, index): (u32, usize),
+        entry: &mut Option<BibiteRecord>,
+        motion: &mut BodyMotion,
+        flags: &mut u16,
+        out: &mut SweptStretch,
+    ) {
+        let pose = self.pose(index, motion);
+        if self.motion_only(index, motion, *flags, &pose) {
+            #[cfg(test)]
+            assert_eq!(
+                Some(*flags),
+                entry.as_ref().map(summary_flags),
+                "the summary of slot {slot} is not its record's"
+            );
+            out.visits += 1;
+            if land(motion, pose) {
+                out.lost.push(index as u32);
+            }
+            return;
+        }
+        let Some(record) = entry.as_mut() else {
+            return;
+        };
+        debug_assert_eq!(record.id.handle().slot(), slot);
+        out.visits += 1;
+        if after_step(record, motion, index, pose, self) {
+            out.lost.push(index as u32);
+        }
+        motion.describe(flags, record);
+        if record.n_mouth_targets > 0 {
+            out.mouthed.push(slot);
+        }
+    }
+}
+
+/// The step of a body that nothing holds, worked out from its row of motion (SPEC-077, D6): what the solver would have left of it.
+#[inline]
+fn free_step(
+    motion: &BodyMotion,
+    com: Vec2,
+    turn: (f32, f32),
+    config: &phys::PhysicsConfig,
+    dt: f32,
+) -> phys::SolverBody {
+    let drive = phys::Drive {
+        pos: motion.pos,
+        rot: motion.rot,
+        vel: motion.vel,
+        ang_vel: motion.ang_vel,
+        inv_mass: phys::inverse(motion.mass.max(0.000_1)),
+        inv_inertia: phys::inverse(motion.inertia.max(0.000_1)),
+        linear_damping: motion.linear_damping,
+        angular_damping: motion.angular_damping,
+        force: motion.pending_force,
+        torque: motion.pending_torque,
+    };
+    phys::free_motion(phys::SolverBody::from_drive(&drive, com, turn), config, dt)
+}
+
+/// `BibitePropulsion.cs:298-306`: the wrap is the `else` of the shade avoidance branch (which always wins beyond the wrap radius).
+fn wraps_world(settings: &SimSettings) -> bool {
+    settings.scenario.world_wrapping
+        && settings.scenario.shade_outside_of_bounds
+        && !settings.scenario.shade_avoidance
 }
 
 /// Everything the physics step leaves to do to the record of bibite body `index`, in the order the serial bridge did it: the
@@ -144,6 +259,7 @@ pub(super) fn after_step(
     record: &mut BibiteRecord,
     motion: &mut BodyMotion,
     index: usize,
+    pose: BridgePose,
     after: &AfterStep<'_>,
 ) -> bool {
     // A sleeping corpse had no contact, no trigger and no motion when it fell asleep, and the step it was left out of would have
@@ -212,19 +328,12 @@ pub(super) fn after_step(
         record.prev_contact_tags[..current_count].copy_from_slice(&current_tags[..current_count]);
         record.n_prev_contact_tags = current_count as u8;
     }
-    // Write the pose back (a bibite's body is always active and dynamic, so the solver has its final state;
-    // `own_position` restores body origin from COM here so `write-back` skips `0..bibite_count` completely).
-    let solved = &after.solver[index];
+    // Write the pose back (a bibite's body is always active and dynamic; the step's `write-back` skips the bibites completely).
     let cache_valid = motion.phys_stamp == after.epoch;
     let lost = write_back_bibite_pose(
         record,
         motion,
-        BridgePose {
-            pos: solved.own_position(),
-            rot: solved.rot,
-            vel: solved.vel,
-            ang_vel: solved.ang_vel,
-        },
+        pose,
         &after.bodies[index],
         after.settings,
         cache_valid,
@@ -421,21 +530,34 @@ pub(super) struct BridgePose {
     pub(super) ang_vel: f32,
 }
 
-/// Writes the pose of the step into the motion column. `cache_valid`: the turn left the rigid body and the geometry copies
-/// as the body has them (see [`BibiteRecord::refresh_physics_cache`]), so they are not written again.
-///
-/// Returns `true` when the pose the step left is not a number (a position, a rotation or a speed that is NaN or infinite): it is not
-/// written (the bibite keeps its last pose and stands still) and the caller kills the bibite. A body with a NaN pose stays NaN for
-/// good (every number made from it is), touches nothing and is touched by nothing, so it can neither eat nor be eaten nor be hurt,
-/// and the eggs it lays are born at NaN: in the glitch save of 2026-11-13 such bibites had made 257,000 more.
-pub(super) fn write_back_bibite_pose(
-    record: &mut BibiteRecord,
-    motion: &mut BodyMotion,
-    pose: BridgePose,
-    body: &phys::PhysicsBody,
-    settings: &SimSettings,
-    cache_valid: bool,
-) -> bool {
+impl From<BridgePose> for PelletPose {
+    fn from(pose: BridgePose) -> Self {
+        Self {
+            pos: pose.pos,
+            velocity: pose.vel,
+            rotation: pose.rot,
+            angular_velocity: pose.ang_vel,
+        }
+    }
+}
+
+impl BridgePose {
+    /// Of a body the solver, or its free motion, is done with (its origin, from the centre of mass the solver works on).
+    #[inline]
+    fn of(solved: &phys::SolverBody) -> Self {
+        Self {
+            pos: solved.own_position(),
+            rot: solved.rot,
+            vel: solved.vel,
+            ang_vel: solved.ang_vel,
+        }
+    }
+}
+
+/// Writes the pose of the step into a row of motion, whose pushes are spent. Returns `true` when the pose is not a number (see
+/// [`write_back_bibite_pose`]): the bibite stays where it was, at rest.
+#[inline]
+fn land(motion: &mut BodyMotion, pose: BridgePose) -> bool {
     // One test for the six numbers: a NaN or an infinity in any of them makes the sum one (and a sum of finite poses overflows only
     // at 1e38 units, a pose that is lost as well).
     let lost =
@@ -451,6 +573,25 @@ pub(super) fn write_back_bibite_pose(
     }
     motion.pending_force = Vec2::ZERO;
     motion.pending_torque = 0.0;
+    lost
+}
+
+/// Writes the pose of the step into the motion column. `cache_valid`: the turn left the rigid body and the geometry copies
+/// as the body has them (see [`BibiteRecord::refresh_physics_cache`]), so they are not written again.
+///
+/// Returns `true` when the pose the step left is not a number (a position, a rotation or a speed that is NaN or infinite): it is not
+/// written (the bibite keeps its last pose and stands still) and the caller kills the bibite. A body with a NaN pose stays NaN for
+/// good (every number made from it is), touches nothing and is touched by nothing, so it can neither eat nor be eaten nor be hurt,
+/// and the eggs it lays are born at NaN: in the glitch save of 2026-11-13 such bibites had made 257,000 more.
+pub(super) fn write_back_bibite_pose(
+    record: &mut BibiteRecord,
+    motion: &mut BodyMotion,
+    pose: BridgePose,
+    body: &phys::PhysicsBody,
+    settings: &SimSettings,
+    cache_valid: bool,
+) -> bool {
+    let lost = land(motion, pose);
     if !cache_valid {
         // The bridge already built this rigid body; publish the current cache here
         // instead of rebuilding it at the end of every body tick.
@@ -463,13 +604,8 @@ pub(super) fn write_back_bibite_pose(
         record.sync_derived_geometry();
     }
     record.age_mouth_targets();
-    // `BibitePropulsion.cs:298-306`: the wrap is the `else` of the shade
-    // avoidance branch (which always wins beyond the wrap radius) and only
-    // moves `rb.position`, keeping velocity.
-    if settings.scenario.world_wrapping
-        && settings.scenario.shade_outside_of_bounds
-        && !settings.scenario.shade_avoidance
-    {
+    // The wrap only moves `rb.position`, keeping velocity.
+    if wraps_world(settings) {
         let sim_size = settings.independents.simulation_size;
         if let Some(wrapped) =
             world_wrap_position(motion.pos, record.body.geometry.body_length, sim_size)
@@ -622,25 +758,6 @@ pub(super) fn pellet_sleep_stamp(settings: &SimSettings) -> [u32; STAMP_LEN] {
     ]
 }
 
-/// The box the promotion pass asks the resting pellets about, for body `index` of the step: the one the build made when there
-/// is one, else the body's own (`None`: it takes no part, so it overlaps no sleeper).
-pub(super) fn promotion_box(
-    known: &[phys::BodyBox],
-    index: usize,
-    body: &phys::PhysicsBody,
-) -> Option<phys::Aabb> {
-    match known.get(index) {
-        Some(boxed) => boxed.valid.then_some(boxed.aabb),
-        None => {
-            if body.active {
-                body.swept_aabb()
-            } else {
-                None
-            }
-        }
-    }
-}
-
 /// Whether the motion the step gives a body that nothing holds hands the pose of `body` back bit for bit; `(sin, cos)` is of its rotation.
 fn is_fixed_point(
     body: &phys::PhysicsBody,
@@ -723,9 +840,13 @@ fn wake_resting_corpse(
     corpse: &mut corpse_sleep::CorpseSleep,
     state: &mut [u8],
     parked: &mut [u64],
-    (boxes, solver): (&mut Vec<phys::BodyBox>, &mut Vec<phys::SolverBody>),
+    (boxes, solver, _): (
+        &mut Vec<phys::BodyBox>,
+        &mut Vec<phys::SolverBody>,
+        &mut Vec<phys::Unmade>,
+    ),
     bodies: &mut [phys::PhysicsBody],
-    coms: &[Vec2],
+    parts: &[phys::BodyParts],
     dense: &[u32],
     at: usize,
 ) {
@@ -738,7 +859,7 @@ fn wake_resting_corpse(
         parked[at] = 0;
         boxes[at] = rest.boxed;
         solver[at] =
-            phys::SolverBody::from_body_with_com_sc(&bodies[at], coms[at], rest.sin, rest.cos);
+            phys::SolverBody::from_body_with_com_sc(&bodies[at], parts[at].com, rest.sin, rest.cos);
     }
     state[at] = corpse_sleep::AWAKE;
     corpse.wake(slot, true);
@@ -870,7 +991,7 @@ pub(super) fn grab_slots_of(record: &BibiteRecord, motion: &BodyMotion, epoch: u
 #[allow(clippy::too_many_arguments)]
 pub(super) fn update_bibite_physics_body(
     body: &mut phys::PhysicsBody,
-    colliders_gen: &mut u32,
+    parts: &mut phys::BodyParts,
     record: &BibiteRecord,
     motion: &BodyMotion,
     settings: &SimSettings,
@@ -879,9 +1000,9 @@ pub(super) fn update_bibite_physics_body(
     epoch: u32,
 ) {
     body.attached_to = 0;
-    if body.tag != bibite_tag(record.id) || *colliders_gen != record.colliders_gen {
+    if body.tag != bibite_tag(record.id) || parts.generation != record.colliders_gen {
         *body = build_bibite_physics_body(record, motion, settings, bs, dt, epoch);
-        *colliders_gen = record.colliders_gen;
+        *parts = phys::BodyParts::of(body, record.colliders_gen);
         return;
     }
     let rb = bibite_rigid_body(record, motion, settings, bs, epoch);
@@ -903,7 +1024,7 @@ pub(super) fn update_bibite_physics_body(
 
 /// Fast-path update of a kept bibite [`phys::PhysicsBody`] from its row of motion and the slot's flags, without touching the 1.8 KB [`BibiteRecord`].
 ///
-/// Caller must verify `pose.phys_stamp == epoch && body.tag == bibite_tag(id) && *colliders_gen == pose.colliders_gen`.
+/// Caller must verify `pose.phys_stamp == epoch && body.tag == bibite_tag(id) && parts.generation == pose.colliders_gen`.
 #[inline(always)]
 pub(super) fn update_bibite_physics_body_from_pose(
     body: &mut phys::PhysicsBody,
@@ -925,24 +1046,71 @@ pub(super) fn update_bibite_physics_body_from_pose(
     body.torque = pose.pending_torque;
     body.linear_damping = pose.linear_damping;
     body.angular_damping = pose.angular_damping;
+    (body.grab_slots, body.box_margin) = grab_reach_of(pose, flags, dt);
+}
+
+/// `grab_slots` and `box_margin` of the body of a bibite from its row of motion and the slot's flags (see [`set_grab_reach`]).
+#[inline(always)]
+fn grab_reach_of(pose: &BodyMotion, flags: u16, dt: f32) -> (u8, f32) {
     let wants_grab = flags & POSE_WANTS_GRAB != 0;
     let is_corpse = flags & POSE_IS_CORPSE != 0;
-    let n_held = (flags & POSE_HELD_MASK) as u8;
-    body.grab_slots = if wants_grab && !is_corpse {
-        MAX_HELD_TARGETS.saturating_sub(n_held)
+    let slots = if wants_grab && !is_corpse {
+        MAX_HELD_TARGETS.saturating_sub((flags & POSE_HELD_MASK) as u8)
     } else {
         0
     };
-    body.box_margin = if body.grab_slots > 0 {
+    let margin = if slots > 0 {
         (pose.vel.length() + GRAB_REACH_SPEED) * dt
     } else {
         0.0
     };
+    (slots, margin)
 }
 
-/// What one stretch of records leaves from the sweep after the step: the holders, the slots with something in the mouth, the dense
-/// positions whose pose was lost, and how many records it worked on.
-type SweptStretch = (Vec<u32>, Vec<u32>, Vec<u32>, usize);
+/// What the build may leave unmade (SPEC-077, D6): the box of a living bibite whose row holds, and how many more bodies its mouth takes.
+/// `None`: the body has to be made (the row or the parts do not hold, or it is a corpse, which may rest).
+#[inline(always)]
+fn box_of_row(
+    pose: &BodyMotion,
+    flags: u16,
+    parts: &phys::BodyParts,
+    tag: u64,
+    epoch: u32,
+    dt: f32,
+) -> Option<(phys::BodyBox, phys::Unmade, u8)> {
+    if pose.phys_stamp != epoch
+        || parts.generation != pose.colliders_gen
+        || !parts.known()
+        || flags & POSE_IS_CORPSE != 0
+    {
+        return None;
+    }
+    let (slots, margin) = grab_reach_of(pose, flags, dt);
+    let turn = pose.rot.sin_cos();
+    let boxed = phys::BodyBox::of_parts(
+        parts,
+        (tag, phys::LAYER_BIBITE),
+        (pose.pos, pose.vel),
+        turn,
+        margin,
+    );
+    let unmade = phys::Unmade {
+        turn,
+        pending: true,
+    };
+    Some((boxed, unmade, slots))
+}
+
+/// What one stretch of bibites leaves from the sweep after the step.
+#[derive(Default)]
+struct SweptStretch {
+    /// The slots with something in the mouth.
+    mouthed: Vec<u32>,
+    /// The dense positions whose pose was lost.
+    lost: Vec<u32>,
+    /// How many bibites it worked on.
+    visits: usize,
+}
 
 impl BibiteScratch {
     /// What the resting-corpse layer did and what the bridge walked (SPEC-059 D1; observational only).
@@ -1022,8 +1190,7 @@ impl BibiteStore {
             ..phys::PhysicsConfig::default()
         };
         let mut bodies = std::mem::take(&mut scratch.physics_bodies);
-        let mut body_gens = std::mem::take(&mut scratch.bibite_body_gens);
-        let mut body_coms = std::mem::take(&mut scratch.bibite_body_coms);
+        let mut parts = std::mem::take(&mut scratch.bibite_body_parts);
         let threads = executor.map_or(1, |executor| executor.threads());
         let record_workers =
             crate::sim::ParallelGates::workers_for(self.dense.len(), self.gates.records, threads);
@@ -1033,8 +1200,8 @@ impl BibiteStore {
         // leaves nothing to keep.
         let kept = scratch.kept_bibite_bodies.min(bodies.len());
         scratch.kept_bibite_bodies = 0;
-        bodies.truncate(kept);
-        bodies.reserve(self.len() + pellets.len() + eggs.len());
+        // (A position's id must name its kept body.)
+        scratch.bibite_ids.truncate(kept);
         let mut bibite_ids = std::mem::take(&mut scratch.bibite_ids);
         // Corpses at rest are kept out of the step in place (see `corpse_sleep`): their dense positions stay, with an invalid box.
         let mut corpse = std::mem::take(&mut scratch.corpse_sleep);
@@ -1060,7 +1227,7 @@ impl BibiteStore {
         // The bodies are built straight into place in dense order (each one reads only its own 64-byte pose),
         // pre-filling both `body_boxes` and `solver` with a single `(sin, cos)` and cached `centre_of_mass`.
         scratch.physics.work.hand_offs += u64::from(parallel);
-        let (boxes, solver) = scratch.physics.boxes_and_solver_for_next_step();
+        let (boxes, solver, unmades) = scratch.physics.boxes_and_solver_for_next_step();
         // The bibites that hold something, as dense positions, found by the build, which looks at every record anyway.
         let held_dense: Option<Vec<u32>>;
         let any_grab: bool;
@@ -1069,12 +1236,13 @@ impl BibiteStore {
         // The dense positions the build worked on (SPEC-059).
         let build_visits: usize;
         let count = self.dense.len();
-        bodies.truncate(count);
-        bodies.resize(count, phys::PhysicsBody::new_static(0, phys::LAYER_BIBITE));
-        body_gens.truncate(count);
-        body_gens.resize(count, 0);
-        body_coms.truncate(count);
-        body_coms.resize(count, Vec2::ZERO);
+        // (What lies behind the kept bodies is of other steps: `parts` and the ids say that it is nobody's.)
+        let blank_body = phys::PhysicsBody::new_static(0, phys::LAYER_BIBITE);
+        if bodies.len() < count {
+            bodies.resize(count, blank_body);
+        }
+        parts.truncate(kept);
+        parts.resize(count, phys::BodyParts::default());
         // What the last step left by position (boxes, solver copies, ids) stays where it is: a parked sleeper's is not written again.
         let parked_valid = kept
             .min(boxes.len())
@@ -1082,6 +1250,8 @@ impl BibiteStore {
             .min(bibite_ids.len());
         let mut parked = corpse.take_parked(parked_valid, count);
         boxes.resize(count, phys::BodyBox::INVALID);
+        unmades.clear();
+        unmades.resize(count, phys::Unmade::default());
         solver.resize(count, phys::SolverBody::default());
         bibite_ids.resize(count, BibiteId::from_handle(Handle::new(0, 0)));
         if parallel {
@@ -1092,10 +1262,10 @@ impl BibiteStore {
             let corpses_ref: &corpse_sleep::CorpseSleep = &corpse;
             let min_len =
                 crate::sim::ParallelGates::chunk_len(count, self.gates.records, record_workers, 4);
-            let held_parts: Vec<(Vec<u32>, bool, usize, usize)> = bodies
+            let held_parts: Vec<(Vec<u32>, bool, usize, usize)> = bodies[..count]
                 .par_chunks_mut(min_len)
-                .zip(body_gens.par_chunks_mut(min_len))
-                .zip(body_coms.par_chunks_mut(min_len))
+                .zip(parts.par_chunks_mut(min_len))
+                .zip(unmades.par_chunks_mut(min_len))
                 .zip(boxes.par_chunks_mut(min_len))
                 .zip(solver.par_chunks_mut(min_len))
                 .zip(bibite_ids.par_chunks_mut(min_len))
@@ -1107,7 +1277,10 @@ impl BibiteStore {
                     |(
                         chunk,
                         (
-                            (((((((bodies, gens), coms), boxes), solveds), ids), slots), states),
+                            (
+                                ((((((bodies, parts), unmades), boxes), solveds), ids), slots),
+                                states,
+                            ),
                             parks,
                         ),
                     )| {
@@ -1120,7 +1293,7 @@ impl BibiteStore {
                             (
                                 (
                                     (
-                                        (((((body, generation), com), boxed), solved), id_out),
+                                        (((((body, parts), unmade), boxed), solved), id_out),
                                         &slot_u32,
                                     ),
                                     state,
@@ -1129,8 +1302,8 @@ impl BibiteStore {
                             ),
                         ) in bodies
                             .iter_mut()
-                            .zip(gens)
-                            .zip(coms)
+                            .zip(parts)
+                            .zip(unmades)
                             .zip(boxes)
                             .zip(solveds)
                             .zip(ids)
@@ -1145,7 +1318,7 @@ impl BibiteStore {
                             let pose = &motions[slot];
                             if *park == bibite_tag(id)
                                 && pose.phys_stamp == epoch
-                                && *generation == pose.colliders_gen
+                                && parts.generation == pose.colliders_gen
                                 && let Some(rest) = corpses_ref.rest(slot)
                                 && let Some(still) = parked_state(
                                     rest,
@@ -1154,7 +1327,7 @@ impl BibiteStore {
                                     pose_flags[slot],
                                     body,
                                     solved,
-                                    *com,
+                                    parts.com,
                                     &config,
                                     dt,
                                 )
@@ -1164,16 +1337,28 @@ impl BibiteStore {
                                 continue;
                             }
                             *park = 0;
-                            body.active = true;
                             local_visits += 1;
+                            let flags = pose_flags[slot];
+                            if *id_out == id
+                                && let Some((row_box, late, slots)) =
+                                    box_of_row(pose, flags, parts, bibite_tag(id), epoch, dt)
+                            {
+                                (*boxed, *unmade) = (row_box, late);
+                                local_grab |= slots > 0;
+                                if flags & POSE_HELD_MASK != 0 {
+                                    held.push((chunk * min_len + offset) as u32);
+                                }
+                                continue;
+                            }
+                            body.active = true;
                             if pose.phys_stamp == epoch
                                 && body.tag == bibite_tag(id)
-                                && *generation == pose.colliders_gen
+                                && parts.generation == pose.colliders_gen
                             {
-                                let flags = pose_flags[slot];
                                 update_bibite_physics_body_from_pose(body, pose, flags, dt);
                                 if let Some(rest) = corpses_ref.rest(slot) {
-                                    *state = rest_state(rest, body, *com, pose, flags, &config, dt);
+                                    *state =
+                                        rest_state(rest, body, parts.com, pose, flags, &config, dt);
                                 }
                                 if matches!(*state, corpse_sleep::ASLEEP | corpse_sleep::RENEWED) {
                                     // (Both are made for the step below, where the body is out of it.)
@@ -1183,7 +1368,7 @@ impl BibiteStore {
                                     let (sin, cos) = body.rot.sin_cos();
                                     *boxed = phys::BodyBox::of_with_sc(body, sin, cos);
                                     *solved = phys::SolverBody::from_body_with_com_sc(
-                                        body, *com, sin, cos,
+                                        body, parts.com, sin, cos,
                                     );
                                 }
                                 *id_out = id;
@@ -1196,18 +1381,14 @@ impl BibiteStore {
                                 let record = records[slot]
                                     .as_ref()
                                     .expect("every dense slot holds a record");
-                                let rebuilt = body.tag != bibite_tag(record.id)
-                                    || *generation != record.colliders_gen;
                                 update_bibite_physics_body(
-                                    body, generation, record, pose, settings, &bs, dt, epoch,
+                                    body, parts, record, pose, settings, &bs, dt, epoch,
                                 );
-                                if rebuilt {
-                                    *com = phys::centre_of_mass(body);
-                                }
                                 let (sin, cos) = body.rot.sin_cos();
                                 *boxed = phys::BodyBox::of_with_sc(body, sin, cos);
-                                *solved =
-                                    phys::SolverBody::from_body_with_com_sc(body, *com, sin, cos);
+                                *solved = phys::SolverBody::from_body_with_com_sc(
+                                    body, parts.com, sin, cos,
+                                );
                                 *id_out = record.id;
                                 local_grab |= body.grab_slots > 0;
                                 local_corpses += usize::from(record.is_corpse);
@@ -1236,10 +1417,9 @@ impl BibiteStore {
             let mut local_grab = false;
             let mut local_corpses = 0usize;
             let mut local_visits = 0usize;
-            for (index, (((body, generation), com), &slot_u32)) in bodies
+            for (index, ((body, parts), &slot_u32)) in bodies
                 .iter_mut()
-                .zip(body_gens.iter_mut())
-                .zip(body_coms.iter_mut())
+                .zip(parts.iter_mut())
                 .zip(self.dense.iter())
                 .enumerate()
             {
@@ -1248,7 +1428,7 @@ impl BibiteStore {
                 let pose = &self.motions[slot];
                 if parked[index] == bibite_tag(id)
                     && pose.phys_stamp == epoch
-                    && *generation == pose.colliders_gen
+                    && parts.generation == pose.colliders_gen
                     && let Some(rest) = corpse.rest(slot)
                     && let Some(still) = parked_state(
                         rest,
@@ -1257,7 +1437,7 @@ impl BibiteStore {
                         self.pose_flags[slot],
                         body,
                         &mut solver[index],
-                        *com,
+                        parts.com,
                         &config,
                         dt,
                     )
@@ -1267,17 +1447,28 @@ impl BibiteStore {
                     continue;
                 }
                 parked[index] = 0;
-                body.active = true;
                 local_visits += 1;
+                let flags = self.pose_flags[slot];
+                if bibite_ids[index] == id
+                    && let Some((row_box, late, slots)) =
+                        box_of_row(pose, flags, parts, bibite_tag(id), epoch, dt)
+                {
+                    (boxes[index], unmades[index]) = (row_box, late);
+                    local_grab |= slots > 0;
+                    if flags & POSE_HELD_MASK != 0 {
+                        held.push(index as u32);
+                    }
+                    continue;
+                }
+                body.active = true;
                 if pose.phys_stamp == epoch
                     && body.tag == bibite_tag(id)
-                    && *generation == pose.colliders_gen
+                    && parts.generation == pose.colliders_gen
                 {
-                    let flags = self.pose_flags[slot];
                     update_bibite_physics_body_from_pose(body, pose, flags, dt);
                     if let Some(rest) = corpse.rest(slot) {
                         corpse_state[index] =
-                            rest_state(rest, body, *com, pose, flags, &config, dt);
+                            rest_state(rest, body, parts.com, pose, flags, &config, dt);
                     }
                     if matches!(
                         corpse_state[index],
@@ -1289,7 +1480,7 @@ impl BibiteStore {
                         let (sin, cos) = body.rot.sin_cos();
                         boxes[index] = phys::BodyBox::of_with_sc(body, sin, cos);
                         solver[index] =
-                            phys::SolverBody::from_body_with_com_sc(body, *com, sin, cos);
+                            phys::SolverBody::from_body_with_com_sc(body, parts.com, sin, cos);
                     }
                     local_grab |= body.grab_slots > 0;
                     local_corpses += usize::from(flags & POSE_IS_CORPSE != 0);
@@ -1301,17 +1492,11 @@ impl BibiteStore {
                     let record = self.records[slot]
                         .as_ref()
                         .expect("every dense slot holds a record");
-                    let rebuilt =
-                        body.tag != bibite_tag(record.id) || *generation != record.colliders_gen;
-                    update_bibite_physics_body(
-                        body, generation, record, pose, settings, &bs, dt, epoch,
-                    );
-                    if rebuilt {
-                        *com = phys::centre_of_mass(body);
-                    }
+                    update_bibite_physics_body(body, parts, record, pose, settings, &bs, dt, epoch);
                     let (sin, cos) = body.rot.sin_cos();
                     boxes[index] = phys::BodyBox::of_with_sc(body, sin, cos);
-                    solver[index] = phys::SolverBody::from_body_with_com_sc(body, *com, sin, cos);
+                    solver[index] =
+                        phys::SolverBody::from_body_with_com_sc(body, parts.com, sin, cos);
                     local_grab |= body.grab_slots > 0;
                     local_corpses += usize::from(record.is_corpse);
                     if corpse.rest(slot).is_some() {
@@ -1342,7 +1527,13 @@ impl BibiteStore {
                 epoch,
             );
             let mut kept_body = bodies[index];
+            let motion = &self.motions[*slot as usize];
             kept_body.active |= parked[index] != 0;
+            if scratch.physics.unmade()[index].pending {
+                kept_body.active = true;
+                let flags = self.pose_flags[*slot as usize];
+                update_bibite_physics_body_from_pose(&mut kept_body, motion, flags, dt);
+            }
             assert_eq!(
                 format!("{kept_body:?}"),
                 format!("{fresh:?}"),
@@ -1365,10 +1556,9 @@ impl BibiteStore {
         }
         let corpse_query = corpse.any();
         let mut corpse_hits: Vec<u32> = Vec::new();
-        let bibite_count = bodies.len();
-        scratch.physics.boxes_ready(bibite_count);
-        scratch.physics.solver_ready(bibite_count, any_grab);
-        scratch.physics.skip_write_back_of(bibite_count);
+        let bibite_count = count;
+        let free = |unmade: &[phys::Unmade]| unmade.iter().filter(|one| one.pending).count();
+        let built = build_visits - free(scratch.physics.unmade());
         scratch.clock.lap(crate::sim::Stage::PhysBuild, &mut lap);
         // Pellets. With enough of them, the ones at rest are left out of the step (see `pellet_sleep`): only the awake ones are
         // built here, and the sleepers that a body of the step overlaps join it below.
@@ -1393,11 +1583,6 @@ impl BibiteStore {
         }
         let relaxed = self.gates.settle_rotation;
         sleep.set_relaxed(relaxed);
-        let pellet_workers = crate::sim::ParallelGates::workers_for(
-            pellets.len(),
-            self.gates.bodies,
-            executor.map_or(1, |executor| executor.threads()),
-        );
         if sleep_wanted {
             sleep.begin_tick(
                 pellets,
@@ -1416,65 +1601,70 @@ impl BibiteStore {
                 })
                 .collect();
             awake.sort_unstable();
-            // The bodies of the awake pellets: each reads only its own pellet, so with enough of them the pool fills them in place.
-            let awake_workers = crate::sim::ParallelGates::workers_for(
-                awake.len(),
-                self.gates.bodies,
-                executor.map_or(1, |executor| executor.threads()),
+            pellet_ids.extend(
+                awake
+                    .iter()
+                    .filter_map(|&(_, slot)| pellets.live_id(slot as usize)),
             );
-            if awake_workers > 1 {
-                scratch.physics.work.hand_offs += 1;
-                pellet_ids.extend(
-                    awake
-                        .iter()
-                        .filter_map(|&(_, slot)| pellets.live_id(slot as usize)),
-                );
-                let pellets_ref: &PelletStore = pellets;
-                let min_len = crate::sim::ParallelGates::chunk_len(
-                    pellet_ids.len(),
-                    self.gates.bodies,
-                    awake_workers,
-                    1,
-                );
-                bodies.par_extend(pellet_ids.par_iter().with_min_len(min_len).map(|id| {
-                    build_pellet_physics_body(pellets_ref, *id, settings)
-                        .expect("`live_id` names live pellets only")
-                }));
-            } else {
-                for (_, slot) in awake {
-                    let Some(id) = pellets.live_id(slot as usize) else {
-                        continue;
-                    };
-                    let Some(body) = build_pellet_physics_body(pellets, id, settings) else {
-                        continue;
-                    };
-                    bodies.push(body);
-                    pellet_ids.push(id);
-                }
-            }
-        } else if pellet_workers > 1 {
-            scratch.physics.work.hand_offs += 1;
-            // Each body reads only its own pellet: filled in place in id order by the pool.
-            let pellets_ref: &PelletStore = pellets;
-            pellet_ids.extend(pellets_ref.ids());
-            let min_len = crate::sim::ParallelGates::chunk_len(
+        } else {
+            pellet_ids.extend(pellets.ids());
+        }
+        // Only their boxes: the step asks for the bodies it needs (see `pellet_rows`).
+        let mut rows = std::mem::take(&mut scratch.pellet_rows);
+        rows.begin_tick(
+            pellets,
+            settings,
+            sleep_wanted.then(|| sleep.written_slots()),
+        );
+        for &id in &pellet_ids {
+            rows.refresh(pellets, id, settings);
+            #[cfg(test)]
+            rows.check(pellets, id, settings, &config, dt);
+        }
+        // By place in the step: where each pellet is when it starts. (The columns of the store are read once: every look at a pellet there
+        // is a cache miss for each of them.)
+        let mut starts = std::mem::take(&mut scratch.pellet_starts);
+        starts.clear();
+        let unmade_pellet = phys::Unmade {
+            turn: (0.0, 1.0),
+            pending: true,
+        };
+        {
+            let pellet_workers = crate::sim::ParallelGates::workers_for(
                 pellet_ids.len(),
                 self.gates.bodies,
-                pellet_workers,
-                1,
+                threads,
             );
-            bodies.par_extend(pellet_ids.par_iter().with_min_len(min_len).map(|id| {
-                build_pellet_physics_body(pellets_ref, *id, settings)
-                    .expect("`ids` lists live pellets only")
-            }));
-        } else {
-            for id in pellets.ids() {
-                let Some(body) = build_pellet_physics_body(pellets, id, settings) else {
-                    continue;
-                };
-                bodies.push(body);
-                pellet_ids.push(id);
+            scratch.physics.work.hand_offs += u64::from(pellet_workers > 1);
+            let (boxes, _, unmades) = scratch.physics.boxes_and_solver_for_next_step();
+            let (pellets, rows): (&PelletStore, _) = (pellets, &rows);
+            let look = |id: &PelletId| {
+                let pose = pellets.pose(*id).unwrap_or_default();
+                (rows.boxed(pellets, *id, &pose, settings), pose)
+            };
+            if pellet_workers > 1 {
+                let chunk = crate::sim::ParallelGates::chunk_len(
+                    pellet_ids.len(),
+                    self.gates.bodies,
+                    pellet_workers,
+                    1,
+                );
+                boxes.resize(bibite_count + pellet_ids.len(), phys::BodyBox::INVALID);
+                starts.resize(pellet_ids.len(), PelletPose::default());
+                boxes[bibite_count..]
+                    .par_iter_mut()
+                    .zip(&mut starts)
+                    .zip(&pellet_ids)
+                    .with_min_len(chunk)
+                    .for_each(|((boxed, start), id)| (*boxed, *start) = look(id));
+            } else {
+                for id in &pellet_ids {
+                    let (boxed, start) = look(id);
+                    boxes.push(boxed);
+                    starts.push(start);
+                }
             }
+            unmades.resize(bibite_count + pellet_ids.len(), unmade_pellet);
         }
         let pellet_start = bibite_count;
         scratch
@@ -1484,13 +1674,22 @@ impl BibiteStore {
         let mut egg_ids = std::mem::take(&mut scratch.egg_ids);
         egg_ids.clear();
         let mut sub = std::time::Instant::now();
+        let mut egg_bodies = std::mem::take(&mut scratch.egg_bodies);
+        egg_bodies.clear();
         for id in eggs.ids() {
             let Some(egg) = eggs.get(id) else {
                 continue;
             };
-            bodies.push(build_egg_physics_body(egg, id, settings));
+            egg_bodies.push(build_egg_physics_body(egg, id, settings));
             egg_ids.push(id);
         }
+        scratch
+            .physics
+            .boxes_and_solver_for_next_step()
+            .0
+            .extend(egg_bodies.iter().map(phys::BodyBox::of));
+        let boxes_made = bibite_count + pellet_ids.len() + egg_ids.len();
+        scratch.physics.boxes_ready(boxes_made);
         // What a holder holds is welded to it (the game's `FixedJoint2D`: the held body keeps the pose it had when it was grabbed, the joint gives
         // way at `breakForce`). The pairs collide, as the game's joints are made with `enableCollision`.
         let holders_now: Vec<BibiteId> = match &held_dense {
@@ -1513,38 +1712,33 @@ impl BibiteStore {
             // The sleepers that a body of the step overlaps join it, in the place the dense order gives them (a pair needs
             // two overlapping boxes, and a sleeper nobody overlaps would not have taken part in anything).
             let promotion_workers = crate::sim::ParallelGates::workers_for(
-                bodies.len(),
+                boxes_made,
                 self.gates.bodies,
                 executor.map_or(1, |executor| executor.threads()),
             );
             if promotion_workers > 1 {
                 scratch.physics.work.hand_offs += 1;
-                // The boxes cost a sin/cos pair for the body and one for each collider (13 ms for 100,000 bibites in a
-                // row), and asking the grid reads it only: the pool takes the bodies in stretches, and the sleepers are
+                // Asking the grid reads it only: the pool takes the boxes in stretches, and the sleepers are
                 // marked afterwards in the order of the stretches, which is the order the plain loop marks them in.
                 let stretch = crate::sim::ParallelGates::chunk_len(
-                    bodies.len(),
+                    boxes_made,
                     self.gates.bodies,
                     promotion_workers,
                     4,
                 );
                 let grid: &crate::pellet_sleep::PelletSleep = &sleep;
                 let corpse_grid: &corpse_sleep::CorpseSleep = &corpse;
-                let known = scratch.physics.ready_boxes();
-                let answers: Vec<(Vec<u32>, Vec<u32>)> = bodies
+                let answers: Vec<(Vec<u32>, Vec<u32>)> = scratch
+                    .physics
+                    .ready_boxes()
                     .par_chunks(stretch)
-                    .enumerate()
-                    .map(|(chunk_index, chunk)| {
+                    .map(|chunk| {
                         let mut found = Vec::new();
                         let mut corpses_found = Vec::new();
-                        for (offset, body) in chunk.iter().enumerate() {
-                            if let Some(aabb) =
-                                promotion_box(known, chunk_index * stretch + offset, body)
-                            {
-                                grid.overlapping(&aabb, &mut found);
-                                if corpse_query {
-                                    corpse_grid.overlapping(&aabb, &mut corpses_found);
-                                }
+                        for boxed in chunk.iter().filter(|boxed| boxed.valid) {
+                            grid.overlapping(&boxed.aabb, &mut found);
+                            if corpse_query {
+                                corpse_grid.overlapping(&boxed.aabb, &mut corpses_found);
                             }
                         }
                         (found, corpses_found)
@@ -1555,13 +1749,11 @@ impl BibiteStore {
                     corpse_hits.extend_from_slice(hits);
                 }
             } else {
-                let known = scratch.physics.ready_boxes();
-                for (index, body) in bodies.iter().enumerate() {
-                    if let Some(aabb) = promotion_box(known, index, body) {
-                        sleep.promote_overlapping(&aabb);
-                        if corpse_query {
-                            corpse.overlapping(&aabb, &mut corpse_hits);
-                        }
+                let boxes = scratch.physics.ready_boxes();
+                for boxed in boxes.iter().filter(|boxed| boxed.valid) {
+                    sleep.promote_overlapping(&boxed.aabb);
+                    if corpse_query {
+                        corpse.overlapping(&boxed.aabb, &mut corpse_hits);
                     }
                 }
             }
@@ -1577,54 +1769,45 @@ impl BibiteStore {
             // Relaxed mode: the sleepers that overlap a promoted sleeper come with it (a pile of resting pellets is in the step whole).
             sleep.close_promoted();
             if !sleep.promoted().is_empty() {
-                // The promoted sleepers take their places among the awake pellets' bodies, in dense order. The awake bodies are
-                // in that order already and only a few sleepers are promoted (a hundred in fifty thousand pellets), so the few are
-                // sorted and merged in, and every awake body is moved once: (sorting all of them, each 224 bytes with its key,
-                // and moving them in and out of the sort's buffer cost as much as building the bodies of the awake pellets.)
-                // (Two thousand a tick in the Ringworld save: their bodies are made on the pool when there are many, in the order of the list.)
-                let promoted_body = |slot: &u32| -> Option<(u32, PelletId, phys::PhysicsBody)> {
-                    let id = pellets.live_id(*slot as usize)?;
-                    let body = build_pellet_physics_body(pellets, id, settings)?;
-                    Some((
-                        pellets.dense_position(*slot as usize).unwrap_or(u32::MAX),
-                        id,
-                        body,
-                    ))
-                };
-                let mut promoted: Vec<(u32, PelletId, phys::PhysicsBody)> = if promotion_workers > 1
-                    && sleep.promoted().len() >= self.gates.records.max(1)
-                {
-                    scratch.physics.work.hand_offs += 1;
-                    sleep
-                        .promoted()
-                        .par_iter()
-                        .with_min_len(64)
-                        .filter_map(promoted_body)
-                        .collect()
-                } else {
-                    sleep.promoted().iter().filter_map(promoted_body).collect()
-                };
+                // The promoted sleepers take their places among the awake pellets, in dense order. The awake ones are in that order already,
+                // so the promoted are sorted and merged in, and every box is moved once.
+                let mut promoted: Vec<(u32, PelletId, phys::BodyBox, PelletPose)> = Vec::new();
+                for &slot in sleep.promoted() {
+                    if let Some(id) = pellets.live_id(slot as usize) {
+                        rows.refresh(pellets, id, settings);
+                        #[cfg(test)]
+                        rows.check(pellets, id, settings, &config, dt);
+                        let pose = pellets.pose(id).unwrap_or_default();
+                        promoted.push((
+                            pellets.dense_position(slot as usize).unwrap_or(u32::MAX),
+                            id,
+                            rows.boxed(pellets, id, &pose, settings),
+                            pose,
+                        ));
+                    }
+                }
                 promoted.sort_unstable_by_key(|entry| entry.0);
                 // (A resting pellet overlaps no sleeping corpse, see `corpse_sleep`; asked all the same, it costs a few boxes.)
                 if corpse_query {
-                    for (_, _, body) in &promoted {
-                        if let Some(aabb) = body.swept_aabb() {
-                            corpse.overlapping(&aabb, &mut corpse_hits);
-                        }
+                    for (_, _, boxed, _) in promoted.iter().filter(|entry| entry.2.valid) {
+                        corpse.overlapping(&boxed.aabb, &mut corpse_hits);
                     }
                 }
-                // Merged in place from the back: the bodies after the awake pellets' (the eggs') move up by the number promoted, then each
-                // place from the end takes the awake pellet or the promoted one that comes last in dense order (an awake pellet before a
-                // promoted one of the same place, as the merge from the front had it). Each body moves once; splitting the list off and
-                // pushing it back copied every pellet's and egg's body twice.
+                // Merged in place from the back: the eggs' boxes move up by the number promoted, then each place from the end takes the
+                // awake pellet or the promoted one that comes last in dense order (an awake pellet before a promoted one of the same
+                // place, as a merge from the front has it).
                 let added = promoted.len();
                 if added > 0 {
                     let awake = pellet_ids.len();
-                    let tail_start = pellet_start + awake;
-                    let old_len = bodies.len();
-                    bodies.resize(old_len + added, promoted[0].2);
-                    bodies.copy_within(tail_start..old_len, tail_start + added);
+                    let (boxes, _, unmades) = scratch.physics.boxes_and_solver_for_next_step();
+                    boxes.resize(boxes_made + added, phys::BodyBox::INVALID);
+                    boxes.copy_within(
+                        pellet_start + awake..boxes_made,
+                        pellet_start + awake + added,
+                    );
                     pellet_ids.resize(awake + added, promoted[0].1);
+                    starts.resize(awake + added, promoted[0].3);
+                    unmades.resize(pellet_start + awake + added, unmade_pellet);
                     let (mut i, mut j, mut w) = (awake, added, awake + added);
                     while j > 0 {
                         w -= 1;
@@ -1634,12 +1817,14 @@ impl BibiteStore {
                                 .unwrap_or(u32::MAX)
                                 > promoted[j - 1].0;
                         if awake_first {
-                            bodies[pellet_start + w] = bodies[pellet_start + i - 1];
+                            boxes[pellet_start + w] = boxes[pellet_start + i - 1];
                             pellet_ids[w] = pellet_ids[i - 1];
+                            starts[w] = starts[i - 1];
                             i -= 1;
                         } else {
-                            bodies[pellet_start + w] = promoted[j - 1].2;
+                            boxes[pellet_start + w] = promoted[j - 1].2;
                             pellet_ids[w] = promoted[j - 1].1;
+                            starts[w] = promoted[j - 1].3;
                             j -= 1;
                         }
                     }
@@ -1657,13 +1842,29 @@ impl BibiteStore {
             sleep.clear_promoted();
         }
         if corpse_query && !sleep_wanted {
-            let known = scratch.physics.ready_boxes();
-            for (index, body) in bodies.iter().enumerate() {
-                if let Some(aabb) = promotion_box(known, index, body) {
-                    corpse.overlapping(&aabb, &mut corpse_hits);
-                }
+            let boxes = scratch.physics.ready_boxes();
+            for boxed in boxes.iter().filter(|boxed| boxed.valid) {
+                corpse.overlapping(&boxed.aabb, &mut corpse_hits);
             }
         }
+        // The step's bodies: the bibites' as kept, the pellets' whatever they were (none is made yet) and the eggs'.
+        let egg_start = pellet_start + pellet_ids.len();
+        let body_count = egg_start + egg_bodies.len();
+        let mut all_bodies = bodies;
+        if all_bodies.len() < body_count {
+            all_bodies.resize(body_count, blank_body);
+        }
+        let bodies = &mut all_bodies[..body_count];
+        bodies[egg_start..].copy_from_slice(&egg_bodies);
+        scratch
+            .physics
+            .boxes_and_solver_for_next_step()
+            .1
+            .resize(egg_start, phys::SolverBody::default());
+        scratch.physics.boxes_ready(body_count);
+        scratch.physics.solver_ready(egg_start, any_grab);
+        scratch.physics.unmade_ready(egg_start);
+        scratch.physics.skip_write_back_of(egg_start);
         // The sleeping corpses that a body of the step overlaps are in it, with their boxes (a pair needs two overlapping boxes).
         for &slot in &corpse_hits {
             if let Some(&at) = self.dense_pos.get(slot as usize) {
@@ -1672,8 +1873,8 @@ impl BibiteStore {
                     &mut corpse_state,
                     &mut parked,
                     scratch.physics.boxes_and_solver_for_next_step(),
-                    &mut bodies,
-                    &body_coms,
+                    bodies,
+                    &parts,
                     &self.dense,
                     at as usize,
                 );
@@ -1751,11 +1952,20 @@ impl BibiteStore {
                 let (anchor, angle) = match known {
                     Some(at) => (weld_frames[at].2, weld_frames[at].3),
                     None => {
-                        let (holder, held) = (&bodies[holder_at], &bodies[held_at]);
-                        (
-                            (held.pos - holder.pos).rotate(-holder.rot),
-                            held.rot - holder.rot,
-                        )
+                        // (A bibite's body may be unmade: its pose is in the motion column.)
+                        let pose_of = |at: usize| match self.dense.get(at) {
+                            Some(slot) => {
+                                let motion = &self.motions[*slot as usize];
+                                (motion.pos, motion.rot)
+                            }
+                            None => match starts.get(at - pellet_start) {
+                                Some(pose) => (pose.pos, pose.rotation),
+                                None => (bodies[at].pos, bodies[at].rot),
+                            },
+                        };
+                        let ((holder, holder_rot), (held, held_rot)) =
+                            (pose_of(holder_at), pose_of(held_at));
+                        ((held - holder).rotate(-holder_rot), held_rot - holder_rot)
                     }
                 };
                 out.push(HeldWeld {
@@ -1873,8 +2083,8 @@ impl BibiteStore {
                     &mut corpse_state,
                     &mut parked,
                     scratch.physics.boxes_and_solver_for_next_step(),
-                    &mut bodies,
-                    &body_coms,
+                    bodies,
+                    &parts,
                     &self.dense,
                     at as usize,
                 );
@@ -1894,7 +2104,7 @@ impl BibiteStore {
                         .map_or((0.0, 1.0), |rest| (rest.sin, rest.cos));
                     solver[at] = phys::SolverBody::from_body_with_com_sc(
                         &bodies[at],
-                        body_coms[at],
+                        parts[at].com,
                         sin,
                         cos,
                     );
@@ -1906,12 +2116,10 @@ impl BibiteStore {
         // Tests: no body of the step overlaps a sleeping corpse (else a pair would be lost).
         #[cfg(test)]
         if corpse.any() {
-            let known = scratch.physics.ready_boxes();
             let mut hits = Vec::new();
-            for (index, body) in bodies.iter().enumerate() {
-                if let Some(aabb) = promotion_box(known, index, body) {
-                    corpse.overlapping(&aabb, &mut hits);
-                }
+            let boxes = scratch.physics.ready_boxes();
+            for boxed in boxes.iter().filter(|boxed| boxed.valid) {
+                corpse.overlapping(&boxed.aabb, &mut hits);
             }
             for slot in hits {
                 let at = self.dense_pos[slot as usize] as usize;
@@ -1922,7 +2130,25 @@ impl BibiteStore {
                 );
             }
         }
-        phys::step(&mut bodies, &config, dt, &mut scratch.physics);
+        phys::step_making(
+            bodies,
+            &config,
+            dt,
+            &mut scratch.physics,
+            &|index, (sin, cos), body, solved| {
+                let Some(&slot) = self.dense.get(index) else {
+                    let place = index - pellet_start;
+                    let pellet = (pellet_ids[place], &starts[place]);
+                    rows.make(pellets, pellet, settings, body, solved);
+                    return;
+                };
+                let slot = slot as usize;
+                body.active = true;
+                let (motion, flags) = (&self.motions[slot], self.pose_flags[slot]);
+                update_bibite_physics_body_from_pose(body, motion, flags, dt);
+                *solved = phys::SolverBody::from_body_with_com_sc(body, parts[index].com, sin, cos);
+            },
+        );
         // The joints that gave way (`OnLinkBroke`): the holder lets go.
         for &(held_at, holder_tag) in scratch.physics.broken_welds() {
             // (A body can be held by several holders: the weld that gave way is the one of the holder the step names, not the first of the held body's.)
@@ -1988,12 +2214,17 @@ impl BibiteStore {
             let mut records = self.records.clone();
             let mut motions = self.motions.clone();
             // The reference loops read the bibites' final poses from the bodies, where the step did not put them.
-            let mut written_back = bodies.clone();
-            for (body, solved) in written_back
-                .iter_mut()
-                .zip(scratch.physics.solved())
-                .take(bibite_count)
-            {
+            let mut written_back = bodies.to_vec();
+            for (index, body) in written_back.iter_mut().enumerate().take(bibite_count) {
+                let unmade = scratch.physics.unmade()[index];
+                let solved = &if unmade.pending {
+                    let slot = self.dense[index] as usize;
+                    let motion = &self.motions[slot];
+                    update_bibite_physics_body_from_pose(body, motion, self.pose_flags[slot], dt);
+                    free_step(motion, parts[index].com, unmade.turn, &config, dt)
+                } else {
+                    scratch.physics.solved()[index]
+                };
                 body.pos = solved.own_position();
                 body.rot = solved.rot;
                 body.vel = solved.vel;
@@ -2019,27 +2250,34 @@ impl BibiteStore {
             scratch.physics.contacts(),
             scratch.physics.triggers(),
         );
-        let mut holders: Vec<u32> = Vec::new();
-        let mut lost_poses: Vec<u32> = Vec::new();
-        // The records the write-back worked on (SPEC-059).
-        let mut after_visits = 0usize;
         let bridge_workers =
             crate::sim::ParallelGates::workers_for(self.records.len(), self.gates.bodies, threads);
-        if parallel && bridge_workers > 1 {
+        let pooled = parallel && bridge_workers > 1;
+        if pooled {
             scratch.physics.work.hand_offs += 1;
             self.copy_dense_ranks(&mut scratch.bridge.rank);
-            let after = AfterStep {
-                asleep: &corpse_state,
-                bodies: &bodies,
-                solver: scratch.physics.solved(),
-                contacts: scratch.physics.contacts(),
-                triggers: scratch.physics.triggers(),
-                rows: &scratch.bridge,
-                bibite_count,
-                pellet_end,
-                settings,
-                epoch,
-            };
+        }
+        let after = AfterStep {
+            asleep: &corpse_state,
+            bodies,
+            solver: scratch.physics.solved(),
+            contacts: scratch.physics.contacts(),
+            triggers: scratch.physics.triggers(),
+            rows: &scratch.bridge,
+            bibite_count,
+            pellet_end,
+            settings,
+            epoch,
+            unmade: scratch.physics.unmade(),
+            parts: &parts,
+            config: &config,
+            dt,
+            wrap_from: wraps_world(settings).then(|| {
+                crate::organs::world_wrap_threshold(settings.independents.simulation_size)
+            }),
+        };
+        let mut swept = SweptStretch::default();
+        if pooled {
             let rank: &[u32] = &scratch.bridge.rank;
             let chunk_len = crate::sim::ParallelGates::chunk_len(
                 self.records.len(),
@@ -2047,17 +2285,14 @@ impl BibiteStore {
                 bridge_workers,
                 SWEEP_CHUNKS_PER_THREAD,
             );
-            let parts: Vec<SweptStretch> = self
+            let stretches: Vec<SweptStretch> = self
                 .records
                 .par_chunks_mut(chunk_len)
                 .zip(self.motions.par_chunks_mut(chunk_len))
                 .zip(self.pose_flags.par_chunks_mut(chunk_len))
                 .enumerate()
                 .map(|(stretch, ((chunk, motion_chunk), flag_chunk))| {
-                    let mut held = Vec::new();
-                    let mut mouthed = Vec::new();
-                    let mut lost = Vec::new();
-                    let mut visits = 0usize;
+                    let mut out = SweptStretch::default();
                     for (offset, ((entry, motion), flags)) in chunk
                         .iter_mut()
                         .zip(motion_chunk.iter_mut())
@@ -2067,87 +2302,46 @@ impl BibiteStore {
                         // The rank and the sleep state first: a sleeper's record is not even read.
                         let slot = (stretch * chunk_len + offset) as u32;
                         let index = rank.get(slot as usize).copied().unwrap_or(u32::MAX);
-                        if index == u32::MAX
-                            || after.asleep.get(index as usize) == Some(&corpse_sleep::ASLEEP)
+                        if index != u32::MAX
+                            && after.asleep.get(index as usize) != Some(&corpse_sleep::ASLEEP)
                         {
-                            continue;
-                        }
-                        let Some(record) = entry.as_mut() else {
-                            continue;
-                        };
-                        debug_assert_eq!(record.id.handle().slot(), slot);
-                        visits += 1;
-                        if after_step(record, motion, index as usize, &after) {
-                            lost.push(index);
-                        }
-                        if motion.phys_stamp != epoch {
-                            motion.describe(flags, record);
-                        }
-                        // (`after_step` leaves what the summary of a stamped row says as it was.)
-                        #[cfg(test)]
-                        assert_eq!(
-                            (*flags, motion.d1_size.to_bits(), motion.colliders_gen),
-                            (
-                                summary_flags(record),
-                                record.derived.d1_size.to_bits(),
-                                record.colliders_gen
-                            ),
-                            "the summary of slot {slot} is not its record's"
-                        );
-                        if record.n_held_targets > 0 {
-                            held.push(index);
-                        }
-                        if record.n_mouth_targets > 0 {
-                            mouthed.push(slot);
+                            after.settle((slot, index as usize), entry, motion, flags, &mut out);
                         }
                     }
-                    (held, mouthed, lost, visits)
+                    out
                 })
                 .collect();
             self.mouth_candidates.clear();
-            for (held, mouthed, lost, visits) in parts {
-                after_visits += visits;
-                holders.extend(held);
-                self.mouth_candidates.extend(mouthed);
-                lost_poses.extend(lost);
+            for stretch in stretches {
+                swept.visits += stretch.visits;
+                self.mouth_candidates.extend(stretch.mouthed);
+                swept.lost.extend(stretch.lost);
             }
             self.mouth_candidates_valid = true;
             // The stretches are slot ranges: dense order is restored here.
-            holders.sort_unstable();
-            lost_poses.sort_unstable();
+            swept.lost.sort_unstable();
         } else {
-            let after = AfterStep {
-                asleep: &corpse_state,
-                bodies: &bodies,
-                solver: scratch.physics.solved(),
-                contacts: scratch.physics.contacts(),
-                triggers: scratch.physics.triggers(),
-                rows: &scratch.bridge,
-                bibite_count,
-                pellet_end,
-                settings,
-                epoch,
-            };
             self.mouth_candidates_valid = false;
-            for (index, id) in bibite_ids.iter().enumerate() {
+            for (index, &slot) in self.dense.iter().enumerate() {
                 if corpse_state.get(index) == Some(&corpse_sleep::ASLEEP) {
                     continue;
                 }
-                let Some(slot) = self.slot_of(*id) else {
-                    continue;
-                };
-                if let Some((record, motion)) = self.get_with_motion_mut(*id) {
-                    after_visits += 1;
-                    if after_step(record, motion, index, &after) {
-                        lost_poses.push(index as u32);
-                    }
-                    if record.n_held_targets > 0 {
-                        holders.push(index as u32);
-                    }
-                    self.describe_slot(slot);
-                }
+                let at = slot as usize;
+                after.settle(
+                    (slot, index),
+                    &mut self.records[at],
+                    &mut self.motions[at],
+                    &mut self.pose_flags[at],
+                    &mut swept,
+                );
             }
         }
+        let SweptStretch {
+            lost: lost_poses,
+            visits: after_visits,
+            ..
+        } = swept;
+
         // The bibites the step left with a pose that is not a number die here, in dense order (a death in the step like a collision's).
         for index in lost_poses {
             scratch.deaths.push(PendingDeath {
@@ -2172,21 +2366,22 @@ impl BibiteStore {
             .clock
             .lap(crate::sim::Stage::PhysAfterBibites, &mut sub);
         // Pellets. A pellet whose pose the step left as it was, and that nobody holds, rests from now on.
+        let (unmade, solved) = (scratch.physics.unmade(), scratch.physics.solved());
         for (index, id) in pellet_ids.iter().enumerate() {
-            let body = &bodies[pellet_start + index];
-            let mut pose = PelletPose {
-                pos: body.pos,
-                velocity: body.vel,
-                rotation: body.rot,
-                angular_velocity: body.ang_vel,
+            let before = starts[index];
+            let mut pose = if unmade[pellet_start + index].pending {
+                let start = rows.body_pose(*id, before);
+                rows.free_step(*id, &start, settings, &config, dt)
+            } else {
+                BridgePose::of(&solved[pellet_start + index]).into()
             };
+            let left = pose;
             if !(pose.pos.is_finite()
                 && pose.velocity.is_finite()
                 && pose.rotation.is_finite()
                 && pose.angular_velocity.is_finite())
             {
                 // What the step left of this pellet is not a number: it stays where it was, at rest (a NaN pellet stays NaN for good).
-                let before = pellets.pose(*id).unwrap_or_default();
                 pose = PelletPose {
                     pos: before.pos,
                     velocity: Vec2::ZERO,
@@ -2196,9 +2391,8 @@ impl BibiteStore {
             }
             if sleep_wanted {
                 let held = pellets.is_held(*id);
-                let before = pellets.pose(*id);
                 let unchanged = !held
-                    && before.is_some_and(|before| {
+                    && {
                         before.pos.x.to_bits() == pose.pos.x.to_bits()
                             && before.pos.y.to_bits() == pose.pos.y.to_bits()
                             && before.velocity.x.to_bits() == pose.velocity.x.to_bits()
@@ -2208,21 +2402,21 @@ impl BibiteStore {
                                 || (relaxed
                                     && (before.rotation - pose.rotation).abs() < REST_ROTATION_NOISE))
                             && before.angular_velocity.to_bits() == pose.angular_velocity.to_bits()
-                    });
+                    };
                 // Only its speed changed (the drag takes it away): it coasts (see `pellet_sleep`).
-                let coasts = !held
-                    && before.is_some_and(|before| {
-                        before.pos.x.to_bits() == pose.pos.x.to_bits()
-                            && before.pos.y.to_bits() == pose.pos.y.to_bits()
-                            && before.rotation.to_bits() == pose.rotation.to_bits()
-                    });
+                let coasts = !held && {
+                    before.pos.x.to_bits() == pose.pos.x.to_bits()
+                        && before.pos.y.to_bits() == pose.pos.y.to_bits()
+                        && before.rotation.to_bits() == pose.rotation.to_bits()
+                };
                 let _ = pellets.set_pose_from_physics(*id, pose);
+                let aabb = rows.aabb(pellets, *id, &left, settings);
                 sleep.settle(
                     id.handle().slot() as usize,
                     unchanged,
                     coasts,
                     has_speed(&pose),
-                    body.aabb(),
+                    aabb,
                 );
             } else {
                 let _ = pellets.set_pose_from_physics(*id, pose);
@@ -2238,23 +2432,11 @@ impl BibiteStore {
                     sleep.drop_coaster(slot);
                     continue;
                 };
-                let Some(mut body) = build_pellet_physics_body(pellets, id, settings) else {
-                    sleep.drop_coaster(slot);
-                    continue;
-                };
-                let before = PelletPose {
-                    pos: body.pos,
-                    velocity: body.vel,
-                    rotation: body.rot,
-                    angular_velocity: body.ang_vel,
-                };
-                phys::coast_free(&mut body, &config, dt);
-                let mut pose = PelletPose {
-                    pos: body.pos,
-                    velocity: body.vel,
-                    rotation: body.rot,
-                    angular_velocity: body.ang_vel,
-                };
+                rows.refresh(pellets, id, settings);
+                #[cfg(test)]
+                rows.check(pellets, id, settings, &config, dt);
+                let before = rows.body_pose(id, pellets.pose(id).unwrap_or_default());
+                let mut pose = rows.free_step(id, &before, settings, &config, dt);
                 if !(pose.pos.is_finite()
                     && pose.velocity.is_finite()
                     && pose.rotation.is_finite()
@@ -2283,7 +2465,6 @@ impl BibiteStore {
             .clock
             .lap(crate::sim::Stage::PhysAfterPellets, &mut sub);
         // Eggs.
-        let egg_start = pellet_start + pellet_ids.len();
         for (index, id) in egg_ids.iter().enumerate() {
             let body = &bodies[egg_start + index];
             if let Some(egg) = eggs.get_mut(*id) {
@@ -2411,29 +2592,38 @@ impl BibiteStore {
             &corpse_state,
             &sleep,
             &bibite_ids,
-            &bodies,
-            &body_coms,
+            bodies,
+            &parts,
             &config,
             settings,
             dt,
         );
         corpse.put_parked(parked);
         corpse.count_walk(bibite_count, build_visits, after_visits);
-        let others = bodies.len() - bibite_count;
+        let unmade = scratch.physics.unmade();
+        let free_bibites = free(&unmade[..bibite_count]);
+        let free_pellets = free(&unmade[pellet_start..egg_start]);
+        let others = body_count - bibite_count;
         let work = &mut scratch.physics.work;
         work.steps += 1;
         work.bodies += (build_visits + others) as u64;
         work.bibites += build_visits as u64;
-        // (A bibite: its body and the solver's copy on the way in, its motion on the way out. A pellet or an egg: its body on the way
-        // in, its store on the way out; the step counts the solver's copies of these.)
-        work.copies += (2 * build_visits + after_visits + 2 * others) as u64;
+        work.free += (free_bibites + free_pellets) as u64;
+        // (Free bibites move where their motion lives. A bibite the build made: its body and the solver's copy; the step counts the same for
+        // each body it made itself. A pellet: where it starts. An egg: its body. On the way out, the motion of each body that is not free.)
+        let pellets_in = egg_start - pellet_start;
+        let free_bodies = free_bibites + free_pellets;
+        work.copies += (2 * built + pellets_in + egg_bodies.len() + after_visits + others
+            - free_bodies) as u64;
         scratch.corpse_sleep = corpse;
         scratch.corpse_state = corpse_state;
         scratch.bibite_ids = bibite_ids;
         scratch.sleep = sleep;
-        scratch.physics_bodies = bodies;
-        scratch.bibite_body_gens = body_gens;
-        scratch.bibite_body_coms = body_coms;
+        scratch.physics_bodies = all_bodies;
+        scratch.egg_bodies = egg_bodies;
+        scratch.pellet_rows = rows;
+        scratch.pellet_starts = starts;
+        scratch.bibite_body_parts = parts;
         scratch.kept_bibite_bodies = bibite_count;
         scratch
             .clock
@@ -2452,15 +2642,13 @@ impl BibiteStore {
         sleep: &PelletSleep,
         bibite_ids: &[BibiteId],
         bodies: &[phys::PhysicsBody],
-        body_coms: &[Vec2],
+        parts: &[phys::BodyParts],
         config: &phys::PhysicsConfig,
         settings: &SimSettings,
         dt: f32,
     ) {
         let same = |a: f32, b: f32| a.to_bits() == b.to_bits();
-        let wraps = settings.scenario.world_wrapping
-            && settings.scenario.shade_outside_of_bounds
-            && !settings.scenario.shade_avoidance;
+        let wraps = wraps_world(settings);
         let mut pellets_found = Vec::new();
         for (index, id) in bibite_ids.iter().enumerate() {
             if corpse_state.get(index) != Some(&corpse_sleep::AWAKE) || index >= bodies.len() {
@@ -2514,7 +2702,7 @@ impl BibiteStore {
             let mut next = *body;
             update_bibite_physics_body_from_pose(&mut next, pose, flags, dt);
             let (sin, cos) = next.rot.sin_cos();
-            if !is_fixed_point(&next, body_coms[index], (sin, cos), config, dt) {
+            if !is_fixed_point(&next, parts[index].com, (sin, cos), config, dt) {
                 continue;
             }
             let rest = corpse_sleep::CorpseSleep::new_rest(

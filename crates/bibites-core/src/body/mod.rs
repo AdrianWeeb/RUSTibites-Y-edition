@@ -60,6 +60,7 @@ mod corpse_sleep;
 mod motion;
 mod mouth;
 mod params;
+mod pellet_rows;
 mod physics_bridge;
 mod stomach;
 mod store;

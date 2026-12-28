@@ -45,8 +45,10 @@ Part A:
 - **D5 (single owner):** position, velocity, rotation, angular velocity, pending force and torque, mass, inertia and damping live only in the per-slot column. `BibiteRecord` loses those fields, and `sync_pose_from_record` / `sync_pose_slot` disappear. Code that needs a record and its motion receives both. Clarified with the user before stage 3 (2026-12-27):
   - The sense-throttle counters, which had the same mirror, also get one owner outside the record.
   - The body's size (`d1_size`), the generation of its colliders and three facts (is a corpse, wants to grab, how many things it holds) belong to the record. The column keeps a small *summary* of them, always derived from the record and never read back into it, so that the scans do not open the record.
-- **D6 (one working copy):** free bodies are integrated from the column without a `PhysicsBody` or a stored `SolverBody`. Only bodies in an island are copied, once, into that island's contiguous scratch. Colliders and centre of mass sit in a separate column, written only when the bibite's size changes.
-- **D7 (pellets and eggs):** the bodies of awake pellets persist between ticks as the bibites' do; eggs follow only if stage 1 shows a cost.
+- **D6 (one working copy):** free bodies are integrated from the column without a `PhysicsBody` or a stored `SolverBody`. Only bodies in an island are copied, once, into that island's contiguous scratch. Colliders and centre of mass sit in a separate column, written only when the bibite's size changes. Clarified while doing stage 4 (2026-12-27):
+  - A body is made when a candidate pair or a weld names it, not only when it ends in an island, because the exact contact test needs its colliders. A bibite nothing names has a box and no body.
+  - The copy of an island's bodies from the solver's array into the island's own scratch and back stays until stage 6, which redoes that share-out. It costs about 0.03 ms of 6.3 ms of physics in `rich` (measured by doing it 20 times more), under what D3 asks of a change.
+- **D7 (pellets and eggs):** the bodies of awake pellets persist between ticks as the bibites' do; eggs follow only if stage 1 shows a cost. Clarified while doing stage 4 (2026-12-27): what persists of a pellet is what is costly to work out (radius, mass, drag, material: one small row per slot), not its 256-byte body, which would have to be moved every time a pellet wakes or sleeps. The body is made from the row when something names the pellet.
 - **D8 (kept neighbours):** each awake body keeps the list of what overlaps its box enlarged by a margin, sleeping pellets and corpses included. The list is remade when the box leaves the enlarged one, or when something enters, leaves, wakes, sleeps or changes size nearby. The exact box test still runs every tick, so the candidate pairs are the same set as today.
 
 Part B:
@@ -202,4 +204,32 @@ If part B gets stuck later, it moves to its own spec and this one closes with pa
 | cluster, 2,000 in 100 x 100 | 5 | -0.7 % (-1.1 %) | -1.4 % (-0.6 %) | +1.4 % (-1.8 %) |
 
   - Limits: the machine was not quiet. Other programs were open and the processor's speed fell at times to about half, so ticks of the same world vary up to twofold between runs, and an earlier series was thrown away for that. Read as "no loss found", not as a gain. `rich` at automatic threads is the one cell left open: the four series kept gave +0.9 %, +4.4 %, +1.4 % and +4.7 %, with fastest runs at -0.9 %, -2.7 %, -1.4 % and +0.6 %. Stage 4 measures it again on a quiet machine, against the engine before stage 3.
+  - `scripts\check.ps1`: exit 0.
+- 2026-12-27, stage 4. A bibite or a pellet that no candidate pair and no weld names gets no `PhysicsBody` and no solver's copy: it moves where its motion lives (D6). Of a pellet, its radius, mass, drag and material persist by slot (D7, `body/pellet_rows.rs`). The two contracts were clarified in section 2 with what the work showed.
+  - T1 and T2 pass with their pinned numbers unedited. T7: `PhysicsWork::free` counts the bodies never made; the bound of copies falls by three for each of them, the hand-offs from 18 to 16 per step, and a new bound per world limits the bodies made.
+  - New tests: the box and the solver's copy of a body that is not made, against the body's, bit for bit; a pellet's row after every change its body depends on; and a whole world, serial and on the pool, against the same world with every body made.
+  - No new `unsafe`. `body/store.rs` stays at 3,199 lines.
+  - Bits: `state_fingerprint` equal to the engine before stage 3 on the five worlds of section 3, at 1, 6 and automatic threads.
+  - Time against the engine before stage 3 (so stages 3 and 4 together, D3), interleaved runs: change of the whole tick (median of the pairs' ratios; in brackets, change of the fastest run):
+
+| World | Runs | Automatic | 6 threads | 1 thread |
+|---|---|---|---|---|
+| 1, user's save | 3 | -1.2 % (-1.2 %) | -1.5 % (-1.2 %) | -6.2 % (-6.5 %) |
+| `rich`, 2,000 | 4 | -7.2 % (-5.2 %) | -7.2 % (-8.8 %) | -4.1 % (-4.0 %) |
+| 20,000 bibites | 3 | -5.9 % (-4.1 %) | -4.2 % (-3.6 %) | -6.4 % (-6.4 %) |
+| `seasons` | 7 | -4.9 % (-2.4 %) | -4.2 % (-3.8 %) | -5.1 % (-5.3 %) |
+| cluster, 2,000 in 100 x 100 | 2 | -0.1 % (+0.2 %) | -0.5 % (-0.6 %) | -0.3 % (+0.2 %) |
+
+  - The stages it touches, added up (builds, promotion, mirror, boxes, poses, write-back and the sweep after the step), 5 pairs, median of the ratios:
+
+| World | Automatic | 6 threads | 1 thread |
+|---|---|---|---|
+| 1, user's save | -5.7 % | not measured | -7.5 % |
+| `rich`, 2,000 | -16.9 % | -14.5 % | -9.2 % |
+| 20,000 bibites | -10.0 % | not measured | -10.9 % |
+
+  - Against D3: the limit on losses holds everywhere. The 10 % is reached in `rich` with several threads and with 20,000 bibites, and **not on world 1**, where few pellets take part in the step and many bibites touch something. Kept for now because stages 5 and 6 are built on it; whether that is enough is the user's decision.
+  - The cell stage 3 left open: `rich` at automatic threads took 7.8 % (5 runs, before the fix below), 7.2 % (4) and 5.8 % (3) less than the engine before stage 3. No loss is left there, though the last two series did not have the machine to themselves (see the limits).
+  - Found while measuring: an animated drag (`seasons`) remade the whole table of pellet rows every time it changed and cost 3 % of the tick at 1 thread. The rows carry a version now and stop holding without being written.
+  - Limits: the machine was not quiet. A simulation of another project held about 11 cores during one series, which was thrown away (it had `rich` at automatic threads at +4.3 %), and another held about 2 of the 16 threads during both tables above. The engines were interleaved, so both had the same load, and the times were close to those of the series before it (`rich` automatic, before stage 3: 6.17 ms against 5.82). The runs are few and short; differences under about 2 % are noise.
   - `scripts\check.ps1`: exit 0.

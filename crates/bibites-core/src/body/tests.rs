@@ -1808,6 +1808,74 @@ mod b2b_physics_tests {
         assert_eq!(frozen.ang_vel, 0.0);
     }
 
+    /// SPEC-077 D7: what is kept of a pellet is what a fresh body has, whatever changed since: the pellet (amount, hold, rotation, death and
+    /// a new one in its slot), the settings, its material or the whole store. [`PelletRows::check`] compares them bit for bit.
+    #[test]
+    fn what_is_kept_of_a_pellet_follows_every_change_of_its_body() {
+        use crate::pellet::PelletSpawn;
+        let config = phys::PhysicsConfig::default();
+        let mut settings = SimSettings::game_defaults();
+        settings.scenario.disable_drag_on_held_pellet = true;
+        let (mut pellets, _, _, _) = services();
+        let spawn = |kind, amount, x| {
+            let mut spawn = PelletSpawn::new(kind, amount, Vec2::new(x, 3.0));
+            spawn.velocity = Vec2::new(4.0, -2.0);
+            spawn.angular_velocity = 1.5;
+            spawn
+        };
+        let kinds = [MaterialKind::Plant, MaterialKind::Meat];
+        let mut ids: Vec<PelletId> = (0..30)
+            .map(|index| pellets.spawn(spawn(kinds[index % 2], 5.0 + index as f32, index as f32)))
+            .collect();
+        let mut rows = super::super::pellet_rows::PelletRows::default();
+        let mut written = Vec::new();
+        for change in 0..12 {
+            match change {
+                1 => assert!(pellets.add_amount(ids[0], 9.0) > 0.0),
+                2 => assert!(pellets.set_held(ids[1], true)),
+                3 => assert!(pellets.set_held(ids[1], false)),
+                4 => pellets.apply_pellet_rotation(false),
+                5 => pellets.apply_pellet_rotation(true),
+                6 => settings.scenario.drag_coefficient *= 2.0,
+                7 => settings.scenario.pellet_collision = false,
+                8 => settings.scenario.disable_drag_on_held_pellet = false,
+                9 => {
+                    pellets
+                        .materials_mut()
+                        .get_mut(MaterialKind::Meat)
+                        .mass_density *= 3.0;
+                }
+                10 => {
+                    pellets.despawn(ids[4]);
+                    ids[4] = pellets.spawn(spawn(MaterialKind::Meat, 77.0, 4.0));
+                }
+                11 => {
+                    pellets = PelletStore::default();
+                    for (index, id) in ids.iter_mut().enumerate() {
+                        *id = pellets.spawn(spawn(MaterialKind::Plant, 60.0, index as f32));
+                    }
+                }
+                _ => {}
+            }
+            pellets.take_phys_dirty(&mut written);
+            rows.begin_tick(&pellets, &settings, Some(&written));
+            for &id in &ids {
+                rows.refresh(&pellets, id, &settings);
+                rows.check(&pellets, id, &settings, &config, 1.0 / 30.0);
+                let pose = pellets.pose(id).expect("a live pellet");
+                // (These compare with a fresh body too.)
+                let _ = rows.boxed(&pellets, id, &pose, &settings);
+                rows.make(
+                    &pellets,
+                    (id, &pose),
+                    &settings,
+                    &mut phys::PhysicsBody::new_static(0, phys::LAYER_BIBITE),
+                    &mut phys::SolverBody::default(),
+                );
+            }
+        }
+    }
+
     #[test]
     fn pellet_sleep_stamp_invalidates_on_pellet_collision_toggle_and_rotation_marks_pellets() {
         let mut settings = SimSettings::game_defaults();

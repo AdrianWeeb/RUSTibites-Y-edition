@@ -190,13 +190,17 @@ pub struct BibiteScratch {
     pub(super) population: usize,
     pub(super) cur_collisions: CollisionSet,
     pub(super) physics_bodies: Vec<phys::PhysicsBody>,
-    /// The first `kept_bibite_bodies` of `physics_bodies` are the bibites' bodies of the last parallel step, in dense order (the
-    /// pellets' and eggs' bodies behind them are made again every step); `bibite_body_gens[i]` is the generation of the colliders
-    /// body `i` was given.
+    /// The first `kept_bibite_bodies` of `physics_bodies` are the bibites' bodies of the last step, in dense order: `bibite_ids` says
+    /// whose, and their tags and colliders hold, but the motion of one the step did not need is an old one (SPEC-077, D6).
     pub(super) kept_bibite_bodies: usize,
-    pub(super) bibite_body_gens: Vec<u32>,
-    /// Cached `centre_of_mass(body)` per kept bibite body (recomputed only when `bibite_body_gens` changes).
-    pub(super) bibite_body_coms: Vec<Vec2>,
+    /// By dense position: what the kept body has that its motion does not change.
+    pub(super) bibite_body_parts: Vec<phys::BodyParts>,
+    /// The eggs' bodies, until the step's places are known.
+    pub(super) egg_bodies: Vec<phys::PhysicsBody>,
+    /// What is kept of each pellet for the step (see `pellet_rows`).
+    pub(super) pellet_rows: super::pellet_rows::PelletRows,
+    /// By place among the step's pellets: where each is when it starts.
+    pub(super) pellet_starts: Vec<PelletPose>,
     pub(super) physics: phys::PhysicsScratch,
     pub(super) bibite_ids: Vec<BibiteId>,
     pub(super) pellet_ids: Vec<PelletId>,
@@ -392,6 +396,12 @@ impl BibiteScratch {
         self.corpse_sleep.off = !on;
     }
 
+    /// Tests: makes the body of everything in the step, touched or not (SPEC-077, D6).
+    #[cfg(test)]
+    pub(crate) fn set_make_all_bodies(&mut self, on: bool) {
+        self.physics.make_all = on;
+    }
+
     /// Dense rank of the record `id` names (`u32::MAX` when it has no live record).
     pub(super) fn rank_of(&self, id: BibiteId) -> u32 {
         self.rank
@@ -418,8 +428,7 @@ impl BibiteScratch {
     pub fn clear_physics(&mut self) {
         self.physics_bodies.clear();
         self.kept_bibite_bodies = 0;
-        self.bibite_body_gens.clear();
-        self.bibite_body_coms.clear();
+        self.bibite_body_parts.clear();
         self.bibite_ids.clear();
         self.pellet_ids.clear();
         self.egg_ids.clear();

@@ -20,6 +20,9 @@ pub(super) const POSE_IS_CORPSE: u16 = 1 << 9;
 /// Bit flag meaning that the row's summary (`d1_size`, `colliders_gen` and the flags above) is the record's (cleared by any mutable
 /// borrow of the record from outside a turn, so that readers ask the record instead).
 pub(super) const POSE_SUMMARY_VALID: u16 = 1 << 10;
+/// Bit flag: the record holds something of a physics step (contacts of the last one, or a target in the mouth) that the next step has to
+/// bring up to date even if nothing touches the bibite.
+pub(super) const POSE_STEP_MARKS: u16 = 1 << 11;
 
 /// The motion and the rigid body of one bibite: a row of the store's motion column, one cache line.
 #[derive(Clone, Copy, Debug, Default)]
@@ -95,6 +98,12 @@ pub(super) fn summary_flags(record: &BibiteRecord) -> u16 {
     }
     if record.is_corpse {
         flags |= POSE_IS_CORPSE;
+    }
+    if record.last_contact_count != 0
+        || record.n_prev_contact_tags != 0
+        || record.n_mouth_targets != 0
+    {
+        flags |= POSE_STEP_MARKS;
     }
     flags
 }

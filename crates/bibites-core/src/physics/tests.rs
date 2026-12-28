@@ -592,6 +592,100 @@ mod tests {
         );
     }
 
+    /// SPEC-077 D6: the box made of a body's parts, and the solver's copy made of what drives it, are those of the body, bit for bit.
+    #[test]
+    fn a_body_that_is_not_made_has_the_box_and_the_solver_copy_of_the_body() {
+        let mut rng = Rng::from_seed(770);
+        let mut turned = 0;
+        for case in 0..20_000u64 {
+            let mut body = PhysicsBody::new_dynamic(
+                case + 1,
+                LAYER_BIBITE,
+                rng.f32_range(0.001, 90.0),
+                rng.f32_range(0.001, 900.0),
+            );
+            let count = 1 + (rng.f32() * MAX_COLLIDERS as f32) as usize % MAX_COLLIDERS;
+            for _ in 0..count {
+                let (a, b) = (rng.f32_range(0.01, 9.0), rng.f32_range(0.01, 9.0));
+                let shape = match (rng.f32() * 3.0) as u32 {
+                    0 => Shape::circle(a),
+                    1 => Shape::Capsule {
+                        half_height: a,
+                        radius: b,
+                    },
+                    _ => Shape::Box {
+                        half_extents: Vec2::new(a, b),
+                    },
+                };
+                let mut collider = Collider::solid(shape).with_offset(Vec2::new(
+                    rng.f32_range(-4.0, 4.0),
+                    rng.f32_range(-4.0, 4.0),
+                ));
+                if rng.f32() < 0.4 {
+                    collider.rotation = prefab::PART_ROTATION;
+                    turned += 1;
+                }
+                let _ = body.add_collider(collider);
+            }
+            body.pos = Vec2::new(
+                rng.f32_range(-3000.0, 3000.0),
+                rng.f32_range(-3000.0, 3000.0),
+            );
+            body.rot = rng.f32_range(-60.0, 60.0);
+            let speed = if case % 3 == 0 { 200.0 } else { 5.0 };
+            body.vel = Vec2::new(rng.f32_range(-speed, speed), rng.f32_range(-speed, speed));
+            body.ang_vel = rng.f32_range(-9.0, 9.0);
+            body.force = Vec2::new(rng.f32_range(-50.0, 50.0), rng.f32_range(-50.0, 50.0));
+            body.torque = rng.f32_range(-50.0, 50.0);
+            body.linear_damping = rng.f32();
+            body.angular_damping = rng.f32();
+            body.box_margin = if case % 2 == 0 { rng.f32() } else { 0.0 };
+
+            let parts = BodyParts::of(&body, 7);
+            assert!(parts.known() && parts.generation == 7, "case {case}");
+            let turn = body.rot.sin_cos();
+            let boxed = BodyBox::of_parts(
+                &parts,
+                (body.tag, body.layer),
+                (body.pos, body.vel),
+                turn,
+                body.box_margin,
+            );
+            assert_eq!(
+                format!("{boxed:?}"),
+                format!("{:?}", BodyBox::of(&body)),
+                "case {case}: {body:?}"
+            );
+            let drive = Drive {
+                pos: body.pos,
+                rot: body.rot,
+                vel: body.vel,
+                ang_vel: body.ang_vel,
+                inv_mass: inverse(body.mass),
+                inv_inertia: inverse(body.inertia),
+                linear_damping: body.linear_damping,
+                angular_damping: body.angular_damping,
+                force: body.force,
+                torque: body.torque,
+            };
+            let mut solved = SolverBody::default();
+            mirror_body(&body, &mut solved);
+            assert_eq!(
+                format!("{:?}", SolverBody::from_drive(&drive, parts.com, turn)),
+                format!("{solved:?}"),
+                "case {case}"
+            );
+        }
+        assert!(turned > 1_000);
+
+        // A collider turned by any other angle does not fit in the parts: the body is made.
+        let mut body = PhysicsBody::new_dynamic(1, LAYER_BIBITE, 1.0, 1.0);
+        let mut collider = Collider::solid(Shape::circle(1.0));
+        collider.rotation = 0.3;
+        let _ = body.add_collider(collider);
+        assert!(!BodyParts::of(&body, 1).known());
+    }
+
     #[test]
     fn layer_matrix_matches_capture() {
         assert!(collision_allowed(LAYER_UI_PHYSICS, LAYER_UI_PHYSICS));

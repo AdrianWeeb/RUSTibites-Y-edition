@@ -824,20 +824,53 @@ impl PhysicsBody {
         body
     }
 
+    /// Makes of whatever this was the active, dynamic body `tag` of one collider that nothing pushes or holds, in the state of `solved` (its
+    /// centre of mass is its origin). The caller gives the mass and the inertia. Only what a body of one collider has is written.
+    #[inline]
+    pub(crate) fn become_free_body(
+        &mut self,
+        tag: u64,
+        layer: u8,
+        collider: Collider,
+        solved: &SolverBody,
+    ) {
+        self.tag = tag;
+        self.pos = solved.pos;
+        self.rot = solved.rot;
+        self.vel = solved.vel;
+        self.ang_vel = solved.ang_vel;
+        self.inv_mass = solved.inv_mass;
+        self.inv_inertia = solved.inv_inertia;
+        self.linear_damping = solved.linear_damping;
+        self.angular_damping = solved.angular_damping;
+        self.layer = layer;
+        self.active = true;
+        self.is_static = false;
+        self.force = Vec2::ZERO;
+        self.torque = 0.0;
+        self.attached_to = 0;
+        self.grab_slots = 0;
+        self.box_margin = 0.0;
+        self.colliders[0] = collider;
+        self.collider_count = 1;
+    }
+
+    /// Tests: the body with no collider at all, whatever is left in the places of those it does not have.
+    #[cfg(test)]
+    pub(crate) fn without_colliders(&self) -> Self {
+        Self {
+            colliders: [Collider::solid(Shape::circle(0.0)); MAX_COLLIDERS],
+            collider_count: 0,
+            ..*self
+        }
+    }
+
     /// Updates mass/inertia and their inverses.
     pub fn set_mass(&mut self, mass: f32, inertia: f32) {
         self.mass = mass;
         self.inertia = inertia;
-        self.inv_mass = if mass > 0.0 && mass.is_finite() {
-            1.0 / mass
-        } else {
-            0.0
-        };
-        self.inv_inertia = if inertia > 0.0 && inertia.is_finite() {
-            1.0 / inertia
-        } else {
-            0.0
-        };
+        self.inv_mass = inverse(mass);
+        self.inv_inertia = inverse(inertia);
     }
 
     /// The body's box for the broadphase: the colliders' box and the margin the body asks for.
@@ -912,16 +945,9 @@ impl PhysicsBody {
             && let Shape::Circle { radius } = only.shape
             && only.offset.x == 0.0
             && only.offset.y == 0.0
-            && radius > 0.0
-            && radius.is_finite()
-            && self.pos.x.is_finite()
-            && self.pos.y.is_finite()
-            && self.rot.is_finite()
+            && let Some(aabb) = circle_aabb(radius, self.pos, self.rot, self.vel)
         {
-            let extent = Vec2::splat(radius);
-            let min = (self.pos - extent) - Vec2::splat(AABB_MARGIN);
-            let max = (self.pos + extent) + Vec2::splat(AABB_MARGIN);
-            return Some(self.swept_by_speed(min, max));
+            return Some(aabb);
         }
         self.aabb_general()
     }
@@ -958,58 +984,113 @@ impl PhysicsBody {
 
     #[inline]
     fn aabb_general_sc(&self, colliders: &[Collider], sin: f32, cos: f32) -> Aabb {
-        let mut min = Vec2::splat(f32::INFINITY);
-        let mut max = Vec2::splat(f32::NEG_INFINITY);
+        let mut tight = Aabb::NOTHING;
         for collider in colliders {
-            let (sin_c, cos_c) = if collider.rotation == 0.0 {
+            let turn = if collider.rotation == 0.0 {
                 (0.0, 1.0)
             } else if collider.rotation.to_bits() == prefab::PART_ROTATION.to_bits() {
-                static PART_SC: std::sync::OnceLock<(f32, f32)> = std::sync::OnceLock::new();
-                *PART_SC.get_or_init(|| prefab::PART_ROTATION.sin_cos())
+                part_turn()
             } else {
                 collider.rotation.sin_cos()
             };
-            let total_cos = cos * cos_c - sin * sin_c;
-            let total_sin = sin * cos_c + cos * sin_c;
-            // (The collider's offset is in the body's frame: only the body's rotation turns it.)
-            let offset = Vec2::new(
-                self.pos.x + cos * collider.offset.x - sin * collider.offset.y,
-                self.pos.y + sin * collider.offset.x + cos * collider.offset.y,
-            );
-            let (ex, ey) = match collider.shape {
-                Shape::Circle { radius } => (radius, radius),
-                Shape::Capsule {
-                    half_height,
-                    radius,
-                } => (
-                    radius + half_height * total_sin.abs(),
-                    radius + half_height * total_cos.abs(),
-                ),
-                Shape::Box { half_extents } => (
-                    half_extents.x * total_cos.abs() + half_extents.y * total_sin.abs(),
-                    half_extents.x * total_sin.abs() + half_extents.y * total_cos.abs(),
-                ),
-            };
-            let extent = Vec2::new(ex, ey);
-            min = min.min(offset - extent);
-            max = max.max(offset + extent);
+            tight.cover(self.pos, (sin, cos), collider.offset, turn, collider.shape);
         }
-        self.swept_by_speed(
-            min - Vec2::splat(AABB_MARGIN),
-            max + Vec2::splat(AABB_MARGIN),
+        swept_by(
+            self.vel,
+            tight.min - Vec2::splat(AABB_MARGIN),
+            tight.max + Vec2::splat(AABB_MARGIN),
         )
     }
+}
 
-    /// The box `min`..`max` (the colliders' box with its margin), grown to cover where the step takes a fast body.
+/// [`PhysicsBody::aabb`] of a body whose one collider is a circle on its origin, or `None` where that box needs the general path (see there).
+#[inline]
+pub(crate) fn circle_aabb(radius: f32, pos: Vec2, rot: f32, vel: Vec2) -> Option<Aabb> {
+    if !(radius > 0.0
+        && radius.is_finite()
+        && pos.x.is_finite()
+        && pos.y.is_finite()
+        && rot.is_finite())
+    {
+        return None;
+    }
+    let extent = Vec2::splat(radius);
+    let min = (pos - extent) - Vec2::splat(AABB_MARGIN);
+    let max = (pos + extent) + Vec2::splat(AABB_MARGIN);
+    Some(swept_by(vel, min, max))
+}
+
+/// `1 / value` for a mass or an inertia, 0 where the solver may not divide (none, or infinite).
+#[inline]
+pub(crate) fn inverse(value: f32) -> f32 {
+    if value > 0.0 && value.is_finite() {
+        1.0 / value
+    } else {
+        0.0
+    }
+}
+
+/// The sine and cosine of [`prefab::PART_ROTATION`].
+#[inline]
+fn part_turn() -> (f32, f32) {
+    static PART_SC: std::sync::OnceLock<(f32, f32)> = std::sync::OnceLock::new();
+    *PART_SC.get_or_init(|| prefab::PART_ROTATION.sin_cos())
+}
+
+/// The box `min`..`max` of a body, grown along its velocity `vel` when it is fast.
+#[inline]
+fn swept_by(vel: Vec2, mut min: Vec2, mut max: Vec2) -> Aabb {
+    // A fast body also covers where the step takes it: the contact it is about to make is found before the shapes touch.
+    if vel.length_sq() > FAST_SPEED * FAST_SPEED {
+        let sweep = vel * SWEEP_TIME;
+        min = min.min(min + sweep);
+        max = max.max(max + sweep);
+    }
+    Aabb { min, max }
+}
+
+impl Aabb {
+    /// The box of no shape at all.
+    const NOTHING: Self = Self {
+        min: Vec2::splat(f32::INFINITY),
+        max: Vec2::splat(f32::NEG_INFINITY),
+    };
+
+    /// Grows the box over the collider `shape`, at `offset` and turned by `turn` (sine, cosine) in the frame of a body that is at `pos`
+    /// and turned by `body`.
     #[inline]
-    fn swept_by_speed(&self, mut min: Vec2, mut max: Vec2) -> Aabb {
-        // A fast body also covers where the step takes it: the contact it is about to make is found before the shapes touch.
-        if self.vel.length_sq() > FAST_SPEED * FAST_SPEED {
-            let sweep = self.vel * SWEEP_TIME;
-            min = min.min(min + sweep);
-            max = max.max(max + sweep);
-        }
-        Aabb { min, max }
+    fn cover(
+        &mut self,
+        pos: Vec2,
+        (sin, cos): (f32, f32),
+        offset: Vec2,
+        (sin_c, cos_c): (f32, f32),
+        shape: Shape,
+    ) {
+        let total_cos = cos * cos_c - sin * sin_c;
+        let total_sin = sin * cos_c + cos * sin_c;
+        // (The collider's offset is in the body's frame: only the body's rotation turns it.)
+        let centre = Vec2::new(
+            pos.x + cos * offset.x - sin * offset.y,
+            pos.y + sin * offset.x + cos * offset.y,
+        );
+        let (ex, ey) = match shape {
+            Shape::Circle { radius } => (radius, radius),
+            Shape::Capsule {
+                half_height,
+                radius,
+            } => (
+                radius + half_height * total_sin.abs(),
+                radius + half_height * total_cos.abs(),
+            ),
+            Shape::Box { half_extents } => (
+                half_extents.x * total_cos.abs() + half_extents.y * total_sin.abs(),
+                half_extents.x * total_sin.abs() + half_extents.y * total_cos.abs(),
+            ),
+        };
+        let extent = Vec2::new(ex, ey);
+        self.min = self.min.min(centre - extent);
+        self.max = self.max.max(centre + extent);
     }
 }
 
@@ -1185,6 +1266,17 @@ impl BodyBox {
         valid: false,
     };
 
+    /// The box `aabb` of the active body `tag` in `layer`.
+    #[inline]
+    pub(crate) fn new(aabb: Aabb, tag: u64, layer: u8) -> Self {
+        Self {
+            aabb,
+            tag,
+            layer,
+            valid: true,
+        }
+    }
+
     /// The box of a body, as the step computes it.
     pub(crate) fn of(body: &PhysicsBody) -> Self {
         if !body.active || body.collider_count() == 0 {
@@ -1217,6 +1309,18 @@ impl BodyBox {
             None => Self::INVALID,
         }
     }
+
+    /// [`BodyBox::of_with_sc`] of an active body of which only the parts are at hand.
+    #[inline]
+    pub(crate) fn of_parts(
+        parts: &BodyParts,
+        (tag, layer): (u64, u8),
+        (pos, vel): (Vec2, Vec2),
+        turn: (f32, f32),
+        margin: f32,
+    ) -> Self {
+        Self::new(parts.swept_aabb(pos, vel, turn, margin), tag, layer)
+    }
 }
 
 /// Solver-side copy of a body's dynamic state.
@@ -1245,6 +1349,34 @@ pub(crate) struct SolverBody {
 }
 
 impl SolverBody {
+    /// [`SolverBody::from_body_with_com_sc`] of an active, dynamic body without the body.
+    #[inline(always)]
+    pub(crate) fn from_drive(drive: &Drive, com: Vec2, (sin, cos): (f32, f32)) -> Self {
+        let pos = if com == Vec2::ZERO {
+            drive.pos
+        } else {
+            drive.pos + Vec2::new(com.x * cos - com.y * sin, com.x * sin + com.y * cos)
+        };
+        Self {
+            pos,
+            rot: drive.rot,
+            vel: drive.vel,
+            ang_vel: drive.ang_vel,
+            inv_mass: drive.inv_mass,
+            inv_inertia: drive.inv_inertia,
+            linear_damping: drive.linear_damping,
+            angular_damping: drive.angular_damping,
+            force: drive.force,
+            torque: drive.torque,
+            com,
+            pos0: pos,
+            rot0: drive.rot,
+            rot_tick: drive.rot,
+            touched: false,
+            is_static: false,
+        }
+    }
+
     /// Builds a [`SolverBody`] using a cached `com` (centre of mass) and precomputed `(sin, cos) = body.rot.sin_cos()`.
     #[inline(always)]
     pub(crate) fn from_body_with_com_sc(body: &PhysicsBody, com: Vec2, sin: f32, cos: f32) -> Self {
@@ -1571,6 +1703,13 @@ pub struct PhysicsScratch {
     known_any_grab: bool,
     /// How many of the next step's first bodies the step does not write back (the caller reads them from `solver` via `own_position`).
     skip_write_back: usize,
+    /// By body index: the bodies the caller of the next step did not make (see [`Unmade`]); after the step, those it did not need.
+    unmade: Vec<Unmade>,
+    /// How many of the first entries of `unmade` the caller filled for the next step.
+    known_unmade: usize,
+    /// Tests: every body is made before the step, as if each touched something (the path the unmade ones are compared with).
+    #[cfg(test)]
+    pub(crate) make_all: bool,
     solver: Vec<SolverBody>,
     /// Reusable global->local body index map for `fine_steps` (`u32::MAX` for bodies not held by any contact/weld/grab).
     island_place: Vec<u32>,
@@ -1664,6 +1803,10 @@ impl PhysicsScratch {
             known_solver: 0,
             known_any_grab: false,
             skip_write_back: 0,
+            unmade: Vec::new(),
+            known_unmade: 0,
+            #[cfg(test)]
+            make_all: false,
             solver: Vec::with_capacity(bodies),
             island_place: Vec::new(),
             soft_step: solver::SoftStepBuffers::default(),
@@ -1691,12 +1834,22 @@ impl PhysicsScratch {
         }
     }
 
-    /// Disjoint mutable access to both `body_boxes` and `solver` so the caller can pre-fill
-    /// both in a single pass with one `(sin, cos)` and cached `centre_of_mass` per bibite.
+    /// Disjoint mutable access to `body_boxes`, `solver` and `unmade` so the caller can pre-fill them in a single pass with one
+    /// `(sin, cos)` and the kept parts of each bibite.
     pub(crate) fn boxes_and_solver_for_next_step(
         &mut self,
-    ) -> (&mut Vec<BodyBox>, &mut Vec<SolverBody>) {
-        (&mut self.body_boxes, &mut self.solver)
+    ) -> (&mut Vec<BodyBox>, &mut Vec<SolverBody>, &mut Vec<Unmade>) {
+        (&mut self.body_boxes, &mut self.solver, &mut self.unmade)
+    }
+
+    /// Says that the first `count` entries of `unmade` are of the next step, which must be [`step_making`].
+    pub(crate) fn unmade_ready(&mut self, count: usize) {
+        self.known_unmade = count;
+    }
+
+    /// The bodies the last step never made, by body index (see [`Unmade`]).
+    pub(crate) fn unmade(&self) -> &[Unmade] {
+        &self.unmade
     }
 
     /// Says that the first `count` boxes of the vector from [`PhysicsScratch::boxes_and_solver_for_next_step`] are those of the next
@@ -1864,7 +2017,23 @@ pub fn step(
     dt: f32,
     scratch: &mut PhysicsScratch,
 ) {
+    scratch.known_unmade = 0;
+    step_making(bodies, config, dt, scratch, &|_, _, _, _| {});
+}
+
+/// [`step`] for a caller that left bodies unmade (see [`Unmade`]): `make` brings the body of an index and its solver copy up to date,
+/// given its rotation's sine and cosine.
+pub(crate) fn step_making(
+    bodies: &mut [PhysicsBody],
+    config: &PhysicsConfig,
+    dt: f32,
+    scratch: &mut PhysicsScratch,
+    make: &(impl Fn(usize, (f32, f32), &mut PhysicsBody, &mut SolverBody) + Sync),
+) {
     scratch.clear();
+    let known_unmade = std::mem::take(&mut scratch.known_unmade).min(bodies.len());
+    scratch.unmade.truncate(known_unmade);
+    scratch.unmade.resize(bodies.len(), Unmade::default());
     // The boxes and solver entries the caller announced are for this step only, and so is what it does not want written back.
     let welds = std::mem::take(&mut scratch.welds_in);
     scratch.broken_welds.clear();
@@ -1894,8 +2063,39 @@ pub fn step(
     let max_angular = config.max_rotation_speed.to_radians();
     let mirror = mirror_body;
     let known_solver = known_solver.min(bodies.len()).min(scratch.solver.len());
+    let trace = physics_trace_enabled();
+    #[cfg(test)]
+    let make_all = trace || scratch.make_all;
+    #[cfg(not(test))]
+    let make_all = trace;
+    if make_all {
+        // (The trace reads every body.)
+        for (index, body) in bodies.iter_mut().enumerate() {
+            let unmade = &mut scratch.unmade[index];
+            if std::mem::take(&mut unmade.pending) {
+                make(index, unmade.turn, body, &mut scratch.solver[index]);
+            }
+        }
+    }
+    // Tests: every body as it would be if the caller had made them all.
+    #[cfg(test)]
+    let made_bodies: Vec<PhysicsBody> = bodies
+        .iter()
+        .zip(&scratch.unmade)
+        .enumerate()
+        .map(|(index, (body, unmade))| {
+            let mut body = *body;
+            if unmade.pending {
+                make(index, unmade.turn, &mut body, &mut SolverBody::default());
+            }
+            body
+        })
+        .collect();
     #[cfg(test)]
     for (index, body) in bodies[..known_solver].iter().enumerate() {
+        if scratch.unmade[index].pending {
+            continue;
+        }
         let mut fresh = SolverBody::default();
         mirror(body, &mut fresh);
         let given = scratch.solver[index];
@@ -1945,7 +2145,7 @@ pub fn step(
     // have done the first ones already (the bibites, where it built the bodies).
     let known = known.min(bodies.len()).min(scratch.body_boxes.len());
     #[cfg(test)]
-    for (index, body) in bodies[..known].iter().enumerate() {
+    for (index, body) in made_bodies[..known].iter().enumerate() {
         let (fresh, given) = (BodyBox::of(body), scratch.body_boxes[index]);
         let same_box = |a: &Aabb, b: &Aabb| {
             [a.min.x, a.min.y, a.max.x, a.max.y]
@@ -1994,7 +2194,6 @@ pub fn step(
     } else {
         sweep_broadphase(scratch, pool, min_sort, &mut lap);
     }
-    let trace = physics_trace_enabled();
     if trace {
         trace_scratch("broadphase", scratch);
     }
@@ -2029,53 +2228,99 @@ pub fn step(
     let everything = scratch.dense_cap_hit && SENSOR_CANDIDATE_CAP != 0;
     scratch.pair_bodies.clear();
     scratch.pair_bodies.resize(bodies.len(), everything);
+    let mut made = 0;
     for pair in &scratch.pairs {
-        scratch.pair_bodies[pair.body_a as usize] = true;
-        scratch.pair_bodies[pair.body_b as usize] = true;
+        for body in [pair.body_a as usize, pair.body_b as usize] {
+            if !scratch.pair_bodies[body] {
+                scratch.pair_bodies[body] = true;
+                made += u64::from(scratch.unmade[body].pending);
+            }
+        }
     }
     let named = &scratch.pair_bodies;
     if threads > 1 {
         scratch.work.hand_offs += 1;
         let chunk_len = bodies.len().div_ceil(threads).max(1);
         rayon::scope(|scope| {
-            for (((body_chunk, named_chunk), pose_chunk), aabb_chunk) in bodies
-                .chunks(chunk_len)
+            for (
+                chunk,
+                (
+                    (((body_chunk, solver_chunk), unmade_chunk), named_chunk),
+                    (pose_chunk, aabb_chunk),
+                ),
+            ) in bodies
+                .chunks_mut(chunk_len)
+                .zip(scratch.solver.chunks_mut(chunk_len))
+                .zip(scratch.unmade.chunks_mut(chunk_len))
                 .zip(named.chunks(chunk_len))
-                .zip(scratch.collider_poses[..collider_slots].chunks_mut(chunk_len * MAX_COLLIDERS))
-                .zip(scratch.collider_aabbs[..collider_slots].chunks_mut(chunk_len * MAX_COLLIDERS))
+                .zip(
+                    scratch.collider_poses[..collider_slots]
+                        .chunks_mut(chunk_len * MAX_COLLIDERS)
+                        .zip(
+                            scratch.collider_aabbs[..collider_slots]
+                                .chunks_mut(chunk_len * MAX_COLLIDERS),
+                        ),
+                )
+                .enumerate()
             {
                 scope.spawn(move |_| {
-                    for (offset, body) in body_chunk.iter().enumerate() {
+                    for (offset, body) in body_chunk.iter_mut().enumerate() {
                         if !named_chunk[offset] {
                             continue;
                         }
-                        let pose = body.pose();
-                        let (sin, cos) = pose.rot.sin_cos();
-                        for (collider_index, collider) in body.colliders().iter().enumerate() {
-                            let slot = offset * MAX_COLLIDERS + collider_index;
-                            let wp = collider.world_pose_sc(pose, sin, cos);
-                            pose_chunk[slot] = wp;
-                            aabb_chunk[slot] = collider.aabb_from_world_pose(wp);
+                        let unmade = &mut unmade_chunk[offset];
+                        if std::mem::take(&mut unmade.pending) {
+                            make(
+                                chunk * chunk_len + offset,
+                                unmade.turn,
+                                body,
+                                &mut solver_chunk[offset],
+                            );
                         }
+                        let slots = offset * MAX_COLLIDERS..(offset + 1) * MAX_COLLIDERS;
+                        place_colliders(
+                            body,
+                            &mut pose_chunk[slots.clone()],
+                            &mut aabb_chunk[slots],
+                        );
                     }
                 });
             }
         });
     } else {
-        for (body_index, body) in bodies.iter().enumerate() {
-            if !named[body_index] {
+        for (index, body) in bodies.iter_mut().enumerate() {
+            if !named[index] {
                 continue;
             }
-            let pose = body.pose();
-            let (sin, cos) = pose.rot.sin_cos();
-            for (collider_index, collider) in body.colliders().iter().enumerate() {
-                let slot = body_index * MAX_COLLIDERS + collider_index;
-                let wp = collider.world_pose_sc(pose, sin, cos);
-                scratch.collider_poses[slot] = wp;
-                scratch.collider_aabbs[slot] = collider.aabb_from_world_pose(wp);
+            let unmade = &mut scratch.unmade[index];
+            if std::mem::take(&mut unmade.pending) {
+                make(index, unmade.turn, body, &mut scratch.solver[index]);
+            }
+            let slots = index * MAX_COLLIDERS..(index + 1) * MAX_COLLIDERS;
+            place_colliders(
+                body,
+                &mut scratch.collider_poses[slots.clone()],
+                &mut scratch.collider_aabbs[slots],
+            );
+        }
+    }
+    // A weld names its bodies too, whether or not their boxes meet.
+    for weld in &welds {
+        for index in [weld.holder as usize, weld.held as usize] {
+            let unmade = &mut scratch.unmade[index];
+            if std::mem::take(&mut unmade.pending) {
+                make(
+                    index,
+                    unmade.turn,
+                    &mut bodies[index],
+                    &mut scratch.solver[index],
+                );
+                made += 1;
             }
         }
     }
+    // (The body and the solver's copy.)
+    scratch.work.copies += 2 * made;
 
     scratch.clock.lap(Stage::PhysPoses, &mut lap);
     // 4. Narrowphase: contacts and trigger overlaps. Dense contact piles run
@@ -2176,7 +2421,7 @@ pub fn step(
     #[cfg(test)]
     debug_assert_eq!(
         any_grab,
-        bodies.iter().any(|body| body.grab_slots > 0),
+        made_bodies.iter().any(|body| body.grab_slots > 0),
         "known_any_grab hint disagrees with bodies"
     );
     let island_mode = config.fine_steps > 1 || !welds.is_empty() || any_grab;
@@ -2327,22 +2572,24 @@ pub fn step(
         }
         integrate_free(body, config, dt, max_angular);
     };
-    if trace {
-        for body in scratch.solver.iter_mut() {
-            free_motion(body);
-        }
-    } else if threads > 1 {
-        scratch.work.hand_offs += 1;
-        let chunk_len = scratch.solver.len().div_ceil(threads * 4).max(64);
-        scratch.solver.par_chunks_mut(chunk_len).for_each(|chunk| {
-            for body in chunk {
+    // (The bodies nobody made are the caller's to move.)
+    let move_free = |bodies: &mut [SolverBody], unmade: &[Unmade]| {
+        for (body, unmade) in bodies.iter_mut().zip(unmade) {
+            if !unmade.pending {
                 free_motion(body);
             }
-        });
-    } else {
-        for body in scratch.solver.iter_mut() {
-            free_motion(body);
         }
+    };
+    if threads > 1 && !trace {
+        scratch.work.hand_offs += 1;
+        let chunk_len = scratch.solver.len().div_ceil(threads * 4).max(64);
+        scratch
+            .solver
+            .par_chunks_mut(chunk_len)
+            .zip(scratch.unmade.par_chunks(chunk_len))
+            .for_each(|(bodies, unmade)| move_free(bodies, unmade));
+    } else {
+        move_free(&mut scratch.solver, &scratch.unmade);
     }
     if !island_mode {
         if !scratch.constraints.is_empty() {
@@ -2411,6 +2658,7 @@ pub fn step(
         }
     };
     let skip = skip_write_back.min(bodies.len());
+    // (The bodies nobody made have nothing to write.)
     // Bodies `0..skip` (bibites) are read by `bridge-after` directly via `SolverBody::own_position()`,
     // avoiding an entire pass over `solver[..skip]` + a Rayon barrier here.
     let written = &mut bodies[skip..];
@@ -2421,48 +2669,68 @@ pub fn step(
             scratch.effective_threads(written.len())
         };
         let written_solved = &mut scratch.solver[skip..];
-        scratch.work.copies += written.len() as u64;
+        let written_unmade = &scratch.unmade[skip..];
+        scratch.work.copies += written_unmade
+            .iter()
+            .filter(|unmade| !unmade.pending)
+            .count() as u64;
+        let write_back = |body: &mut PhysicsBody, solved: &mut SolverBody, unmade: &Unmade| {
+            if unmade.pending {
+                return;
+            }
+            to_own_position(solved);
+            if !body.active || body.is_static {
+                return;
+            }
+            body.pos = solved.pos;
+            body.rot = solved.rot;
+            body.vel = solved.vel;
+            body.ang_vel = solved.ang_vel;
+        };
         if wb_threads > 1 {
             scratch.work.hand_offs += 1;
             let chunk_len = written.len().div_ceil(wb_threads).max(1);
             rayon::scope(|scope| {
-                for (body_chunk, solved_chunk) in written
+                for ((body_chunk, solved_chunk), unmade_chunk) in written
                     .chunks_mut(chunk_len)
                     .zip(written_solved.chunks_mut(chunk_len))
+                    .zip(written_unmade.chunks(chunk_len))
                 {
+                    let write_back = &write_back;
                     scope.spawn(move |_| {
-                        for (body, solved) in body_chunk.iter_mut().zip(solved_chunk.iter_mut()) {
-                            to_own_position(solved);
-                            if !body.active || body.is_static {
-                                continue;
-                            }
-                            body.pos = solved.pos;
-                            body.rot = solved.rot;
-                            body.vel = solved.vel;
-                            body.ang_vel = solved.ang_vel;
+                        for ((body, solved), unmade) in
+                            body_chunk.iter_mut().zip(solved_chunk).zip(unmade_chunk)
+                        {
+                            write_back(body, solved, unmade);
                         }
                     });
                 }
             });
         } else {
-            for (body, solved) in written.iter_mut().zip(written_solved.iter_mut()) {
-                to_own_position(solved);
-                if !body.active || body.is_static {
-                    continue;
-                }
-                body.pos = solved.pos;
-                body.rot = solved.rot;
-                body.vel = solved.vel;
-                body.ang_vel = solved.ang_vel;
+            for ((body, solved), unmade) in
+                written.iter_mut().zip(written_solved).zip(written_unmade)
+            {
+                write_back(body, solved, unmade);
             }
         }
     }
     scratch.clock.lap(Stage::PhysWriteBack, &mut lap);
 }
 
+/// The world poses and boxes of a body's colliders, into its places of the step's arrays.
+#[inline]
+fn place_colliders(body: &PhysicsBody, poses: &mut [Pose], aabbs: &mut [Aabb]) {
+    let pose = body.pose();
+    let (sin, cos) = pose.rot.sin_cos();
+    for ((collider, placed), aabb) in body.colliders().iter().zip(poses).zip(aabbs) {
+        *placed = collider.world_pose_sc(pose, sin, cos);
+        *aabb = collider.aabb_from_world_pose(*placed);
+    }
+}
+
 /// The solver's copy of a body at the start of a step (the centre of mass found from the colliders).
 #[inline]
-fn mirror_body(body: &PhysicsBody, solved: &mut SolverBody) {
+pub(crate) fn mirror_body(body: &PhysicsBody, solved: &mut SolverBody) {
     let dynamic = body.active && !body.is_static;
     let com = if dynamic {
         centre_of_mass(body)
@@ -2520,6 +2788,7 @@ pub fn coast_free(body: &mut PhysicsBody, config: &PhysicsConfig, dt: f32) {
 
 /// What [`step`] does to the solver copy of a body that no pair, weld or grab holds (the closed form of `integrate_free`, with the step's
 /// own limits): the resting-corpse layer asks it whether a corpse is a fixed point of the step (SPEC-041 etapa 5).
+#[inline]
 pub(crate) fn free_motion(mut solved: SolverBody, config: &PhysicsConfig, dt: f32) -> SolverBody {
     integrate_free(
         &mut solved,
@@ -2543,6 +2812,7 @@ mod broadphase;
 mod contact_oracle;
 mod islands;
 mod narrowphase;
+mod parts;
 mod solver;
 #[cfg(test)]
 mod tests;
@@ -2550,4 +2820,5 @@ mod tests;
 use broadphase::*;
 use islands::*;
 pub use narrowphase::*;
+pub(crate) use parts::*;
 use solver::*;

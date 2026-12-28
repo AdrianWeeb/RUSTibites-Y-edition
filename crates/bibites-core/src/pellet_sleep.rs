@@ -35,7 +35,7 @@
 //! tick is below the rounding of the position). Such a pellet is not at rest, but nothing touches it: the step moves it in closed form
 //! (`physics::integrate_free`), with no pair. So it sleeps too, as a *coaster*: it is in the grid like a sleeper (its box does not move),
 //! a body whose box overlaps it promotes it into the step like a sleeper, and every tick it is not promoted the bridge gives it the very
-//! motion the step would have given it (`physics::coast_free`: the same mirror, closed form and write-back), without the build, the
+//! motion the step would have given it (`PelletRows::free_step`: the same mirror, closed form and write-back), without the build, the
 //! boxes, the order, the sweep and the pairs of the step. Its result is the step's bit for bit. A coaster never overlaps another sleeper
 //! (it would have had a pair with it), in either mode: it only falls asleep where no sleeper's box overlaps its own, and no pellet falls
 //! asleep over it. When its velocity stops changing it is a plain sleeper. Its position and rotation cannot start changing again while the
@@ -338,6 +338,11 @@ impl PelletSleep {
     }
 
     /// The live pellets that are not asleep (valid after [`Self::begin_tick`]).
+    pub(crate) fn written_slots(&self) -> &[u32] {
+        &self.dirty
+    }
+
+    /// The slots of the pellets that take part in the step.
     pub(crate) fn awake_slots(&self) -> &[u32] {
         &self.awake
     }
