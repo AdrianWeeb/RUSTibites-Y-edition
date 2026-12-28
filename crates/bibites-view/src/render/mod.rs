@@ -41,7 +41,7 @@ pub mod tail_mesh;
 
 use std::collections::{HashMap, VecDeque};
 
-use bibites_core::body::BibiteRecord;
+use bibites_core::body::{BibiteRecord, BodyMotion};
 use bibites_core::ids::BibiteId;
 use bibites_core::math::Vec2;
 use bibites_core::pellet::MaterialKind;
@@ -975,9 +975,9 @@ pub fn build_scene(
     // everything on the layers above it - towers and eggs (-1), pellets and bibites (0) - so the cone never tints a sprite.
     // The game draws a shader cone; it is approximated by its translucent fill and its border (two rays and an arc).
     if options.fov {
-        if let Some(record) = selected.and_then(|id| world.bibites.get(id)) {
+        if let Some((record, motion)) = selected.and_then(|id| world.bibites.get_with_motion(id)) {
             if !record.body.dead && !record.is_corpse {
-                push_view_cone(scene, camera, record);
+                push_view_cone(scene, camera, record, motion);
             }
         }
     }
@@ -1120,12 +1120,12 @@ pub fn build_scene(
     let dots_at = scene.open_dots();
     world
         .bibites
-        .for_each_visible_render(view_min, view_max, 20.0, |id, record| {
+        .for_each_visible_render(view_min, view_max, 20.0, |id, record, motion| {
             push_bibite(
                 scene,
                 camera,
                 id,
-                record,
+                (record, motion),
                 view_min,
                 view_max,
                 assets,
@@ -1169,11 +1169,11 @@ pub fn build_scene(
     // 8. A selected corpse gets a ring on top (the game has no selection ring for a living bibite; its field of view is drawn
     // under the sprites, see 3b).
     if let Some(id) = selected {
-        if let Some(record) = world.bibites.get(id) {
+        if let Some((record, motion)) = world.bibites.get_with_motion(id) {
             if record.body.dead {
                 let radius = body_radius(record).max(6.0 / camera.zoom);
                 scene.push(Primitive::CircleOutline {
-                    center: record.pos,
+                    center: motion.pos,
                     radius: radius * 1.8,
                     thickness: 1.5 / camera.zoom,
                     color: SELECTION,
@@ -1420,18 +1420,18 @@ fn push_tool_body(
 
 /// Border of the selected bibite's view cone: radius `ViewRadius * d1Size`,
 /// full angle `ViewAngle` degrees (`FieldOfViewDisplay.cs:150-248`).
-fn push_view_cone(scene: &mut Scene, camera: &Camera, record: &BibiteRecord) {
+fn push_view_cone(scene: &mut Scene, camera: &Camera, record: &BibiteRecord, motion: &BodyMotion) {
     use bibites_core::genome::Gene;
     let radius = record.genome.gene(Gene::ViewRadius) * record.body.geometry.d1_size;
     let angle = record.genome.gene(Gene::ViewAngle).clamp(0.0, 360.0);
     if !radius.is_finite() || radius <= 0.0 || !angle.is_finite() || angle <= 0.0 {
         return;
     }
-    let up = Vec2::Y.rotate(record.rot);
+    let up = Vec2::Y.rotate(motion.rot);
     let half = (angle * 0.5).to_radians();
     // `FieldOfViewMat`: `_Color` = (0.1408, 1, 0, 0.1137) fill, white `_borderColor`.
     scene.push(Primitive::Sector {
-        center: record.pos,
+        center: motion.pos,
         radius,
         facing: up,
         half_angle: half,
@@ -1442,11 +1442,11 @@ fn push_view_cone(scene: &mut Scene, camera: &Camera, record: &BibiteRecord) {
     let line = (1.3 * camera.zoom.max(0.0).sqrt()).max(2.0) / camera.zoom;
     let color: Rgba = [255, 255, 255, 255];
     let steps = ((angle / 2.0).ceil() as usize).clamp(16, 180);
-    let point = |a: f32| record.pos + up.rotate(a) * radius;
+    let point = |a: f32| motion.pos + up.rotate(a) * radius;
     let mut previous = point(-half);
     if angle < 360.0 {
         scene.push(Primitive::Line {
-            a: record.pos,
+            a: motion.pos,
             b: previous,
             thickness: line,
             color,
@@ -1465,7 +1465,7 @@ fn push_view_cone(scene: &mut Scene, camera: &Camera, record: &BibiteRecord) {
     }
     if angle < 360.0 {
         scene.push(Primitive::Line {
-            a: record.pos,
+            a: motion.pos,
             b: previous,
             thickness: line,
             color,
@@ -1610,14 +1610,14 @@ fn push_bibite(
     scene: &mut Scene,
     camera: &Camera,
     id: BibiteId,
-    record: &BibiteRecord,
+    (record, motion): (&BibiteRecord, &BodyMotion),
     view_min: Vec2,
     view_max: Vec2,
     assets: Option<&GameAssets>,
     tails: Option<&HashMap<BibiteId, TailState>>,
     full_detail: bool,
 ) {
-    let Some((a, b, radius)) = body_capsule(record) else {
+    let Some((a, b, radius)) = body_capsule(record, motion) else {
         return;
     };
     if !capsule_visible(a, b, radius, view_min, view_max) {
@@ -1641,10 +1641,17 @@ fn push_bibite(
         }
         let body_only = !full_detail && length_px < BIBITE_BODY_ONLY_PIXELS;
         let mut has_sprites = false;
-        crate::sprites::for_each_bibite_sprite(assets, record, tail, body_only, |layer, sprite| {
-            has_sprites = true;
-            scene.push_bibite_sprite(layer, sprite);
-        });
+        crate::sprites::for_each_bibite_sprite(
+            assets,
+            record,
+            motion,
+            tail,
+            body_only,
+            |layer, sprite| {
+                has_sprites = true;
+                scene.push_bibite_sprite(layer, sprite);
+            },
+        );
         if has_sprites {
             return;
         }
@@ -1666,7 +1673,7 @@ fn push_bibite(
     if record.is_corpse || screen_radius < 2.5 {
         return;
     }
-    let forward = Vec2::Y.rotate(record.rot);
+    let forward = Vec2::Y.rotate(motion.rot);
     let side = forward.perp();
 
     // Mouth: a short bright bar across the head end of the capsule.
@@ -1688,7 +1695,7 @@ fn push_bibite(
         scene.push_bibite_primitive(
             2,
             Primitive::CircleOutline {
-                center: record.pos,
+                center: motion.pos,
                 radius: radius * 1.45,
                 thickness: 1.2 / camera.zoom,
                 color: mix([80, 210, 120, 200], [235, 64, 52, 210], 1.0 - health),
@@ -1701,7 +1708,7 @@ fn push_bibite(
         scene.push_bibite_primitive(
             3,
             Primitive::CircleOutline {
-                center: record.pos,
+                center: motion.pos,
                 radius: radius * 1.2,
                 thickness: 1.0 / camera.zoom,
                 color: [222, 180, 64, 170],
@@ -1714,7 +1721,7 @@ fn push_bibite(
 ///
 /// The collider is a vertical capsule of `width × height` (`CapsuleGeometry`)
 /// scaled by `d1Size`; `BODY_VISUAL_SCALE` makes it look like the game's sprite.
-fn body_capsule(record: &BibiteRecord) -> Option<(Vec2, Vec2, f32)> {
+fn body_capsule(record: &BibiteRecord, motion: &BodyMotion) -> Option<(Vec2, Vec2, f32)> {
     let geometry = &record.body.geometry;
     if !geometry.d1_size.is_finite() || geometry.d1_size <= 0.0 {
         return None;
@@ -1724,17 +1731,17 @@ fn body_capsule(record: &BibiteRecord) -> Option<(Vec2, Vec2, f32)> {
     let height = capsule.size.y * BODY_VISUAL_SCALE;
     let radius = (width * 0.5).max(1e-3);
     let half_segment = ((height - width) * 0.5).max(0.0);
-    let forward = Vec2::Y.rotate(record.rot);
-    let a = record.pos - forward * half_segment;
-    let b = record.pos + forward * half_segment;
+    let forward = Vec2::Y.rotate(motion.rot);
+    let a = motion.pos - forward * half_segment;
+    let b = motion.pos + forward * half_segment;
     Some((a, b, radius))
 }
 
 /// How long a bibite's body is, nose to tail, in world units (what decides how much of it is drawn from far away: [`BIBITE_DOT_PIXELS`]; `push_bibite` works
 /// it out from the capsule it has at hand).
 #[cfg(test)]
-pub(crate) fn body_length(record: &BibiteRecord) -> Option<f32> {
-    let (a, b, radius) = body_capsule(record)?;
+pub(crate) fn body_length(record: &BibiteRecord, motion: &BodyMotion) -> Option<f32> {
+    let (a, b, radius) = body_capsule(record, motion)?;
     Some((b - a).length() + 2.0 * radius)
 }
 

@@ -1765,14 +1765,14 @@ mod tests {
             // Apart from each other and still: boxes that overlap never sleep both, and a sliding corpse takes long to come to rest.
             let ids: Vec<_> = world.bibites.ids().collect();
             for (index, id) in ids.into_iter().enumerate() {
-                let record = world.bibites.get_mut(id).expect("a corpse");
-                record.pos = Vec2::new(
+                let motion = world.bibites.motion_mut(id).expect("a corpse");
+                motion.pos = Vec2::new(
                     (index % 8) as f32 * 100.0 - 350.0,
                     (index / 8) as f32 * 100.0 - 200.0,
                 );
-                record.vel = Vec2::ZERO;
-                record.ang_vel = 0.0;
-                record.rot = 0.0;
+                motion.vel = Vec2::ZERO;
+                motion.ang_vel = 0.0;
+                motion.rot = 0.0;
             }
             world.run(20);
             let before = world.corpse_bridge_stats();
@@ -1821,9 +1821,12 @@ mod tests {
             }
             world.step_death_resolution();
             for (index, id) in ids.into_iter().enumerate() {
-                let record = world.bibites.get_mut(id).expect("a bibite or its corpse");
+                let motion = world
+                    .bibites
+                    .motion_mut(id)
+                    .expect("a bibite or its corpse");
                 // The corpses in rows, the living far below them.
-                record.pos = if index < corpses {
+                motion.pos = if index < corpses {
                     Vec2::new(
                         (index % 8) as f32 * 100.0 - 350.0,
                         (index / 8) as f32 * 100.0,
@@ -1831,9 +1834,9 @@ mod tests {
                 } else {
                     Vec2::new((index - corpses) as f32 * 200.0 - 300.0, -900.0)
                 };
-                record.vel = Vec2::ZERO;
-                record.ang_vel = 0.0;
-                record.rot = 0.0;
+                motion.vel = Vec2::ZERO;
+                motion.ang_vel = 0.0;
+                motion.rot = 0.0;
             }
             world.run(20);
             let before = world.corpse_bridge_stats();

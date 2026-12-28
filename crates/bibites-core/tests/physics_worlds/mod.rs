@@ -152,8 +152,8 @@ pub fn run(case: &Case, threads: usize) -> World {
         let pellets = world.pellets.len();
         let before: Vec<(BibiteId, Vec2)> = world
             .bibites
-            .iter()
-            .map(|(id, record)| (id, record.pos))
+            .iter_with_motion()
+            .map(|(id, _, motion)| (id, motion.pos))
             .collect();
         world.tick();
         look(&world, pellets, &before, &mut seen);
@@ -211,8 +211,8 @@ fn look(world: &World, pellets_before: usize, before: &[(BibiteId, Vec2)], seen:
         .filter(|(id, from)| {
             world
                 .bibites
-                .get(*id)
-                .is_some_and(|record| (record.pos - *from).length() > 500.0)
+                .motion(*id)
+                .is_some_and(|motion| (motion.pos - *from).length() > 500.0)
         })
         .count();
 }
@@ -436,9 +436,9 @@ fn add_leavers(world: &mut World) {
     for (index, id) in ids.into_iter().enumerate() {
         let angle = index as f32 * std::f32::consts::TAU / 20.0;
         let out = Vec2::new(angle.cos(), angle.sin());
-        let record = world.bibites.get_mut(id).expect("record");
-        record.pos = out * (WRAP_AT - 5.0 + index as f32);
-        record.vel = out * 120.0;
+        let motion = world.bibites.motion_mut(id).expect("record");
+        motion.pos = out * (WRAP_AT - 5.0 + index as f32);
+        motion.vel = out * 120.0;
         world.register_bibite(id);
     }
 }
@@ -497,10 +497,10 @@ fn lay_to_rest(world: &mut World, tick: u64) {
     }
     let ids: Vec<BibiteId> = world.bibites.ids().collect();
     for (index, id) in ids.into_iter().enumerate() {
-        let record = world.bibites.get_mut(id).expect("record");
+        let (record, motion) = world.bibites.get_with_motion_mut(id).expect("record");
         if record.is_corpse && index % 3 != 0 {
-            record.vel = Vec2::ZERO;
-            record.ang_vel = 0.0;
+            motion.vel = Vec2::ZERO;
+            motion.ang_vel = 0.0;
         }
     }
 }
@@ -518,9 +518,9 @@ fn hatch_and_kill(world: &mut World, tick: u64) {
     }
     let ids: Vec<BibiteId> = world
         .bibites
-        .iter()
-        .filter(|(_, record)| !record.is_corpse && record.pos.length() < HALF * 2.0)
-        .map(|(id, _)| id)
+        .iter_with_motion()
+        .filter(|(_, record, motion)| !record.is_corpse && motion.pos.length() < HALF * 2.0)
+        .map(|(id, ..)| id)
         .collect();
     for id in ids.into_iter().step_by(17) {
         let _ = world.kill_bibite(id);

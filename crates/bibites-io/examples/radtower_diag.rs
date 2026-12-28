@@ -66,12 +66,12 @@ fn dump(label: &str, world: &World) {
         world.pellets.len(),
         world.pheromones.len()
     );
-    for (id, record) in world.bibites.iter() {
+    for (id, record, motion) in world.bibites.iter_with_motion() {
         println!(
             "  bibite id {}v{} pos {:?} energy {}",
             id.handle().slot(),
             id.handle().generation(),
-            record.pos,
+            motion.pos,
             record.body.energy.amount
         );
     }

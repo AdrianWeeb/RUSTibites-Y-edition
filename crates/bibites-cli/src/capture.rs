@@ -55,7 +55,9 @@ use crate::parity::{
     self, CAPTURE_SCHEMA, EVENT_SCHEMA, GENE_NAMES, TICK_SCHEMA, brain_digest, genes_digest,
     output_digest, sense_digest,
 };
-use bibites_core::body::{BibiteRecord, DeathCause, bibite_id_from_tag, pellet_id_from_tag};
+use bibites_core::body::{
+    BibiteRecord, BodyMotion, DeathCause, bibite_id_from_tag, pellet_id_from_tag,
+};
 use bibites_core::brain::Output;
 use bibites_core::brain::{ALL_OUTPUTS, Brain};
 use bibites_core::genome::Genome;
@@ -1460,7 +1462,7 @@ fn snapshot_live(
     initial_ids: &BTreeSet<i64>,
 ) -> Vec<BibiteSnapshot> {
     let mut snapshots = Vec::new();
-    for (id, record) in world.bibites.iter() {
+    for (id, record, motion) in world.bibites.iter_with_motion() {
         if record.body.dead || record.is_corpse {
             continue;
         }
@@ -1475,8 +1477,8 @@ fn snapshot_live(
             generation: record.meta.generation,
             p1,
             p2,
-            x: widen(record.pos.x),
-            y: widen(record.pos.y),
+            x: widen(motion.pos.x),
+            y: widen(motion.pos.y),
             age_s,
             born_at: world.simulated_time - age_s,
             energy: widen(record.body.energy.amount),
@@ -1499,7 +1501,7 @@ fn snapshot_live(
 fn birth_event(
     tick: i64,
     t: f64,
-    record: &BibiteRecord,
+    (record, motion): (&BibiteRecord, &BodyMotion),
     external: i64,
     p1: i64,
     p2: i64,
@@ -1512,8 +1514,8 @@ fn birth_event(
     event.generation = Some(record.meta.generation);
     event.p1 = Some(p1);
     event.p2 = Some(p2);
-    event.x = Some(widen(record.pos.x));
-    event.y = Some(widen(record.pos.y));
+    event.x = Some(widen(motion.pos.x));
+    event.y = Some(widen(motion.pos.y));
     event.age_s = Some(0.0);
     event
 }
@@ -1645,7 +1647,7 @@ pub struct TraceSample {
 
 fn trace_sample(world: &World, id_map: &BTreeMap<BibiteId, i64>, tick: u64, t: f64) -> TraceSample {
     let mut entities = Vec::new();
-    for (id, record) in world.bibites.iter() {
+    for (id, record, motion) in world.bibites.iter_with_motion() {
         let mut nearest_distance = f64::INFINITY;
         let mut nearest_radius = 0.0;
         for pellet_id in world.pellets.ids() {
@@ -1655,7 +1657,7 @@ fn trace_sample(world: &World, id_map: &BTreeMap<BibiteId, i64>, tick: u64, t: f
             if !matches!(view.material, bibites_core::pellet::MaterialKind::Plant) {
                 continue;
             }
-            let distance = f64::from(record.pos.distance(view.pos));
+            let distance = f64::from(motion.pos.distance(view.pos));
             if distance < nearest_distance {
                 nearest_distance = distance;
                 nearest_radius = f64::from(view.radius);
@@ -1666,12 +1668,12 @@ fn trace_sample(world: &World, id_map: &BTreeMap<BibiteId, i64>, tick: u64, t: f
                 .get(&id)
                 .copied()
                 .unwrap_or(-(1_000_000_000 + entities.len() as i64)),
-            x: widen(record.pos.x),
-            y: widen(record.pos.y),
-            rot_deg: widen(record.rot.to_degrees()),
-            vel_x: widen(record.vel.x),
-            vel_y: widen(record.vel.y),
-            ang_vel_deg: widen(record.ang_vel.to_degrees()),
+            x: widen(motion.pos.x),
+            y: widen(motion.pos.y),
+            rot_deg: widen(motion.rot.to_degrees()),
+            vel_x: widen(motion.vel.x),
+            vel_y: widen(motion.vel.y),
+            ang_vel_deg: widen(motion.ang_vel.to_degrees()),
             energy: widen(record.body.energy.amount),
             health: widen(record.body.health.amount),
             n_in_mouth: record.n_mouth_targets,
@@ -1806,7 +1808,7 @@ pub fn write_world_capture(
         }
         // The game bridge logs one `initial` event per loaded bibite at the first
         // tick; tick/kind/id are what compare.py matches on, the rest is context.
-        for (id, record) in world.bibites.iter() {
+        for (id, record, motion) in world.bibites.iter_with_motion() {
             if record.is_corpse || record.body.dead {
                 continue;
             }
@@ -1818,8 +1820,8 @@ pub fn write_world_capture(
             let (p1, p2) = parent_map.get(&id).copied().unwrap_or((0, 0));
             event.p1 = Some(p1);
             event.p2 = Some(p2);
-            event.x = Some(widen(record.pos.x));
-            event.y = Some(widen(record.pos.y));
+            event.x = Some(widen(motion.pos.x));
+            event.y = Some(widen(motion.pos.y));
             event.age_s = Some(f64::from(record.clock.time_alive));
             initial_events.push(event);
         }
@@ -1872,9 +1874,16 @@ pub fn write_world_capture(
         }
         let mut lifecycle_events: Vec<EventRecord> = Vec::new();
         for (id, external) in &newborn {
-            if let Some(record) = world.bibites.get(*id) {
+            if let Some((record, motion)) = world.bibites.get_with_motion(*id) {
                 let (p1, p2) = parent_ids(record, &id_map);
-                lifecycle_events.push(birth_event(event_tick, event_t, record, *external, p1, p2));
+                lifecycle_events.push(birth_event(
+                    event_tick,
+                    event_t,
+                    (record, motion),
+                    *external,
+                    p1,
+                    p2,
+                ));
             }
         }
         // Deaths: previous live bibites that are now dead/corpse/removed.
@@ -2131,7 +2140,7 @@ fn collect_entities(
     next_fallback: &mut i64,
 ) -> Vec<ParityEntityRecord> {
     let mut entities = Vec::new();
-    for (id, record) in world.bibites.iter() {
+    for (id, record, motion) in world.bibites.iter_with_motion() {
         if record.is_corpse || record.body.dead {
             continue;
         }
@@ -2142,7 +2151,7 @@ fn collect_entities(
                 *next_fallback
             }
         };
-        entities.push(entity_from_bibite(record, entity_id));
+        entities.push(entity_from_bibite(record, motion, entity_id));
     }
     for egg_id in world.eggs.ids() {
         if let Some(egg) = world.eggs.get(egg_id) {
@@ -2170,7 +2179,7 @@ fn feeding_sample(
     let mut bibites = Vec::new();
     let mut counters = BTreeMap::new();
     let mut live_seconds = 0.0f64;
-    for (id, record) in world.bibites.iter() {
+    for (id, record, motion) in world.bibites.iter_with_motion() {
         if record.body.dead || record.is_corpse {
             continue;
         }
@@ -2189,8 +2198,8 @@ fn feeding_sample(
             health: widen(record.body.health.amount),
             d2_size: widen(record.body.geometry.d2_size),
             pos: FeedingPos {
-                x: widen(record.pos.x),
-                y: widen(record.pos.y),
+                x: widen(motion.pos.x),
+                y: widen(motion.pos.y),
             },
             stomach_total: widen(record.stomach.total_amount()),
             stomach_materials,
@@ -2328,17 +2337,17 @@ fn feeding_sample(
     }
 }
 
-fn entity_from_bibite(record: &bibites_core::body::BibiteRecord, id: i64) -> ParityEntityRecord {
+fn entity_from_bibite(record: &BibiteRecord, motion: &BodyMotion, id: i64) -> ParityEntityRecord {
     let mut entity = ParityEntityRecord::new("bibite");
     entity.id = Some(id);
     entity.species = record.meta.species.map(|species| species.value());
     entity.generation = record.meta.generation;
     entity.tag = record.meta.species_tag.clone().unwrap_or_default();
-    entity.x = widen(record.pos.x);
-    entity.y = widen(record.pos.y);
-    entity.vx = widen(record.vel.x);
-    entity.vy = widen(record.vel.y);
-    entity.rot = capture_rotation(record.rot);
+    entity.x = widen(motion.pos.x);
+    entity.y = widen(motion.pos.y);
+    entity.vx = widen(motion.vel.x);
+    entity.vy = widen(motion.vel.y);
+    entity.rot = capture_rotation(motion.rot);
     entity.energy = widen(record.body.energy.amount);
     entity.max_energy = Some(widen(record.body.geometry.max_energy));
     entity.health = Some(widen(record.body.health.amount));

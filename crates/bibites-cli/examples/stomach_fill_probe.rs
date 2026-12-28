@@ -32,15 +32,15 @@ struct Before {
 fn snapshot(world: &World) -> HashMap<BibiteId, Before> {
     world
         .bibites
-        .iter()
-        .map(|(id, record)| {
+        .iter_with_motion()
+        .map(|(id, record, motion)| {
             let f = &record.feeding;
             (
                 id,
                 Before {
                     stomach: record.stomach.total_amount(),
-                    pos: record.pos,
-                    rot: record.rot,
+                    pos: motion.pos,
+                    rot: motion.rot,
                     corpse: record.is_corpse,
                     targets: record.mouth_targets[..record.n_mouth_targets as usize].to_vec(),
                     held: record.held_targets[..record.n_held_targets as usize].to_vec(),
@@ -78,13 +78,13 @@ fn describe(world: &World, tag: u64, from: Vec2) -> (String, f32) {
         };
     }
     if let Some(id) = bibite_id_from_tag(tag) {
-        return match world.bibites.get(id) {
-            Some(r) => (
+        return match world.bibites.get_with_motion(id) {
+            Some((r, motion)) => (
                 format!(
                     "bibite {:?} at ({:.1},{:.1}) corpse {}",
-                    id, r.pos.x, r.pos.y, r.is_corpse
+                    id, motion.pos.x, motion.pos.y, r.is_corpse
                 ),
-                (r.pos - from).length(),
+                (motion.pos - from).length(),
             ),
             None => (format!("bibite {id:?} GONE"), f32::NAN),
         };

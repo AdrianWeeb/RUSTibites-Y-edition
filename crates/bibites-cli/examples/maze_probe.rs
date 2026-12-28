@@ -140,12 +140,12 @@ fn main() {
         // The bibites now: the ones that lost health, and the ones that are gone.
         let mut now: HashMap<u64, (Vec2, f32, bool)> = HashMap::new();
         let mut hurt: Vec<(BibiteId, f32, f32, Vec2, Vec2)> = Vec::new();
-        for (id, record) in world.bibites.iter() {
+        for (id, record, motion) in world.bibites.iter_with_motion() {
             let k = bkey(id);
             let health = record.body.health.amount;
-            now.insert(k, (record.pos, health, record.body.dead));
+            now.insert(k, (motion.pos, health, record.body.dead));
             // A bibite that moves or spins as no bibite can (the physics limits are 400 u/s and 6.3 rad/s).
-            let (speed, spin) = (record.vel.length(), record.ang_vel.abs());
+            let (speed, spin) = (motion.vel.length(), motion.ang_vel.abs());
             max_bibite_speed = max_bibite_speed.max(speed);
             max_bibite_spin = max_bibite_spin.max(spin);
             if speed > 300.0 || spin > 30.0 {
@@ -153,31 +153,31 @@ fn main() {
                 if thrown <= 20 {
                     println!(
                         "tick {tick}: THROWN bibite {k:#x} at ({:.0}, {:.0}) speed {speed:.1} spin {spin:.1} held {} rim gap {:?}",
-                        record.pos.x,
-                        record.pos.y,
+                        motion.pos.x,
+                        motion.pos.y,
                         record.n_held_targets,
-                        nearest_giant(&giants, record.pos)
+                        nearest_giant(&giants, motion.pos)
                     );
                 }
             }
             let entry = seen.entry(k).or_insert(Seen {
                 health,
                 energy: record.body.energy.amount,
-                pos: record.pos,
-                vel: record.vel,
-                anchor: (tick, record.pos),
+                pos: motion.pos,
+                vel: motion.vel,
+                anchor: (tick, motion.pos),
                 moved: f32::MAX,
             });
             if entry.health - health >= drop && !record.body.dead {
-                hurt.push((id, entry.health, health, record.pos, record.vel));
+                hurt.push((id, entry.health, health, motion.pos, motion.vel));
             }
             entry.health = health;
             entry.energy = record.body.energy.amount;
-            entry.pos = record.pos;
-            entry.vel = record.vel;
+            entry.pos = motion.pos;
+            entry.vel = motion.vel;
             if tick - entry.anchor.0 >= 100 {
-                entry.moved = (record.pos - entry.anchor.1).length();
-                entry.anchor = (tick, record.pos);
+                entry.moved = (motion.pos - entry.anchor.1).length();
+                entry.anchor = (tick, motion.pos);
             }
         }
         let gone: Vec<u64> = seen
@@ -366,9 +366,9 @@ fn main() {
         for (id, before, after, pos, vel) in hurt {
             let nearest_bibite = world
                 .bibites
-                .iter()
-                .filter(|(other, _)| *other != id)
-                .map(|(_, r)| (r.pos - pos).length())
+                .iter_with_motion()
+                .filter(|(other, ..)| *other != id)
+                .map(|(_, _, motion)| (motion.pos - pos).length())
                 .fold(f32::MAX, f32::min);
             let mut near: Vec<(f32, String)> = Vec::new();
             let mut fast_touch = false;
@@ -420,25 +420,25 @@ fn main() {
                     "---- trace tick {tick} around ({:.0}, {:.0}):",
                     centre.x, centre.y
                 );
-                for (id, record) in world.bibites.iter() {
-                    let d = (record.pos - centre).length();
+                for (id, record, motion) in world.bibites.iter_with_motion() {
+                    let d = (motion.pos - centre).length();
                     if d < 90.0 {
                         println!(
                             "   bibite {:#x} at ({:.1}, {:.1}) d {d:.1} vel ({:.1}, {:.1}) speed {:.1} spin {:.2} health {:.1} energy {:.1} dead {} contacts {} held {} mouth targets {} rim gap {:?}",
                             bkey(id),
-                            record.pos.x,
-                            record.pos.y,
-                            record.vel.x,
-                            record.vel.y,
-                            record.vel.length(),
-                            record.ang_vel,
+                            motion.pos.x,
+                            motion.pos.y,
+                            motion.vel.x,
+                            motion.vel.y,
+                            motion.vel.length(),
+                            motion.ang_vel,
                             record.body.health.amount,
                             record.body.energy.amount,
                             record.body.dead,
                             record.last_contact_count,
                             record.n_held_targets,
                             record.n_mouth_targets,
-                            nearest_giant(&giants, record.pos)
+                            nearest_giant(&giants, motion.pos)
                         );
                     }
                 }

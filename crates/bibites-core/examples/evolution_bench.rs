@@ -127,17 +127,17 @@ fn run_evolution(initial_population: usize, ticks: u64, seed: u64) -> EvolutionR
             let sample = world.sample_stats();
             population_curve.push((tick, sample.counts.bibites));
         }
-        for (_, record) in world.bibites.iter() {
+        for (_, record, motion) in world.bibites.iter_with_motion() {
             if record.is_corpse || record.body.dead {
                 continue;
             }
             let bad = [
-                record.pos.x,
-                record.pos.y,
-                record.vel.x,
-                record.vel.y,
-                record.rot,
-                record.ang_vel,
+                motion.pos.x,
+                motion.pos.y,
+                motion.vel.x,
+                motion.vel.y,
+                motion.rot,
+                motion.ang_vel,
                 record.body.energy.amount,
                 record.body.health.amount,
             ]

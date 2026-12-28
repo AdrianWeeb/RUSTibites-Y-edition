@@ -99,8 +99,11 @@ fn negative_health_bibite_in_synthetic_save_ticks_without_nan_or_zombies() {
 
     for _ in 0..60 {
         world.tick();
-        for (_, rec) in world.bibites.iter() {
-            assert!(rec.pos.x.is_finite() && rec.pos.y.is_finite(), "NaN pos");
+        for (_, rec, motion) in world.bibites.iter_with_motion() {
+            assert!(
+                motion.pos.x.is_finite() && motion.pos.y.is_finite(),
+                "NaN pos"
+            );
             assert!(rec.body.health.amount.is_finite(), "NaN health");
             assert!(rec.body.energy.amount.is_finite(), "NaN energy");
         }

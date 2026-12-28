@@ -426,6 +426,7 @@ impl EggStore {
 /// pellet at the body position.
 pub(super) fn spill_stomach(
     record: &BibiteRecord,
+    motion: &BodyMotion,
     pellets: &mut PelletStore,
     settings: &SimSettings,
 ) {
@@ -440,14 +441,19 @@ pub(super) fn spill_stomach(
             }
             StomachMaterial::Meat => (MaterialKind::Meat, settings.materials.meat.energy_density),
         };
-        let _ = pellets.spawn_with_energy(kind, content.amount * density, record.pos);
+        let _ = pellets.spawn_with_energy(kind, content.amount * density, motion.pos);
     }
 }
 
 /// `BibiteMouth.Vomit` (cs:864-901): removes `|eat/0.95|` of every stomach
 /// slot above `minPelletSize`, spawns pellets at the mouth and throws them
 /// along the bibite's up axis with an impulse split by pellet mass.
-pub(super) fn vomit(record: &mut BibiteRecord, ctx: &mut BibiteTickCtx<'_>, want_eat: f32) {
+pub(super) fn vomit(
+    record: &mut BibiteRecord,
+    motion: &BodyMotion,
+    ctx: &mut BibiteTickCtx<'_>,
+    want_eat: f32,
+) {
     if record.stomach.is_empty() {
         return;
     }
@@ -473,7 +479,7 @@ pub(super) fn vomit(record: &mut BibiteRecord, ctx: &mut BibiteTickCtx<'_>, want
         };
         if let Some(id) = ctx
             .pellets
-            .spawn_with_energy(kind, removed * density, record.pos)
+            .spawn_with_energy(kind, removed * density, motion.pos)
         {
             spawned.push(id);
         }
@@ -491,13 +497,17 @@ pub(super) fn vomit(record: &mut BibiteRecord, ctx: &mut BibiteTickCtx<'_>, want
     );
     // Impulse `up * magnitude * m / total` on a pellet of mass `m` is a
     // velocity change of `up * magnitude / total` for every pellet.
-    let velocity = crate::math::unity::transform_up(record.rot) * (magnitude / total_mass);
+    let velocity = crate::math::unity::transform_up(motion.rot) * (magnitude / total_mass);
     for id in spawned {
         let _ = ctx.pellets.set_velocity(id, velocity);
     }
 }
 
-pub(super) fn release_grab(record: &mut BibiteRecord, ctx: &mut BibiteTickCtx<'_>) {
+pub(super) fn release_grab(
+    record: &mut BibiteRecord,
+    motion: &BodyMotion,
+    ctx: &mut BibiteTickCtx<'_>,
+) {
     let count = record.n_held_targets as usize;
     if count == 0 {
         return;
@@ -512,7 +522,7 @@ pub(super) fn release_grab(record: &mut BibiteRecord, ctx: &mut BibiteTickCtx<'_
             pellets: (0..count)
                 .filter_map(|index| pellet_id_from_tag(record.held_targets[index]))
                 .collect(),
-            up: crate::math::unity::transform_up(record.rot),
+            up: crate::math::unity::transform_up(motion.rot),
             n_held: count as f32,
             throwing_force_factor: ctx.settings.scenario.throwing_force_factor,
             jaw_strength: record.mouth_derived.jaw_strength,

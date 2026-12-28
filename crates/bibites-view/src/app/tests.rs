@@ -763,8 +763,13 @@ fn catch_up_is_capped() {
 #[test]
 fn clicking_selects_the_nearest_bibite() {
     let mut app = App::new(synthetic(7, 8), Vec2::new(800.0, 600.0), None);
-    let (id, record) = app.world.bibites.iter().next().expect("spawned bibites");
-    let screen = app.camera.world_to_screen(record.pos);
+    let (id, _, motion) = app
+        .world
+        .bibites
+        .iter_with_motion()
+        .next()
+        .expect("spawned bibites");
+    let screen = app.camera.world_to_screen(motion.pos);
     app.handle_input(&FrameInput {
         cursor: screen,
         primary_pressed: true,
@@ -786,10 +791,10 @@ fn scene_culls_and_lods_distant_bodies() {
     let anchor = app
         .world
         .bibites
-        .iter()
+        .iter_with_motion()
         .next()
         .expect("spawned bibite")
-        .1
+        .2
         .pos;
 
     // Zoomed in hard on one bibite: bodies outside the view are culled.

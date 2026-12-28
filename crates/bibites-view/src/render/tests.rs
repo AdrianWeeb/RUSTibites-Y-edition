@@ -851,7 +851,12 @@ fn a_black_bibites_recoloured_cells_keep_the_greys_of_the_game_and_are_not_black
         return;
     };
     let loaded = crate::app::LoadedWorld::load(None, 7, 1, 1).expect("starter world");
-    let (_, starter) = loaded.world.bibites.iter().next().expect("one bibite");
+    let (_, starter, motion) = loaded
+        .world
+        .bibites
+        .iter_with_motion()
+        .next()
+        .expect("one bibite");
     let mut record = starter.clone();
     record.genome.genes[5] = 1.0;
     record.genome.genes[6] = 1.0;
@@ -869,7 +874,7 @@ fn a_black_bibites_recoloured_cells_keep_the_greys_of_the_game_and_are_not_black
         "pigments at 1 are the colour (0, 0, 0)"
     );
     let (mut opaque, mut light, mut dark) = (0_usize, 0_usize, 0_usize);
-    for sprite in crate::sprites::bibite_sprites(&assets, &record, None) {
+    for sprite in crate::sprites::bibite_sprites(&assets, &record, motion, None) {
         // The body, arms, mouth and exoskeleton carry the body tint; the eyes have their own colour.
         if !sprite.hue_shift || [sprite.tint[0], sprite.tint[1], sprite.tint[2]] != body_tint {
             continue;
@@ -1552,8 +1557,13 @@ fn the_selected_bibites_field_of_view_is_drawn_under_its_sprites() {
     // `FieldOfViewDisplay` is on sorting layer -2: above the zones, below eggs, pellets and bibites. Drawn last it tinted the
     // selected bibite's colours green inside the cone.
     let loaded = crate::app::LoadedWorld::load(None, 7, 1, 1).expect("starter world");
-    let (id, record) = loaded.world.bibites.iter().next().expect("one bibite");
-    let camera = Camera::new(record.pos, 10.0, Vec2::new(320.0, 320.0));
+    let (id, _, motion) = loaded
+        .world
+        .bibites
+        .iter_with_motion()
+        .next()
+        .expect("one bibite");
+    let camera = Camera::new(motion.pos, 10.0, Vec2::new(320.0, 320.0));
     let mut scene = Scene::new();
     build_scene(
         &mut scene,
@@ -1607,7 +1617,12 @@ fn a_bibites_dot_has_the_colour_of_its_body_drawn_in_full() {
         return;
     };
     let loaded = crate::app::LoadedWorld::load(None, 7, 1, 1).expect("starter world");
-    let (_, record) = loaded.world.bibites.iter().next().expect("a bibite");
+    let (_, record, motion) = loaded
+        .world
+        .bibites
+        .iter_with_motion()
+        .next()
+        .expect("a bibite");
     for (r, g, b) in [
         (1.0, 0.1, 0.1),
         (0.1, 0.8, 0.2),
@@ -1619,13 +1634,14 @@ fn a_bibites_dot_has_the_colour_of_its_body_drawn_in_full() {
         record.genome.set_gene(Gene::ColorR, r);
         record.genome.set_gene(Gene::ColorG, g);
         record.genome.set_gene(Gene::ColorB, b);
-        record.pos = Vec2::ZERO;
-        record.rot = 0.0;
+        let mut motion = *motion;
+        motion.pos = Vec2::ZERO;
+        motion.rot = 0.0;
         let dot = crate::sprites::bibite_dot_colour(&assets, &record, None).expect("a dot colour");
         let mut scene = Scene::new();
         scene.background = [0, 0, 0, 0];
         scene.skin = SkinParams::from(&assets.parameters);
-        for sprite in crate::sprites::bibite_body_sprite(&assets, &record, None) {
+        for sprite in crate::sprites::bibite_body_sprite(&assets, &record, &motion, None) {
             scene.push(sprite_primitive(sprite));
         }
         let camera = Camera::new(Vec2::ZERO, 8.0, Vec2::new(256.0, 256.0));
@@ -1656,7 +1672,12 @@ fn rad_rainbow_and_producer_bibites_draw_their_patterns() {
         return;
     };
     let loaded = crate::app::LoadedWorld::load(None, 7, 1, 1).expect("starter world");
-    let (_, record) = loaded.world.bibites.iter().next().expect("one bibite");
+    let (_, record, motion) = loaded
+        .world
+        .bibites
+        .iter_with_motion()
+        .next()
+        .expect("one bibite");
     let mut scene = Scene::new();
     scene.skin = SkinParams::from(&assets.parameters);
     scene.skin.time = 3.0;
@@ -1671,12 +1692,13 @@ fn rad_rainbow_and_producer_bibites_draw_their_patterns() {
     .enumerate()
     {
         let mut record = record.clone();
-        record.pos = Vec2::new(index as f32 * 10.0, 0.0);
+        let mut motion = *motion;
+        motion.pos = Vec2::new(index as f32 * 10.0, 0.0);
         record.meta.is_rad = flags.0;
         record.meta.is_rain = flags.1;
         record.meta.is_source = flags.2;
         let before = scene.primitives.len();
-        for sprite in crate::sprites::bibite_sprites(&assets, &record, None) {
+        for sprite in crate::sprites::bibite_sprites(&assets, &record, &motion, None) {
             scene.push(sprite_primitive(sprite));
         }
         pictures.push(scene.primitives.len() - before);
@@ -1712,8 +1734,13 @@ fn the_basic_bibite_has_the_grey_body_and_cyan_eyes_of_the_games_capture() {
     };
     // One adult starter bibite: the captured basic bibite, pigment genes 0.1 / 0.1 / 0.1.
     let loaded = crate::app::LoadedWorld::load(None, 7, 1, 1).expect("starter world");
-    let (_, record) = loaded.world.bibites.iter().next().expect("one bibite");
-    let sprites = crate::sprites::bibite_sprites(&assets, record, None);
+    let (_, record, motion) = loaded
+        .world
+        .bibites
+        .iter_with_motion()
+        .next()
+        .expect("one bibite");
+    let sprites = crate::sprites::bibite_sprites(&assets, record, motion, None);
     assert!(sprites.len() >= 3, "body, eyes and mouth at least");
     // The tints themselves: a light grey skin (230) and cyan eyes (the hue offset by the EyeOffset gene).
     let skin = crate::sprites::skin_tint(record).map(|c| (c * 255.0).round() as i32);
@@ -1726,7 +1753,7 @@ fn the_basic_bibite_has_the_grey_body_and_cyan_eyes_of_the_games_capture() {
     for sprite in sprites {
         scene.push(sprite_primitive(sprite));
     }
-    let camera = Camera::new(record.pos, 10.0, Vec2::new(320.0, 320.0));
+    let camera = Camera::new(motion.pos, 10.0, Vec2::new(320.0, 320.0));
     let image = render_scene(&scene, &camera, 320, 320, 1, &assets.atlases);
     let mut levels = std::collections::BTreeMap::new();
     let mut cyan = 0;
@@ -1802,7 +1829,12 @@ fn the_arms_of_every_size_tier_hang_from_the_body_where_the_games_prefab_puts_th
         return;
     };
     let loaded = crate::app::LoadedWorld::load(None, 7, 1, 1).expect("starter world");
-    let (_, starter) = loaded.world.bibites.iter().next().expect("one bibite");
+    let (_, starter, motion) = loaded
+        .world
+        .bibites
+        .iter_with_motion()
+        .next()
+        .expect("one bibite");
     assert_eq!(assets.part_sizes.len(), 4, "tiny, normal, large and huge");
     let mut scene = Scene::new();
     scene.skin = SkinParams::from(&assets.parameters);
@@ -1822,8 +1854,9 @@ fn the_arms_of_every_size_tier_hang_from_the_body_where_the_games_prefab_puts_th
             .position(|width| *width == tier.pixel_width)
             .expect("a tier");
         let mut record = starter.clone();
-        record.pos = Vec2::new(slot as f32 * 40.0, 0.0);
-        record.rot = 0.0;
+        let mut motion = *motion;
+        motion.pos = Vec2::new(slot as f32 * 40.0, 0.0);
+        motion.rot = 0.0;
         record.body.geometry.d1_size = d1;
         record.growth.growth = d1 * d1;
         let size_index = assets.closest_part_size_index(d1);
@@ -1831,7 +1864,7 @@ fn the_arms_of_every_size_tier_hang_from_the_body_where_the_games_prefab_puts_th
         let arm = assets
             .arm_sprite(size_index, record.genome.values()[4])
             .expect("the tier's arm sprite");
-        let sprites = crate::sprites::bibite_sprites(&assets, &record, None);
+        let sprites = crate::sprites::bibite_sprites(&assets, &record, &motion, None);
         for sprite in &sprites {
             scene.push(sprite_primitive(*sprite));
         }
@@ -1841,7 +1874,7 @@ fn the_arms_of_every_size_tier_hang_from_the_body_where_the_games_prefab_puts_th
             .collect();
         assert_eq!(pair.len(), 2, "{}: two arms", tier.name);
         pair.sort_by(|a, b| a.anchor.x.total_cmp(&b.anchor.x));
-        arms.push((tier.name.clone(), d1, record.pos, arm, pair));
+        arms.push((tier.name.clone(), d1, motion.pos, arm, pair));
     }
     if let Ok(dir) = std::env::var("ARMS_DUMP") {
         // 12 pixels per unit (an art pixel is one unit at these sizes); the joints are at y = 0 and the arms hang behind them.

@@ -757,8 +757,8 @@ mod tests {
             .expect("a pellet");
         let body = crate::tooltip::pellet_body(&world, id).expect("a body");
         // A bibite with a pellet under it: the bibite has the mouse-over.
-        let (_, record) = world.bibites.iter().next().expect("a bibite");
-        let on_bibite = record.pos;
+        let (_, _, motion) = world.bibites.iter_with_motion().next().expect("a bibite");
+        let on_bibite = motion.pos;
         let under = world
             .spawn_pellet(PelletSpawn::new(MaterialKind::Plant, 40.0, on_bibite))
             .expect("a pellet");

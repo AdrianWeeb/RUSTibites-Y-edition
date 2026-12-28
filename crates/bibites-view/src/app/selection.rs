@@ -12,7 +12,7 @@
 //! * The panel's counts and energies are a snapshot taken when the selection is made or an entry
 //!   is removed from it (`UpdatePanelInformationFromSelection`), not live values.
 
-use bibites_core::body::{BibiteRecord, EggRecord};
+use bibites_core::body::{BibiteRecord, BodyMotion, EggRecord};
 use bibites_core::format::FloatValueFormat;
 use bibites_core::genome::Gene;
 use bibites_core::ids::{BibiteId, EggId, PelletId, SpeciesId};
@@ -287,15 +287,15 @@ fn capsule_half_extents(size: Vec2, angle: f32) -> Vec2 {
 /// World-axis bounds `(min, max)` of a bibite's Mouth and Tail colliders together
 /// (`UserControl.getSelectionCorners`).
 #[must_use]
-pub fn bibite_bounds(record: &BibiteRecord) -> (Vec2, Vec2) {
+pub fn bibite_bounds(record: &BibiteRecord, motion: &BodyMotion) -> (Vec2, Vec2) {
     let d1 = record.body.geometry.d1_size;
-    let rotation = record.rot;
+    let rotation = motion.rot;
     let mouth_size = prefab::mouth_box_size(record.genome.gene(Gene::Diet)) * d1;
-    let mouth_centre = record.pos + prefab::mouth_offset(d1).rotate(rotation);
+    let mouth_centre = motion.pos + prefab::mouth_offset(d1).rotate(rotation);
     let mouth_half = box_half_extents(mouth_size * 0.5, rotation + prefab::PART_ROTATION);
     let inflate = record.body.geometry.inflate_factor;
     let tail_size = prefab::tail_capsule_size(inflate) * d1;
-    let tail_centre = record.pos + (prefab::tail_capsule_offset(inflate) * d1).rotate(rotation);
+    let tail_centre = motion.pos + (prefab::tail_capsule_offset(inflate) * d1).rotate(rotation);
     let tail_half = capsule_half_extents(tail_size, rotation);
     (
         Vec2::new(
@@ -369,8 +369,8 @@ pub fn select_in_rectangle(
                 .any(|corner| contains(to_screen(corner)))
     };
     let mut selection = MultiSelection::default();
-    for (id, record) in world.bibites.iter() {
-        if hit(record.pos, bibite_bounds(record)) {
+    for (id, record, motion) in world.bibites.iter_with_motion() {
+        if hit(motion.pos, bibite_bounds(record, motion)) {
             selection.bibites.push(id);
         }
     }
@@ -414,11 +414,11 @@ pub fn closest_bibite_in_circle(
     on_screen: impl Fn(Vec2) -> bool,
 ) -> Option<BibiteId> {
     let mut best: Option<(f32, BibiteId)> = None;
-    for (id, record) in world.bibites.iter() {
-        if record.body.dead || !on_screen(record.pos) {
+    for (id, record, motion) in world.bibites.iter_with_motion() {
+        if record.body.dead || !on_screen(motion.pos) {
             continue;
         }
-        let distance = record.pos.distance(center);
+        let distance = motion.pos.distance(center);
         #[allow(clippy::neg_cmp_op_on_partial_ord)]
         if !(distance - record.body.geometry.effective_radius > radius)
             && best.is_none_or(|(nearest, _)| distance < nearest)
@@ -434,8 +434,8 @@ pub fn closest_bibite_in_circle(
 #[must_use]
 pub fn entity_at(world: &World, point: Vec2) -> Option<Entity> {
     let mut best: Option<(f32, Entity)> = None;
-    for (id, record) in world.bibites.iter() {
-        let distance = record.pos.distance(point);
+    for (id, record, motion) in world.bibites.iter_with_motion() {
+        let distance = motion.pos.distance(point);
         if distance <= record.body.geometry.effective_radius
             && best.is_none_or(|(nearest, _)| distance < nearest)
         {

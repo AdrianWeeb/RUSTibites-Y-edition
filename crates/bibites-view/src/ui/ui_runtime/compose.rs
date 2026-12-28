@@ -1140,7 +1140,7 @@ pub(super) fn status_bar_placement(
     // bars stay pinned to the target when panning the camera with arrow keys or dragging.
     let target_screen = app
         .selected
-        .and_then(|id| app.world.bibites.get(id).map(|record| record.pos))
+        .and_then(|id| app.world.bibites.motion(id).map(|motion| motion.pos))
         .or_else(|| {
             app.selected_egg
                 .and_then(|id| app.world.eggs.get(id).map(|egg| egg.pos))

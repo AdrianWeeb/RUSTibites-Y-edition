@@ -131,7 +131,7 @@ pub(super) struct AfterStep<'a> {
     pub(super) bibite_count: usize,
     pub(super) pellet_end: usize,
     pub(super) settings: &'a SimSettings,
-    /// The epoch of the body tick: a record stamped with it has its rigid body and sizes in `derived` already.
+    /// The epoch of the body tick: a row stamped with it has its rigid body, and the record its sizes, already.
     pub(super) epoch: u32,
 }
 
@@ -140,7 +140,12 @@ pub(super) struct AfterStep<'a> {
 /// cache from the body, and the mouth's target list from the triggers. Reads and writes this record only.
 ///
 /// Returns whether the step left the bibite with a pose that is not a number (see [`write_back_bibite_pose`]).
-pub(super) fn after_step(record: &mut BibiteRecord, index: usize, after: &AfterStep<'_>) -> bool {
+pub(super) fn after_step(
+    record: &mut BibiteRecord,
+    motion: &mut BodyMotion,
+    index: usize,
+    after: &AfterStep<'_>,
+) -> bool {
     // A sleeping corpse had no contact, no trigger and no motion when it fell asleep, and the step it was left out of would have
     // handed it back the same (see `corpse_sleep`): there is nothing to write.
     if after.asleep.get(index) == Some(&corpse_sleep::ASLEEP) {
@@ -210,8 +215,10 @@ pub(super) fn after_step(record: &mut BibiteRecord, index: usize, after: &AfterS
     // Write the pose back (a bibite's body is always active and dynamic, so the solver has its final state;
     // `own_position` restores body origin from COM here so `write-back` skips `0..bibite_count` completely).
     let solved = &after.solver[index];
+    let cache_valid = motion.phys_stamp == after.epoch;
     let lost = write_back_bibite_pose(
         record,
+        motion,
         BridgePose {
             pos: solved.own_position(),
             rot: solved.rot,
@@ -220,7 +227,7 @@ pub(super) fn after_step(record: &mut BibiteRecord, index: usize, after: &AfterS
         },
         &after.bodies[index],
         after.settings,
-        record.phys_stamp == after.epoch,
+        cache_valid,
     );
     // Mouth trigger lists from sensor overlaps. A trigger event is emitted once per collider pair, but a sensor-sensor pair
     // (mouth vs mouth) belongs to both bodies: each sensor adds the other body as a target.
@@ -246,8 +253,10 @@ pub(super) fn after_step(record: &mut BibiteRecord, index: usize, after: &AfterS
 
 /// The serial loops that [`after_step`] and its sweep replaced, as they were, on a copy of the records (tests compare the two).
 #[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 pub(super) fn after_step_reference(
     records: &mut [Option<BibiteRecord>],
+    motions: &mut [BodyMotion],
     ids: &[BibiteId],
     bodies: &[phys::PhysicsBody],
     contacts: &[phys::ContactEvent],
@@ -334,7 +343,8 @@ pub(super) fn after_step_reference(
                 vel: body.vel,
                 ang_vel: body.ang_vel,
             };
-            let _ = write_back_bibite_pose(record, pose, body, settings, false);
+            let motion = &mut motions[slot(id)];
+            let _ = write_back_bibite_pose(record, motion, pose, body, settings, false);
         }
     }
     for trigger in triggers {
@@ -362,22 +372,22 @@ pub(super) fn after_step_reference(
 
 /// Every field the sweep after the step writes, as bits (tests compare records with it).
 #[cfg(test)]
-pub(super) fn bridge_trace(record: &BibiteRecord) -> Vec<u64> {
+pub(super) fn bridge_trace(record: &BibiteRecord, motion: &BodyMotion) -> Vec<u64> {
     let f = |value: f32| u64::from(value.to_bits());
     let mut trace = vec![
-        f(record.pos.x),
-        f(record.pos.y),
-        f(record.rot),
-        f(record.vel.x),
-        f(record.vel.y),
-        f(record.ang_vel),
-        f(record.pending_force.x),
-        f(record.pending_force.y),
-        f(record.pending_torque),
-        f(record.derived.mass),
-        f(record.derived.inertia),
-        f(record.derived.linear_damping),
-        f(record.derived.angular_damping),
+        f(motion.pos.x),
+        f(motion.pos.y),
+        f(motion.rot),
+        f(motion.vel.x),
+        f(motion.vel.y),
+        f(motion.ang_vel),
+        f(motion.pending_force.x),
+        f(motion.pending_force.y),
+        f(motion.pending_torque),
+        f(motion.mass),
+        f(motion.inertia),
+        f(motion.linear_damping),
+        f(motion.angular_damping),
         f(record.derived.d1_size),
         f(record.derived.d2_size),
         f(record.derived.base_body_area),
@@ -411,8 +421,8 @@ pub(super) struct BridgePose {
     pub(super) ang_vel: f32,
 }
 
-/// Writes the pose of the step back into the record. `cache_valid`: the turn left the rigid body and the geometry copies in
-/// `derived` as the body has them (see [`BibiteRecord::refresh_physics_cache`]), so they are not written again.
+/// Writes the pose of the step into the motion column. `cache_valid`: the turn left the rigid body and the geometry copies
+/// as the body has them (see [`BibiteRecord::refresh_physics_cache`]), so they are not written again.
 ///
 /// Returns `true` when the pose the step left is not a number (a position, a rotation or a speed that is NaN or infinite): it is not
 /// written (the bibite keeps its last pose and stands still) and the caller kills the bibite. A body with a NaN pose stays NaN for
@@ -420,6 +430,7 @@ pub(super) struct BridgePose {
 /// and the eggs it lays are born at NaN: in the glitch save of 2026-11-13 such bibites had made 257,000 more.
 pub(super) fn write_back_bibite_pose(
     record: &mut BibiteRecord,
+    motion: &mut BodyMotion,
     pose: BridgePose,
     body: &phys::PhysicsBody,
     settings: &SimSettings,
@@ -430,23 +441,25 @@ pub(super) fn write_back_bibite_pose(
     let lost =
         !(pose.pos.x + pose.pos.y + pose.rot + pose.vel.x + pose.vel.y + pose.ang_vel).is_finite();
     if lost {
-        record.vel = Vec2::ZERO;
-        record.ang_vel = 0.0;
+        motion.vel = Vec2::ZERO;
+        motion.ang_vel = 0.0;
     } else {
-        record.pos = pose.pos;
-        record.rot = pose.rot;
-        record.vel = pose.vel;
-        record.ang_vel = pose.ang_vel;
+        motion.pos = pose.pos;
+        motion.rot = pose.rot;
+        motion.vel = pose.vel;
+        motion.ang_vel = pose.ang_vel;
     }
-    record.pending_force = Vec2::ZERO;
-    record.pending_torque = 0.0;
+    motion.pending_force = Vec2::ZERO;
+    motion.pending_torque = 0.0;
     if !cache_valid {
         // The bridge already built this rigid body; publish the current cache here
         // instead of rebuilding it at the end of every body tick.
-        record.derived.mass = body.mass;
-        record.derived.inertia = body.inertia;
-        record.derived.linear_damping = body.linear_damping;
-        record.derived.angular_damping = body.angular_damping;
+        motion.set_rigid_body(RigidBodyProperties {
+            mass: body.mass,
+            inertia: body.inertia,
+            linear_damping: body.linear_damping,
+            angular_damping: body.angular_damping,
+        });
         record.sync_derived_geometry();
     }
     record.age_mouth_targets();
@@ -459,9 +472,9 @@ pub(super) fn write_back_bibite_pose(
     {
         let sim_size = settings.independents.simulation_size;
         if let Some(wrapped) =
-            world_wrap_position(record.pos, record.body.geometry.body_length, sim_size)
+            world_wrap_position(motion.pos, record.body.geometry.body_length, sim_size)
         {
-            record.pos = wrapped;
+            motion.pos = wrapped;
         }
     }
     lost
@@ -654,7 +667,7 @@ fn rest_state(
     rest: &corpse_sleep::Rest,
     body: &phys::PhysicsBody,
     com: Vec2,
-    pose: &BibitePose,
+    pose: &BodyMotion,
     flags: u16,
     config: &phys::PhysicsConfig,
     dt: f32,
@@ -677,7 +690,7 @@ fn rest_state(
 fn parked_state(
     rest: &corpse_sleep::Rest,
     tag: u64,
-    pose: &BibitePose,
+    pose: &BodyMotion,
     flags: u16,
     body: &mut phys::PhysicsBody,
     solved: &mut phys::SolverBody,
@@ -731,16 +744,17 @@ fn wake_resting_corpse(
     corpse.wake(slot, true);
 }
 
-/// The rigid body a bibite's physics body is made of: from the cache its turn left in `derived` when that is current, else from its
+/// The rigid body a bibite's physics body is made of: from the motion column when its turn left it there, else from its
 /// organs.
 pub(super) fn bibite_rigid_body(
     record: &BibiteRecord,
+    motion: &BodyMotion,
     settings: &SimSettings,
     bs: &BodySettings,
     epoch: u32,
 ) -> RigidBodyProperties {
-    if record.phys_stamp == epoch {
-        // The turn left the rigid body in `derived`, clamped the way the body wants it.
+    if motion.phys_stamp == epoch {
+        // The turn left the rigid body in the column, clamped the way the body wants it.
         #[cfg(test)]
         {
             let fresh = record.rigid_body_now(
@@ -751,10 +765,10 @@ pub(super) fn bibite_rigid_body(
             );
             assert_eq!(
                 [
-                    record.derived.mass.to_bits(),
-                    record.derived.inertia.to_bits(),
-                    record.derived.linear_damping.to_bits(),
-                    record.derived.angular_damping.to_bits(),
+                    motion.mass.to_bits(),
+                    motion.inertia.to_bits(),
+                    motion.linear_damping.to_bits(),
+                    motion.angular_damping.to_bits(),
                 ],
                 [
                     fresh.mass.max(0.000_1).to_bits(),
@@ -765,12 +779,7 @@ pub(super) fn bibite_rigid_body(
                 "a stamped physics cache is not the record's rigid body"
             );
         }
-        RigidBodyProperties {
-            mass: record.derived.mass,
-            inertia: record.derived.inertia,
-            linear_damping: record.derived.linear_damping,
-            angular_damping: record.derived.angular_damping,
-        }
+        motion.rigid_body()
     } else {
         record.rigid_body_now(
             settings,
@@ -785,22 +794,23 @@ pub(super) fn bibite_rigid_body(
 #[inline]
 pub(super) fn build_bibite_physics_body(
     record: &BibiteRecord,
+    motion: &BodyMotion,
     settings: &SimSettings,
     bs: &BodySettings,
     dt: f32,
     epoch: u32,
 ) -> phys::PhysicsBody {
-    let rb = bibite_rigid_body(record, settings, bs, epoch);
+    let rb = bibite_rigid_body(record, motion, settings, bs, epoch);
     let mass = rb.mass.max(0.000_1);
     let inertia = rb.inertia.max(0.000_1);
     let mut body =
         phys::PhysicsBody::new_dynamic(bibite_tag(record.id), phys::LAYER_BIBITE, mass, inertia);
-    body.pos = record.pos;
-    body.rot = record.rot;
-    body.vel = record.vel;
-    body.ang_vel = record.ang_vel;
-    body.force = record.pending_force;
-    body.torque = record.pending_torque;
+    body.pos = motion.pos;
+    body.rot = motion.rot;
+    body.vel = motion.vel;
+    body.ang_vel = motion.ang_vel;
+    body.force = motion.pending_force;
+    body.torque = motion.pending_torque;
     body.linear_damping = rb.linear_damping;
     body.angular_damping = rb.angular_damping;
     for collider in record.colliders() {
@@ -811,7 +821,7 @@ pub(super) fn build_bibite_physics_body(
         let _ = body.add_collider(collider);
     }
     body.grabbable = true;
-    set_grab_reach(&mut body, record, dt, epoch);
+    set_grab_reach(&mut body, record, motion, dt, epoch);
     body
 }
 
@@ -819,12 +829,13 @@ pub(super) fn build_bibite_physics_body(
 pub(super) fn set_grab_reach(
     body: &mut phys::PhysicsBody,
     record: &BibiteRecord,
+    motion: &BodyMotion,
     dt: f32,
     epoch: u32,
 ) {
-    body.grab_slots = grab_slots_of(record, epoch);
+    body.grab_slots = grab_slots_of(record, motion, epoch);
     body.box_margin = if body.grab_slots > 0 {
-        (record.vel.length() + GRAB_REACH_SPEED) * dt
+        (motion.vel.length() + GRAB_REACH_SPEED) * dt
     } else {
         0.0
     };
@@ -834,8 +845,8 @@ pub(super) fn set_grab_reach(
 pub(super) const GRAB_REACH_SPEED: f32 = 30.0;
 
 /// How many more bodies the bibite's mouth takes this tick: `desireToGrab >= 0.15` and links left (`links` holds ten).
-pub(super) fn grab_slots_of(record: &BibiteRecord, epoch: u32) -> u8 {
-    let wants_grab = if record.phys_stamp == epoch {
+pub(super) fn grab_slots_of(record: &BibiteRecord, motion: &BodyMotion, epoch: u32) -> u8 {
+    let wants_grab = if motion.phys_stamp == epoch {
         #[cfg(test)]
         debug_assert_eq!(
             record.cached_wants_grab,
@@ -856,10 +867,12 @@ pub(super) fn grab_slots_of(record: &BibiteRecord, epoch: u32) -> u8 {
 /// Brings the physics body `body` of a bibite up to date: the body [`build_bibite_physics_body`] makes, but a body that still belongs to
 /// the bibite (its tag) and has the record's colliders (`colliders_gen`) is updated in place; only the pose, the velocities, the mass
 /// and the damping are given again, and the colliders (108 of its 192 bytes) are not touched until the bibite's size changes.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn update_bibite_physics_body(
     body: &mut phys::PhysicsBody,
     colliders_gen: &mut u32,
     record: &BibiteRecord,
+    motion: &BodyMotion,
     settings: &SimSettings,
     bs: &BodySettings,
     dt: f32,
@@ -867,35 +880,34 @@ pub(super) fn update_bibite_physics_body(
 ) {
     body.attached_to = 0;
     if body.tag != bibite_tag(record.id) || *colliders_gen != record.colliders_gen {
-        *body = build_bibite_physics_body(record, settings, bs, dt, epoch);
+        *body = build_bibite_physics_body(record, motion, settings, bs, dt, epoch);
         *colliders_gen = record.colliders_gen;
         return;
     }
-    let rb = bibite_rigid_body(record, settings, bs, epoch);
+    let rb = bibite_rigid_body(record, motion, settings, bs, epoch);
     let mass = rb.mass.max(0.000_1);
     let inertia = rb.inertia.max(0.000_1);
     if body.mass != mass || body.inertia != inertia {
         body.set_mass(mass, inertia);
     }
-    body.pos = record.pos;
-    body.rot = record.rot;
-    body.vel = record.vel;
-    body.ang_vel = record.ang_vel;
-    body.force = record.pending_force;
-    body.torque = record.pending_torque;
+    body.pos = motion.pos;
+    body.rot = motion.rot;
+    body.vel = motion.vel;
+    body.ang_vel = motion.ang_vel;
+    body.force = motion.pending_force;
+    body.torque = motion.pending_torque;
     body.linear_damping = rb.linear_damping;
     body.angular_damping = rb.angular_damping;
-    set_grab_reach(body, record, dt, epoch);
+    set_grab_reach(body, record, motion, dt, epoch);
 }
 
-/// Fast-path update of a kept bibite [`phys::PhysicsBody`] directly from the 64-byte [`BibitePose`]
-/// and 2-byte `pose_flags` mirror without touching the 2.3 KB [`BibiteRecord`].
+/// Fast-path update of a kept bibite [`phys::PhysicsBody`] from its row of motion and the slot's flags, without touching the 1.8 KB [`BibiteRecord`].
 ///
 /// Caller must verify `pose.phys_stamp == epoch && body.tag == bibite_tag(id) && *colliders_gen == pose.colliders_gen`.
 #[inline(always)]
 pub(super) fn update_bibite_physics_body_from_pose(
     body: &mut phys::PhysicsBody,
-    pose: &BibitePose,
+    pose: &BodyMotion,
     flags: u16,
     dt: f32,
 ) {
@@ -1074,7 +1086,7 @@ impl BibiteStore {
         bibite_ids.resize(count, BibiteId::from_handle(Handle::new(0, 0)));
         if parallel {
             let records = &self.records;
-            let poses = &self.poses;
+            let motions = &self.motions;
             let pose_flags = &self.pose_flags;
             let generations = &self.generations;
             let corpses_ref: &corpse_sleep::CorpseSleep = &corpse;
@@ -1130,7 +1142,7 @@ impl BibiteStore {
                             let slot = slot_u32 as usize;
                             let id =
                                 BibiteId::from_handle(Handle::new(slot_u32, generations[slot]));
-                            let pose = &poses[slot];
+                            let pose = &motions[slot];
                             if *park == bibite_tag(id)
                                 && pose.phys_stamp == epoch
                                 && *generation == pose.colliders_gen
@@ -1187,7 +1199,7 @@ impl BibiteStore {
                                 let rebuilt = body.tag != bibite_tag(record.id)
                                     || *generation != record.colliders_gen;
                                 update_bibite_physics_body(
-                                    body, generation, record, settings, &bs, dt, epoch,
+                                    body, generation, record, pose, settings, &bs, dt, epoch,
                                 );
                                 if rebuilt {
                                     *com = phys::centre_of_mass(body);
@@ -1233,7 +1245,7 @@ impl BibiteStore {
             {
                 let slot = slot_u32 as usize;
                 let id = self.id_at_slot(slot);
-                let pose = &self.poses[slot];
+                let pose = &self.motions[slot];
                 if parked[index] == bibite_tag(id)
                     && pose.phys_stamp == epoch
                     && *generation == pose.colliders_gen
@@ -1291,7 +1303,9 @@ impl BibiteStore {
                         .expect("every dense slot holds a record");
                     let rebuilt =
                         body.tag != bibite_tag(record.id) || *generation != record.colliders_gen;
-                    update_bibite_physics_body(body, generation, record, settings, &bs, dt, epoch);
+                    update_bibite_physics_body(
+                        body, generation, record, pose, settings, &bs, dt, epoch,
+                    );
                     if rebuilt {
                         *com = phys::centre_of_mass(body);
                     }
@@ -1319,7 +1333,14 @@ impl BibiteStore {
             let record = self.records[*slot as usize]
                 .as_ref()
                 .expect("every dense slot holds a record");
-            let fresh = build_bibite_physics_body(record, settings, &bs, dt, epoch);
+            let fresh = build_bibite_physics_body(
+                record,
+                &self.motions[*slot as usize],
+                settings,
+                &bs,
+                dt,
+                epoch,
+            );
             let mut kept_body = bodies[index];
             kept_body.active |= parked[index] != 0;
             assert_eq!(
@@ -1337,7 +1358,7 @@ impl BibiteStore {
                     corpse.wake(slot, false);
                     *state = corpse_sleep::AWAKE;
                 } else if *state == corpse_sleep::RENEWED {
-                    corpse.renew(slot, &self.poses[slot]);
+                    corpse.renew(slot, &self.motions[slot]);
                     *state = corpse_sleep::ASLEEP;
                 }
             }
@@ -1965,6 +1986,7 @@ impl BibiteStore {
         #[cfg(test)]
         let reference = (self.dense.len() <= 300).then(|| {
             let mut records = self.records.clone();
+            let mut motions = self.motions.clone();
             // The reference loops read the bibites' final poses from the bodies, where the step did not put them.
             let mut written_back = bodies.clone();
             for (body, solved) in written_back
@@ -1979,6 +2001,7 @@ impl BibiteStore {
             }
             after_step_reference(
                 &mut records,
+                &mut motions,
                 &bibite_ids,
                 &written_back,
                 scratch.physics.contacts(),
@@ -1986,7 +2009,7 @@ impl BibiteStore {
                 pellet_end,
                 settings,
             );
-            records
+            (records, motions)
         });
         // What the step leaves to do to a bibite's record (the contact bookkeeping, the pose, the mouth's trigger list) reads that
         // record, its body and its own events, and writes nothing else: with enough bibites the pool does it, one stretch of
@@ -2027,75 +2050,59 @@ impl BibiteStore {
             let parts: Vec<SweptStretch> = self
                 .records
                 .par_chunks_mut(chunk_len)
-                .zip(self.poses.par_chunks_mut(chunk_len))
+                .zip(self.motions.par_chunks_mut(chunk_len))
                 .zip(self.pose_flags.par_chunks_mut(chunk_len))
-                .zip(self.throttles.par_chunks_mut(chunk_len))
                 .enumerate()
-                .map(
-                    |(stretch, (((chunk, pose_chunk), flag_chunk), throttle_chunk))| {
-                        let mut held = Vec::new();
-                        let mut mouthed = Vec::new();
-                        let mut lost = Vec::new();
-                        let mut visits = 0usize;
-                        for (offset, (((entry, pose), flags), throttle)) in chunk
-                            .iter_mut()
-                            .zip(pose_chunk.iter_mut())
-                            .zip(flag_chunk.iter_mut())
-                            .zip(throttle_chunk.iter_mut())
-                            .enumerate()
+                .map(|(stretch, ((chunk, motion_chunk), flag_chunk))| {
+                    let mut held = Vec::new();
+                    let mut mouthed = Vec::new();
+                    let mut lost = Vec::new();
+                    let mut visits = 0usize;
+                    for (offset, ((entry, motion), flags)) in chunk
+                        .iter_mut()
+                        .zip(motion_chunk.iter_mut())
+                        .zip(flag_chunk.iter_mut())
+                        .enumerate()
+                    {
+                        // The rank and the sleep state first: a sleeper's record is not even read.
+                        let slot = (stretch * chunk_len + offset) as u32;
+                        let index = rank.get(slot as usize).copied().unwrap_or(u32::MAX);
+                        if index == u32::MAX
+                            || after.asleep.get(index as usize) == Some(&corpse_sleep::ASLEEP)
                         {
-                            // The rank and the sleep state first: a sleeper's record is not even read.
-                            let slot = (stretch * chunk_len + offset) as u32;
-                            let index = rank.get(slot as usize).copied().unwrap_or(u32::MAX);
-                            if index == u32::MAX
-                                || after.asleep.get(index as usize) == Some(&corpse_sleep::ASLEEP)
-                            {
-                                continue;
-                            }
-                            let Some(record) = entry.as_mut() else {
-                                continue;
-                            };
-                            debug_assert_eq!(record.id.handle().slot(), slot);
-                            visits += 1;
-                            if after_step(record, index as usize, &after) {
-                                lost.push(index);
-                            }
-                            if pose.phys_stamp == epoch {
-                                // Fast pose-only update: `after_step` only wrote kinematics + cleared pending force/torque,
-                                // leaving rigid-body cache, `pose_flags`, and `throttles` unchanged.
-                                pose.pos = record.pos;
-                                pose.vel = record.vel;
-                                pose.rot = record.rot;
-                                pose.ang_vel = record.ang_vel;
-                                pose.pending_force = Vec2::ZERO;
-                                pose.pending_torque = 0.0;
-                                #[cfg(test)]
-                                {
-                                    let (mut exp_pose, mut exp_flags, mut exp_throttle) =
-                                        (BibitePose::default(), 0u16, SenseThrottle::default());
-                                    sync_pose_from_record(
-                                        &mut exp_pose,
-                                        &mut exp_flags,
-                                        &mut exp_throttle,
-                                        record,
-                                    );
-                                    assert_eq!(format!("{pose:?}"), format!("{exp_pose:?}"));
-                                    assert_eq!(*flags, exp_flags);
-                                    assert_eq!(*throttle, exp_throttle);
-                                }
-                            } else {
-                                sync_pose_from_record(pose, flags, throttle, record);
-                            }
-                            if record.n_held_targets > 0 {
-                                held.push(index);
-                            }
-                            if record.n_mouth_targets > 0 {
-                                mouthed.push(slot);
-                            }
+                            continue;
                         }
-                        (held, mouthed, lost, visits)
-                    },
-                )
+                        let Some(record) = entry.as_mut() else {
+                            continue;
+                        };
+                        debug_assert_eq!(record.id.handle().slot(), slot);
+                        visits += 1;
+                        if after_step(record, motion, index as usize, &after) {
+                            lost.push(index);
+                        }
+                        if motion.phys_stamp != epoch {
+                            motion.describe(flags, record);
+                        }
+                        // (`after_step` leaves what the summary of a stamped row says as it was.)
+                        #[cfg(test)]
+                        assert_eq!(
+                            (*flags, motion.d1_size.to_bits(), motion.colliders_gen),
+                            (
+                                summary_flags(record),
+                                record.derived.d1_size.to_bits(),
+                                record.colliders_gen
+                            ),
+                            "the summary of slot {slot} is not its record's"
+                        );
+                        if record.n_held_targets > 0 {
+                            held.push(index);
+                        }
+                        if record.n_mouth_targets > 0 {
+                            mouthed.push(slot);
+                        }
+                    }
+                    (held, mouthed, lost, visits)
+                })
                 .collect();
             self.mouth_candidates.clear();
             for (held, mouthed, lost, visits) in parts {
@@ -2129,15 +2136,15 @@ impl BibiteStore {
                 let Some(slot) = self.slot_of(*id) else {
                     continue;
                 };
-                if let Some(record) = self.get_mut(*id) {
+                if let Some((record, motion)) = self.get_with_motion_mut(*id) {
                     after_visits += 1;
-                    if after_step(record, index, &after) {
+                    if after_step(record, motion, index, &after) {
                         lost_poses.push(index as u32);
                     }
                     if record.n_held_targets > 0 {
                         holders.push(index as u32);
                     }
-                    self.sync_pose_slot(slot);
+                    self.describe_slot(slot);
                 }
             }
         }
@@ -2150,11 +2157,13 @@ impl BibiteStore {
             });
         }
         #[cfg(test)]
-        if let Some(reference) = reference {
+        if let Some((reference, reference_motions)) = reference {
             for (slot, (got, want)) in self.records.iter().zip(&reference).enumerate() {
                 assert_eq!(
-                    got.as_ref().map(bridge_trace),
-                    want.as_ref().map(bridge_trace),
+                    got.as_ref()
+                        .map(|record| bridge_trace(record, &self.motions[slot])),
+                    want.as_ref()
+                        .map(|record| bridge_trace(record, &reference_motions[slot])),
                     "slot {slot}: the sweep after the step differs from the serial loops it replaced"
                 );
             }
@@ -2356,10 +2365,10 @@ impl BibiteStore {
                 let Some(victim_id) = bibite_id_from_tag(victim_tag) else {
                     continue;
                 };
-                let Some(record) = self.get_mut(victim_id) else {
+                let Some((record, motion)) = self.get_with_motion_mut(victim_id) else {
                     continue;
                 };
-                let self_mass = record.derived.mass.max(0.000_1);
+                let self_mass = motion.mass.max(0.000_1);
                 let damage = collision_damage(closing, self_mass, &bs, CollisionSign::AsIs);
                 // `Hurting` calls `Die` at once, so a second hit in the same step meets the corpse (full health), not the dying body.
                 if damage > 0.0 && record.body.hurt(damage).died {
@@ -2414,9 +2423,10 @@ impl BibiteStore {
         let work = &mut scratch.physics.work;
         work.steps += 1;
         work.bodies += (build_visits + others) as u64;
-        // (A bibite: its body and the solver's copy on the way in, its record and its pose on the way out. A pellet or an egg: its body
-        // on the way in, its store on the way out; the step counts the solver's copies of these.)
-        work.copies += (2 * (build_visits + after_visits) + 2 * others) as u64;
+        work.bibites += build_visits as u64;
+        // (A bibite: its body and the solver's copy on the way in, its motion on the way out. A pellet or an egg: its body on the way
+        // in, its store on the way out; the step counts the solver's copies of these.)
+        work.copies += (2 * build_visits + after_visits + 2 * others) as u64;
         scratch.corpse_sleep = corpse;
         scratch.corpse_state = corpse_state;
         scratch.bibite_ids = bibite_ids;
@@ -2464,7 +2474,7 @@ impl BibiteStore {
             if flags & POSE_IS_CORPSE == 0 {
                 continue;
             }
-            let pose = &self.poses[slot];
+            let pose = &self.motions[slot];
             let body = &bodies[index];
             if !(pose.pos.is_finite()
                 && pose.vel.is_finite()
@@ -2537,7 +2547,7 @@ impl BibiteStore {
         events: &mut Vec<BibiteEvent>,
     ) {
         let (report, pos, radius) = {
-            let Some(record) = self.get_mut(id) else {
+            let Some((record, motion)) = self.get_with_motion_mut(id) else {
                 return;
             };
             if record.body.dead {
@@ -2552,7 +2562,7 @@ impl BibiteStore {
                 && !birth_limit_hit(settings, population, eggs.len())
             {
                 let count = record.egg_layer.n_eggs();
-                let laid = lay_eggs_into(record, eggs, rng, settings, events, count);
+                let laid = lay_eggs_into(record, motion, eggs, rng, settings, events, count);
                 if laid > 0 {
                     record.egg_layer.on_eggs_laid(laid);
                 }
@@ -2569,7 +2579,7 @@ impl BibiteStore {
             let report = report_for_numbers(report, had_numbers);
             record.let_go_on_death(pellets);
             record.mouth_off_on_death();
-            (report, record.pos, record.body.geometry.body_length / 2.0)
+            (report, motion.pos, record.body.geometry.body_length / 2.0)
         };
         if let Some(energy) = report.meat_energy {
             // One burst per death, however many hurts the body took this tick (deviation D33).
@@ -2580,8 +2590,8 @@ impl BibiteStore {
                 rng,
                 settings.scenario.min_pellet_size,
             );
-            if !swallowed && let Some(record) = self.get(id) {
-                spill_stomach(record, pellets, settings);
+            if !swallowed && let Some((record, motion)) = self.get_with_motion(id) {
+                spill_stomach(record, motion, pellets, settings);
             }
         }
         events.push(BibiteEvent::Death { bibite: id, cause });
@@ -2649,8 +2659,8 @@ impl BibiteRecord {
 }
 
 #[cfg(test)]
-pub(super) fn mouth_tip(record: &BibiteRecord) -> Vec2 {
+pub(super) fn mouth_tip(record: &BibiteRecord, motion: &BodyMotion) -> Vec2 {
     let d1 = record.body.geometry.d1_size;
     let offset = phys::prefab::mouth_offset(d1);
-    record.pos + offset.rotate(record.rot)
+    motion.pos + offset.rotate(motion.rot)
 }

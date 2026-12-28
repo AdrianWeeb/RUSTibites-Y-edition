@@ -146,11 +146,11 @@ fn main() {
         let mut top: Vec<_> = per.iter().collect();
         top.sort_by(|a, b| b.1.grown.total_cmp(&a.1.grown));
         for (id, t) in top.iter().take(8) {
-            let alive = world.bibites.get(**id).map_or("gone".to_owned(), |r| {
+            let alive = world.bibites.get_with_motion(**id).map_or("gone".to_owned(), |(r, motion)| {
                 format!(
                     "pos ({:.0},{:.0}) corpse {} health {:.2}/{:.2} energy {:.2} stomach {:.2}/{:.2} targets {:?}",
-                    r.pos.x,
-                    r.pos.y,
+                    motion.pos.x,
+                    motion.pos.y,
                     r.is_corpse,
                     r.body.health.amount,
                     r.body.health.max_amount,
@@ -161,7 +161,7 @@ fn main() {
                         .iter()
                         .map(|tag| match (pellet_id_from_tag(*tag), bibite_id_from_tag(*tag)) {
                             (Some(p), _) => format!("pellet {p:?}"),
-                            (_, Some(v)) => world.bibites.get(v).map_or(format!("bibite {v:?} gone"), |vr| {
+                            (_, Some(v)) => world.bibites.get_with_motion(v).map_or(format!("bibite {v:?} gone"), |(vr, vr_motion)| {
                                 format!(
                                     "bibite {:?} corpse {} health {:.2}/{:.2} energy {:.2} dist {:.1}",
                                     v,
@@ -169,7 +169,7 @@ fn main() {
                                     vr.body.health.amount,
                                     vr.body.health.max_amount,
                                     vr.body.energy.amount,
-                                    (vr.pos - r.pos).length()
+                                    (vr_motion.pos - motion.pos).length()
                                 )
                             }),
                             _ => "other".to_owned(),

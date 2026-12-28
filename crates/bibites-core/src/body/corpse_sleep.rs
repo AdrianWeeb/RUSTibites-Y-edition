@@ -99,12 +99,12 @@ pub(super) struct Rest {
 impl Rest {
     /// Whether the rest still holds for the body `tag` built from `pose` and `flags`: same bibite, same key, same flags.
     #[inline]
-    pub(super) fn holds(&self, tag: u64, pose: &super::BibitePose, flags: u16) -> bool {
+    pub(super) fn holds(&self, tag: u64, pose: &super::BodyMotion, flags: u16) -> bool {
         self.tag == tag && self.flags == flags && self.key == key_of(pose)
     }
 
     /// Whether the rest holds but for the damping.
-    pub(super) fn holds_but_damping(&self, tag: u64, pose: &super::BibitePose, flags: u16) -> bool {
+    pub(super) fn holds_but_damping(&self, tag: u64, pose: &super::BodyMotion, flags: u16) -> bool {
         let key = key_of(pose);
         self.tag == tag
             && self.flags == flags
@@ -115,7 +115,7 @@ impl Rest {
 
 /// The words of a bibite's pose that the motion of a free body reads: position, velocity, rotation, angular velocity, the pending force and
 /// torque, mass, inertia, both dampings, and the collider generation (the centre of mass). `d1_size` and the stamp are left out.
-pub(super) fn key_of(pose: &super::BibitePose) -> [u32; KEY_LEN] {
+pub(super) fn key_of(pose: &super::BodyMotion) -> [u32; KEY_LEN] {
     [
         pose.pos.x.to_bits(),
         pose.pos.y.to_bits(),
@@ -277,7 +277,7 @@ impl CorpseSleep {
     }
 
     /// Gives the sleeper in `slot` the key of its pose as it is now (its damping changed and the rest still holds).
-    pub(super) fn renew(&mut self, slot: usize, pose: &super::BibitePose) {
+    pub(super) fn renew(&mut self, slot: usize, pose: &super::BodyMotion) {
         if let Some(rest) = self.rests.get_mut(slot).and_then(Option::as_mut) {
             rest.key = key_of(pose);
         }

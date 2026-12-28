@@ -2701,10 +2701,10 @@ impl App {
         let Some(id) = self.selected else {
             return false;
         };
-        let Some(record) = self.world.bibites.get(id) else {
+        let Some(motion) = self.world.bibites.motion(id) else {
             return false;
         };
-        self.camera.center = record.pos;
+        self.camera.center = motion.pos;
         self.view_mode = ViewMode::Manual;
         true
     }
@@ -3148,7 +3148,7 @@ impl App {
         }
         let target = self
             .selected
-            .and_then(|id| self.world.bibites.get(id).map(|record| record.pos))
+            .and_then(|id| self.world.bibites.motion(id).map(|motion| motion.pos))
             .or_else(|| {
                 self.selected_egg
                     .and_then(|id| self.world.eggs.get(id).map(|egg| egg.pos))
@@ -3301,13 +3301,13 @@ impl App {
         let world = &self.world;
         let states = &mut self.tail_states;
         states.retain(|id, _| world.bibites.get(*id).is_some());
-        for (id, record) in world.bibites.iter() {
-            let up = Vec2::Y.rotate(record.rot);
+        for (id, record, motion) in world.bibites.iter_with_motion() {
+            let up = Vec2::Y.rotate(motion.rot);
             let d1 = record.body.geometry.d1_size;
             let state = states
                 .entry(id)
-                .or_insert_with(|| TailState::new(record.pos, up, d1));
-            state.step(record.pos, up, d1, dt);
+                .or_insert_with(|| TailState::new(motion.pos, up, d1));
+            state.step(motion.pos, up, d1, dt);
             // `BibiteBody.Hurting` / `CorpseUpdate` / `Update`: a hit that took `dmg` of `health` sets the flash to `min(2 dmg / health, 1)` (it
             // only ever goes up), a corpse flashes by how little of it is left, and the flash falls by 2 a second.
             let health = record.body.health.amount;

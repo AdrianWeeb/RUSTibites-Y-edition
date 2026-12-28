@@ -473,11 +473,12 @@ impl BibiteRecord {
 pub(super) fn bibite_snapshot(
     tag: u64,
     r: &BibiteRecord,
+    motion: &BodyMotion,
     settings: &SimSettings,
 ) -> TargetSnapshot {
     TargetSnapshot {
         tag,
-        pos: r.pos,
+        pos: motion.pos,
         radius: r.derived.d1_size * 4.5,
         max_health: r.body.geometry.max_health,
         real_body_area: r.body.geometry.real_body_area,
@@ -502,8 +503,8 @@ impl BibiteStore {
         settings: &SimSettings,
     ) -> Option<TargetSnapshot> {
         if let Some(id) = bibite_id_from_tag(tag) {
-            let r = self.get(id)?;
-            return Some(bibite_snapshot(tag, r, settings));
+            let (r, motion) = self.get_with_motion(id)?;
+            return Some(bibite_snapshot(tag, r, motion, settings));
         }
         if let Some(id) = pellet_id_from_tag(tag) {
             let view = pellets.get(id)?;
@@ -627,8 +628,12 @@ impl BibiteStore {
             for index in 0..id_count {
                 if let Some(ahead_id) = ctx.scratch.ids.get(index + 4)
                     && let Some(entry) = self.records.get(ahead_id.handle().slot() as usize)
+                    && let Some(motion) = self.motions.get(ahead_id.handle().slot() as usize)
                 {
-                    prefetch_turn((entry as *const Option<BibiteRecord>).cast::<u8>());
+                    prefetch_turn(
+                        (entry as *const Option<BibiteRecord>).cast::<u8>(),
+                        (motion as *const BodyMotion).cast::<u8>(),
+                    );
                 }
                 let id = ctx.scratch.ids[index];
                 self.tick_brain_post(id, ctx, &env);
@@ -813,26 +818,29 @@ impl BibiteStore {
         let parts: Vec<PoolPart> = self
             .records
             .par_chunks_mut(chunk_len)
-            .zip(self.poses.par_chunks_mut(chunk_len))
+            .zip(self.motions.par_chunks_mut(chunk_len))
             .zip(self.pose_flags.par_chunks_mut(chunk_len))
             .zip(self.throttles.par_chunks_mut(chunk_len))
             .map_init(
                 || Vec::with_capacity(SWEEP_BLOCK),
-                |due, (((chunk, pose_chunk), flag_chunk), throttle_chunk)| {
+                |due, (((chunk, motion_chunk), flag_chunk), throttle_chunk)| {
                     let mut part = PoolPart::default();
-                    for (((block, pose_block), flag_block), throttle_block) in chunk
+                    for (((block, motion_block), flag_block), throttle_block) in chunk
                         .chunks_mut(SWEEP_BLOCK)
-                        .zip(pose_chunk.chunks_mut(SWEEP_BLOCK))
+                        .zip(motion_chunk.chunks_mut(SWEEP_BLOCK))
                         .zip(flag_chunk.chunks_mut(SWEEP_BLOCK))
                         .zip(throttle_chunk.chunks_mut(SWEEP_BLOCK))
                     {
                         // Pass A: metabolism and upkeep, the cadences, who is due for a brain step.
                         due.clear();
-                        for (offset, entry) in block.iter_mut().enumerate() {
+                        for (offset, (entry, throttle)) in
+                            block.iter_mut().zip(throttle_block.iter_mut()).enumerate()
+                        {
                             let Some(record) = entry.as_mut() else {
                                 continue;
                             };
-                            let (is_due, death) = Self::tick_brain_pre_record(record, settings);
+                            let (is_due, death) =
+                                Self::tick_brain_pre_record(record, throttle, settings);
                             if is_due {
                                 due.push(offset);
                             }
@@ -885,11 +893,10 @@ impl BibiteStore {
                             }
                         }
                         // Pass B for the turns that touch nothing but their own record.
-                        for (((entry, pose), flags), throttle) in block
+                        for ((entry, motion), flags) in block
                             .iter_mut()
-                            .zip(pose_block.iter_mut())
+                            .zip(motion_block.iter_mut())
                             .zip(flag_block.iter_mut())
-                            .zip(throttle_block.iter_mut())
                         {
                             let Some(record) = entry.as_mut() else {
                                 continue;
@@ -898,8 +905,10 @@ impl BibiteStore {
                             if wanted_slots.get(slot as usize).copied().unwrap_or(false) {
                                 let tag = bibite_tag(record.id);
                                 if wanted_tags.binary_search(&tag).is_ok() {
-                                    part.snapshots
-                                        .push((tag, Some(bibite_snapshot(tag, record, settings))));
+                                    part.snapshots.push((
+                                        tag,
+                                        Some(bibite_snapshot(tag, record, motion, settings)),
+                                    ));
                                 }
                             }
                             if record.body.dead {
@@ -915,7 +924,7 @@ impl BibiteStore {
                                     && record.born
                                     && record.egg_layer.n_eggs() > 0;
                                 if !split_turns || lays_eggs {
-                                    pose.phys_stamp = 0;
+                                    motion.phys_stamp = 0;
                                     *flags = 0;
                                     part.heavy.push((slot, 0));
                                     part.lanes.dead += 1;
@@ -924,7 +933,7 @@ impl BibiteStore {
                                 }
                                 part.lanes.corpses_in_sweep += 1;
                                 if record.body.corpse_tick(env.dt, env.bs).exploded {
-                                    pose.phys_stamp = 0;
+                                    motion.phys_stamp = 0;
                                     *flags = 0;
                                     part.heavy.push((slot, turn::CORPSE_DONE));
                                     part.lanes.dead += 1;
@@ -932,19 +941,19 @@ impl BibiteStore {
                                 } else {
                                     // `corpse_tick` only mutates health/energy/decay, never geometry or organ masses;
                                     // compute the rigid-body cache once after spawn/bite/settings change and re-stamp on
-                                    // subsequent ticks so corpses also hit the 64-byte `BibitePose` path in `build-bibites`.
-                                    if record.phys_stamp == 0 {
-                                        record.refresh_physics_cache(env);
+                                    // subsequent ticks so corpses also hit the 64-byte motion column path in `build-bibites`.
+                                    if motion.phys_stamp == 0 {
+                                        record.refresh_physics_cache(motion, env);
                                     } else {
-                                        record.phys_stamp = env.epoch;
+                                        motion.phys_stamp = env.epoch;
                                     }
-                                    sync_pose_from_record(pose, flags, throttle, record);
+                                    motion.describe(flags, record);
                                     part.lanes.light += 1;
                                 }
                                 continue;
                             }
                             if !record.born || !record.is_ready {
-                                sync_pose_from_record(pose, flags, throttle, record);
+                                motion.describe(flags, record);
                                 continue;
                             }
                             let outputs = record.outputs_cached();
@@ -960,7 +969,8 @@ impl BibiteStore {
                                     && reasons & heavy::EGGS == 0
                                     && !(record.body.corpse_decay > 0.0)
                                 {
-                                    let up = pass_b_head(record, &mut LocalOnly, env, &outputs);
+                                    let up =
+                                        pass_b_head(record, motion, &mut LocalOnly, env, &outputs);
                                     // Most bibites with mouth/held targets are idle this tick (in bite cooldown,
                                     // not releasing, not grabbing a new target, and no live plant pellet in mouth):
                                     // finish `pass_b_post` right here in the parallel sweep with `record` hot in L1.
@@ -969,7 +979,14 @@ impl BibiteStore {
                                         && mouth_is_idle(record, &outputs, pellets_ref)
                                     {
                                         part.lanes.light += 1;
-                                        if pass_b_post(record, &mut LocalOnly, env, &outputs, up) {
+                                        if pass_b_post(
+                                            record,
+                                            motion,
+                                            &mut LocalOnly,
+                                            env,
+                                            &outputs,
+                                            up,
+                                        ) {
                                             part.deaths.push((
                                                 rank[slot as usize],
                                                 PendingDeath {
@@ -979,7 +996,7 @@ impl BibiteStore {
                                                 },
                                             ));
                                         }
-                                        sync_pose_from_record(pose, flags, throttle, record);
+                                        motion.describe(flags, record);
                                         continue;
                                     }
                                     part.lanes.head_in_sweep += 1;
@@ -988,14 +1005,14 @@ impl BibiteStore {
                                         done |= turn::EMITS;
                                     }
                                 }
-                                pose.phys_stamp = 0;
+                                motion.phys_stamp = 0;
                                 *flags = 0;
                                 part.heavy.push((slot, done));
                                 part.lanes.add_reasons(reasons);
                                 continue;
                             }
                             part.lanes.light += 1;
-                            if pass_b_live(record, &mut LocalOnly, env, &outputs, &[]) {
+                            if pass_b_live(record, motion, &mut LocalOnly, env, &outputs, &[]) {
                                 part.deaths.push((
                                     rank[slot as usize],
                                     PendingDeath {
@@ -1005,7 +1022,7 @@ impl BibiteStore {
                                     },
                                 ));
                             }
-                            sync_pose_from_record(pose, flags, throttle, record);
+                            motion.describe(flags, record);
                         }
                     }
                     part
@@ -1075,11 +1092,14 @@ impl BibiteStore {
             // The records of the turns a few places ahead are asked for now: these are the bibites with something in their
             // mouths, a few in a hundred, and their records are in memory (the sweep went through all the others since).
             for ahead in [position + 3, position + 6] {
-                if let Some(entry) = heavy_slots
-                    .get(ahead)
-                    .and_then(|(slot, _)| self.records.get(*slot as usize))
+                if let Some((slot, _)) = heavy_slots.get(ahead)
+                    && let Some(entry) = self.records.get(*slot as usize)
+                    && let Some(motion) = self.motions.get(*slot as usize)
                 {
-                    prefetch_turn((entry as *const Option<BibiteRecord>).cast::<u8>());
+                    prefetch_turn(
+                        (entry as *const Option<BibiteRecord>).cast::<u8>(),
+                        (motion as *const BodyMotion).cast::<u8>(),
+                    );
                 }
             }
             let (slot, done) = heavy_slots[position];
@@ -1124,44 +1144,36 @@ impl BibiteStore {
             let parts: Vec<Vec<(u32, PendingDeath)>> = self
                 .records
                 .par_chunks_mut(chunk_len)
-                .zip(self.poses.par_chunks_mut(chunk_len))
+                .zip(self.motions.par_chunks_mut(chunk_len))
                 .zip(self.pose_flags.par_chunks_mut(chunk_len))
-                .zip(self.throttles.par_chunks_mut(chunk_len))
                 .enumerate()
-                .map(
-                    |(index, (((chunk, pose_chunk), flag_chunk), throttle_chunk))| {
-                        let base = index * chunk_len;
-                        let first = slots.partition_point(|slot| (*slot as usize) < base);
-                        let end =
-                            slots.partition_point(|slot| (*slot as usize) < base + chunk.len());
-                        let mut deaths = Vec::new();
-                        for &slot in &slots[first..end] {
-                            let offset = slot as usize - base;
-                            let Some(record) = chunk[offset].as_mut() else {
-                                continue;
-                            };
-                            let outputs = record.outputs_cached();
-                            let up = crate::math::unity::transform_up(record.rot);
-                            if pass_b_post(record, &mut LocalOnly, env, &outputs, up) {
-                                deaths.push((
-                                    rank[slot as usize],
-                                    PendingDeath {
-                                        id: record.id,
-                                        cause: DeathCause::Starvation,
-                                        swallowed: false,
-                                    },
-                                ));
-                            }
-                            sync_pose_from_record(
-                                &mut pose_chunk[offset],
-                                &mut flag_chunk[offset],
-                                &mut throttle_chunk[offset],
-                                record,
-                            );
+                .map(|(index, ((chunk, motion_chunk), flag_chunk))| {
+                    let base = index * chunk_len;
+                    let first = slots.partition_point(|slot| (*slot as usize) < base);
+                    let end = slots.partition_point(|slot| (*slot as usize) < base + chunk.len());
+                    let mut deaths = Vec::new();
+                    for &slot in &slots[first..end] {
+                        let offset = slot as usize - base;
+                        let Some(record) = chunk[offset].as_mut() else {
+                            continue;
+                        };
+                        let motion = &mut motion_chunk[offset];
+                        let outputs = record.outputs_cached();
+                        let up = crate::math::unity::transform_up(motion.rot);
+                        if pass_b_post(record, motion, &mut LocalOnly, env, &outputs, up) {
+                            deaths.push((
+                                rank[slot as usize],
+                                PendingDeath {
+                                    id: record.id,
+                                    cause: DeathCause::Starvation,
+                                    swallowed: false,
+                                },
+                            ));
                         }
-                        deaths
-                    },
-                )
+                        motion.describe(&mut flag_chunk[offset], record);
+                    }
+                    deaths
+                })
                 .collect();
             for part in parts {
                 pool_deaths.extend(part);
@@ -1185,6 +1197,7 @@ impl BibiteStore {
     /// Pass A for one record. Returns `(due_for_brain, starvation_death)`.
     pub(super) fn tick_brain_pre_record(
         record: &mut BibiteRecord,
+        throttle: &mut SenseThrottle,
         settings: &SimSettings,
     ) -> (bool, Option<PendingDeath>) {
         let dt = settings.step_dt();
@@ -1205,22 +1218,22 @@ impl BibiteStore {
                 swallowed: false,
             });
         }
-        record.throttle.brain_counter += 1;
+        throttle.brain_counter += 1;
         let mut due = false;
         // The game SUBTRACTS the period (`brainTicksCount -= brainTickFactor`, `visionLookupCount -= visionLookupPeriod`, `visionSensingCount -= visionSensingPeriod`), so a counter
         // that is above its period (the setting was lowered while the world ran) stays above it; resetting to 0 gave the same schedule only while the counters were below it.
         let brain_period = settings.brain_tps.max(1);
-        if record.throttle.brain_counter >= brain_period {
-            record.throttle.brain_counter -= brain_period;
-            record.throttle.lookup_counter += 1;
+        if throttle.brain_counter >= brain_period {
+            throttle.brain_counter -= brain_period;
+            throttle.lookup_counter += 1;
             let lookup_period = settings.vision_lookup_updates.max(1);
-            if record.throttle.lookup_counter >= lookup_period {
-                record.throttle.lookup_counter -= lookup_period;
+            if throttle.lookup_counter >= lookup_period {
+                throttle.lookup_counter -= lookup_period;
             }
-            record.throttle.sense_counter += 1;
+            throttle.sense_counter += 1;
             let sense_period = settings.vision_sense_updates.max(1);
-            if record.throttle.sense_counter >= sense_period {
-                record.throttle.sense_counter -= sense_period;
+            if throttle.sense_counter >= sense_period {
+                throttle.sense_counter -= sense_period;
             }
             due = true;
         }
@@ -1235,10 +1248,15 @@ impl BibiteStore {
         if self.get(id).is_some_and(|record| record.body.dead) {
             return;
         }
+        let Some(slot) = self.slot_of(id) else {
+            return;
+        };
+        let mut throttle = self.throttles[slot];
         let Some(record) = self.get_mut(id) else {
             return;
         };
-        let (due, death) = Self::tick_brain_pre_record(record, ctx.settings);
+        let (due, death) = Self::tick_brain_pre_record(record, &mut throttle, ctx.settings);
+        self.throttles[slot] = throttle;
         if due {
             ctx.scratch.due_ids.push(id);
         }
@@ -1437,13 +1455,13 @@ impl BibiteStore {
                     self.burst_corpse(id, ctx);
                 }
             } else {
-                record.refresh_physics_cache(env);
-                self.sync_pose_slot(slot);
+                record.refresh_physics_cache(&mut self.motions[slot], env);
+                self.describe_slot(slot);
             }
             return;
         }
         {
-            let Some(record) = self.get_mut(id) else {
+            let Some((record, motion)) = self.get_with_motion_mut(id) else {
                 return;
             };
             if record.body.dead {
@@ -1458,7 +1476,7 @@ impl BibiteStore {
                     && !birth_limit_reached(ctx)
                 {
                     let count = record.egg_layer.n_eggs();
-                    let laid = lay_eggs(record, ctx, count);
+                    let laid = lay_eggs(record, motion, ctx, count);
                     if laid > 0 {
                         record.egg_layer.on_eggs_laid(laid);
                     }
@@ -1467,13 +1485,13 @@ impl BibiteStore {
                 if tick.exploded {
                     self.burst_corpse(id, ctx);
                 } else {
-                    record.refresh_physics_cache(env);
-                    self.sync_pose_slot(slot);
+                    record.refresh_physics_cache(motion, env);
+                    self.describe_slot(slot);
                 }
                 return;
             }
             if !record.born || !record.is_ready {
-                self.sync_pose_slot(slot);
+                self.describe_slot(slot);
                 return;
             }
             // `Revival`'s 0.1 s steps (a live bibite with a corpse decay left is being revived).
@@ -1488,7 +1506,14 @@ impl BibiteStore {
             // `[TargetSnapshot::default(); 10]` stack zeroing, and `sort_by`).
             if record.n_mouth_targets == 0 {
                 let outputs = record.outputs_cached();
-                let non_finite = pass_b_live(record, &mut CtxShared(&mut *ctx), env, &outputs, &[]);
+                let non_finite = pass_b_live(
+                    record,
+                    motion,
+                    &mut CtxShared(&mut *ctx),
+                    env,
+                    &outputs,
+                    &[],
+                );
                 if non_finite {
                     ctx.scratch.deaths.push(PendingDeath {
                         id,
@@ -1496,19 +1521,20 @@ impl BibiteStore {
                         swallowed: false,
                     });
                 }
-                self.sync_pose_slot(slot);
+                self.describe_slot(slot);
                 return;
             }
         }
         let Some((snapshots, count)) = self.mouth_snapshots(id, ctx) else {
             return;
         };
-        let Some(record) = self.get_mut(id) else {
+        let Some((record, motion)) = self.get_with_motion_mut(id) else {
             return;
         };
         let outputs = record.outputs_cached();
         let non_finite = pass_b_live(
             record,
+            motion,
             &mut CtxShared(&mut *ctx),
             env,
             &outputs,
@@ -1521,24 +1547,24 @@ impl BibiteStore {
                 swallowed: false,
             });
         }
-        self.sync_pose_slot(slot);
+        self.describe_slot(slot);
     }
 
     /// The burst of a corpse whose decay ([`BodyState::corpse_tick`]) took its health below zero this tick: the meat pile, the spilled
     /// stomach, the blood and the removal. They reach the pellets, the random numbers and the store, so they come at the corpse's place
     /// in the dense order (the decay itself may have run in the sweep, see [`turn::CORPSE_DONE`]).
     pub(super) fn burst_corpse(&mut self, id: BibiteId, ctx: &mut BibiteTickCtx<'_>) {
-        let Some(record) = self.get_mut(id) else {
+        let Some((record, motion)) = self.get_with_motion_mut(id) else {
             return;
         };
         let energy = corpse_burst_energy(record, ctx.settings);
-        let pos = record.pos;
+        let pos = motion.pos;
         let radius = record.body.geometry.body_length / 2.0;
         let min_size = ctx.settings.scenario.min_pellet_size;
         let _ = ctx
             .pellets
             .spawn_meat_pile_with_radius(pos, energy, radius, ctx.rng, min_size);
-        spill_stomach(record, ctx.pellets, ctx.settings);
+        spill_stomach(record, motion, ctx.pellets, ctx.settings);
         let count = (record.body.geometry.base_body_area as i32) / 20;
         self.log_blood(BloodBurst { pos, radius, count });
         self.remove(id);
@@ -1572,7 +1598,7 @@ impl BibiteStore {
         // nearest target is bitten/swallowed first. Stable sort keeps
         // trigger order as the tie-break.
         if count > 1 {
-            let origin = self.get(id)?.pos;
+            let origin = self.motion(id)?.pos;
             snapshots[..count].sort_by(|a, b| {
                 (a.pos - origin)
                     .length_sq()
@@ -1601,28 +1627,29 @@ impl BibiteStore {
         let Some(record) = self.records[slot].as_mut() else {
             return false;
         };
+        let motion = &mut self.motions[slot];
         let outputs = record.outputs_cached();
         organs_hooks(
             record,
+            motion,
             &mut CtxShared(&mut *ctx),
             &outputs,
             &snapshots[..count],
         );
         if leave {
-            record.phys_stamp = 0;
-            self.poses[slot].phys_stamp = 0;
+            motion.phys_stamp = 0;
             self.pose_flags[slot] = 0;
             return true;
         }
-        let up = crate::math::unity::transform_up(record.rot);
-        if pass_b_post(record, &mut CtxShared(&mut *ctx), env, &outputs, up) {
+        let up = crate::math::unity::transform_up(motion.rot);
+        if pass_b_post(record, motion, &mut CtxShared(&mut *ctx), env, &outputs, up) {
             ctx.scratch.deaths.push(PendingDeath {
                 id,
                 cause: DeathCause::Starvation,
                 swallowed: false,
             });
         }
-        self.sync_pose_slot(slot);
+        self.describe_slot(slot);
         false
     }
 
@@ -1666,21 +1693,21 @@ impl BibiteStore {
         rng: &mut crate::rng::Rng,
         settings: &SimSettings,
     ) -> bool {
-        let Some(target) = self.get(id) else {
+        let Some((target, motion)) = self.get_with_motion(id) else {
             return false;
         };
         let energy = corpse_burst_energy(target, settings);
         let radius = target.body.geometry.body_length / 2.0;
         let _ = pellets.spawn_meat_pile_with_radius(
-            target.pos,
+            motion.pos,
             energy,
             radius,
             rng,
             settings.scenario.min_pellet_size,
         );
-        spill_stomach(target, pellets, settings);
+        spill_stomach(target, motion, pellets, settings);
         let burst = BloodBurst {
-            pos: target.pos,
+            pos: motion.pos,
             radius: target.body.geometry.body_length / 2.0,
             count: (target.body.geometry.base_body_area as i32) / 20,
         };
@@ -1738,8 +1765,8 @@ impl BibiteStore {
             return;
         }
         for (id, mass) in masses {
-            if let Some(record) = self.get_mut(id) {
-                record.vel += throw.up * (force / throw.n_held / mass);
+            if let Some(motion) = self.motion_mut(id) {
+                motion.vel += throw.up * (force / throw.n_held / mass);
             }
         }
         for (id, mass, pose) in pellet_masses {
@@ -1752,9 +1779,9 @@ impl BibiteStore {
             );
         }
         if throw.desire < -0.25 {
-            if let Some(holder) = self.get_mut(throw.holder) {
+            if let Some((holder, motion)) = self.get_with_motion_mut(throw.holder) {
                 let mass = holder.current_mass(settings).max(0.001);
-                holder.vel -= throw.up * (force / mass);
+                motion.vel -= throw.up * (force / mass);
             }
         }
     }
@@ -1773,29 +1800,30 @@ impl BibiteStore {
         // `BibiteMouth.cs:725-728`: a reaper (`instaKill`, set by the killer
         // flag / `BecomeReaper`) deals `health + 0.01` per bite.
         let insta_kill = self.get(bite.by).is_some_and(|by| by.meta.is_killer);
-        let (report, target_pos, victim_dying, victim_area) = match self.get_mut(bite.target) {
-            Some(target) => {
-                let damage = if insta_kill {
-                    target.body.health.amount + 0.01
-                } else {
-                    bite.damage
-                };
-                let report = target.body.attack(damage, bite.drain);
-                let pos = target.pos;
-                // `BibiteMouth.MaybeAttack` (cs:651): skip knockback when the
-                // victim's health is `<= 0` after the bite.
-                if bite.knockback > 0.0 && target.body.health.amount > 0.0 {
-                    let mass = target.current_mass(settings).max(0.001);
-                    target.vel += bite.direction * (bite.knockback / mass);
+        let (report, target_pos, victim_dying, victim_area) =
+            match self.get_with_motion_mut(bite.target) {
+                Some((target, motion)) => {
+                    let damage = if insta_kill {
+                        target.body.health.amount + 0.01
+                    } else {
+                        bite.damage
+                    };
+                    let report = target.body.attack(damage, bite.drain);
+                    let pos = motion.pos;
+                    // `BibiteMouth.MaybeAttack` (cs:651): skip knockback when the
+                    // victim's health is `<= 0` after the bite.
+                    if bite.knockback > 0.0 && target.body.health.amount > 0.0 {
+                        let mass = target.current_mass(settings).max(0.001);
+                        motion.vel += bite.direction * (bite.knockback / mass);
+                    }
+                    // `otherBody.dying` (`BibiteMouth.cs:730`): set when death starts and
+                    // cleared again by the first corpse tick, so biting a corpse does
+                    // not count.
+                    let dying = report.died || target.body.dying;
+                    (report, pos, dying, target.body.geometry.base_body_area)
                 }
-                // `otherBody.dying` (`BibiteMouth.cs:730`): set when death starts and
-                // cleared again by the first corpse tick, so biting a corpse does
-                // not count.
-                let dying = report.died || target.body.dying;
-                (report, pos, dying, target.body.geometry.base_body_area)
-            }
-            None => return,
-        };
+                None => return,
+            };
         if report.died {
             if let Some(by) = self.get_mut(bite.by) {
                 by.feeding.bibite_kills += 1;
@@ -1841,7 +1869,7 @@ impl BibiteStore {
             target: bite.target,
             damage: report.dealt,
         });
-        if let Some(by) = self.get_mut(bite.by) {
+        if let Some((by, by_motion)) = self.get_with_motion_mut(bite.by) {
             let meat_amount = report.energy_value / settings.materials.meat.energy_density;
             if meat_amount > 0.0 {
                 let plant = organ_material(&settings.materials.plant);
@@ -1850,7 +1878,7 @@ impl BibiteStore {
                     by.stomach
                         .add_matter(StomachMaterial::Meat, meat_amount, &plant, &meat);
                 if added < meat_amount - settings.scenario.min_pellet_size {
-                    let pos = (by.pos + target_pos) * 0.5;
+                    let pos = (by_motion.pos + target_pos) * 0.5;
                     let _ = pellets.spawn_with_energy(
                         MaterialKind::Meat,
                         report.energy_value - added * settings.materials.meat.energy_density,
@@ -1919,7 +1947,7 @@ impl BibiteStore {
     pub(super) fn resolve_death(&mut self, death: PendingDeath, ctx: &mut BibiteTickCtx<'_>) {
         let settings = ctx.settings;
         let (report, pos, radius) = {
-            let Some(record) = self.get_mut(death.id) else {
+            let Some((record, motion)) = self.get_with_motion_mut(death.id) else {
                 return;
             };
             if record.body.dead && !death.swallowed {
@@ -1937,7 +1965,7 @@ impl BibiteStore {
             let report = report_for_numbers(report, had_numbers);
             record.let_go_on_death(ctx.pellets);
             record.mouth_off_on_death();
-            (report, record.pos, record.body.geometry.body_length / 2.0)
+            (report, motion.pos, record.body.geometry.body_length / 2.0)
         };
         if let Some(energy) = report.meat_energy {
             // One burst per death, however many hurts the body took this tick (deviation D33).
@@ -1949,9 +1977,9 @@ impl BibiteStore {
                 settings.scenario.min_pellet_size,
             );
             if !death.swallowed
-                && let Some(record) = self.get(death.id)
+                && let Some((record, motion)) = self.get_with_motion(death.id)
             {
-                spill_stomach(record, ctx.pellets, settings);
+                spill_stomach(record, motion, ctx.pellets, settings);
             }
         }
         ctx.events.push(BibiteEvent::Death {
@@ -1979,15 +2007,16 @@ fn corpse_burst_energy(record: &BibiteRecord, settings: &SimSettings) -> f32 {
 /// jitter or random numbers. The corpse itself is not touched.
 pub(crate) fn leave_remains(
     corpse: &BibiteRecord,
+    motion: &BodyMotion,
     pellets: &mut PelletStore,
     settings: &SimSettings,
 ) {
     let _ = pellets.spawn_meat_pile_at(
-        corpse.pos,
+        motion.pos,
         corpse_burst_energy(corpse, settings),
         settings.scenario.min_pellet_size,
     );
-    spill_stomach(corpse, pellets, settings);
+    spill_stomach(corpse, motion, pellets, settings);
 }
 
 /// A body whose size, health bar or energy is not a number (a negative growth with a fractional exponent is a NaN size; the game kills a bibite whose
@@ -2042,13 +2071,18 @@ pub(super) trait OrganShared {
     /// `BibiteEggLayingOrgan.cs:148-150`.
     fn birth_limit_reached(&self) -> bool;
     /// Lays `count` eggs; returns how many were laid.
-    fn lay_eggs(&mut self, record: &mut BibiteRecord, count: u32) -> u32;
+    fn lay_eggs(&mut self, record: &mut BibiteRecord, motion: &BodyMotion, count: u32) -> u32;
     /// `BibiteMouth.Vomit`.
-    fn vomit(&mut self, record: &mut BibiteRecord, want_eat: f32);
+    fn vomit(&mut self, record: &mut BibiteRecord, motion: &BodyMotion, want_eat: f32);
     /// Lets go of every held pellet.
-    fn release_grab(&mut self, record: &mut BibiteRecord);
+    fn release_grab(&mut self, record: &mut BibiteRecord, motion: &BodyMotion);
     /// Bites, swallows and grabs what is in the mouth.
-    fn tick_mouth(&mut self, record: &mut BibiteRecord, targets: &[TargetSnapshot]);
+    fn tick_mouth(
+        &mut self,
+        record: &mut BibiteRecord,
+        motion: &BodyMotion,
+        targets: &[TargetSnapshot],
+    );
     /// Emits the bibite's pheromone spot; returns the energy it cost.
     fn emit_pheromone(
         &mut self,
@@ -2081,20 +2115,25 @@ impl OrganShared for CtxShared<'_, '_> {
         birth_limit_reached(self.0)
     }
 
-    fn lay_eggs(&mut self, record: &mut BibiteRecord, count: u32) -> u32 {
-        lay_eggs(record, self.0, count)
+    fn lay_eggs(&mut self, record: &mut BibiteRecord, motion: &BodyMotion, count: u32) -> u32 {
+        lay_eggs(record, motion, self.0, count)
     }
 
-    fn vomit(&mut self, record: &mut BibiteRecord, want_eat: f32) {
-        vomit(record, self.0, want_eat);
+    fn vomit(&mut self, record: &mut BibiteRecord, motion: &BodyMotion, want_eat: f32) {
+        vomit(record, motion, self.0, want_eat);
     }
 
-    fn release_grab(&mut self, record: &mut BibiteRecord) {
-        release_grab(record, self.0);
+    fn release_grab(&mut self, record: &mut BibiteRecord, motion: &BodyMotion) {
+        release_grab(record, motion, self.0);
     }
 
-    fn tick_mouth(&mut self, record: &mut BibiteRecord, targets: &[TargetSnapshot]) {
-        tick_mouth(record, self.0, targets);
+    fn tick_mouth(
+        &mut self,
+        record: &mut BibiteRecord,
+        motion: &BodyMotion,
+        targets: &[TargetSnapshot],
+    ) {
+        tick_mouth(record, motion, self.0, targets);
     }
 
     fn emit_pheromone(
@@ -2144,18 +2183,18 @@ impl OrganShared for LocalOnly {
         false
     }
 
-    fn lay_eggs(&mut self, _record: &mut BibiteRecord, _count: u32) -> u32 {
+    fn lay_eggs(&mut self, _record: &mut BibiteRecord, _motion: &BodyMotion, _count: u32) -> u32 {
         lane_violation("an egg to lay");
         0
     }
 
-    fn vomit(&mut self, record: &mut BibiteRecord, _want_eat: f32) {
+    fn vomit(&mut self, record: &mut BibiteRecord, _motion: &BodyMotion, _want_eat: f32) {
         if !record.stomach.is_empty() {
             lane_violation("a stomach to vomit");
         }
     }
 
-    fn release_grab(&mut self, record: &mut BibiteRecord) {
+    fn release_grab(&mut self, record: &mut BibiteRecord, _motion: &BodyMotion) {
         if record.n_held_targets > 0 {
             lane_violation("a held pellet");
         }
@@ -2163,7 +2202,12 @@ impl OrganShared for LocalOnly {
         record.mouth.n_held = 0;
     }
 
-    fn tick_mouth(&mut self, _record: &mut BibiteRecord, targets: &[TargetSnapshot]) {
+    fn tick_mouth(
+        &mut self,
+        _record: &mut BibiteRecord,
+        _motion: &BodyMotion,
+        targets: &[TargetSnapshot],
+    ) {
         if !targets.is_empty() {
             lane_violation("a mouth target");
         }
@@ -2367,19 +2411,21 @@ pub(super) fn mouth_is_idle(
 /// to queue in dense order).
 pub(super) fn pass_b_live<S: OrganShared>(
     record: &mut BibiteRecord,
+    motion: &mut BodyMotion,
     shared: &mut S,
     env: &OrganEnv<'_>,
     outputs: &[f32; N_OUTPUTS],
     snapshots: &[TargetSnapshot],
 ) -> bool {
-    let up = pass_b_head(record, shared, env, outputs);
-    organs_hooks(record, shared, outputs, snapshots);
-    pass_b_post(record, shared, env, outputs, up)
+    let up = pass_b_head(record, motion, shared, env, outputs);
+    organs_hooks(record, motion, shared, outputs, snapshots);
+    pass_b_post(record, motion, shared, env, outputs, up)
 }
 
 /// The first part of [`pass_b_live`]: the attacked-damage decay and [`organs_head`]. Returns the forward vector.
 pub(super) fn pass_b_head<S: OrganShared>(
     record: &mut BibiteRecord,
+    motion: &mut BodyMotion,
     shared: &mut S,
     env: &OrganEnv<'_>,
     outputs: &[f32; N_OUTPUTS],
@@ -2391,7 +2437,7 @@ pub(super) fn pass_b_head<S: OrganShared>(
             - ATTACKED_DMG_DECAY_LINEAR * env.dt)
             .max(0.0);
     }
-    organs_head(record, shared, env, outputs)
+    organs_head(record, motion, shared, env, outputs)
 }
 
 /// The last part of [`pass_b_live`], after the mouth: [`organs_post`], the clock and the propulsion bookkeeping. Returns whether the
@@ -2399,13 +2445,14 @@ pub(super) fn pass_b_head<S: OrganShared>(
 /// rotation does not change in a turn: the forward vector is not worked out a second time).
 pub(super) fn pass_b_post<S: OrganShared>(
     record: &mut BibiteRecord,
+    motion: &mut BodyMotion,
     shared: &mut S,
     env: &OrganEnv<'_>,
     outputs: &[f32; N_OUTPUTS],
     up: Vec2,
 ) -> bool {
     let (bs, dt) = (env.bs, env.dt);
-    organs_post(record, shared, env, outputs, up);
+    organs_post(record, motion, shared, env, outputs, up);
     let clock_tick = record.clock.tick(dt, outputs[Output::ClkReset.index()]);
     if clock_tick.aged {
         // `clock.OnAging` -> `UpdateMetabolism` every 120 s alive
@@ -2425,17 +2472,17 @@ pub(super) fn pass_b_post<S: OrganShared>(
         || record.body.health.amount < 0.0
         || record.body.lethal_hurt;
     let last_pos = record.propulsion.last_pos;
-    record.propulsion.total_travel += record.pos.distance(last_pos);
-    record.propulsion.last_pos = record.pos;
-    record.propulsion.angular_velocity = record.ang_vel.to_degrees() / 360.0;
+    record.propulsion.total_travel += motion.pos.distance(last_pos);
+    record.propulsion.last_pos = motion.pos;
+    record.propulsion.angular_velocity = motion.ang_vel.to_degrees() / 360.0;
     // `SignedVelocity = Vector2.Dot(linearVelocity, transform.up)`: the sum in double, rounded once.
-    record.propulsion.signed_velocity = crate::math::unity::dot(record.vel, up);
+    record.propulsion.signed_velocity = crate::math::unity::dot(motion.vel, up);
     record.propulsion.normalized_velocity = if record.body.geometry.body_length > 0.0 {
         record.propulsion.signed_velocity / record.body.geometry.body_length
     } else {
         0.0
     };
-    record.refresh_physics_cache(env);
+    record.refresh_physics_cache(motion, env);
     non_finite
 }
 
@@ -2445,6 +2492,7 @@ pub(super) fn pass_b_post<S: OrganShared>(
 /// a loaded stomach to vomit, a pheromone to emit) can still take this part in the worker pool's sweep ([`pass_b_head`]).
 pub(super) fn organs_head<S: OrganShared>(
     record: &mut BibiteRecord,
+    motion: &mut BodyMotion,
     shared: &mut S,
     env: &OrganEnv<'_>,
     outputs: &[f32; N_OUTPUTS],
@@ -2504,7 +2552,7 @@ pub(super) fn organs_head<S: OrganShared>(
         record.body.gain_energy(egg_tick.energy_gain);
     }
     if egg_tick.eggs_to_lay > 0 {
-        let laid = shared.lay_eggs(record, egg_tick.eggs_to_lay);
+        let laid = shared.lay_eggs(record, motion, egg_tick.eggs_to_lay);
         if laid > 0 {
             record.egg_layer.on_eggs_laid(laid);
         }
@@ -2544,7 +2592,7 @@ pub(super) fn organs_head<S: OrganShared>(
         health_fullness,
         age_strength_penalty: strength_penalty,
     };
-    let up = crate::math::unity::transform_up(record.rot);
+    let up = crate::math::unity::transform_up(motion.rot);
     let command = compute_movement(
         &record.propulsion_derived,
         &movement,
@@ -2552,9 +2600,9 @@ pub(super) fn organs_head<S: OrganShared>(
         settings.scenario.backward_fraction,
     );
     let penalty = movement_penalty(health_fullness, strength_penalty);
-    let command = apply_environment_steering(record, settings, zones, command, up, penalty);
-    record.pending_force += command.force;
-    record.pending_torque += command.torque;
+    let command = apply_environment_steering(record, motion, settings, zones, command, up, penalty);
+    motion.pending_force += command.force;
+    motion.pending_torque += command.torque;
     record.body.movement_cost = command.movement_cost;
     record.body.use_energy(command.movement_cost * dt, true);
     // Mouth.
@@ -2574,6 +2622,7 @@ pub(super) fn organs_head<S: OrganShared>(
 /// in the mouth are counted, and the mouth vomits, lets go, bites, swallows and grabs.
 pub(super) fn organs_hooks<S: OrganShared>(
     record: &mut BibiteRecord,
+    motion: &BodyMotion,
     shared: &mut S,
     outputs: &[f32; N_OUTPUTS],
     targets: &[TargetSnapshot],
@@ -2587,13 +2636,13 @@ pub(super) fn organs_hooks<S: OrganShared>(
     // vomits and skips the rest of the mouth update for this tick.
     let want_eat = outputs[Output::Want2Eat.index()];
     if want_eat < VOMIT_WANT_EAT && record.mouth.bite_progress >= record.mouth_derived.bite_period {
-        shared.vomit(record, want_eat);
+        shared.vomit(record, motion, want_eat);
         record.mouth.bite_progress -= record.mouth_derived.bite_period;
     } else {
         if record.mouth.desire_grab <= -MOUTH_DEAD_ZONE {
-            shared.release_grab(record);
+            shared.release_grab(record, motion);
         }
-        shared.tick_mouth(record, targets);
+        shared.tick_mouth(record, motion, targets);
     }
 }
 
@@ -2603,6 +2652,7 @@ pub(super) fn organs_hooks<S: OrganShared>(
 /// it in the worker pool after the mouth was dealt with ([`pass_b_post`]).
 pub(super) fn organs_post<S: OrganShared>(
     record: &mut BibiteRecord,
+    motion: &BodyMotion,
     shared: &mut S,
     env: &OrganEnv<'_>,
     outputs: &[f32; N_OUTPUTS],
@@ -2616,7 +2666,7 @@ pub(super) fn organs_post<S: OrganShared>(
     if record.pheromone.progress >= PHEROMONE_EMIT_PERIOD {
         record.pheromone.progress -= PHEROMONE_EMIT_PERIOD;
         let out = pheromone_channels(settings, outputs);
-        let cost = shared.emit_pheromone(record.pos, up, out, settings);
+        let cost = shared.emit_pheromone(motion.pos, up, out, settings);
         record.pheromone.cost = cost;
         if cost > 0.0 {
             // `BibitePheromoneOrgan.UpdateOrgan`: only a puff that is made costs energy.
@@ -2655,6 +2705,7 @@ pub(super) fn organs_post<S: OrganShared>(
 /// energy cost recomputed so force/torque/cost stay consistent.
 pub(super) fn apply_environment_steering(
     record: &mut BibiteRecord,
+    motion: &BodyMotion,
     settings: &SimSettings,
     zones: &[ZoneCircle],
     mut command: organs::MovementCommand,
@@ -2686,7 +2737,7 @@ pub(super) fn apply_environment_steering(
         let mut chosen: Option<(Vec2, f32, f32)> = None;
         let mut reach = f32::INFINITY;
         for zone in zones {
-            let to_centre = zone.pos - record.pos;
+            let to_centre = zone.pos - motion.pos;
             let distance = to_centre.length();
             if distance - zone.radius < reach {
                 // `val5 - radius * val5.normalized`: along the line to the centre, `|distance - radius|` long (nothing when the bibite is at the centre of a zero-radius zone).
@@ -2713,9 +2764,9 @@ pub(super) fn apply_environment_steering(
     // Void avoidance runs before shade avoidance in the game (cs:272-307).
     if settings.scenario.shade_avoidance && settings.scenario.shade_outside_of_bounds {
         let out2 = out_of_bound_dist_sq(sim_size);
-        let dist_sq = record.pos.length_sq();
+        let dist_sq = motion.pos.length_sq();
         if dist_sq > out2 {
-            let to_origin = -record.pos;
+            let to_origin = -motion.pos;
             let angle = up.cross(to_origin).atan2(up.dot(to_origin)).to_degrees();
             turn = shade_avoidance_steering(turn, dist_sq, out2, angle);
         }
@@ -2746,14 +2797,28 @@ pub(super) fn birth_limit_hit(settings: &SimSettings, population: usize, eggs: u
         && (population + eggs) as f32 >= independents.bibite_limit as f32
 }
 
-pub(super) fn lay_eggs(record: &mut BibiteRecord, ctx: &mut BibiteTickCtx<'_>, count: u32) -> u32 {
-    lay_eggs_into(record, ctx.eggs, ctx.rng, ctx.settings, ctx.events, count)
+pub(super) fn lay_eggs(
+    record: &mut BibiteRecord,
+    motion: &BodyMotion,
+    ctx: &mut BibiteTickCtx<'_>,
+    count: u32,
+) -> u32 {
+    lay_eggs_into(
+        record,
+        motion,
+        ctx.eggs,
+        ctx.rng,
+        ctx.settings,
+        ctx.events,
+        count,
+    )
 }
 
 /// `BibiteEggLayingOrgan.LayEgg` for `count` eggs, from the stores alone (a dying body lays its eggs inside `die_now`, where there is no tick
 /// context).
 pub(super) fn lay_eggs_into(
     record: &mut BibiteRecord,
+    motion: &BodyMotion,
     eggs: &mut EggStore,
     rng: &mut crate::rng::Rng,
     settings: &SimSettings,
@@ -2788,8 +2853,8 @@ pub(super) fn lay_eggs_into(
             genome.gene(Gene::SizeRatio),
         );
         let hatch_time = genome.gene(Gene::HatchTime);
-        let up = crate::math::unity::transform_up(record.rot);
-        let pos = record.pos - up * (8.0 * record.body.geometry.d1_size);
+        let up = crate::math::unity::transform_up(motion.rot);
+        let pos = motion.pos - up * (8.0 * record.body.geometry.d1_size);
         let egg = eggs.spawn(EggSpawn {
             pos,
             vel: Vec2::ZERO,

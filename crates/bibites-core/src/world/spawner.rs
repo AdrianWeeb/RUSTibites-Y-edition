@@ -515,8 +515,8 @@ impl World {
     #[must_use]
     pub fn bibite_stats(&self, id: BibiteId) -> Option<crate::body::BibiteStatsView> {
         self.bibites
-            .get(id)
-            .map(crate::body::BibiteRecord::stats_view)
+            .get_with_motion(id)
+            .map(|(record, motion)| record.stats_view(motion))
     }
 
     /// Stats-panel snapshot for an incubating egg.
@@ -1114,10 +1114,10 @@ impl World {
         let brain_counter = self.rng.usize_below(brain) as u32;
         let sense_counter = self.rng.usize_below(sense) as u32;
         let lookup_counter = self.rng.usize_below(lookup) as u32;
-        if let Some(record) = self.bibites.get_mut(id) {
-            record.throttle.brain_counter = brain_counter;
-            record.throttle.sense_counter = sense_counter;
-            record.throttle.lookup_counter = lookup_counter;
+        if let Some(throttle) = self.bibites.sense_throttle_mut(id) {
+            throttle.brain_counter = brain_counter;
+            throttle.sense_counter = sense_counter;
+            throttle.lookup_counter = lookup_counter;
         }
     }
 

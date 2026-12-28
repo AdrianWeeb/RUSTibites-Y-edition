@@ -24,12 +24,12 @@ pub(crate) fn compute_senses(
     scratch: &mut QueryScratch,
 ) -> SensingResult {
     let bibites = &data.bibites;
-    let record = bibites.get(id)?;
+    let (record, motion) = bibites.get_with_motion(id)?;
     if record.body.dead || !record.is_ready {
         return None;
     }
     let brain_tps = data.settings.brain_tps.max(1);
-    let throttle = record.throttle;
+    let throttle = bibites.sense_throttle(id)?;
     let brain_tick = throttle.brain_counter + 1 >= brain_tps;
     let cadence = FovCadence::from_counters(
         brain_tick,
@@ -46,7 +46,7 @@ pub(crate) fn compute_senses(
     // Lookup tick: refresh the cached seen-entity list (game `FindSeenEntities`).
     // Sense ticks read this cache; a freshly loaded save has an empty cache.
     let cache_update = if cadence.lookup_due {
-        Some(fov_lookup_cache(data, record, scratch))
+        Some(fov_lookup_cache(data, record, motion, scratch))
     } else {
         None
     };
@@ -57,7 +57,7 @@ pub(crate) fn compute_senses(
         let mut steering = None;
         if cadence.sense_due {
             let cache = cache_update.as_ref().unwrap_or(&record.fov_seen);
-            let (fov_senses, fov_steering) = fov_senses_from_cache(data, record, cache);
+            let (fov_senses, fov_steering) = fov_senses_from_cache(data, record, motion, cache);
             senses = fov_senses;
             steering = fov_steering;
         }
@@ -73,12 +73,12 @@ pub(crate) fn compute_senses(
             } else if data.pheromones.is_empty() && !data.red_death.enabled {
                 delayed_phero(&mut senses, &senses::PheroSenses::default(), brain_tick);
             } else {
-                let up = crate::math::unity::transform_up(record.rot);
+                let up = crate::math::unity::transform_up(motion.rot);
                 let phero_radius = record.genome.gene(Gene::PheroSense).max(0.0);
-                let mut accumulator = senses::PheroAccumulator::new(record.pos);
+                let mut accumulator = senses::PheroAccumulator::new(motion.pos);
                 if !data.pheromones.is_empty() {
                     let spot_hits = data.hash.query_circle_unsorted(
-                        record.pos,
+                        motion.pos,
                         phero_radius,
                         ClassMask::PHEROMONE,
                         scratch,
@@ -122,6 +122,7 @@ pub(super) fn delayed_phero(
 pub(super) fn fov_lookup_cache(
     data: &SensingData<'_>,
     record: &crate::body::BibiteRecord,
+    motion: &crate::body::BodyMotion,
     scratch: &mut QueryScratch,
 ) -> FovSeenCache {
     let params = FovParams {
@@ -167,13 +168,13 @@ pub(super) fn fov_lookup_cache(
                 half.sin()
             };
         let size = Vec2::new(width + 2.0 * margin, radius - behind + 2.0 * margin);
-        let up = crate::math::unity::transform_up(record.rot);
-        let center = record.pos + up * ((radius + behind) / 2.0);
+        let up = crate::math::unity::transform_up(motion.rot);
+        let center = motion.pos + up * ((radius + behind) / 2.0);
         data.hash
-            .query_rotated_box(center, size * 0.5, record.rot, class_mask, scratch)
+            .query_rotated_box(center, size * 0.5, motion.rot, class_mask, scratch)
     } else {
         data.hash
-            .query_circle_unsorted(record.pos, radius + margin, class_mask, scratch)
+            .query_circle_unsorted(motion.pos, radius + margin, class_mask, scratch)
     };
     for hit in hits.hits {
         match hit.class {
@@ -195,10 +196,11 @@ pub(super) fn fov_lookup_cache(
 pub(super) fn fov_senses_from_cache(
     data: &SensingData<'_>,
     record: &crate::body::BibiteRecord,
+    motion: &crate::body::BodyMotion,
     cache: &FovSeenCache,
 ) -> (SenseOutputs, Option<SteeringInputs>) {
     let mut senses = record.senses;
-    let up = crate::math::unity::transform_up(record.rot);
+    let up = crate::math::unity::transform_up(motion.rot);
     let mut steering = None;
     let params = FovParams {
         view_radius: record.genome.gene(Gene::ViewRadius) * record.derived.d1_size,
@@ -211,7 +213,7 @@ pub(super) fn fov_senses_from_cache(
     };
     let mask = FovMask::from_brain(&record.brain);
     if params.is_enabled() && mask.any() {
-        let mut sensor = senses::FovSensor::new(record.pos, up, params, mask);
+        let mut sensor = senses::FovSensor::new(motion.pos, up, params, mask);
         if mask.plant || mask.meat {
             for pellet in &cache.pellets {
                 let Some((material, pos, radius, amount)) =
@@ -234,18 +236,21 @@ pub(super) fn fov_senses_from_cache(
                 if *other == record.id {
                     continue;
                 }
-                let Some(other_rec) = data.bibites.get(*other) else {
+                let Some((other_motion, d1_size)) = data.bibites.motion_and_size(*other) else {
                     continue;
                 };
-                // Read only Line 0 (`pos` and `derived.d1_size`) before the cone test;
-                // cold fields (`body`, `color`, `is_ready`, `sin/cos(rot)`) are only fetched on visible hits.
-                let side_radius = 4.5 * other_rec.derived.d1_size;
-                sensor.add_bibite_lazy(other_rec.pos, side_radius, || {
+                // Only the row of motion is read before the cone test; the record is opened on visible hits.
+                let side_radius = 4.5 * d1_size;
+                sensor.add_bibite_lazy(other_motion.pos, side_radius, || {
+                    let other_rec = data
+                        .bibites
+                        .get(*other)
+                        .expect("a bibite with a motion has a record");
                     (
                         other_rec.body.dead,
                         other_rec.body.geometry.base_body_area,
                         other_rec.body.health_ratio(),
-                        crate::math::unity::transform_up(other_rec.rot),
+                        crate::math::unity::transform_up(other_motion.rot),
                         other_rec.body.geometry.max_health,
                         other_rec.color,
                         other_rec.is_ready,
@@ -268,7 +273,7 @@ impl World {
     #[must_use]
     pub fn fov_targets(&self, id: BibiteId) -> Option<senses::FovTargets> {
         use senses::SeenTarget;
-        let record = self.bibites.get(id)?;
+        let (record, motion) = self.bibites.get_with_motion(id)?;
         let mut targets = senses::FovTargets::default();
         let params = FovParams {
             view_radius: record.genome.gene(Gene::ViewRadius) * record.derived.d1_size,
@@ -283,9 +288,9 @@ impl World {
         if record.body.dead || record.is_corpse || !params.is_enabled() || !mask.any() {
             return Some(targets);
         }
-        let up = crate::math::unity::transform_up(record.rot);
+        let up = crate::math::unity::transform_up(motion.rot);
         let weight_of = |pos: Vec2, radius: f32, what: senses::WeightOf| -> Option<f32> {
-            let view = senses::target_in_view(record.pos, up, &params, pos, radius)?;
+            let view = senses::target_in_view(motion.pos, up, &params, pos, radius)?;
             Some(senses::fov_weight_of(
                 view.distance,
                 view.angle_deg,

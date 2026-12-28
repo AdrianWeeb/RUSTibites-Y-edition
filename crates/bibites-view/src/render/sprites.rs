@@ -12,7 +12,7 @@
 //! nearest-neighbour sampling for the headless rasteriser — the game uses
 //! `FilterMode.Point`, so nearest is also the faithful choice).
 
-use bibites_core::body::{BibiteRecord, EggRecord};
+use bibites_core::body::{BibiteRecord, BodyMotion, EggRecord};
 use bibites_core::math::Vec2;
 use bibites_core::pellet::{MaterialKind, PelletView};
 
@@ -155,10 +155,11 @@ fn debug_switches() -> &'static DebugSwitches {
 pub fn bibite_sprites(
     assets: &GameAssets,
     record: &BibiteRecord,
+    motion: &BodyMotion,
     tail: Option<&TailState>,
 ) -> Vec<SpriteInstance> {
     let mut sprites = Vec::with_capacity(7);
-    bibite_sprites_of(assets, record, tail, false, |_, sprite| {
+    bibite_sprites_of(assets, record, motion, tail, false, |_, sprite| {
         sprites.push(sprite)
     });
     sprites
@@ -170,10 +171,13 @@ pub fn bibite_sprites(
 pub fn bibite_body_sprite(
     assets: &GameAssets,
     record: &BibiteRecord,
+    motion: &BodyMotion,
     tail: Option<&TailState>,
 ) -> Vec<SpriteInstance> {
     let mut sprites = Vec::with_capacity(1);
-    bibite_sprites_of(assets, record, tail, true, |_, sprite| sprites.push(sprite));
+    bibite_sprites_of(assets, record, motion, tail, true, |_, sprite| {
+        sprites.push(sprite)
+    });
     sprites
 }
 
@@ -182,16 +186,18 @@ pub fn bibite_body_sprite(
 pub(crate) fn for_each_bibite_sprite(
     assets: &GameAssets,
     record: &BibiteRecord,
+    motion: &BodyMotion,
     tail: Option<&TailState>,
     body_only: bool,
     emit: impl FnMut(u8, SpriteInstance),
 ) {
-    bibite_sprites_of(assets, record, tail, body_only, emit);
+    bibite_sprites_of(assets, record, motion, tail, body_only, emit);
 }
 
 fn bibite_sprites_of(
     assets: &GameAssets,
     record: &BibiteRecord,
+    motion: &BodyMotion,
     tail: Option<&TailState>,
     body_only: bool,
     mut emit: impl FnMut(u8, SpriteInstance),
@@ -230,7 +236,7 @@ fn bibite_sprites_of(
     let skin = skin_tint(record);
     let eye = eye_tint(record);
     let dead = record.is_corpse;
-    let rotation = record.rot;
+    let rotation = motion.rot;
     // `BibiteBody.BecomeReaper` sets `_IsKiller`; `damagedFlash` is `_HurtAmount`.
     // Debug aid: `RUSTIBITES_FORCE_SKIN=rad,rain,source` (any of them) puts those patterns on every bibite, to look at them in the window.
     let switches = debug_switches();
@@ -239,7 +245,7 @@ fn bibite_sprites_of(
         record.meta.is_rain || switches.force_rain,
         record.meta.is_source || switches.force_source,
     );
-    let up = Vec2::Y.rotate(record.rot);
+    let up = Vec2::Y.rotate(motion.rot);
     let arm_height = assets
         .arm_sprite(size_index, genes[4])
         .map_or(0.0, |arm| arm.rect[3] as f32);
@@ -251,7 +257,7 @@ fn bibite_sprites_of(
         virus: [176.0 / 255.0, 1.0, 0.0],
         rainbow: rain,
         producer: source,
-        root: [record.pos.x, record.pos.y],
+        root: [motion.pos.x, motion.pos.y],
         dir: [up.x, up.y],
         upp: d1 / body_sprite.ppu.max(1e-6),
         body_width: body_sprite.rect[3] as f32 + 2.0 * arm_height,
@@ -334,7 +340,7 @@ fn bibite_sprites_of(
             u8::try_from(layer).unwrap_or(u8::MAX),
             SpriteInstance {
                 sprite,
-                anchor: record.pos + layout.local_position.rotate(rotation) * d1,
+                anchor: motion.pos + layout.local_position.rotate(rotation) * d1,
                 size: sprite.world_size() * layout.local_scale * d1,
                 pivot: drawn_pivot(sprite.pivot, layout.flip_x, layout.flip_y),
                 rotation: rotation + layout.local_rotation,

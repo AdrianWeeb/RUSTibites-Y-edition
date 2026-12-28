@@ -2,6 +2,7 @@ use super::*;
 
 pub(super) fn tick_mouth(
     record: &mut BibiteRecord,
+    motion: &BodyMotion,
     ctx: &mut BibiteTickCtx<'_>,
     targets: &[TargetSnapshot],
 ) {
@@ -24,7 +25,7 @@ pub(super) fn tick_mouth(
             continue;
         }
         if target.is_pellet {
-            tick_mouth_pellet(record, ctx, *target, bite_period);
+            tick_mouth_pellet(record, motion, ctx, *target, bite_period);
             continue;
         }
         let Some(target_id) = bibite_id_from_tag(target.tag) else {
@@ -139,13 +140,14 @@ pub(super) fn tick_mouth(
                     record.mouth.bite_strength,
                 )
             },
-            direction: (target.pos - record.pos).normalized(),
+            direction: (target.pos - motion.pos).normalized(),
         });
     }
 }
 
 pub(super) fn tick_mouth_pellet(
     record: &mut BibiteRecord,
+    motion: &BodyMotion,
     ctx: &mut BibiteTickCtx<'_>,
     target: TargetSnapshot,
     bite_period: f32,
@@ -250,7 +252,7 @@ pub(super) fn tick_mouth_pellet(
         if !ongoing {
             record.mouth.consume_bite_period(bite_period);
         }
-        let normal = (record.pos - target.pos).normalized();
+        let normal = (motion.pos - target.pos).normalized();
         if let Some(ripped) = ctx.pellets.rip_chunk(
             pellet_id,
             chunk,

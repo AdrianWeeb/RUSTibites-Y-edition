@@ -42,7 +42,9 @@ Common:
 - **D4 (order):** slot numbers and the dense order stay as they are, because the serial turns and the saves depend on them. Regions keep lists of slots; they never reorder the store.
 
 Part A:
-- **D5 (single owner):** position, velocity, rotation, angular velocity, pending force and torque, mass, inertia and damping live only in the per-slot column. `BibiteRecord` loses those fields, and `sync_pose_from_record` / `sync_pose_slot` disappear. Code that needs a record and its motion receives both.
+- **D5 (single owner):** position, velocity, rotation, angular velocity, pending force and torque, mass, inertia and damping live only in the per-slot column. `BibiteRecord` loses those fields, and `sync_pose_from_record` / `sync_pose_slot` disappear. Code that needs a record and its motion receives both. Clarified with the user before stage 3 (2026-12-27):
+  - The sense-throttle counters, which had the same mirror, also get one owner outside the record.
+  - The body's size (`d1_size`), the generation of its colliders and three facts (is a corpse, wants to grab, how many things it holds) belong to the record. The column keeps a small *summary* of them, always derived from the record and never read back into it, so that the scans do not open the record.
 - **D6 (one working copy):** free bodies are integrated from the column without a `PhysicsBody` or a stored `SolverBody`. Only bodies in an island are copied, once, into that island's contiguous scratch. Colliders and centre of mass sit in a separate column, written only when the bibite's size changes.
 - **D7 (pellets and eggs):** the bodies of awake pellets persist between ticks as the bibites' do; eggs follow only if stage 1 shows a cost.
 - **D8 (kept neighbours):** each awake body keeps the list of what overlaps its box enlarged by a margin, sleeping pellets and corpses included. The list is remade when the box leaves the enlarged one, or when something enters, leaves, wakes, sleeps or changes size nearby. The exact box test still runs every tick, so the candidate pairs are the same set as today.
@@ -185,3 +187,19 @@ If part B gets stuck later, it moves to its own spec and this one closes with pa
   - Three planted errors were caught and removed: an egg turned by 1e-6, a speed changed on wrapping, one copy more per body.
   - Found, out of scope: the game writes the rigid body of an egg (`SaveSystem.SerializeEgg` calls `SerializePosition`, `rb2d` included) and reads it back; `bibites-io` neither writes nor reads it, so a moving egg stops when a world is saved and loaded. A spec that mends it changes the digests of T2 on purpose, and only the eggs' files.
   - Cost of the counters, 300 ticks, 2,000 bibites, 10 interleaved pairs of whole runs against the engine before this stage: median +0.6 % both plain and `rich`; the fastest runs differ by -1.5 % and +1.1 %. That is within the noise of the measurement. `scripts\check.ps1`: exit 0.
+- 2026-12-27, stage 3. The motion of a bibite lives only in `BodyMotion` (`body/motion.rs`, 64 bytes per slot) and the sense-throttle counters only in their own column; `BibiteRecord` lost those fields, and `sync_pose_from_record` and `sync_pose_slot` are gone. This is a preparatory stage (D3): it is judged with stage 4.
+  - A record goes from 2.3 KB to 1,792 bytes, `body/store.rs` from 3,423 to 3,199 lines. No new `unsafe`. Saves and checkpoints keep their contents and order.
+  - T1 and T2 pass with their pinned numbers unedited. T7: a bibite's motion is written once on the way out instead of twice, so the bound falls by one copy per bibite and step (`PhysicsWork::bibites` counts them).
+  - Bits: `state_fingerprint` equal to the engine before the stage on the five worlds of section 3, at 1, 6 and automatic threads.
+  - Time against the engine before the stage, interleaved pairs, change of the whole tick (median of the pairs' ratios; in brackets, change of the fastest run):
+
+| World | Pairs | Automatic | 6 threads | 1 thread |
+|---|---|---|---|---|
+| 1, user's save | 16 | -4.6 % (+3.0 %) | -2.6 % (-2.5 %) | -11.6 % (-1.9 %) |
+| `rich`, 2,000 | 12, 12 (6 threads: 16) | +1.4 % (-1.4 %), +4.7 % (+0.6 %) | -0.5 % (+2.5 %) | +0.7 % (+0.2 %), +0.2 % (-1.2 %) |
+| 20,000 bibites | 5 | -9.0 % (-3.3 %) | 0.0 % (-1.5 %) | -3.1 % (-3.1 %) |
+| `seasons` | 5 | +0.3 % (-1.9 %) | -4.5 % (outlier) | 0.0 % (0.0 %) |
+| cluster, 2,000 in 100 x 100 | 5 | -0.7 % (-1.1 %) | -1.4 % (-0.6 %) | +1.4 % (-1.8 %) |
+
+  - Limits: the machine was not quiet. Other programs were open and the processor's speed fell at times to about half, so ticks of the same world vary up to twofold between runs, and an earlier series was thrown away for that. Read as "no loss found", not as a gain. `rich` at automatic threads is the one cell left open: the four series kept gave +0.9 %, +4.4 %, +1.4 % and +4.7 %, with fastest runs at -0.9 %, -2.7 %, -1.4 % and +0.6 %. Stage 4 measures it again on a quiet machine, against the engine before stage 3.
+  - `scripts\check.ps1`: exit 0.

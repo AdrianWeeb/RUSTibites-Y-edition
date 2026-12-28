@@ -1102,6 +1102,8 @@ pub struct PhysicsWork {
     pub steps: u64,
     /// Bodies in the steps (bibites, pellets and eggs; the resting ones left out are not counted).
     pub bodies: u64,
+    /// The bibites among [`PhysicsWork::bodies`].
+    pub bibites: u64,
     /// Times the motion of a body was written to another of the places that hold it: the bodies the bridge builds, the solver's copies,
     /// the islands' copies, and the way back to the stores.
     pub copies: u64,
@@ -1630,7 +1632,7 @@ pub(crate) fn collect_stats(world: &World, tick: u64, t: f32) -> StatsSample {
     let mut species_counts: Vec<(u32, u32)> = Vec::new();
     let mut tag_stats: Vec<TagStats> = Vec::new();
 
-    for (_, record) in world.bibites.iter() {
+    for (_, record, motion) in world.bibites.iter_with_motion() {
         if record.body.dead {
             sample.counts.corpses += 1;
             continue;
@@ -1660,7 +1662,7 @@ pub(crate) fn collect_stats(world: &World, tick: u64, t: f32) -> StatsSample {
             + record.fat.amount * settings.materials.fat.energy_density;
         bibite_biomass += f64::from(record.body.total_energy(extra_stored_energy));
         // Behaviour definitions from the game tracker.
-        let speed = record.vel.length();
+        let speed = motion.vel.length();
         speed_sum += f64::from(speed);
         speed_max = speed_max.max(speed);
         if speed > 1.0 {
@@ -1683,7 +1685,7 @@ pub(crate) fn collect_stats(world: &World, tick: u64, t: f32) -> StatsSample {
         }
         size_sum += f64::from(record.derived.d1_size);
         area_sum += f64::from(record.body.geometry.base_body_area);
-        mass_sum += f64::from(record.derived.mass);
+        mass_sum += f64::from(motion.mass);
         max_energy_sum += f64::from(record.body.geometry.max_energy);
         max_health_sum += f64::from(record.body.geometry.max_health);
         metabolism_sum += f64::from(record.body.metabolism);
@@ -1852,13 +1854,13 @@ pub fn state_fingerprint(world: &World) -> u64 {
         hash ^= value;
         hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     };
-    for (id, record) in world.bibites.iter() {
+    for (id, record, motion) in world.bibites.iter_with_motion() {
         mix(u64::from(id.handle().slot()));
         mix(u64::from(id.handle().generation()));
-        mix(u64::from(record.pos.x.to_bits()));
-        mix(u64::from(record.pos.y.to_bits()));
-        mix(u64::from(record.vel.x.to_bits()));
-        mix(u64::from(record.vel.y.to_bits()));
+        mix(u64::from(motion.pos.x.to_bits()));
+        mix(u64::from(motion.pos.y.to_bits()));
+        mix(u64::from(motion.vel.x.to_bits()));
+        mix(u64::from(motion.vel.y.to_bits()));
         mix(u64::from(record.body.energy.amount.to_bits()));
         mix(u64::from(record.body.health.amount.to_bits()));
     }

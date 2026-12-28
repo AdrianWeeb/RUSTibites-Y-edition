@@ -112,7 +112,7 @@ fn a_save_holds_the_meat_of_the_corpses_and_the_running_world_keeps_them() {
     let fingerprint = state_fingerprint(&app.world);
     let corpse_places: Vec<Vec2> = corpse_ids(&app)
         .iter()
-        .map(|id| app.world.bibites.get(*id).expect("corpse").pos)
+        .map(|id| app.world.bibites.motion(*id).expect("corpse").pos)
         .collect();
 
     app.save_as_to("named");
@@ -180,11 +180,11 @@ fn a_file_with_corpses_opens_without_them() {
     let check = |world: &World| {
         assert_eq!(world.bibites.len(), LIVING);
         let mut found = Vec::new();
-        for (_, record) in world.bibites.iter() {
+        for (_, record, motion) in world.bibites.iter_with_motion() {
             assert!(!record.body.dead && !record.is_corpse);
             assert_eq!(record.n_held_targets, 0, "the link to the corpse is gone");
             found.push((
-                record.pos,
+                motion.pos,
                 record.body.energy.amount,
                 record.body.health.amount,
             ));

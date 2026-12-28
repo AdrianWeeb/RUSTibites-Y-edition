@@ -43,16 +43,16 @@ fn main() {
         world.threads()
     );
     let mut previous: HashMap<u64, Before> = HashMap::new();
-    for (id, record) in world.bibites.iter() {
+    for (id, record, motion) in world.bibites.iter_with_motion() {
         previous.insert(
             key(id),
             Before {
-                pos: [record.pos.x, record.pos.y],
-                vel: [record.vel.x, record.vel.y],
+                pos: [motion.pos.x, motion.pos.y],
+                vel: [motion.vel.x, motion.vel.y],
                 health: record.body.health.amount,
                 energy: record.body.energy.amount,
                 length: record.derived.body_length,
-                mass: record.derived.mass,
+                mass: motion.mass,
                 corpse: record.is_corpse,
             },
         );
@@ -116,25 +116,25 @@ fn main() {
                     let inside =
                         |x: f32, y: f32| ((x - d[0]).powi(2) + (y - d[1]).powi(2)).sqrt() < d[2];
                     println!("--- trace tick {tick}");
-                    for (id, record) in world.bibites.iter() {
-                        if inside(record.pos.x, record.pos.y) {
+                    for (id, record, motion) in world.bibites.iter_with_motion() {
+                        if inside(motion.pos.x, motion.pos.y) {
                             println!(
                                 "  B{} pos ({:.2},{:.2}) vel ({:.1},{:.1}) rot {:.1} spin {:.2} mass {:.3} len {:.2} corpse {} held {} mouth {} force ({:.2},{:.2}) torque {:.2}",
                                 id.handle().slot(),
-                                record.pos.x,
-                                record.pos.y,
-                                record.vel.x,
-                                record.vel.y,
-                                record.rot,
-                                record.ang_vel,
-                                record.derived.mass,
+                                motion.pos.x,
+                                motion.pos.y,
+                                motion.vel.x,
+                                motion.vel.y,
+                                motion.rot,
+                                motion.ang_vel,
+                                motion.mass,
                                 record.derived.body_length,
                                 record.is_corpse,
                                 record.n_held_targets,
                                 record.n_mouth_targets,
-                                record.pending_force.x,
-                                record.pending_force.y,
-                                record.pending_torque
+                                motion.pending_force.x,
+                                motion.pending_force.y,
+                                motion.pending_torque
                             );
                         }
                     }
@@ -174,14 +174,14 @@ fn main() {
                     - 1;
                 let mut near_bibite = String::from("none within 60");
                 let mut best = 60.0f32;
-                for (_, record) in world.bibites.iter() {
+                for (_, record, motion) in world.bibites.iter_with_motion() {
                     let d =
-                        ((record.pos.x - f.1[0]).powi(2) + (record.pos.y - f.1[1]).powi(2)).sqrt();
+                        ((motion.pos.x - f.1[0]).powi(2) + (motion.pos.y - f.1[1]).powi(2)).sqrt();
                     if d < best {
                         best = d;
                         near_bibite = format!(
                             "d {d:.1} speed {:.1} corpse {} holding {}",
-                            record.vel.length(),
+                            motion.vel.length(),
                             record.is_corpse,
                             record.n_held_targets
                         );
@@ -195,14 +195,14 @@ fn main() {
         }
         let mut current: HashMap<u64, Before> = HashMap::with_capacity(world.bibites.len());
         let mut dead_now: Vec<(u64, Before, Option<Before>)> = Vec::new();
-        for (id, record) in world.bibites.iter() {
+        for (id, record, motion) in world.bibites.iter_with_motion() {
             let now = Before {
-                pos: [record.pos.x, record.pos.y],
-                vel: [record.vel.x, record.vel.y],
+                pos: [motion.pos.x, motion.pos.y],
+                vel: [motion.vel.x, motion.vel.y],
                 health: record.body.health.amount,
                 energy: record.body.energy.amount,
                 length: record.derived.body_length,
-                mass: record.derived.mass,
+                mass: motion.mass,
                 corpse: record.is_corpse,
             };
             let own_speed = (now.vel[0].powi(2) + now.vel[1].powi(2)).sqrt();
@@ -287,8 +287,8 @@ fn main() {
                     in_pellets.iter().map(|p| p.0).sum::<f32>() / in_pellets.len().max(1) as f32;
                 let amount: f32 = in_pellets.iter().map(|p| p.3).sum();
                 let (mut alive, mut corpses) = (0, 0);
-                for (_, record) in world.bibites.iter() {
-                    if inside(record.pos.x, record.pos.y) {
+                for (_, record, motion) in world.bibites.iter_with_motion() {
+                    if inside(motion.pos.x, motion.pos.y) {
                         if record.is_corpse {
                             corpses += 1;
                         } else {

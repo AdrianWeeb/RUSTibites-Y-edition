@@ -64,15 +64,16 @@ fn a_physics_step_copies_and_hands_off_no_more_than_before() {
         assert!(work.bodies > 0, "{name}: {work:?}");
         assert_eq!(work.hand_offs, 0, "{name}: one thread uses no pool");
         assert_eq!(
-            (work.bodies, work.copies),
-            (shared.bodies, shared.copies),
+            (work.bodies, work.bibites, work.copies),
+            (shared.bodies, shared.bibites, shared.copies),
             "{name}: the threads change who works, not how much"
         );
-        // Two copies on the way in and two on the way out for every body, and three more for the ones in an island.
+        // Two copies on the way in and two on the way out for a pellet or an egg, one less for a bibite (its motion has one owner, D5),
+        // and three more for the bodies in an island.
         let island_bodies = serial.load_stats().island_bodies;
         assert!(island_bodies > 0, "{name}: nothing touched anything");
         assert!(
-            work.copies <= 4 * work.bodies + 3 * island_bodies,
+            work.copies <= 4 * work.bodies - work.bibites + 3 * island_bodies,
             "{name}: {work:?}, {island_bodies} bodies in islands"
         );
         assert!(shared.hand_offs > 0, "{name}: the pool was never used");
