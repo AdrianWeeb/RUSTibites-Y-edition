@@ -2,7 +2,7 @@
 
 Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`template/SPEC-000-Template.md`](template/SPEC-000-Template.md).
 
-**Current focus:** none in progress. `SPEC-077` (single owner and regional physics) and `SPEC-079` (Save Scenario form) closed on 2026-12-28. Approved and waiting: `SPEC-069` (WASM prototype) and `SPEC-076` (Rust 1.101), milestone M1 of the [modding framework](../modding/README.md).
+**Current focus:** `SPEC-069` (WASM prototype): measured on Linux and Wine, waiting for a run on the user's Windows machine. `SPEC-077` (single owner and regional physics) and `SPEC-079` (Save Scenario form) closed on 2026-12-28. Approved and waiting: `SPEC-076` (Rust 1.101). Both belong to milestone M1 of the [modding framework](../modding/README.md).
 
 **Previous focus (2026-12-19 to 2026-12-21):** `SPEC-053` to `SPEC-060`: the long-run TPS collapse (an animated drag woke resting pellets and corpses), reliable benchmarks, save version stamps, tester reports and the cost of resting corpses in crowded worlds; all closed and integrated in `develop`.
 
@@ -77,7 +77,7 @@ Punto de entrada por sesión. Método y reglas: `AGENTS.md`. Plantilla: [`templa
 | [SPEC-066](SPEC-066-OneSaveFolder.md) | OneSaveFolder | cerrada | — (user report: the saves folder and the list of saves change from one time to the next) |
 | [SPEC-067](SPEC-067-NoCorpsesInSaves.md) | NoCorpsesInSaves | cerrada | — (user report: loading a save brings back hundreds of corpses; the Load card counts them) |
 | [SPEC-068](SPEC-068-ExperimentalBackground.md) | ExperimentalBackground | cerrada | — (user report: the experimental background has nothing to do with the original game's; the Red Death bloom had the same fault) |
-| [SPEC-069](SPEC-069-WasmPrototype.md) | WasmPrototype | aprobada | — (user request: modding framework, [M1](../modding/README.md)) |
+| [SPEC-069](SPEC-069-WasmPrototype.md) | WasmPrototype | en curso | — (user request: modding framework, [M1](../modding/README.md)) |
 | [SPEC-070](SPEC-070-ModLoadingSandbox.md) | ModLoadingSandbox | borrador | — (user request: modding framework, [M1](../modding/README.md)) |
 | [SPEC-071](SPEC-071-FirstModApiAndKit.md) | FirstModApiAndKit | borrador | — (user request: modding framework, [M1](../modding/README.md)) |
 | [SPEC-072](SPEC-072-ModEvents.md) | ModEvents | borrador | — (user request: modding framework, [M2](../modding/README.md)) |
